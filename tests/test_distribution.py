@@ -1,5 +1,7 @@
 """Offline tests for candidate classification and source selection."""
 import importlib.util
+import sys
+from unittest.mock import patch
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,6 +17,8 @@ def script(name):
 
 gate = script('gate')
 sources = script('sources')
+with patch.dict(sys.modules, sources=sources):
+    bundle = script('bundle')
 
 
 class DistributionTests(unittest.TestCase):
@@ -42,6 +46,17 @@ class DistributionTests(unittest.TestCase):
             gate.evaluate([self.os], self.kev)
         with self.assertRaises(ValueError):
             gate.evaluate(self.results, dict(self.kev, vulnerabilities=[]))
+
+    def test_source_index_matches_exact_debian_revision(self):
+        record = ('Package: demo\nVersion: 1:2-3\nChecksums-Sha256:\n'
+                  f' {"a"*64} 120 demo.dsc\n {"b"*64} 200 demo.tar.xz\n'
+                  'Directory: pool/updates/main/d/demo\n')
+        self.assertFalse(bundle.index_sources(record, {('demo', '1:2-2')}))
+        key = ('demo', '1:2-3')
+        files = bundle.index_sources(record, {key})[key]
+        self.assertEqual(files[0], ('https://deb.debian.org/debian-security/pool/updates/main/d/demo/demo.dsc', 'a'*64))
+        with self.assertRaises(ValueError):
+            bundle.index_sources(record.replace('demo.dsc', 'other.txt'), {key})
 
     def test_portable_checksums(self):
         with TemporaryDirectory() as tmp:

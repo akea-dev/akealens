@@ -10,6 +10,8 @@ The automatic checks reject missing scans or assets, reported secrets, critical 
 
 The first patched beta 8 build on both architectures reported 95 high and three critical package findings across 49 distinct IDs. Two critical reports concern TLS in the mbedtls source package. The Debian installation contains libmbedcrypto16, and the TLS implementation needs separate applicability assessment. FFmpeg and ffprobe load libxml2. Treat XML processing as an open review item. Check the embedded Go runtime and x/net separately from Debian updates. See Debian's [first TLS entry](https://security-tracker.debian.org/tracker/CVE-2026-115490), [second TLS entry](https://security-tracker.debian.org/tracker/CVE-2026-116375) and [XML entry](https://security-tracker.debian.org/tracker/CVE-2026-6653). Recheck every candidate.
 
+For beta 8 the intended deployment is a trusted camera network with an HTTPS proxy. Keep go2rtc management and RTSP on loopback. Restrict the callback and WebRTC ports to intended peers. The motion receiver limits payloads and rejects DTDs. These controls reduce exposure without proving that all findings are unreachable. Retest the next go2rtc update with WebRTC, audio and recording before adoption. Track the embedded Go runtime and x/net separately. Keep unresolved findings visible to the maintainer.
+
 ## Licenses and sources
 
 Keep the [project license](../LICENSE) and [third-party notices](../THIRD_PARTY_NOTICES.md) together with each build. Preserve copyright and license text for MIT and BSD material and applicable Apache 2.0 notices. Keep source and modification notices for adapted code. Record changes to third-party components and review changes to linked libraries.
@@ -23,20 +25,20 @@ Keep the [project license](../LICENSE) and [third-party notices](../THIRD_PARTY_
 | Web assets | Keep the HLS.js 1.6.19 Apache 2.0 license, embedded credits, Material Icons license and browser notices. |
 | Optional services | coturn and the reverse proxy use separate images. They are outside the Akealens image. |
 
-Use the offline source list to group binaries by exact source version. Copyleft and unknown declarations are review hints. Scanner results can include licenses of files omitted from a binary. Review changed groups and exceptions against the retained notices. Include separately copied executables, vendored code and non-package assets in the review.
+## Prepare the source archive locally
+
+From a clean checkout of the exact candidate commit, download both reports from the same successful run. Use Python 3.12, Git and Docker on Linux. No registry login or deployment is needed.
 
 ```sh
-python3 tests/image/sources.py evidence-X64 evidence-ARM64 > source-review.tsv
+gh run download "$RUN_ID" -p 'evidence-*' -D .release-evidence/current
+python3 tests/image/bundle.py .release-evidence/current/evidence-* \
+  --output .release-evidence/akealens-sources
+(cd .release-evidence/akealens-sources && sha256sum --check SHA256SUMS)
 ```
 
-Only explicitly selected names are fetched. For example, run the following from the exact clean release checkout to assemble **part** of a source bundle.
+This creates a single local tar file. It includes the Git archive, both manifests and SBOMs, a versioned Debian source index, original sources and packaging for packages flagged by the license inventory or Debian notices, the copyleft Python source distributions and the Paho module verified against the embedded Go checksum. The helper verifies downloads against APT's signed indexes, falling back to Debian Snapshot with .dsc checks for retired versions. To reuse downloads from a previous build add `--reuse PATH` pointing to the previous extracted directory. File hashes are checked again.
 
-```sh
-python3 tests/image/sources.py evidence-X64 evidence-ARM64 \
-  --fetch ffmpeg x264 x265 python-kasa certifi --output selected-sources
-```
-
-The helper checks Debian .dsc component hashes and PyPI sdist hashes. Verify provenance, patches, wheel correspondence, completeness and build instructions before distribution. Add any other required sources. Provide the reviewed bundle with checksums and durable public access alongside the image, including a direct link in the package description and release notes. Verify anonymous retrieval and maintain availability. A general upstream URL or a list of package names alone is insufficient.
+Review changed or unknown terms and separately downloaded components against the notices. The list is conservative and can include licenses of unused files. Use `tests/image/sources.py` for offline triage or targeted follow-up. Ensure wheel and vendored code correspondence before approval. For a release build, regenerate the tar from that run's reports and verify the manifest digests. After authorization, make the archive and checksum freely downloadable alongside the images and link them directly from the package description and release notes. Retain them for recipients.
 
 ## Promotion after maintainer authorization
 
