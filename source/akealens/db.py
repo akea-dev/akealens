@@ -260,9 +260,11 @@ class Database:
                 version = versions[0]
 
             # Keep baseline index repair. executescript would commit before running DDL.
-            for statement in SCHEMA.split(';'):
-                if statement.strip():
-                    conn.execute(statement)
+            # Later versions may intentionally retire baseline tables or indexes.
+            if version == BASE_VERSION:
+                for statement in SCHEMA.split(';'):
+                    if statement.strip():
+                        conn.execute(statement)
             if not tables:
                 conn.execute('INSERT INTO schema_version VALUES (?)', (version,))
                 conn.execute("INSERT INTO application_meta VALUES ('shared_limits','1')")
