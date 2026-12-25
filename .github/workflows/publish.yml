@@ -1,0 +1,75 @@
+name: Publish reviewed images
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ghcr-production
+  cancel-in-progress: false
+jobs:
+  timing:
+    if: github.repository == 'akea-dev/akealens' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/vfr-lab.yml
+  candidate:
+    if: github.repository == 'akea-dev/akealens' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/image-smoke.yml
+    with:
+      release: true
+    secrets:
+      candidate_key: ${{ secrets.CANDIDATE_KEY }}
+  publish:
+    needs: [candidate, timing]
+    environment: ghcr-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: artifacts
+      - name: Verify reviewed archive identities, source bundle and tag
+        env:
+          KEY: ${{ secrets.CANDIDATE_KEY }}
+          REVIEW: ${{ secrets.DISTRIBUTION_REVIEW }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y skopeo
+          bash tests/image/review.sh
+      - name: Push verified digests and channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tests/image/publish.sh
+  public:
+    needs: publish
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c43f0563101aa09b257eceb3c1504e4fc0088410
+          path: before
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: evidence-${{ runner.arch }}
+          path: evidence
+      - name: Pull anonymously and verify native configuration
+        run: |
+          export DOCKER_CONFIG="$(mktemp -d)"
+          export IMAGE="ghcr.io/akea-dev/akealens:$(cat RELEASE_TAG)"
+          docker pull "$IMAGE"
+          docker image inspect "$IMAGE" --format '{{json .}}' > /tmp/native.json
+          python3 tests/image/verify_oci.py
+          bash tests/image/smoke.sh
+          bash tests/image/smoke.sh before/source

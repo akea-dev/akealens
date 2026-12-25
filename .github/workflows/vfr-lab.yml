@@ -1,6 +1,7 @@
 name: RTSP variable frame rate lab
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
     paths: &vfr_paths
       - 'source/*.py'

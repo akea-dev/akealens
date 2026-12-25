@@ -16,8 +16,12 @@ run bash -ec '
  python -c "import importlib.util; assert not importlib.util.find_spec(\"playwright\")"
  sha256sum /usr/local/bin/go2rtc /usr/bin/ffmpeg /usr/bin/ffprobe akealens/static/vendor/hls/hls.min.js
 ' > "$out/assets.txt"
+run bash -ec 'test -s /usr/local/lib/python3.12/LICENSE.txt
+for license in GPL-2 GPL-3 LGPL-2.1 LGPL-3 Apache-2.0 MPL-2.0; do test -s "/usr/share/common-licenses/$license"; done'
+run python -V > "$out/python-version.txt"
 run cat /app/licenses/go/build.txt > "$out/go.txt"
 grep -q 'github.com/AlexxIT/go2rtc' "$out/go.txt"
+run bash -ec 'find /app/licenses /usr/local/lib/python3.12/site-packages /opt/akealens-camera/lib/python3.12/site-packages -type f \( -iname "*license*" -o -iname "copying*" -o -iname "notice*" -o -path "*/licenses/*" \) -print0 | sort -z | xargs -0 sha256sum' > "$out/notices.sha256"
 run dpkg-query -W '-f=${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' > "$out/debian.tsv"
 run bash -ec 'ffmpeg -L; ffmpeg -buildconf; ldd /usr/bin/ffmpeg; ldd /usr/bin/ffprobe; go2rtc -version' > "$out/media.txt" 2>&1
 grep -q -- --enable-libx264 "$out/media.txt"
@@ -35,5 +39,6 @@ docker run --rm --network none -v "$tmp:/scan:ro" -e SYFT_CHECK_FOR_APP_UPDATE=f
   docker-archive:/scan/image.tar -o spdx-json > "$out/sbom.spdx.json"
 docker run --rm -v "$tmp:/scan:ro" aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
   image --input /scan/image.tar --scanners vuln,license,secret --license-full --format json --quiet > "$out/trivy.json"
+python3 tests/image/inventory.py "$out"
 python3 tests/image/gate.py "$out" > "$out/summary.txt" || { cat "$out/summary.txt"; exit 1; }
 cat "$out/summary.txt"

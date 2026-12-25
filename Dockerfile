@@ -12,6 +12,7 @@ LABEL org.opencontainers.image.description="Lightweight self-hosted video survei
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 DATA_DIR=/data TZ=Europe/Rome
 WORKDIR /app
 RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates ffmpeg tzdata \
     && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,target=/build \

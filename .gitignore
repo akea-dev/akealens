@@ -35,4 +35,7 @@ application-settings.json
 /videos/
 /users/
 /.venv/
+/.release-evidence/
+/evidence/
+/candidate.tar.gpg
 .pytest_cache/
