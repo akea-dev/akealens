@@ -43,6 +43,15 @@ class DistributionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.evaluate(self.results, dict(self.kev, vulnerabilities=[]))
 
+    def test_portable_checksums(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'pkg').mkdir()
+            (root/'pkg'/'source').write_bytes(b'abc')
+            sources.checksums(root)
+            self.assertEqual((root/'SHA256SUMS').read_bytes(),
+                             b'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  pkg/source\n')
+
     def test_group_by_source_and_version(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

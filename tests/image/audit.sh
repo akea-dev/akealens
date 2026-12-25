@@ -42,6 +42,7 @@ docker run --rm -v "$tmp:/scan:ro" aquasec/trivy@sha256:6c905f47039ccead7e05e9c4
 python3 tests/image/inventory.py "$out"
 python3 tests/image/sources.py "$out" > "$out/source-review.tsv"
 curl --fail --silent --show-error --location --retry 3 --max-time 45 \
-  https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json -o "$tmp/kev.json"
+  https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json -o "$tmp/kev.json" || \
+  curl -fsSL --retry 2 --max-time 45 https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json -o "$tmp/kev.json"
 python3 tests/image/gate.py "$out" "$tmp/kev.json" > "$out/summary.txt" || { cat "$out/summary.txt"; exit 1; }
 cat "$out/summary.txt"

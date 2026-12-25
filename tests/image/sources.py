@@ -95,6 +95,15 @@ def fetch_selected(rows, root, selected):
             fetch(sdist['url'], root/'pypi'/Path(sdist['filename']).name, sdist['digests']['sha256'])
 
 
+def checksums(root):
+    with (root/'SHA256SUMS').open('w', encoding='utf8', newline='\n') as sums:
+        for path in sorted(root.rglob('*')):
+            if path.is_file() and path != root/'SHA256SUMS':
+                with path.open('rb') as f:
+                    digest = hashlib.file_digest(f, 'sha256').hexdigest()
+                print(f'{digest}  {path.relative_to(root).as_posix()}', file=sums)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('reports', type=Path, nargs='+')
@@ -111,8 +120,4 @@ if __name__ == '__main__':
         root.mkdir(parents=True)
         fetch_selected(rows, root, set(args.fetch))
         subprocess.run(['git', 'archive', '--format=tar.gz', '-o', root/'akealens.tar.gz', 'HEAD'], check=True)
-        with (root/'SHA256SUMS').open('w') as sums:
-            for path in sorted(root.rglob('*')):
-                if path.is_file() and path != root/'SHA256SUMS':
-                    with path.open('rb') as f:
-                        print(hashlib.file_digest(f, 'sha256').hexdigest(), ' ', path.relative_to(root), sep='', file=sums)
+        checksums(root)
