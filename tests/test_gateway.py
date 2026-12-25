@@ -1,5 +1,4 @@
 """Local tests: no real camera, Flask server, or Docker required."""
-import os
 import sys
 import tempfile
 import unittest
@@ -103,14 +102,14 @@ class GatewayTests(unittest.TestCase):
         self.assertFalse(gateway.viewers)
         self.assertFalse(gateway.registered)
 
-    def test_additive_database_migration_and_encryption(self):
+    def test_database_restart_and_encryption(self):
         with tempfile.TemporaryDirectory() as d:
             db=Database(Path(d)/'tapo.db');db.migrate()
             owner=db.add_user('local','owner','Owner','admin','hash')
             other=db.add_user('local','other','Other','user','hash')
             vault=Vault(Vault.generate_key())
             cid=db.add_camera(owner,'Camera','192.168.1.42',554,2020,'stream1',vault.encrypt('u'),vault.encrypt('p'))
-            db._run('DROP TABLE camera_talk');db._run('UPDATE schema_version SET version=4');db.migrate()
+            db.migrate()
             self.assertEqual(db.camera_by_id(cid)['name'],'Camera')
             self.assertEqual(db.camera_for_user(other,cid)["id"],cid)
             db.set_talk_secret(cid,vault.encrypt('secret test'));self.assertNotEqual(db.talk_secret(cid),'secret test');self.assertEqual(vault.decrypt(db.talk_secret(cid)),'secret test')

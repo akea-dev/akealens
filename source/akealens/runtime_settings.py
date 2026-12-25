@@ -147,7 +147,7 @@ class RuntimeSettings:
                     except (TypeError, ValueError): pass
                 log.warning('invalid setting %s; using default', f.env)
                 defaults[f.key] = f.default
-        # Preserve compatible beta.1 MAX_CLIP_SECONDS without an explicit segment.
+        # Honor explicit MAX_CLIP_SECONDS without an explicit segment.
         if (self.explicit_clip and 'buffer_segment_seconds' not in self.explicit_env
                 and rotation(defaults['buffer_segment_seconds'],defaults['max_clip_seconds']) != defaults['max_clip_seconds']
                 and rotation(10,defaults['max_clip_seconds']) == defaults['max_clip_seconds']):

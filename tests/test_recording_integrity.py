@@ -25,7 +25,7 @@ from akealens.app import create_app
 from akealens.cameras import camera_data_dir
 from akealens.config import Settings
 from akealens.crypto import Vault
-from akealens.db import Database, SCHEMA
+from akealens.db import Database
 from akealens.integrity import RecordingIntegrity, mark_removal, measure
 from akealens.integrity_rules import derive
 from akealens.timeline import Indexer
@@ -36,7 +36,8 @@ from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
 from recording_buffer import MemoryBudget, SegmentSpool
 from recording_fixture import recording_segments
-from motion_policy import MotionPolicy, Observation, Receipt
+from event_receipt import Receipt
+from motion_policy import MotionPolicy, Observation
 from session_fixture import authenticate_fixture
 from timeline_index import connect_index
 from timeline_metadata import file_key, read_metadata
@@ -1063,12 +1064,11 @@ class IntegrityTest(unittest.TestCase):
         self.assertEqual(result['episodes']['covered'], 1)
         self.assertEqual(result['periods'], [{'started': first+1, 'ended': first+18, 'kind': 'off'}])
 
-    def test_additive_upgrade_preserves_legacy_verdicts(self):
+    def test_restart_preserves_unversioned_verdicts(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         old = Database(root / 'legacy.db')
+        old.migrate()
         with old._lock, old._conn:
-            old._conn.executescript(SCHEMA)
-            old._conn.execute('INSERT INTO schema_version VALUES (16)')
             old._conn.execute("""INSERT INTO detection_windows (camera,start,end,active,last_at,segment,status,reason)
                                  VALUES (1,?,?, '{}',?,2,'covered','verified_result')""",
                               (self.now-10, self.now-8, self.now-8))

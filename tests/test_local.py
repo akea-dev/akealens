@@ -1,7 +1,6 @@
 """Regression tests for the local archive and real FFmpeg export (no camera or Docker needed)."""
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -62,11 +61,11 @@ class LocalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             db=Database(Path(d)/'tapo.db');db.migrate();uid=db.add_user('local','owner','Owner','admin','original-hash')
             vault=Vault(Vault.generate_key());cid=db.add_camera(uid,'C200','192.168.1.10',554,2020,'stream1',vault.encrypt('u'),vault.encrypt('p'))
-            db.set_talk_secret(cid,vault.encrypt('talk'));db._run('INSERT INTO user_settings(user_id,local_keep_days) VALUES (?,?)',(uid,30))
-            db._run('CREATE TABLE youtube_links (user_id INTEGER, token_enc TEXT)');db._run('INSERT INTO youtube_links VALUES (?,?)',(uid,'legacy'))
-            db.migrate(); self.assertEqual(db.user_by_id(uid)['password_hash'],'original-hash');self.assertEqual(db.camera_by_id(cid)['name'],'C200')
-            self.assertEqual(vault.decrypt(db.talk_secret(cid)),'talk');self.assertEqual(db._one('SELECT local_keep_days FROM user_settings WHERE user_id=?',(uid,))['local_keep_days'],30)
-            self.assertEqual(db._one('SELECT token_enc FROM youtube_links')['token_enc'],'legacy')
+            db.set_talk_secret(cid,vault.encrypt('talk'))
+            db.migrate()
+            self.assertEqual(db.user_by_id(uid)['password_hash'],'original-hash')
+            self.assertEqual(db.camera_by_id(cid)['name'],'C200')
+            self.assertEqual(vault.decrypt(db.talk_secret(cid)),'talk')
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg required')
     def test_real_day_export_and_format_guard(self):

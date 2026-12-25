@@ -176,7 +176,7 @@ class LegacyTransport:
         if self.session not in (False, None):
             try:
                 self.session.close()
-            except Exception as err:
+            except Exception:
                 self.debugLog("Failed to close session.")
         self.session = False
         self.stok = False
@@ -310,7 +310,7 @@ class LegacyTransport:
         if self.session not in (False, None):
             try:
                 self.session.close()
-            except Exception as err:
+            except Exception:
                 self.debugLog("Failed to close session during reset.")
             self.session = False
 

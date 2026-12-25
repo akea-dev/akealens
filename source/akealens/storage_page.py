@@ -1,10 +1,9 @@
 """Local usage and storage settings."""
-import re
 import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from flask import flash, redirect, render_template, request
+from flask import redirect, render_template
 from .retention import local_storages
 from .quarantine import quarantine_usage
 from .cameras import camera_data_dir

@@ -3,7 +3,6 @@ import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 from akealens.__main__ import create_admin
 from akealens.auth_local import verify_password

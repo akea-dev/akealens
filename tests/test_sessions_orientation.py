@@ -2,15 +2,12 @@
 import hashlib
 import importlib.util
 import secrets
-import sqlite3
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
-from akealens.db import Database, SCHEMA_VERSION, SCHEMA
+from akealens.db import Database, SCHEMA_VERSION
 from akealens.ptz import oriented_direction, DIRECTIONS
 
 
@@ -54,15 +51,15 @@ class Sessions(unittest.TestCase):
         self.db.manage_user(self.other,active=True);self.assertIsNone(self.authenticate(c))
         a=self.issue();self.db.revoke_login_sessions(self.uid);self.assertIsNone(self.authenticate(a))
 
-    def test_v6_migration_and_orientation(self):
+    def test_restart_and_orientation(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/'old.db'
-            before=SCHEMA.split('CREATE TABLE IF NOT EXISTS login_sessions (')[0]+'CREATE TABLE IF NOT EXISTS application_meta'+SCHEMA.split('CREATE TABLE IF NOT EXISTS application_meta',1)[1]
-            with sqlite3.connect(path) as conn:
-                conn.executescript(before)
-                conn.execute('INSERT INTO schema_version VALUES(6)')
+            db=Database(path)
+            self.addCleanup(db._conn.close)
+            db.migrate()
+            with db._conn as conn:
                 conn.execute("INSERT INTO cameras(id,user_id,name,host,port,onvif_port,stream,username_enc,password_enc,enabled,created_at) VALUES(1,7,'cam','camera',554,2020,'stream1','u','p',1,0)")
-            db=Database(path);self.addCleanup(db._conn.close);db.migrate();db.migrate()
+            db.migrate()
             self.assertEqual(db._one('SELECT version FROM schema_version')['version'],SCHEMA_VERSION)
             cam=db.camera_by_id(1);self.assertEqual((cam['ptz_inverted'],cam['enabled'],cam['user_id']),(0,1,7))
             db.set_camera_status(1,ptz_inverted=1);self.assertEqual(db.camera_by_id(1)['enabled'],1)
@@ -80,7 +77,7 @@ class SessionHTTP(unittest.TestCase):
         from akealens.auth_local import hash_password
         with tempfile.TemporaryDirectory() as d:
             db=Database(Path(d)/'tapo.db');self.addCleanup(db._conn.close);db.migrate()
-            uid=db.add_user('local','test','Test','admin',hash_password('test-password'))
+            db.add_user('local','test','Test','admin',hash_password('test-password'))
             cid=db.add_camera(0,'camera','192.168.1.1',554,2020,'stream1','u','p');db.set_camera_status(cid,enabled=1)
             settings=Settings(data_dir=Path(d),secret_key='test-only',encryption_key=Vault.generate_key(),public_url='https://nvr.test')
             app=create_app(settings,db);app.testing=True;url='https://nvr.test'

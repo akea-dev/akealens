@@ -36,11 +36,9 @@ class ArchiveLifecycle(unittest.TestCase):
     def delete(self, supervisor=None):
         remove_camera_files(self.settings, self.db, self.db.camera_by_id(self.cid), supervisor, self.uid)
 
-    def test_v7_migration_preserves_camera_and_is_idempotent(self):
+    def test_restart_preserves_camera_and_is_idempotent(self):
         self.db.set_camera_status(self.cid, enabled=1, ptz_inverted=1)
         before = self.db.camera_by_id(self.cid)
-        self.db._run('DROP TABLE camera_deletions')
-        self.db._run('UPDATE schema_version SET version=7')
         for _ in range(2):
             self.db.migrate()
             self.assertEqual(self.db._one('SELECT version FROM schema_version')['version'], SCHEMA_VERSION)

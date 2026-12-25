@@ -11,7 +11,10 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SCHEMA_VERSION = 20
+BASE_VERSION = 20
+# Each key is the target version. Steps use execute(), never commit or executescript.
+MIGRATIONS = {}
+SCHEMA_VERSION = BASE_VERSION + len(MIGRATIONS)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -24,6 +27,7 @@ CREATE TABLE IF NOT EXISTS users (
     active INTEGER NOT NULL DEFAULT 1,
     deactivated_at REAL,
     created_at REAL NOT NULL,
+    auth_version TEXT NOT NULL DEFAULT '',
     UNIQUE (origin, username)
 );
 CREATE TABLE IF NOT EXISTS cameras (
@@ -42,7 +46,10 @@ CREATE TABLE IF NOT EXISTS cameras (
     last_motion REAL,
     last_upload REAL,
     last_error TEXT,
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    ptz_inverted INTEGER NOT NULL DEFAULT 0,
+    inherit_local INTEGER NOT NULL DEFAULT 0,
+    inherit_tapo INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS camera_deletions (
     camera_id INTEGER PRIMARY KEY REFERENCES cameras(id) ON DELETE CASCADE,
@@ -91,12 +98,6 @@ CREATE TABLE IF NOT EXISTS camera_credential_defaults (
     username_enc TEXT,
     password_enc TEXT NOT NULL
 );
--- Legacy migration input only. Preserve existing data for rollback and upgrades.
-CREATE TABLE IF NOT EXISTS user_settings (
-    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    local_keep_days INTEGER,
-    local_quota_gb REAL
-);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     camera_id INTEGER NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
@@ -108,7 +109,8 @@ CREATE INDEX IF NOT EXISTS idx_events_camera_ts ON events(camera_id, ts DESC, id
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 CREATE TABLE IF NOT EXISTS account_preferences (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    language TEXT, theme TEXT, camera_id INTEGER, quality TEXT, zoom TEXT
+    language TEXT, theme TEXT, camera_id INTEGER, quality TEXT, zoom TEXT,
+    play_audio INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS login_sessions (
     id TEXT PRIMARY KEY,
@@ -134,24 +136,33 @@ CREATE TABLE IF NOT EXISTS detection_windows (
     start REAL NOT NULL, end REAL NOT NULL, active TEXT NOT NULL, last_at REAL NOT NULL,
     segment REAL NOT NULL, status TEXT NOT NULL DEFAULT 'pending', reason TEXT,
     end_reason TEXT, availability TEXT NOT NULL DEFAULT 'unknown', evidence TEXT,
-    checked REAL, recovered REAL, last_verdict TEXT, next_check REAL NOT NULL DEFAULT 0
+    checked REAL, recovered REAL, last_verdict TEXT, next_check REAL NOT NULL DEFAULT 0,
+    epoch INTEGER, episode INTEGER, interruption INTEGER
 );
 CREATE INDEX IF NOT EXISTS detection_windows_camera ON detection_windows(camera, id);
 CREATE INDEX IF NOT EXISTS detection_windows_due ON detection_windows(next_check, id);
 CREATE INDEX IF NOT EXISTS detection_windows_end ON detection_windows(end);
 CREATE TABLE IF NOT EXISTS detection_motion_state (
     camera INTEGER PRIMARY KEY REFERENCES cameras(id) ON DELETE CASCADE,
-    state TEXT NOT NULL
+    state TEXT NOT NULL,
+    due REAL
 );
 CREATE TABLE IF NOT EXISTS detection_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, camera INTEGER NOT NULL, received REAL NOT NULL,
     camera_at REAL, -- Legacy audit evidence. New events record only their local receipt.
     topic TEXT NOT NULL, event_type TEXT NOT NULL, state INTEGER,
     kind TEXT NOT NULL, policy TEXT NOT NULL,
-    window INTEGER REFERENCES detection_windows(id) ON DELETE SET NULL, reason TEXT
+    window INTEGER REFERENCES detection_windows(id) ON DELETE SET NULL, reason TEXT,
+    epoch INTEGER, receipt_mono REAL, operation TEXT,
+    derived INTEGER NOT NULL DEFAULT 1, point INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS detection_events_received ON detection_events(received);
 CREATE INDEX IF NOT EXISTS detection_events_camera_received ON detection_events(camera,received);
+CREATE INDEX IF NOT EXISTS detection_ledger_unprocessed ON detection_events(epoch,id) WHERE derived=0;
+CREATE INDEX IF NOT EXISTS detection_epoch_due ON detection_windows(epoch,next_check,id);
+CREATE INDEX IF NOT EXISTS detection_recovery_due ON detection_windows(next_check,id) WHERE interruption IS NOT NULL;
+CREATE INDEX IF NOT EXISTS detection_episode ON detection_windows(epoch,episode);
+CREATE INDEX IF NOT EXISTS detection_observation_due ON detection_motion_state(due);
 CREATE TABLE IF NOT EXISTS integrity_acknowledgements (
     signature TEXT PRIMARY KEY, acknowledged REAL NOT NULL
 );
@@ -172,7 +183,8 @@ CREATE TABLE IF NOT EXISTS stream_observations (
 );
 CREATE TABLE IF NOT EXISTS integrity_periods (
     id INTEGER PRIMARY KEY AUTOINCREMENT, started REAL NOT NULL,
-    ended REAL, observed REAL NOT NULL, kind TEXT NOT NULL
+    ended REAL, observed REAL NOT NULL, kind TEXT NOT NULL,
+    camera INTEGER, checkpoint INTEGER, media_resumed REAL
 );
 
 CREATE TABLE IF NOT EXISTS nas_jobs (
@@ -232,78 +244,36 @@ class Database:
             return [dict(row) for row in self._conn.execute(sql, params).fetchall()]
 
     def migrate(self):
-        with self._lock:
-            conn = self._conn
-            old = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='cameras'").fetchone()
-            if old and any(r[2] == 'users' for r in conn.execute('PRAGMA foreign_key_list(cameras)')):
-                # Preserve IDs, encrypted credentials, archive paths and all child rows.
-                if self.path != ':memory:':
-                    backup_path = Path(self.path + '.before-shared-v6')
-                    if not backup_path.exists():
-                        import os
-                        fd = os.open(backup_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                        os.close(fd)
-                        try:
-                            with sqlite3.connect(backup_path) as backup:
-                                conn.backup(backup)
-                        except Exception:
-                            backup_path.unlink(missing_ok=True)
-                            raise
-                conn.commit()
-                conn.execute('PRAGMA foreign_keys=OFF')
-                try:
-                    conn.execute('BEGIN IMMEDIATE')
-                    definition = SCHEMA.split('CREATE TABLE IF NOT EXISTS cameras (', 1)[1].split(');', 1)[0]
-                    conn.execute('CREATE TABLE cameras_shared_new (' + definition + ')')
-                    if 'ptz_inverted' in {r[1] for r in conn.execute('PRAGMA table_info(cameras)')}:
-                        conn.execute('ALTER TABLE cameras_shared_new ADD COLUMN ptz_inverted INTEGER NOT NULL DEFAULT 0')
-                    cols = ','.join(r[1] for r in conn.execute('PRAGMA table_info(cameras_shared_new)'))
-                    conn.execute(f'INSERT INTO cameras_shared_new ({cols}) SELECT {cols} FROM cameras')
-                    conn.execute('DROP TABLE cameras')
-                    conn.execute('ALTER TABLE cameras_shared_new RENAME TO cameras')
-                    if conn.execute('PRAGMA foreign_key_check').fetchone():
-                        raise RuntimeError('database migration: foreign key check failed')
-                    conn.commit()
-                except Exception:
-                    conn.rollback()
-                    raise
-                finally:
-                    conn.execute('PRAGMA foreign_keys=ON')
-            conn.executescript(SCHEMA)
-            if 'duration' not in {r[1] for r in conn.execute('PRAGMA table_info(system_health_events)')}:
-                conn.execute('ALTER TABLE system_health_events ADD COLUMN duration REAL')
-            if 'ptz_inverted' not in {r[1] for r in conn.execute('PRAGMA table_info(cameras)')}:
-                conn.execute('ALTER TABLE cameras ADD COLUMN ptz_inverted INTEGER NOT NULL DEFAULT 0')
-            columns = {r[1] for r in conn.execute('PRAGMA table_info(cameras)')}
-            for field in ('inherit_local', 'inherit_tapo'):
-                if field not in columns:
-                    conn.execute(f'ALTER TABLE cameras ADD COLUMN {field} INTEGER NOT NULL DEFAULT 0')
-            if 'auth_version' not in {r[1] for r in conn.execute('PRAGMA table_info(users)')}:
-                conn.execute("ALTER TABLE users ADD COLUMN auth_version TEXT NOT NULL DEFAULT ''")
-                conn.execute("UPDATE users SET auth_version=lower(hex(randomblob(16)))")
-            for table, fields in {
-                'account_preferences': ('play_audio INTEGER NOT NULL DEFAULT 1',),
-                'detection_events': ('epoch INTEGER', 'receipt_mono REAL', 'operation TEXT',
-                                     'derived INTEGER NOT NULL DEFAULT 1', 'point INTEGER NOT NULL DEFAULT 0'),
-                'detection_windows': ('epoch INTEGER', 'episode INTEGER', 'interruption INTEGER'),
-                'integrity_periods': ('camera INTEGER', 'checkpoint INTEGER', 'media_resumed REAL'),
-                'detection_motion_state': ('due REAL',),
-            }.items():
-                columns = {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}
-                for field in fields:
-                    if field.split()[0] not in columns:
-                        conn.execute(f'ALTER TABLE {table} ADD COLUMN {field}')
-            conn.execute('CREATE INDEX IF NOT EXISTS detection_ledger_unprocessed ON detection_events(epoch,id) WHERE derived=0')
-            conn.execute('CREATE INDEX IF NOT EXISTS detection_epoch_due ON detection_windows(epoch,next_check,id)')
-            conn.execute('CREATE INDEX IF NOT EXISTS detection_recovery_due ON detection_windows(next_check,id) WHERE interruption IS NOT NULL')
-            conn.execute('CREATE INDEX IF NOT EXISTS detection_episode ON detection_windows(epoch,episode)')
-            conn.execute('CREATE INDEX IF NOT EXISTS detection_observation_due ON detection_motion_state(due)')
-            if conn.execute('SELECT COUNT(*) FROM schema_version').fetchone()[0] == 0:
-                conn.execute('INSERT INTO schema_version VALUES (?)', (SCHEMA_VERSION,))
-            if conn.execute('SELECT 1 FROM schema_version WHERE version<20').fetchone():
-                conn.execute("INSERT OR IGNORE INTO application_meta VALUES ('legacy_retention','1')")
-            conn.execute('UPDATE schema_version SET version = ? WHERE version < ?', (SCHEMA_VERSION, SCHEMA_VERSION))
-            conn.commit()
+        """Install the public baseline or atomically advance a supported database."""
+        conn = self._conn
+        with self._lock, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not tables:
+                version = BASE_VERSION
+            else:
+                if 'schema_version' not in tables:
+                    raise RuntimeError('Unversioned database. Expected Akealens schema 20 or later.')
+                versions = [row[0] for row in conn.execute('SELECT version FROM schema_version')]
+                if len(versions) != 1 or versions[0] not in range(BASE_VERSION, SCHEMA_VERSION + 1):
+                    raise RuntimeError(f'Unsupported database schema. Expected {BASE_VERSION} to {SCHEMA_VERSION}.')
+                version = versions[0]
+
+            # Keep baseline index repair. executescript would commit before running DDL.
+            # Later versions may intentionally retire baseline tables or indexes.
+            if version == BASE_VERSION:
+                for statement in SCHEMA.split(';'):
+                    if statement.strip():
+                        conn.execute(statement)
+            if not tables:
+                conn.execute('INSERT INTO schema_version VALUES (?)', (version,))
+                conn.execute("INSERT INTO application_meta VALUES ('shared_limits','1')")
+
+            for target in range(version + 1, SCHEMA_VERSION + 1):
+                MIGRATIONS[target](conn)
+                if conn.execute('PRAGMA foreign_key_check').fetchone():
+                    raise RuntimeError(f'Foreign key violation after migration to {target}')
+                conn.execute('UPDATE schema_version SET version = ?', (target,))
 
     def save_health_events(self, changes):
         with self._lock, self._conn:
@@ -324,7 +294,10 @@ class Database:
                 self._run("DELETE FROM application_meta WHERE key='legacy_retention'")
             if self._one("SELECT value FROM application_meta WHERE key='shared_limits'"):
                 return
-            rows = self._all('SELECT local_keep_days, local_quota_gb FROM user_settings')
+            # A v20 database can still be awaiting its first web startup.
+            rows = []
+            if self._one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_settings'"):
+                rows = self._all('SELECT local_keep_days, local_quota_gb FROM user_settings')
             changes = {}
             for key in ('local_keep_days', 'local_quota_gb'):
                 if any(row[key] is not None and row[key] != getattr(settings, key) for row in rows):
@@ -449,13 +422,6 @@ class Database:
             self._conn.execute('UPDATE users SET auth_version=lower(hex(randomblob(16))) WHERE id=?', (user_id,))
             self._conn.execute('DELETE FROM login_sessions WHERE user_id=?', (user_id,))
 
-    def set_user_active(self, user_id, active):
-        with self._lock:
-            with self._conn:
-                self._set_user_active(user_id, active)
-            if not active:
-                self._cancel_media_access(user_id=user_id)
-
     def _set_user_role(self, user_id, role):
         changed = self._conn.execute(
             "UPDATE users SET role=?, auth_version=lower(hex(randomblob(16))) WHERE id=? AND role<>?",
@@ -464,18 +430,6 @@ class Database:
             self._conn.execute('DELETE FROM user_camera_exclusions WHERE user_id=?', (user_id,))
             self._conn.execute('DELETE FROM login_sessions WHERE user_id=?', (user_id,))
         return changed
-
-    def set_user_role(self, user_id, role):
-        with self._lock:
-            with self._conn:
-                changed = self._set_user_role(user_id, role)
-            if changed:
-                self._cancel_media_access(user_id=user_id)
-
-    def delete_user(self, user_id):
-        with self._lock:
-            self._run("DELETE FROM users WHERE id = ?", (user_id,))
-            self._cancel_media_access(user_id=user_id)
 
     # ----- cameras -----
 

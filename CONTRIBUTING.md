@@ -17,6 +17,15 @@ For a recording issue, describe the event, the expected time range and what you 
 3. Preserve existing recordings and configuration on upgrades. Consider CPU, RAM, disk writes and network traffic on Raspberry Pi hardware.
 4. Add a regression test for a bug fix where practical. For interface changes, update the relevant translations and check both mobile and desktop layouts. Update documentation when behavior changes.
 
+## Compatibility policy
+
+The compatibility baseline is [v1.0.0-beta.7](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.7), commit `c43f0563101aa09b257eceb3c1504e4fc0088410`, version 1.0.0, build 26Q4.1-beta.7 and SQLite schema 20. All official releases and development states in this repository from that point forward are covered. Earlier changelog entries and imported history carry no independent compatibility guarantee.
+
+- Preserve installations, environment and saved settings, account access, API behavior, archive namespaces, media and recoverable work across updates. A missing sidecar, an older device protocol or an interrupted startup can occur on a supported installation.
+- Keep the schema 20 bootstrap stable. Register each subsequent version in `MIGRATIONS` in `source/akealens/db.py` with a consecutive integer key starting at 21. Use the supplied connection and individual SQL statements. The runner owns the transaction and version row. Keep file operations outside that transaction.
+- Test fresh setup, upgrading from the public baseline and the previous version, repeat startup, interruption and rollback. Check foreign keys and representative saved data. Run `tests/test_schema.py` through discovery and the container upgrade fixture in `tests/image/smoke.sh` with the earlier source directory.
+- Obtain explicit approval before any incompatible or destructive change. Document backup, recovery and rollback in [UPDATE.md](UPDATE.md). Keep AMD64 and ARM64 coverage.
+
 ## Run tests
 
 On Linux with Python 3.12 and FFmpeg (including ffprobe), run these commands from the repository root in a dedicated development environment. Playwright may request permission to install system packages.

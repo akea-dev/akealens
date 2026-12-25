@@ -104,13 +104,13 @@ class FactoryDefaults(unittest.TestCase):
         )
         self.assertEqual(self.runtime().snapshot(), EXPECTED)
 
-    def test_upgrade_without_destructive_new_retention(self):
+    def test_interrupted_retention_initialization(self):
         cfg = self.runtime()
         self.db.initialize_shared_limits(cfg)
         cfg.path.write_text(
             '{"version":1,"values":{"max_clip_seconds":110,"hls_max_cameras":1,"log_keep":false}}'
         )
-        self.db._run('UPDATE schema_version SET version=19')
+        self.db._run("INSERT INTO application_meta VALUES ('legacy_retention','1')")
         self.db._run("INSERT INTO application_meta VALUES ('integrity_enabled','1')")
         self.db.migrate()
         cfg = self.runtime()

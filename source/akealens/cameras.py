@@ -182,7 +182,7 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
     try:
         onvif(ctx)
         onvif_ok = True
-    except Exception as err:
+    except Exception:
         notes.append("setup_onvif_error")
     detail = "; ".join(notes) if notes else (diagnostic or "RTSP and ONVIF capability reachable; event delivery is not tested.")
     return ProbeResult(tcp, rtsp, onvif_ok, ctx.scrub(detail), diagnostic)
@@ -277,7 +277,6 @@ def register(app):
     @app.post("/cameras/new")
     @app.admin_required
     def camera_create():
-        user = me()
         data, error = read_form()
         if error:
             return form_page(error, 400)

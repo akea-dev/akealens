@@ -74,7 +74,7 @@ class RecorderReliability(unittest.TestCase):
 
     def test_filename_rollback_contract(self):
         import re
-        from akealens_recorder import FILE_RE
+        from recording_buffer import FILE_RE
         from akealens.pending import CLIP_RE
         # The old binary recognizes only the legacy format. Keep this
         # incompatibility explicit; a rollback needs the saved pre-upgrade data.
