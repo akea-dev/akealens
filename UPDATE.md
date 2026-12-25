@@ -1,12 +1,16 @@
 # Updating the local image
 
-The independent image uses the existing Compose build context, service, ports, proxy, keys and storage. The current application migrates to schema 20, preserving the existing camera namespace and media. The rebuildable recording index retains existing duration entries and adds stream signatures lazily. Background indexing and the first export of older recordings may perform extra validation. A rebuilt index never changes the original media. Built-in backup/restore is not part of this version; the following is the manual maintenance procedure.
+The independent image uses the existing Compose build context, service, ports, proxy, keys and storage. The [first public beta](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.7) already uses schema 20. New installations create it directly. Existing schema 20 installations keep their camera namespaces, metadata, credentials and media. No manual database conversion is required. The rebuildable recording index retains existing duration entries and adds stream signatures lazily. Background indexing and the first export of older recordings may perform extra validation. A rebuilt index never changes the original media. Built-in backup/restore is not part of this version; the following is the manual maintenance procedure.
 
-## Settings and storage when upgrading older installations
+## Supported installations
+
+Compatibility starts with Akealens 1.0.0 build 26Q4.1-beta.7 in this repository. Use the [stopped snapshot procedure](#before-changing-the-running-service) before updating. If startup reports an unsupported or unversioned database, verify the data mount and the version that created it. Keep the original database and archive together. Never change the schema number by hand. Internal pre-import schemas have no direct upgrade path here.
+
+## Settings and storage
 
 Keep your own Compose configuration and keys. When adopting the new example set AKEALENS_BIND_IP in the Compose project .env and configure GO2RTC_LAN_IP separately as described in [Installation](docs/INSTALLATION.md). No host IP is bundled.
 
-New installations keep 30 days and reserve 2 GiB. Upgrading an earlier database preserves implicit unlimited local retention and the old 1 GiB reserve as saved overrides where no explicit value exists. Review both before resetting settings. Explicit saved settings and environment overrides are retained. An older clip interval that only works with the old implicit 10-second segment keeps that segment. Existing SMB destinations continue to require encryption until explicitly changed.
+New installations keep 30 days and reserve 2 GiB. An installation can already have unlimited retention and a 1 GiB reserve. Check saved overrides before resetting settings. A pending retention initialization recorded in schema 20 is still honored. Explicit saved settings and environment overrides are retained. An older clip interval that only works with the old implicit 10-second segment keeps that segment. Existing SMB destinations continue to require encryption until explicitly changed.
 
 With no saved or environment preference the new baseline applies, including HD HLS and a shared RAM ceiling of 250 MiB. Recording Integrity and recorder diagnostics are opt-in. Check Diagnostics after upgrading if you relied on previously implicit monitoring. Basic health and camera ping monitoring remain available.
 
@@ -28,13 +32,13 @@ The first versioned page loads a new set of URLs even if old JavaScript remains 
 
 Before recreating the service, add `stop_grace_period: 60s` under `services.akealens` in your active Compose file, as in [compose.yaml](compose.yaml). Check the effective configuration including overrides. Give external update scripts and service managers at least 60 seconds too. The old container keeps its previous defaults until recreation. The explicit stop timeout below gives it extra time, but only the updated application can drain active recordings for 30 seconds within a shared 55-second budget.
 
-Keep the data and archive mounts, ownership, credentials and camera paths unchanged. Allow any pending archives to finish recovery on their original storage before moving a mount. On restart, check **Diagnostics → System Health** and **Recording Integrity** for new frames, segments, subscription recovery, interrupted periods and pending work. Schema 18 adds camera interruption and checkpoint fields plus a partial index. Retain the stopped snapshot for rollback, including journals and media. A hard kill can lose volatile footage.
+Keep the data and archive mounts, ownership, credentials and camera paths unchanged. Allow any pending archives to finish recovery on their original storage before moving a mount. On restart, check **Diagnostics → System Health** and **Recording Integrity** for new frames, segments, subscription recovery, interrupted periods and pending work. Retain the stopped snapshot for rollback, including journals and media. A hard kill can lose volatile footage.
 
 ## Recording buffer in this update
 
 The shipped Compose example uses `/run/akealens-recording:mode=0700` and the production buffer has a shared 250 MiB default. Existing explicit tmpfs sizes remain supported. To adopt the adaptive mount, inspect `docker compose config` and `docker compose exec akealens df -h /run/akealens-recording`. Remove only the recording mount's `size=` option in your deployment, then run `docker compose up -d --no-deps --force-recreate akealens`. This optional recreation briefly interrupts recording and clears volatile pre-roll. A restart alone leaves the mount unchanged. Deployments without the mount continue using persistent disk buffering.
 
-Wait for an active motion event to finish before a planned update when possible. Completed protected segments are synced to the data mount. Container recreation clears volatile pre-roll. Existing camera settings and recordings require no migration for the buffer or capacity test. A legacy camera-count setting is ignored.
+Wait for an active motion event to finish before a planned update when possible. Completed protected segments are synced to the data mount. Container recreation clears volatile pre-roll. Existing camera settings and recordings require no migration for the buffer or capacity test.
 
 ## Before changing the running service
 
