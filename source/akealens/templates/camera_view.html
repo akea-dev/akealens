@@ -73,6 +73,34 @@
   </form>
 </div>
 
+<section class="card app-card" id="recording">
+  <h2 class="h5">{{ t('settings_category_recording') }}</h2>
+  {% set fields, defaults, pending = recording_form(camera) %}
+  {% if pending %}<p class="alert alert-warning" role="status">{{ t('camera_recording_pending') }}</p>{% endif %}
+  <form method="post" action="{{ url_for('camera_recording', camera_id=camera.id) }}" class="control-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% set policies = {'IsMotion': t('recording_policy_all_motion'), 'IsPeople': t('recording_policy_people_only')} %}
+    {% for field in fields %}
+      {% set key = field.key %}
+      {% set default = t('camera_system_default') ~ ' (' ~ (policies[defaults[key]] if field.kind == 'events' else defaults[key] ~ ' s') ~ ')' %}
+      <div class="setting-help-row"><label for="{{ key }}">{{ t('setting_' ~ key) }}</label>{{ info(key, t('setting_' ~ key)) }}</div>
+      {% if field.kind == 'events' %}
+        <select class="form-control" name="{{ key }}" id="{{ key }}">
+          <option value="">{{ default }}</option>
+          {% for value, label in policies.items() %}
+            <option value="{{ value }}"{% if camera.recording.get(key) == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      {% else %}
+        <input class="form-control" type="number" id="{{ key }}" name="{{ key }}" min="{{ field.low }}" max="{{ field.high }}" step="1" placeholder="{{ default }}" value="{{ camera.recording.get(key, '') }}">
+        <small>{{ field.low }}–{{ field.high }} s · {{ default }}</small>
+      {% endif %}
+    {% endfor %}
+    <p>{{ t('camera_recording_hint') }} {{ t('impact_event') }}</p>
+    <button class="btn btn-primary" type="submit">{{ t('Save') }}</button>
+  </form>
+</section>
+
 {% include 'camera_info.html' %}
 
 <div class="card app-card"><h2 class="h5">{{ t('ptz_orientation') }}</h2>

@@ -122,6 +122,46 @@ class IntegrityTest(unittest.TestCase):
             name = datetime.fromtimestamp(first + offset, timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4')
             shutil.copyfile(sample, ctx.buffer_dir / name)
 
+    def test_camera_overrides_across_rotation_and_queued_policy_changes(self):
+        from akealens.cameras import recording_snapshot
+        first = self.now + 20
+        defaults = dict(motion_pre_seconds=2, motion_post_seconds=2, motion_events='IsMotion',
+                        buffer_segment_seconds=2, max_clip_seconds=10, motion_state_timeout=300)
+        for cid in self.cameras:
+            people = cid == self.cameras[0]
+            if people:
+                self.db.save_recording_options(cid, dict(motion_events='IsPeople', motion_pre_seconds=0))
+            snapshot = recording_snapshot(SimpleNamespace(snapshot=lambda: defaults),
+                                          lambda: self.db.recording_options(cid))
+            ctx = self.ctx(cid).with_motion_settings(snapshot())
+
+            def audit(at, items, values):
+                self.monitor.observe(cid, ctx.with_motion_settings(values), at, items)
+
+            ctx = replace(ctx, policy_slot=[ctx], rotation_settings=snapshot, audit_detection=audit)
+            events, states, clips = queue.Queue(), {}, []
+            for offset, name, state in [(0, 'IsMotion', True), (1, 'IsMotion', False),
+                                        (6, 'IsMotion', True), (7, 'IsPeople', True),
+                                        (17, 'IsMotion', False), (18, 'IsPeople', False),
+                                        (25, 'IsMotion', True), (26, 'IsMotion', False),
+                                        (34, 'IsPeople', False)]:
+                if people and offset == 7:
+                    self.db.save_recording_options(cid, dict(motion_post_seconds=5, motion_events='IsMotion'))
+                deliver_detection(ctx, Receipt(first + offset, 100 + offset),
+                                  list(detection_items(ctx, notification(name, state))), events, states, lambda *_: None)
+
+            def archive(_, clip):
+                clips.append((clip.start - first, clip.end - first))
+                return True
+
+            run_controller(ctx, events, Receipt(first + 40, 140), lambda *_: None, archive=archive)
+            end = 31 if people else 28
+            expected = [] if people else [(0, 3)]
+            self.assertEqual(clips, expected + [(6, 16), (16, 19), (25, end)])
+            windows = self.db._all("SELECT start,end FROM detection_windows WHERE camera=? AND status!='ignored' ORDER BY id", (cid,))
+            self.assertEqual([(row['start'] - first + ctx.pre, row['end'] - first) for row in windows],
+                             expected + [(6, 19), (25, end)])
+
     def test_live_policy_waits_for_new_episode(self):
         cid = self.cameras[0]
         old = replace(self.ctx(cid), post=60, policy_slot=[None])

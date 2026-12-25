@@ -1,4 +1,7 @@
 {
+  "camera_system_default": "Predefinito di sistema",
+  "camera_recording_hint": "Cancella la durata per usare il valore di sistema. Solo persone richiede notifiche di movimento e di persone dalla telecamera.",
+  "camera_recording_pending": "Modifica in attesa della fine dell’evento e della registrazione successiva.",
   "nas_require": "Richiedi crittografia",
   "nas_encryption": "Crittografia SMB richiesta non disponibile.",
   "nas_clear": "Firmato ma non cifrato. Solo su reti fidate.",

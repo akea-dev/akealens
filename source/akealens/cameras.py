@@ -1,5 +1,6 @@
 """Cameras of the multi-account mode: ports, the context handed to the workers, the connection test and the pages."""
-from .runtime_settings import FACTORY, env_default
+from .runtime_settings import BY_KEY, FACTORY, env_default, validate
+from types import MappingProxyType
 import dataclasses
 import hmac
 import json
@@ -85,9 +86,31 @@ def remove_camera_files(settings, db, camera, supervisor, user_id):
         raise OSError("camera deletion could not be finalized")
 
 
+RECORDING_KEYS = ('motion_pre_seconds', 'motion_post_seconds', 'motion_events')
+
+
+def recording_snapshot(settings, overrides):
+    """Keep snapshot identity stable between edits, including across idle ticks."""
+    cached = None
+
+    def snapshot():
+        nonlocal cached
+        system, local = settings.snapshot(), overrides()
+        if not local:
+            return system
+        previous = cached
+        if previous and previous[0] is system and previous[1] is local:
+            return previous[2]
+        effective = MappingProxyType({**system, **local})
+        cached = system, local, effective
+        return effective
+    return snapshot
+
+
 def context_for(camera, vault, settings):
     """The CameraContext the recording code needs, built from a database row (secrets decrypted here only)."""
-    values = settings.snapshot() if hasattr(settings, "snapshot") else {}
+    snapshot = recording_snapshot(settings, lambda: camera.get('recording'))
+    values = snapshot() if hasattr(settings, "snapshot") else camera.get('recording', {})
     return CameraContext(
         name=f"camera-{camera['id']}",
         host=camera["host"],
@@ -101,7 +124,7 @@ def context_for(camera, vault, settings):
         pre=int(values.get("motion_pre_seconds", env_default('motion_pre_seconds'))),
         post=int(values.get("motion_post_seconds", env_default('motion_post_seconds'))),
         rotation_default=values.get('max_clip_seconds'),
-        rotation_settings=settings.snapshot if 'max_clip_seconds' in values else None,
+        rotation_settings=snapshot if 'max_clip_seconds' in values else None,
         segment=int(values.get("buffer_segment_seconds", env_default('buffer_segment_seconds'))),
         motion_state_timeout=values.get('motion_state_timeout', FACTORY['motion_state_timeout']),
         motion_sync_enabled=values.get('motion_sync_enabled', FACTORY['motion_sync_enabled']),
@@ -354,6 +377,40 @@ def register(app):
         if request.headers.get('X-Review') == 'camera':
             return dict(saved=True)
         return redirect(f"/cameras/{camera_id}")
+
+    @app.template_global()
+    def recording_form(camera):
+        defaults = settings.snapshot()
+        desired = {**defaults, **camera.get('recording', {})}
+        supervisor = state.get('supervisor')
+        worker = getattr(supervisor, 'running', {}).get(camera['id'], {}).get('worker')
+        slot = getattr(getattr(worker, 'ctx', None), 'policy_slot', None)
+        active = slot and slot[0]
+        pending = bool(active and (active.pre, active.post, active.motion_events) != (
+            desired['motion_pre_seconds'], desired['motion_post_seconds'],
+            {desired['motion_events'].lower()}))
+        return [BY_KEY[k] for k in RECORDING_KEYS], defaults, pending
+
+    @app.post("/cameras/<int:camera_id>/recording")
+    @app.admin_required
+    def camera_recording(camera_id):
+        owned(camera_id)
+        changes = {}
+        for key in RECORDING_KEYS:
+            if key not in request.form:
+                continue
+            raw = request.form[key]
+            if len(request.form.getlist(key)) != 1 or (
+                    key == 'motion_events' and raw not in ('', 'IsMotion', 'IsPeople')):
+                abort(400)
+            try:
+                changes[key] = validate(BY_KEY[key], raw) if raw else None
+            except ValueError:
+                abort(400)
+        if not changes:
+            abort(400)
+        db.save_recording_options(camera_id, changes)
+        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='recording'))
 
     @app.post("/cameras/<int:camera_id>/orientation")
     @app.admin_required

@@ -13,7 +13,14 @@ from pathlib import Path
 
 BASE_VERSION = 20
 # Each key is the target version. Steps use execute(), never commit or executescript.
-MIGRATIONS = {}
+def _camera_recording(conn):
+    conn.execute("""CREATE TABLE camera_recording (
+        camera_id INTEGER PRIMARY KEY REFERENCES cameras(id) ON DELETE CASCADE,
+        motion_pre_seconds INTEGER, motion_post_seconds INTEGER, motion_events TEXT
+    )""")
+
+
+MIGRATIONS = {21: _camera_recording}
 SCHEMA_VERSION = BASE_VERSION + len(MIGRATIONS)
 
 SCHEMA = """
@@ -225,6 +232,7 @@ class Database:
         self._lock = threading.RLock()
         self._media_access = set()
         self._hls_grants = {}
+        self._recording = {}
 
     # ----- plumbing -----
 
@@ -494,6 +502,26 @@ class Database:
                                'ON CONFLICT(kind) DO UPDATE SET username_enc=excluded.username_enc, '
                                'password_enc=excluded.password_enc', (kind, username_enc, secret))
 
+    def recording_options(self, camera_id):
+        # Publish a new dictionary only after commit. No SQL on the ONVIF path.
+        if camera_id not in self._recording:
+            with self._lock:
+                row = self._one('SELECT * FROM camera_recording WHERE camera_id=?', (camera_id,)) or {}
+                self._recording.setdefault(camera_id, {k: v for k, v in row.items()
+                                                       if k != 'camera_id' and v is not None})
+        return self._recording[camera_id]
+
+    def save_recording_options(self, camera_id, changes):
+        with self._lock:
+            options = {k: v for k, v in {**self.recording_options(camera_id), **changes}.items()
+                       if v is not None}
+            self._run("""INSERT OR REPLACE INTO camera_recording
+                         (camera_id, motion_pre_seconds, motion_post_seconds, motion_events)
+                         VALUES (?, ?, ?, ?)""",
+                      (camera_id, options.get('motion_pre_seconds'), options.get('motion_post_seconds'),
+                       options.get('motion_events')))
+            self._recording[camera_id] = options
+
     def _effective_cameras(self, sql, params=()):
         with self._lock:
             cameras = self._all(sql, params)
@@ -502,6 +530,8 @@ class Database:
                 for camera in cameras:
                     if camera['inherit_local']:
                         camera.update(local)
+            for camera in cameras:
+                camera['recording'] = self.recording_options(camera['id'])
             return cameras
 
     def camera_by_id(self, camera_id):
@@ -729,6 +759,7 @@ class Database:
                 return False
             if not self._run("DELETE FROM cameras WHERE id = ?", (camera_id,)).rowcount:
                 return False
+            self._recording.pop(camera_id, None)
             self._cancel_media_access(camera_id=camera_id)
             return True
 
