@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest an improvement and explain who would benefit.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing requests](https://github.com/akea-dev/akealens/issues?q=is%3Aissue%20label%3Aenhancement) first.
+        This form is public. Use fictional examples and [report vulnerabilities privately](https://github.com/akea-dev/akealens/security/advisories/new).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe who encounters the problem and what they do today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should Akealens behave?
+      description: Give an example of the steps a user would take and the result they should see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: What have you tried? What limitations remain?
+  - type: textarea
+    id: impact
+    attributes:
+      label: Compatibility and testing
+      description: If relevant, mention hardware, recording reliability, resource use or permissions. How could someone verify the improvement?

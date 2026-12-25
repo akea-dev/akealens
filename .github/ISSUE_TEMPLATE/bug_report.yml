@@ -1,0 +1,54 @@
+name: Bug report
+description: Report unexpected behavior in Akealens.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report will be public.** For suspected security problems, [report privately](https://github.com/akea-dev/akealens/security/advisories/new).
+        Search [existing issues](https://github.com/akea-dev/akealens/issues) first. Use placeholders for camera names and addresses.
+  - type: input
+    id: version
+    attributes:
+      label: Akealens version and build
+      description: Copy both values from the page footer, or provide the commit you tested.
+      placeholder: "1.0.0 · 26Q4.1-beta.7"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Setup
+      description: Include relevant host hardware, OS, camera model and firmware, storage, browser and connection type. Omit identifying details.
+      placeholder: Raspberry Pi 4, 64-bit Linux, Tapo C210, local storage, Firefox over LAN
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: For an intermittent issue, describe what happened just before it and how often it occurs.
+      placeholder: |
+        1. Open …
+        2. Select …
+        3. Wait for …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Actual result and impact
+      description: For recording problems, mention whether the affected time range plays in the archive and what Diagnostics shows.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Optional diagnostic details
+      description: Share only short, redacted excerpts or synthetic examples. Omit private footage, credentials, network addresses, configuration files and full logs.

@@ -1,0 +1,40 @@
+# Contributing to Akealens
+
+Bug reports, documentation fixes, translations and code changes are welcome. Please use English for shared project documentation and include enough context for someone without your camera setup to follow along.
+
+## Report a problem or suggest a feature
+
+Search [existing issues](https://github.com/akea-dev/akealens/issues) first. If you find a match, add any new evidence there. Otherwise, [report a bug](https://github.com/akea-dev/akealens/issues/new?template=bug_report.yml) or [suggest a feature](https://github.com/akea-dev/akealens/issues/new?template=feature_request.yml).
+
+**Issues and pull requests are public.** For suspected vulnerabilities, follow the [security policy](SECURITY.md). Use synthetic footage and fictional names in examples. Remove credentials, camera URLs, addresses, personal details and identifying images or audio. Keep environment files, databases and full diagnostic bundles private.
+
+For a recording issue, describe the event, the expected time range and what you could play back. Distinguish an alert from a confirmed gap in the saved video. For a larger change, discuss the use case in an issue before starting work.
+
+## Prepare a change
+
+1. Fork the repository and create a focused branch from the latest `main`.
+2. Work in an isolated test environment with separate data, keys and storage. Use the [LAN installation guide](docs/INSTALLATION.md) for a local Docker build.
+3. Preserve existing recordings and configuration on upgrades. Consider CPU, RAM, disk writes and network traffic on Raspberry Pi hardware.
+4. Add a regression test for a bug fix where practical. For interface changes, update the relevant translations and check both mobile and desktop layouts. Update documentation when behavior changes.
+
+## Run tests
+
+On Linux with Python 3.12 and FFmpeg (including ffprobe), run these commands from the repository root in a dedicated development environment. Playwright may request permission to install system packages.
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -c source/constraints.txt -r source/requirements.txt -r source/requirements-camera.txt playwright
+python -m playwright install --with-deps chromium
+python -m unittest discover -s tests
+```
+
+The [validation guide](docs/VALIDATION.md#automated-tests) covers additional browser scenarios. For recorder timing changes, see the [RTSP variable frame rate lab](.github/workflows/vfr-lab.yml). For documentation changes, check the affected links and examples.
+
+## Open a pull request
+
+Target `main`. Explain the problem, link any related issue, describe the change and list the checks you ran. Identify simulated scenarios, real hardware tests and anything still unverified. Mention any migration, restart or rollback steps.
+
+The [image and regression workflow](.github/workflows/image-smoke.yml) checks pull requests on GitHub. The RTSP lab runs for relevant paths. Review failures and include enough detail for others to reproduce them safely.
+
+Submit only material you have permission to contribute under [GPL-3.0-only](LICENSE). Preserve existing copyright and license notices. Identify the origin, version, license and modifications of any third-party material, and update the [third-party notices](THIRD_PARTY_NOTICES.md) where applicable.

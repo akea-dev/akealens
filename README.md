@@ -79,7 +79,9 @@ A camera can ignore pings while recording normally. Recording Integrity can ment
 
 ## Feedback and security
 
-Use [GitHub Issues](https://github.com/akea-dev/akealens/issues) for bug reports and feature requests. Include the build number and steps to reproduce the problem. Remove credentials, network details and identifiable footage before posting.
+Search [existing issues](https://github.com/akea-dev/akealens/issues), [report a bug](https://github.com/akea-dev/akealens/issues/new?template=bug_report.yml) or [request a feature](https://github.com/akea-dev/akealens/issues/new?template=feature_request.yml). Remove credentials, network details and identifiable footage before posting.
+
+See [Contributing to Akealens](CONTRIBUTING.md) for development setup, testing and pull requests.
 
 For suspected vulnerabilities, follow the [private reporting instructions](SECURITY.md). Please keep security reports out of public issues.
 
