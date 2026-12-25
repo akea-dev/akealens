@@ -1,5 +1,0 @@
-blank_issues_enabled: true
-contact_links:
-  - name: Report a vulnerability privately
-    url: https://github.com/akea-dev/akealens/security/advisories/new
-    about: Use a private report for suspected unauthorized access or exposure of sensitive data.
