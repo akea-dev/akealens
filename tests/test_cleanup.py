@@ -2,7 +2,7 @@
 from unittest.mock import patch
 from test_i18n import environment, i18n, base
 
-cam=dict(id=1,name='Test Camera',host='192.168.1.10',port=554,onvif_port=2020,stream='stream1',enabled=True,status='online',online=True,last_motion='–',last_upload='–',pending_clips=0,last_error=None)
+cam=dict(recording={},id=1,name='Test Camera',host='192.168.1.10',port=554,onvif_port=2020,stream='stream1',enabled=True,status='online',online=True,last_motion='–',last_upload='–',pending_clips=0,last_error=None)
 for lang in i18n.LANGUAGES:
     with patch.object(i18n,'language',return_value=lang):
         env=environment(lang)
