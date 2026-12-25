@@ -51,6 +51,7 @@ class SchemaTests(unittest.TestCase):
         def second(conn):
             self.assertEqual(self.versions(), [version + 1])
             conn.execute('ALTER TABLE example ADD COLUMN active INTEGER DEFAULT 1')
+            conn.execute('DROP INDEX idx_events_ts')
 
         def fail(conn):
             conn.execute('UPDATE users SET password_hash=NULL')
@@ -68,7 +69,16 @@ class SchemaTests(unittest.TestCase):
             self.store.migrate()
             self.store.migrate()
             self.assertEqual(self.versions(), [version + 2])
+            self.assertFalse(self.store._one("SELECT name FROM sqlite_master WHERE name='idx_events_ts'"))
             self.assertEqual(self.store._one('SELECT * FROM example'), dict(id=uid, active=1))
+
+    def test_unversioned_database_is_untouched(self):
+        self.store._run('CREATE TABLE existing (value TEXT)')
+        self.store._run("INSERT INTO existing VALUES ('preserve')")
+        before = list(self.conn.iterdump())
+        with self.assertRaisesRegex(RuntimeError, 'Unversioned'):
+            self.store.migrate()
+        self.assertEqual(before, list(self.conn.iterdump()))
 
     def test_unknown_or_ambiguous_schema_is_untouched(self):
         self.store._run('CREATE TABLE schema_version(version INTEGER NOT NULL)')
