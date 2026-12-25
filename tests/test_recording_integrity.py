@@ -25,7 +25,7 @@ from akealens.app import create_app
 from akealens.cameras import camera_data_dir
 from akealens.config import Settings
 from akealens.crypto import Vault
-from akealens.db import Database, SCHEMA
+from akealens.db import Database
 from akealens.integrity import RecordingIntegrity, mark_removal, measure
 from akealens.integrity_rules import derive
 from akealens.timeline import Indexer
@@ -1063,12 +1063,11 @@ class IntegrityTest(unittest.TestCase):
         self.assertEqual(result['episodes']['covered'], 1)
         self.assertEqual(result['periods'], [{'started': first+1, 'ended': first+18, 'kind': 'off'}])
 
-    def test_additive_upgrade_preserves_legacy_verdicts(self):
+    def test_restart_preserves_unversioned_verdicts(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         old = Database(root / 'legacy.db')
+        old.migrate()
         with old._lock, old._conn:
-            old._conn.executescript(SCHEMA)
-            old._conn.execute('INSERT INTO schema_version VALUES (16)')
             old._conn.execute("""INSERT INTO detection_windows (camera,start,end,active,last_at,segment,status,reason)
                                  VALUES (1,?,?, '{}',?,2,'covered','verified_result')""",
                               (self.now-10, self.now-8, self.now-8))

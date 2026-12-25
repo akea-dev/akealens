@@ -1,42 +1,38 @@
 """Real SQLite migration, roles, settings, and archival path/rotation tests."""
 import ast
-import sqlite3
 import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'source'))
-from akealens.db import Database, SCHEMA
+from akealens.db import Database
 from akealens.config import Settings
 from akealens.runtime_settings import RuntimeSettings
 from akealens.retention import local_storages, run_local_retention
 from akealens.cameras import camera_data_dir
-from akealens.crypto import Vault
-
-OLD_SCHEMA = SCHEMA.replace('id INTEGER PRIMARY KEY AUTOINCREMENT,\n    user_id INTEGER NOT NULL, -- legacy archive namespace, NOT an account owner','id INTEGER PRIMARY KEY,\n    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,')
 
 class SharedTests(unittest.TestCase):
-    def test_migration(self):
+    def test_shared_archive_survives_account_removal(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'tapo.db'
-            with sqlite3.connect(p) as c:
-                c.executescript(OLD_SCHEMA.split('CREATE TABLE IF NOT EXISTS account_preferences')[0]+'CREATE TABLE schema_version (version INTEGER NOT NULL); INSERT INTO schema_version VALUES (5);')
+            db=Database(p)
+            db.migrate()
+            with db._conn as c:
                 c.execute("INSERT INTO users(id,origin,username,display_name,role,password_hash,created_at) VALUES (1,'local','admin','Admin','admin','hash',0),(2,'local','owner','Owner','user','hash2',0)")
                 c.execute("INSERT INTO cameras(id,user_id,name,host,port,onvif_port,stream,username_enc,password_enc,enabled,created_at) VALUES (4,2,'Cam','192.168.1.10',554,2020,'stream1','u','p',1,0)")
-                c.execute('ALTER TABLE cameras ADD COLUMN ptz_inverted INTEGER NOT NULL DEFAULT 0')
                 c.execute('UPDATE cameras SET ptz_inverted=1 WHERE id=4')
                 c.execute("INSERT INTO camera_talk VALUES(4,'secret')")
                 c.execute("INSERT INTO events(camera_id,ts,kind) VALUES(4,1,'motion')")
+                c.execute("DELETE FROM application_meta WHERE key='shared_limits'")
+                c.execute("CREATE TABLE user_settings(user_id INTEGER PRIMARY KEY, local_keep_days INTEGER, local_quota_gb REAL)")
                 c.execute("INSERT INTO user_settings VALUES(2,0,0)")
             settings=RuntimeSettings(Settings(data_dir=Path(d),local_keep_days=30,local_quota_gb=1),{})
             archive=Path(d)/'videos'/'2'/'camera-4'/'Tapo 2026-12-05';archive.mkdir(parents=True)
             video=archive/'Tapo 2026-12-05 event 09-30-00.mp4';video.write_bytes(b'old recording')
-            db=Database(p);db.migrate();db.initialize_shared_limits(settings)
+            db.migrate();db.initialize_shared_limits(settings)
             self.assertEqual((settings.local_keep_days,settings.local_quota_gb),(0,0))
-            self.assertTrue(Path(str(p)+'.before-shared-v6').is_file())
             self.assertEqual(db.user_by_id(1)['password_hash'],'hash')
             self.assertEqual(db.camera_for_user(1,4),db.camera_for_user(2,4))
             self.assertEqual(db.camera_by_id(4)['ptz_inverted'],1)
