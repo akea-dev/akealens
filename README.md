@@ -17,6 +17,8 @@ The product version follows MAJOR.MINOR.PATCH. Beta builds use YYQq.n-beta.b, wh
 - Share cameras with local administrator and user accounts. Administrators can restore hidden clips or confirm permanent deletion.
 - Use the interface in English, German, French, Italian, Spanish, Russian, Thai or Simplified Chinese.
 
+[Image installation and migration](docs/IMAGES.md) · [Candidate release notes](docs/RELEASE-beta.8.md) · [Distribution review](docs/DISTRIBUTION.md)
+
 ## Recording by camera
 
 Administrators can open **Cameras → select a camera → Recording**. Blank durations and **System default** follow the effective system settings, including deployment defaults. Enter 0–120 seconds before motion and 0–600 seconds after it. Zero and explicit values equal to the current default remain fixed. Clear either duration or reset the policy independently and save. Existing cameras inherit everything on upgrade.

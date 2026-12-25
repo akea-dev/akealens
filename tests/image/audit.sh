@@ -40,5 +40,8 @@ docker run --rm --network none -v "$tmp:/scan:ro" -e SYFT_CHECK_FOR_APP_UPDATE=f
 docker run --rm -v "$tmp:/scan:ro" aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
   image --input /scan/image.tar --scanners vuln,license,secret --license-full --format json --quiet > "$out/trivy.json"
 python3 tests/image/inventory.py "$out"
-python3 tests/image/gate.py "$out" > "$out/summary.txt" || { cat "$out/summary.txt"; exit 1; }
+python3 tests/image/sources.py "$out" > "$out/source-review.tsv"
+curl --fail --silent --show-error --location --retry 3 --max-time 45 \
+  https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json -o "$tmp/kev.json"
+python3 tests/image/gate.py "$out" "$tmp/kev.json" > "$out/summary.txt" || { cat "$out/summary.txt"; exit 1; }
 cat "$out/summary.txt"

@@ -1,3 +1,11 @@
+# Akealens 1.0.0 · Build 26Q4.1-beta.8 (candidate)
+
+- Administrators can override pre-roll, post-roll and recording policy independently for each camera (#3). Empty durations inherit the effective system values. Explicit zero stays fixed. Changes wait for the end of the current episode, including post-roll. People only requires both motion and person notifications.
+- The public compatibility baseline starts at beta.7. PR #5 removed obsolete initialization paths and unused code, preserved schema 20 baseline repair and introduced atomic versioned migrations. Schema 21 adds independent camera overrides. Existing cameras inherit all three defaults.
+- Prepare native AMD64 and ARM64 images, a GHCR Compose file, SBOMs, license notices and release checks. The local source build remains supported.
+
+[Candidate status and upgrade instructions](docs/RELEASE-beta.8.md)
+
 # Akealens 1.0.0 · Build 26Q4.1-beta.7 (first public beta)
 
 - Fix `create-admin` returning status 1 after creating an administrator. Success now prints to stdout and exits with status 0.

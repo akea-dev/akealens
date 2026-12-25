@@ -1,4 +1,4 @@
-"""Collect matching source inputs from native image reports without executing packages.
+"""List review candidates offline. Only --fetch downloads selected sources.
 
 Run from a clean checkout of the candidate commit. Output is private review
 material until provenance, completeness, patches and rights are checked.
@@ -50,49 +50,69 @@ def debian(name, version, folder):
         fetch(f'{base}/file/{files[filename]}', folder/filename, sha)
 
 
-def collect(report, root):
+def candidates(report, selected=()):
+    """Group binaries by exact source release. Unknown terms need review."""
+    licenses = {}
+    for line in (report/'licenses.tsv').read_text(encoding='utf8').splitlines():
+        name, _, declared = line.split('\t', 2)
+        licenses.setdefault(name.lower(), set()).add(declared)
+    groups = {}
+    for line in (report/'debian.tsv').read_text().splitlines():
+        binary, _, source, version = line.split('\t')
+        groups.setdefault(('debian', source, version), set()).add(binary.split(':')[0])
     for env in ('local', 'akealens-camera'):
-        for item in json.loads((report/f'{env}.json').read_text())['installed']:
+        for item in json.loads((report/f'{env}.json').read_bytes())['installed']:
             meta = item['metadata']
-            name, version = meta['name'], meta['version']
+            name = meta['name'].lower()
+            groups.setdefault(('pypi', name, meta['version']), set()).add(name)
+    for key, binaries in sorted(groups.items()):
+        terms = set().union(*(licenses.get(b.lower(), {'NOASSERTION'}) for b in binaries))
+        if any(re.search(r'GPL|MPL|EPL|CDDL|CPL|EUPL|OSL|GFDL', t, re.I) for t in terms):
+            reason = 'copyleft'
+        elif any('NOASSERTION' in t or 'LicenseRef-' in t or not t for t in terms):
+            reason = 'unknown'
+        elif key[1] in selected:
+            reason = 'manual'
+        else:
+            continue
+        yield (*key, reason, ','.join(sorted(binaries)))
+
+
+def fetch_selected(rows, root, selected):
+    missing = selected - {name for _, name, *_ in rows}
+    if missing:
+        raise ValueError(f'Unknown selection: {sorted(missing)}')
+    for kind, name, version in sorted({row[:3] for row in rows if row[1] in selected}):
+        if not re.fullmatch(r'[\w.+-]+', name) or not re.fullmatch(r'[\w.+:~-]+', version):
+            raise ValueError(name)
+        if {name, version} & {'.', '..'}:
+            raise ValueError(name)
+        if kind == 'debian':
+            debian(name, version, root/'debian'/name/version.replace(':', '_'))
+        else:
             with urlopen(f'https://pypi.org/pypi/{name}/{version}/json', timeout=60) as response:
                 sdist, = [x for x in json.load(response)['urls'] if x['packagetype'] == 'sdist']
             fetch(sdist['url'], root/'pypi'/Path(sdist['filename']).name, sdist['digests']['sha256'])
-    py = (report/'python-version.txt').read_text().split()[1]
-    fetch(f'https://www.python.org/ftp/python/{py}/Python-{py}.tar.xz', root/f'Python-{py}.tar.xz')
-    lines = (report/'go.txt').read_text().splitlines()
-    go = lines[0].split()[-1]
-    fetch(f'https://go.dev/dl/{go}.src.tar.gz', root/f'{go}.src.tar.gz')
-    revision, = [line.split('=')[-1] for line in lines if 'vcs.revision=' in line]
-    fetch(f'https://codeload.github.com/AlexxIT/go2rtc/tar.gz/{revision}', root/f'go2rtc-{revision}.tar.gz')
-    for line in lines:
-        if line.strip().startswith('dep\t'):
-            _, module, version, check = line.split()
-            mod = json.loads(subprocess.check_output(['go', 'mod', 'download', '-json', module+'@'+version]))
-            if mod['Sum'] != check:
-                raise ValueError(module)
-            dest = root/'go'/module/version
-            dest.mkdir(exist_ok=True, parents=True)
-            for field in ('GoMod', 'Zip', 'Info'):
-                shutil.copyfile(mod[field], dest/Path(mod[field]).name)
-    for name, version in sorted({tuple(line.split('\t')[2:]) for line in
-                                 (report/'debian.tsv').read_text().splitlines()}):
-        print(name, version, flush=True)
-        debian(name, version, root/'debian'/name/version.replace(':', '_'))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('output', type=Path)
-    parser.add_argument('reports', type=Path, nargs=2)
+    parser.add_argument('reports', type=Path, nargs='+')
+    parser.add_argument('--fetch', nargs='+', metavar='SOURCE')
+    parser.add_argument('--output', type=Path)
     args = parser.parse_args()
-    root = args.output
-    root.mkdir(exist_ok=True, parents=True)
-    subprocess.run(['git', 'archive', '--format=tar.gz', '-o', root/'akealens.tar.gz', 'HEAD'], check=True)
-    for report in args.reports:
-        collect(report, root)
-    with (root/'SHA256SUMS').open('w') as sums:
-        for path in sorted(root.rglob('*')):
-            if path.is_file() and path != root/'SHA256SUMS':
-                with path.open('rb') as f:
-                    print(hashlib.file_digest(f, 'sha256').hexdigest(), ' ', path.relative_to(root), sep='', file=sums)
+    rows = sorted({row for report in args.reports for row in candidates(report, args.fetch or ())})
+    for row in rows:
+        print(*row, sep='\t')
+    if args.fetch:
+        if not args.output:
+            parser.error('Supply a new --output directory for selected source packages')
+        root = args.output
+        root.mkdir(parents=True)
+        fetch_selected(rows, root, set(args.fetch))
+        subprocess.run(['git', 'archive', '--format=tar.gz', '-o', root/'akealens.tar.gz', 'HEAD'], check=True)
+        with (root/'SHA256SUMS').open('w') as sums:
+            for path in sorted(root.rglob('*')):
+                if path.is_file() and path != root/'SHA256SUMS':
+                    with path.open('rb') as f:
+                        print(hashlib.file_digest(f, 'sha256').hexdigest(), ' ', path.relative_to(root), sep='', file=sums)
