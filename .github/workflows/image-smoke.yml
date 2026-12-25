@@ -1,5 +1,9 @@
 name: Independent image
-on: [pull_request, workflow_dispatch]
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -24,7 +28,7 @@ jobs:
         run: bash tests/image/smoke.sh
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
           path: before
       - name: Reopen a fixture created with the previous application source
         run: bash tests/image/smoke.sh before/source

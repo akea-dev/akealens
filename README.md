@@ -1,5 +1,8 @@
 # Akealens
 
+[![Image and regression tests](https://github.com/akea-dev/akealens/actions/workflows/image-smoke.yml/badge.svg?branch=main)](https://github.com/akea-dev/akealens/actions/workflows/image-smoke.yml)
+[![RTSP variable frame rate lab](https://github.com/akea-dev/akealens/actions/workflows/vfr-lab.yml/badge.svg?branch=main)](https://github.com/akea-dev/akealens/actions/workflows/vfr-lab.yml)
+
 Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras. It records events to local storage and brings live view, camera controls and archive playback together in a browser. Normal recording keeps the camera's H.264 video without re-encoding it.
 
 Version [**1.0.0**](VERSION) · Build [26Q4.1-beta.7](BUILD) · [Changelog](CHANGELOG.md)

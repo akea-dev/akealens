@@ -2,10 +2,20 @@ name: RTSP variable frame rate lab
 on:
   workflow_dispatch:
   pull_request:
-    paths:
+    paths: &vfr_paths
+      - 'source/*.py'
+      - 'source/akealens_storage/**'
+      - 'source/akealens/integrity*.py'
+      - 'source/akealens/live_source.py'
+      - 'source/akealens/stream_diagnostics.py'
+      - 'source/akealens/timeline.py'
+      - 'tests/rtsp/run.py'
       - 'tests/rtsp/vfr*.py'
       - 'tests/test_vfr.py'
       - '.github/workflows/vfr-lab.yml'
+  push:
+    branches: [main]
+    paths: *vfr_paths
 permissions:
   contents: read
 jobs:

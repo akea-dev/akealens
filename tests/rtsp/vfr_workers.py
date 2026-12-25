@@ -44,6 +44,9 @@ def run():
         budget = MemoryBudget(settings, ram, lambda _: True)
         uid = db.add_user("local", "admin", "Admin", "admin")
         audit = RecordingIntegrity(dict(db=db, settings=settings))
+        # Fresh installations leave integrity monitoring off. The lab needs
+        # both the recorder start counter and the motion windows.
+        audit.set_enabled(True)
         audit.start()
         rec = SegmentReceiver()
         stack.callback(rec.close)
@@ -144,6 +147,7 @@ def run():
                 len(audit.report(cid, 1, 0, True, overview=True)["cards"]),
             )
             assert len(clips) >= 2
+            assert db._one("SELECT id FROM detection_windows WHERE camera=?", (cid,)), ctx.name
             assert not audit.report(cid, 1, 0, True, overview=True)["cards"]
             assert not db._all(
                 "SELECT id FROM detection_windows WHERE camera=? AND status='pending'",
