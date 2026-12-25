@@ -17,6 +17,12 @@ The product version follows MAJOR.MINOR.PATCH. Beta builds use YYQq.n-beta.b, wh
 - Share cameras with local administrator and user accounts. Administrators can restore hidden clips or confirm permanent deletion.
 - Use the interface in English, German, French, Italian, Spanish, Russian, Thai or Simplified Chinese.
 
+## Recording by camera
+
+Administrators can open **Cameras → select a camera → Recording**. Blank durations and **System default** follow the effective system settings, including deployment defaults. Enter 0–120 seconds before motion and 0–600 seconds after it. Zero and explicit values equal to the current default remain fixed. Clear either duration or reset the policy independently and save. Existing cameras inherit everything on upgrade.
+
+**All motion** keeps every motion episode. **People only** requires both motion and person notifications from the camera and keeps the complete associated episode. The recorder and Recording Integrity retain the starting rules across clip rotation and post-roll. Reload the camera page to check pending changes. A longer pre-roll needs time to fill. Archived clips remain unchanged.
+
 ## Tested hardware
 
 The project has been tested with **Tapo C200 and C210** cameras and on a **Raspberry Pi 4 running 64-bit Linux**. Other Tapo models with RTSP/ONVIF may work. Detection events, pan and tilt, camera settings and talkback depend on the firmware and configuration. The camera may require the Tapo app for initial setup. See the tested scenarios and remaining hardware checks in the [validation guide](docs/VALIDATION.md).

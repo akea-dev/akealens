@@ -1,4 +1,7 @@
 {
+  "camera_system_default": "System default",
+  "camera_recording_hint": "Clear a duration to inherit the system default. People only requires both motion and person notifications from the camera.",
+  "camera_recording_pending": "Change pending until the current episode and post-roll end.",
   "nas_require": "Require encryption",
   "nas_encryption": "Required SMB encryption unavailable.",
   "nas_clear": "Signed but unencrypted. Use only on trusted networks.",

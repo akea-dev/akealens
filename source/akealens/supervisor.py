@@ -16,7 +16,7 @@ from recording_stop import StopBudget
 from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool
 
 from .application_log import history
-from .cameras import camera_data_dir, safe_context
+from .cameras import camera_data_dir, recording_snapshot, safe_context
 from .crypto import VaultError
 from .retention import run_local_retention
 from .quarantine import prune_quarantine
@@ -90,6 +90,9 @@ class Supervisor:
             return
         ctx = dataclasses.replace(ctx, storage=storage, archive_lock=self.archive_lifecycle_lock,
                                   index_recording=self.index_recording, recording_published=self.recording_published)
+        if ctx.rotation_settings and hasattr(self.db, 'recording_options'):
+            snapshot = recording_snapshot(self.settings, lambda: self.db.recording_options(cid))
+            ctx = dataclasses.replace(ctx.with_motion_settings(snapshot()), rotation_settings=snapshot)
         ctx = dataclasses.replace(ctx, policy_slot=[ctx])
         if self.integrity is not None:
             policy_context = ctx

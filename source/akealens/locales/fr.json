@@ -1,4 +1,7 @@
 {
+  "camera_system_default": "Valeur système",
+  "camera_recording_hint": "Effacez la durée pour reprendre la valeur système. Le mode Personnes uniquement exige les notifications de mouvement et de personne de la caméra.",
+  "camera_recording_pending": "Modification en attente de la fin de l’événement et du post-enregistrement.",
   "nas_require": "Exiger le chiffrement",
   "nas_encryption": "Chiffrement SMB requis indisponible.",
   "nas_clear": "Signé sans chiffrement. Réseau de confiance uniquement.",

@@ -1,4 +1,7 @@
 {
+  "camera_system_default": "系统默认值",
+  "camera_recording_hint": "清空时长即可使用系统默认值。“仅人员”需要摄像机同时提供移动和人员通知。",
+  "camera_recording_pending": "更改将在当前事件和延时录像结束后生效。",
   "nas_require": "要求加密",
   "nas_encryption": "所需的 SMB 加密不可用。",
   "nas_clear": "已签名但未加密。仅限可信网络。",

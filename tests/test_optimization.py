@@ -2,6 +2,7 @@
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +22,9 @@ class OptimizationTests(unittest.TestCase):
             path = Path(d) / 'tapo.db'
             db = Database(path)
             try:
-                db.migrate()
+                # Only the public baseline repairs missing baseline indexes.
+                with patch('akealens.db.SCHEMA_VERSION', 20):
+                    db.migrate()
                 uid = db.add_user('local', 'admin', 'Admin', 'admin', 'hash')
                 cid = db.add_camera(uid, 'Cam', '192.168.1.10', 554, 2020, 'stream1', 'u', 'p')
                 db.add_event(cid, 'motion', 'old event', ts=1)
@@ -30,10 +33,10 @@ class OptimizationTests(unittest.TestCase):
                 db._run("INSERT INTO legacy_provider VALUES ('encrypted-placeholder')")
                 for index in ('idx_events_camera_ts', 'idx_events_ts'):
                     db._run('DROP INDEX ' + index)
-                before = db.all_cameras(), db.list_users(), db.events_for_camera(cid)
+                before = db._all('SELECT * FROM cameras'), db.list_users(), db.events_for_camera(cid)
                 for _ in range(2):
                     db.migrate()
-                self.assertEqual(before, (db.all_cameras(), db.list_users(), db.events_for_camera(cid)))
+                self.assertEqual(before, (db._all('SELECT * FROM cameras'), db.list_users(), db.events_for_camera(cid)))
                 self.assertFalse(db._all('PRAGMA foreign_key_check'))
                 self.assertEqual(db._one('SELECT token_enc FROM legacy_provider')['token_enc'], 'encrypted-placeholder')
                 self.assertEqual([e['detail'] for e in db.events_for_camera(cid)], ['new event', 'old event'])

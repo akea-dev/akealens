@@ -5,7 +5,7 @@ from unittest.mock import patch
 from playwright.sync_api import sync_playwright
 from test_i18n import environment, i18n, base
 from akealens.runtime_settings import FIELDS
-camera = dict(id=1,name='Example',host='192.168.1.50',port=554,onvif_port=2020,stream='stream1',enabled=True,status='online',last_error=None)
+camera = dict(recording={},id=1,name='Example',host='192.168.1.50',port=554,onvif_port=2020,stream='stream1',enabled=True,status='online',last_error=None)
 user = dict(id=2,display_name='Example user',username='viewer',role='user',origin='local',active=True)
 infra = ['DATA_DIR','STORAGE_LOCAL_ROOT','PUBLIC_URL','TZ','PORT','ONVIF_WEBHOOK_PORT','TRUSTED_PROXY_HOPS','ALLOW_PRIVATE_HOSTS']
 values = {field.key:field.default for field in FIELDS}
@@ -24,7 +24,7 @@ with sync_playwright() as playwright:
             for group in ('normal','advanced'):
                 fields=[f for f in FIELDS if f.group==group]
                 pages.append(('settings.html',dict(group=group,fields=fields,values=values,defaults=values,load_error=False,restart_pending=False,infrastructure=[(k,'example') for k in infra]),set(f.key for f in fields)|{'settings_reset'}))
-            pages += [('camera_form.html',{}, {'camera_name','camera_host','camera_user','camera_password','camera_stream'}),('camera_view.html',{}, {'camera_name','camera_host','camera_user','camera_password','camera_stream','talk_password','camera_delete','camera_test'}),('admin.html',{}, {'username','display_name','role','new_password','repeat_password','active','delete_account'}),('profile.html',{}, {'language','appearance','preferred_camera','preferred_quality','preferred_zoom','current_password','new_password','repeat_password'})]
+            pages += [('camera_form.html',{}, {'camera_name','camera_host','camera_user','camera_password','camera_stream'}),('camera_view.html',{}, {'camera_name','camera_host','camera_user','camera_password','camera_stream','talk_password','camera_delete','camera_test','motion_events','motion_pre_seconds','motion_post_seconds'}),('admin.html',{}, {'username','display_name','role','new_password','repeat_password','active','delete_account'}),('profile.html',{}, {'language','appearance','preferred_camera','preferred_quality','preferred_zoom','current_password','new_password','repeat_password'})]
             for name,kwargs,keys in pages:
                 if name=='profile.html':env.globals['current_user']=lambda:user
                 html=env.get_template(name).render(**common,**kwargs)

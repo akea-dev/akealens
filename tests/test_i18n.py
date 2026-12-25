@@ -17,6 +17,9 @@ from akealens.runtime_settings import FIELDS
 def environment(lang):
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(base/'templates')),autoescape=True)
     user = dict(id=1,display_name='Original Camera Owner',username='owner',role='admin',origin='local',active=True)
+    from akealens.runtime_settings import BY_KEY, FACTORY
+    from akealens.cameras import RECORDING_KEYS
+    env.globals['recording_form'] = lambda camera: ([BY_KEY[k] for k in RECORDING_KEYS], FACTORY, False)
     env.globals.update(release_version=__version__,release_build=__build__,url_for=lambda name,**kw:'/'+name+('/'+str(kw['camera_id']) if 'camera_id' in kw else ''),
         csrf_token=lambda:'test',current_user=lambda:user,preferences=lambda:{},get_flashed_messages=lambda **kw:[],
         ui_language=lambda:lang,ui_languages=i18n.LANGUAGE_OPTIONS,ui_locale=i18n.browser_locale,ui_messages=i18n.ui_messages,t=i18n.t,pending_title=i18n.pending_title,pending_group=i18n.pending_group,
@@ -29,7 +32,7 @@ def environment(lang):
 
 
 def render_all():
-    cam = dict(id=1,name='Tapo Original 123',host='192.168.1.10',port=554,onvif_port=2020,stream='stream1',enabled=True,status='online',running=True,owner_name='Owner',online=True,last_motion='–',last_upload='–',pending_clips=0,last_error=None,count=1,used='1 MB')
+    cam = dict(recording={},id=1,name='Tapo Original 123',host='192.168.1.10',port=554,onvif_port=2020,stream='stream1',enabled=True,status='online',running=True,owner_name='Owner',online=True,last_motion='–',last_upload='–',pending_clips=0,last_error=None,count=1,used='1 MB')
     settings=SimpleNamespace(hls_profile='HD',max_export_hours=24,daily_export_enabled=True,local_keep_days=0,local_quota_gb=0,disk_min_free_gb=1)
     user=dict(id=1,display_name='Owner',username='owner',role='admin',origin='local',active=True)
     video=dict(title='Tapo 2026-12-05 event 09-30-00',kind='file',ref='/media/1/Tapo%202026-12-05.mp4',thumbnail=None,watchable=True,pending=False,published='2026-12-05',url=None,source='Lokal',size='1 MB')

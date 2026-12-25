@@ -1,4 +1,7 @@
 {
+  "camera_system_default": "Valor del sistema",
+  "camera_recording_hint": "Borra la duración para usar el valor del sistema. Solo personas requiere avisos de movimiento y de personas de la cámara.",
+  "camera_recording_pending": "Cambio pendiente hasta que terminen el evento y la grabación posterior.",
   "nas_require": "Exigir cifrado",
   "nas_encryption": "Cifrado SMB obligatorio no disponible.",
   "nas_clear": "Firmado sin cifrar. Solo en redes de confianza.",

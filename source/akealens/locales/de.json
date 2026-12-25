@@ -1,4 +1,7 @@
 {
+  "camera_system_default": "Systemstandard",
+  "camera_recording_hint": "Für den Systemstandard die Dauer leeren. „Nur Personen“ erfordert Bewegungs- und Personenmeldungen der Kamera.",
+  "camera_recording_pending": "Änderung ausstehend bis zum Ende des Ereignisses einschließlich Nachlauf.",
   "nas_require": "Verschlüsselung verlangen",
   "nas_encryption": "NAS unterstützt keine erforderliche SMB-Verschlüsselung.",
   "nas_clear": "Signiert, aber unverschlüsselt. Nur in vertrauenswürdigen Netzen verwenden.",
