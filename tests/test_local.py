@@ -1,7 +1,6 @@
 """Regression tests for the local archive and real FFmpeg export (no camera or Docker needed)."""
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import sys

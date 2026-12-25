@@ -782,7 +782,7 @@ class RecordingIntegrity:
             overdue, overview, totals, cameras, point_totals, alerts)
         # Severity covers the full filter. A planned interval must contain every
         # confirmed gap and missing instant, not simply intersect one of them.
-        loss = {'n':0} if overview else self.db._one(f"""SELECT count(*) AS n, sum(CASE WHEN
+        loss = {'n':0} if overview else self.db._one("""SELECT count(*) AS n, sum(CASE WHEN
             p.kind IN ('shutdown','reconfigure') AND p.media_resumed IS NOT NULL
             AND json_array_length(w.evidence,'$.gaps')>0
             AND coalesce(json_extract(w.evidence,'$.absence_known'),1)

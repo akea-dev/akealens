@@ -116,10 +116,6 @@ class CameraContext:
     def events_dir(self):
         return self.data_dir / self.events_name
 
-    @property
-    def state_file(self):
-        return self.data_dir / "state.json"
-
     def ensure_dirs(self):
         for path in (self.data_dir, self.record_dir, self.buffer_dir, self.events_dir):
             ensure_dir(path)

@@ -87,7 +87,6 @@ label { display: inline-block; margin-bottom: .5rem; }
   border: 1px solid transparent;
 }
 
-.d-inline { display: inline !important; }
 .mb-0 { margin-bottom: 0 !important; }
 .mb-1 { margin-bottom: .25rem !important; }
 .mb-3 { margin-bottom: 1rem !important; }
@@ -177,34 +176,6 @@ body {
     border-radius: 16px;
     padding: 22px;
     box-shadow: 0 5px 20px rgba(0,0,0,.04);
-}
-
-.dashboard-hero {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 18px;
-    margin-bottom: 28px;
-}
-
-.dashboard-hero h1 {
-    font-size: clamp(28px, 5vw, 42px);
-    line-height: 1.15;
-    letter-spacing: -1.3px;
-    font-weight: 750;
-    margin: 8px 0;
-}
-
-.dashboard-hero p {
-    color: var(--muted);
-    margin-bottom: 0;
-}
-
-.dashboard-kicker {
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 1.7px;
 }
 
 .dashboard-sync {
@@ -368,12 +339,6 @@ body {
         border-radius: 12px;
     }
 
-    .dashboard-hero {
-        gap: 12px;
-    }
-
-    
-
     .video-card {
         padding: 7px;
     }
@@ -403,10 +368,10 @@ body {
 /* Private surveillance portal: navy navigation, quiet surfaces, teal controls. */
 :root,[data-theme="light"]{--bg:#f2f5f8;--surface:#fff;--ink:#15324b;--text:#344b5e;--muted:#647889;--line:#dbe5eb;--control-line:#9baebd;--accent:#007b83;--nav:#102c45;--input:#fff;--stage:#e6eef2;--nvr-track:#dce5eb;--nvr-tick:#617889;--nvr-marker:#15324b;--nvr-record:#d73847;--nvr-soft:#e8f5f4}
 [data-theme="dark"]{--bg:#0c1825;--surface:#142638;--ink:#e9f3fa;--text:#cbdce8;--muted:#a3b8c8;--line:#2a4154;--control-line:#557185;--accent:#55d3cf;--nav:#0a2033;--input:#182e40;--stage:#21394b;--nvr-track:#344d60;--nvr-tick:#a3b8c8;--nvr-marker:#e9f3fa;--nvr-record:#ef5360;--nvr-soft:#1b3d46}
-.btn-neutral:hover{background:var(--nvr-soft)!important}.app-card,.card{border-radius:12px;box-shadow:0 3px 16px #15324b08}.nvr-page [hidden]{display:none!important}.nvr-heading, .nvr-panel-heading, .nvr-timeline-footer, .nvr-camera-status, .nvr-sync, .nvr-month{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.nvr-heading{margin-bottom:20px}.nvr-heading h1{font-size:clamp(27px,4vw,36px);letter-spacing:-.8px;font-weight:750;margin:3px 0 5px}.nvr-heading p{margin-bottom:0}.nvr-eyebrow{display:block;color:var(--muted);font-size:10px;letter-spacing:1.2px;font-weight:750;line-height:1.5}.nvr-button-group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.nvr-page .btn{margin:0}.nvr-layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}.nvr-main,.nvr-sidebar{min-width:0}.nvr-page .card{padding:18px;margin-bottom:16px}.nvr-panel-heading{margin-bottom:14px}.nvr-panel-heading h2{font-size:18px;line-height:1.3;margin:0;font-weight:730}.nvr-video-stage{position:relative;aspect-ratio:16/9;background:#09131c;border-radius:8px;overflow:hidden;max-height:65vh}.nvr-video-stage video{width:100%;height:100%;object-fit:contain;display:block}.nvr-empty{position:absolute;inset:0;background:#122737;color:#c5d6df;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;pointer-events:none}.nvr-empty .mi{font-size:48px;color:#60c8cb}.nvr-empty strong{font-size:17px;color:#f4fafc}.nvr-empty span:last-child{font-size:13px}.nvr-clock{display:block;font-variant-numeric:tabular-nums;font-size:24px;font-weight:750;color:var(--ink);line-height:1.3}.nvr-speed{width:72px;padding:4px 8px;height:33px}.nvr-message{margin:8px 0 0;color:var(--muted);font-size:12px;min-height:18px}.nvr-timeline-wrap{position:relative}.nvr-timeline-wrap canvas{display:block;width:100%;height:92px;cursor:crosshair;touch-action:pan-y}.nvr-hover{position:absolute;z-index:5;bottom:80px;left:0;background:var(--surface);border:1px solid var(--line);box-shadow:0 6px 18px #0003;border-radius:9px;padding:8px;max-width:min(220px,90%);pointer-events:none;font-size:12px}.nvr-hover img{width:100%;border-radius:5px;display:block;margin-bottom:5px}.nvr-hover strong,.nvr-hover span{display:block}.nvr-hover span{color:var(--muted)}.nvr-timeline-card input[type=range]{width:100%;accent-color:var(--accent);margin:0 0 10px;cursor:pointer}.nvr-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--muted)}.nvr-legend span{display:flex;gap:5px;align-items:center}.nvr-legend i{width:12px;height:9px;border-radius:2px;display:inline-block}.legend-recording{background:var(--nvr-record)}.legend-empty{background:var(--nvr-track)}.legend-approx{background:repeating-linear-gradient(135deg,var(--nvr-record) 0 3px,#f3a1a7 3px 5px)}.nvr-hint{font-size:11px;line-height:1.6;color:var(--muted);margin:9px 0 0}.nvr-zoom.active{background:var(--nvr-soft)!important;border-color:var(--accent);color:var(--accent)!important}.nvr-sidebar .nvr-eyebrow{margin-bottom:8px}.nvr-camera-status{font-size:12px;margin-top:10px}.nvr-status::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#929da8;margin-right:6px}.nvr-status.online::before{background:#20a878}.nvr-month{margin-bottom:8px}.nvr-month strong{font-size:14px}.nvr-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}.nvr-calendar .weekday{font-size:10px;color:var(--muted);padding:4px}.nvr-calendar button{position:relative;font:inherit;border:1px solid transparent;border-radius:6px;color:var(--text);background:transparent;padding:7px 2px 10px;cursor:pointer;min-width:0}.nvr-calendar button:hover{background:var(--nvr-soft)}.nvr-calendar button.has-video::after{content:"";width:5px;height:5px;position:absolute;bottom:3px;left:calc(50% - 2px);background:var(--accent);border-radius:50%}.nvr-calendar button.selected{border-color:var(--accent);background:var(--nvr-soft);font-weight:750;color:var(--accent)}.nvr-calendar button.today{outline:1px dotted var(--muted);outline-offset:-3px}.nvr-date{margin-top:12px}.nvr-count{font-size:12px;border-radius:6px;background:var(--nvr-soft);color:var(--accent);padding:3px 7px;font-weight:700}.nvr-day-summary{font-size:12px;color:var(--muted);margin:0 0 10px}.nvr-events{max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:4px}.nvr-events button{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;border:1px solid var(--line);border-left:3px solid var(--nvr-record);border-radius:6px;background:var(--surface);color:var(--text);padding:8px 10px;cursor:pointer;font:inherit;flex-shrink:0}.nvr-events button.selected{background:var(--nvr-soft);border-color:var(--accent);border-left-color:var(--nvr-record)}.nvr-events button:hover{background:var(--nvr-soft)}.nvr-events strong{font-variant-numeric:tabular-nums;font-size:13px}.nvr-events small{color:var(--muted);font-size:11px}.nvr-sync{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:11px;color:var(--muted)}.nvr-unplaced-row{border-bottom:1px solid var(--line);padding:8px 0;font-size:12px;overflow-wrap:anywhere}.nvr-unplaced-row button{display:block;margin-top:5px!important}.nvr-page button:focus-visible,.nvr-page a:focus-visible,.nvr-page input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn-neutral:hover{background:var(--nvr-soft)!important}.app-card,.card{border-radius:12px;box-shadow:0 3px 16px #15324b08}.nvr-page [hidden]{display:none!important}.nvr-panel-heading, .nvr-timeline-footer, .nvr-camera-status, .nvr-sync, .nvr-month{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.nvr-button-group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.nvr-page .btn{margin:0}.nvr-layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}.nvr-main,.nvr-sidebar{min-width:0}.nvr-page .card{padding:18px;margin-bottom:16px}.nvr-panel-heading{margin-bottom:14px}.nvr-panel-heading h2{font-size:18px;line-height:1.3;margin:0;font-weight:730}.nvr-video-stage{position:relative;aspect-ratio:16/9;background:#09131c;border-radius:8px;overflow:hidden;max-height:65vh}.nvr-video-stage video{width:100%;height:100%;object-fit:contain;display:block}.nvr-empty{position:absolute;inset:0;background:#122737;color:#c5d6df;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;pointer-events:none}.nvr-empty .mi{font-size:48px;color:#60c8cb}.nvr-empty strong{font-size:17px;color:#f4fafc}.nvr-empty span:last-child{font-size:13px}.nvr-clock{display:block;font-variant-numeric:tabular-nums;font-size:24px;font-weight:750;color:var(--ink);line-height:1.3}.nvr-speed{width:72px;padding:4px 8px;height:33px}.nvr-message{margin:8px 0 0;color:var(--muted);font-size:12px;min-height:18px}.nvr-timeline-wrap{position:relative}.nvr-timeline-wrap canvas{display:block;width:100%;height:92px;cursor:crosshair;touch-action:pan-y}.nvr-hover{position:absolute;z-index:5;bottom:80px;left:0;background:var(--surface);border:1px solid var(--line);box-shadow:0 6px 18px #0003;border-radius:9px;padding:8px;max-width:min(220px,90%);pointer-events:none;font-size:12px}.nvr-hover img{width:100%;border-radius:5px;display:block;margin-bottom:5px}.nvr-hover strong,.nvr-hover span{display:block}.nvr-hover span{color:var(--muted)}.nvr-timeline-card input[type=range]{width:100%;accent-color:var(--accent);margin:0 0 10px;cursor:pointer}.nvr-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--muted)}.nvr-legend span{display:flex;gap:5px;align-items:center}.nvr-legend i{width:12px;height:9px;border-radius:2px;display:inline-block}.legend-recording{background:var(--nvr-record)}.legend-empty{background:var(--nvr-track)}.legend-approx{background:repeating-linear-gradient(135deg,var(--nvr-record) 0 3px,#f3a1a7 3px 5px)}.nvr-hint{font-size:11px;line-height:1.6;color:var(--muted);margin:9px 0 0}.nvr-zoom.active{background:var(--nvr-soft)!important;border-color:var(--accent);color:var(--accent)!important}.nvr-camera-status{font-size:12px;margin-top:10px}.nvr-status::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#929da8;margin-right:6px}.nvr-status.online::before{background:#20a878}.nvr-month{margin-bottom:8px}.nvr-month strong{font-size:14px}.nvr-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}.nvr-calendar .weekday{font-size:10px;color:var(--muted);padding:4px}.nvr-calendar button{position:relative;font:inherit;border:1px solid transparent;border-radius:6px;color:var(--text);background:transparent;padding:7px 2px 10px;cursor:pointer;min-width:0}.nvr-calendar button:hover{background:var(--nvr-soft)}.nvr-calendar button.has-video::after{content:"";width:5px;height:5px;position:absolute;bottom:3px;left:calc(50% - 2px);background:var(--accent);border-radius:50%}.nvr-calendar button.selected{border-color:var(--accent);background:var(--nvr-soft);font-weight:750;color:var(--accent)}.nvr-calendar button.today{outline:1px dotted var(--muted);outline-offset:-3px}.nvr-date{margin-top:12px}.nvr-count{font-size:12px;border-radius:6px;background:var(--nvr-soft);color:var(--accent);padding:3px 7px;font-weight:700}.nvr-day-summary{font-size:12px;color:var(--muted);margin:0 0 10px}.nvr-events{max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:4px}.nvr-events button{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;border:1px solid var(--line);border-left:3px solid var(--nvr-record);border-radius:6px;background:var(--surface);color:var(--text);padding:8px 10px;cursor:pointer;font:inherit;flex-shrink:0}.nvr-events button.selected{background:var(--nvr-soft);border-color:var(--accent);border-left-color:var(--nvr-record)}.nvr-events button:hover{background:var(--nvr-soft)}.nvr-events strong{font-variant-numeric:tabular-nums;font-size:13px}.nvr-events small{color:var(--muted);font-size:11px}.nvr-sync{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:11px;color:var(--muted)}.nvr-unplaced-row{border-bottom:1px solid var(--line);padding:8px 0;font-size:12px;overflow-wrap:anywhere}.nvr-unplaced-row button{display:block;margin-top:5px!important}.nvr-page button:focus-visible,.nvr-page a:focus-visible,.nvr-page input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:1000px){.nvr-layout{grid-template-columns:minmax(0,1fr) 270px;gap:12px}.nvr-page .card{padding:14px}}
 @media(max-width:800px){.nvr-layout{grid-template-columns:1fr}.nvr-sidebar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.nvr-sidebar .card{margin:0}.nvr-sidebar .card:nth-child(3){grid-column:1/-1}.nvr-video-stage{max-height:none}}
-@media(max-width:480px){.nvr-sidebar{grid-template-columns:1fr}.nvr-page .card{padding:12px}.nvr-heading{gap:8px}.nvr-timeline-header{gap:8px}.nvr-legend{gap:7px}.nvr-events{max-height:230px}}
+@media(max-width:480px){.nvr-sidebar{grid-template-columns:1fr}.nvr-page .card{padding:12px}.nvr-timeline-header{gap:8px}.nvr-legend{gap:7px}.nvr-events{max-height:230px}}
 
 /* Unified live/archive player */
 .nvr-live-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
@@ -491,8 +456,7 @@ progress.value-bar:indeterminate {
 .language-form select option{background:#fff;color:#15324b}.language-submit{cursor:pointer;padding-inline:9px}
 .nvr-hint,.nvr-message,.nvr-empty{overflow-wrap:anywhere}
 html[lang="th"] body{font-family:system-ui,-apple-system,"Noto Sans Thai",Tahoma,sans-serif;line-height:1.6}
-html[lang="th"] .nvr-eyebrow,html[lang="th"] .dashboard-kicker{letter-spacing:0;text-transform:none}
-html[lang="th"] .nvr-heading h1{letter-spacing:0}html[lang="th"] .nvr-calendar .weekday{padding:4px 0}
+html[lang="th"] .nvr-calendar .weekday{padding:4px 0}
 @media(max-width:480px){.language-form{margin:2px 4px}.language-form select,.language-submit{font-size:12px;min-height:36px}}
 
 /* Compact NVR shell. Native media controls remain available on all devices. */
@@ -637,11 +601,10 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .admin-overview{overflow-wrap:anywhere}
 .admin-overview h2,.admin-overview h3{letter-spacing:normal}
 .admin-overview .btn{white-space:normal;text-align:start}
-.check-summary,.storage-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-.check-summary .card,.storage-metrics .card{display:flex;flex-direction:column;gap:6px;min-width:0}
-.check-summary .card>span,.check-status{display:flex;gap:8px;align-items:baseline;line-height:1.45}
-.check-summary strong,.storage-metrics strong{font-size:clamp(1.1rem,3vw,1.5rem);color:var(--ink);font-variant-numeric:tabular-nums}
-.check-dot{width:10px;height:10px;display:inline-block;border-radius:50%;flex:0 0 10px}
+.storage-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.storage-metrics .card{display:flex;flex-direction:column;gap:6px;min-width:0}
+.check-status{display:flex;gap:8px;align-items:baseline;line-height:1.45}
+.storage-metrics strong{font-size:clamp(1.1rem,3vw,1.5rem);color:var(--ink);font-variant-numeric:tabular-nums}
 .check-ok{background:#218653}.check-failed{background:#ce3549}.check-optional{background:#bc6914}.check-untested{background:#87919d}
 [data-theme="dark"] .check-ok{background:#57c28b}
 [data-theme="dark"] .check-failed{background:#f67a87}
@@ -663,7 +626,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .storage-cameras li{padding:10px 0;border-top:1px solid var(--line)}
 .storage-details-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media(max-width:650px){
-  .check-summary,.storage-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .storage-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
   .storage-details-grid{grid-template-columns:minmax(0,1fr);gap:0}
 }
 @media(max-width:400px){
@@ -671,8 +634,8 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 }
 /* Keep evidence and counts legible in the existing compact presentation. */
 .check-name small,.check-result small,.check-details small,.check-time{font-size:.8rem;line-height:1.45}
-.check-summary .card,.storage-metrics .card{margin-bottom:6px}
-.check-summary strong,.storage-metrics strong{margin-top:auto}
+.storage-metrics .card{margin-bottom:6px}
+.storage-metrics strong{margin-top:auto}
 
 /* Finalized archive actions and explicit soft-deleted status */
 :root{--nvr-deleted:#796b95}
@@ -720,11 +683,9 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .capacity-values dd{margin:0;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .capacity-cores{overflow-wrap:anywhere}
 [data-capacity] :is(progress,meter){margin-bottom:.6rem}
-.capacity-assessment{margin:.25rem 0 .65rem;color:var(--ink);font-size:1rem}
-.capacity-utilization,.capacity-explanation{margin:.5rem 0;color:var(--muted);font-size:.875rem}
+.capacity-utilization{margin:.5rem 0;color:var(--muted);font-size:.875rem}
 
 .setup-page{display:grid;gap:12px}
-.setup-section-heading{font-size:1rem;margin:.25rem 0 .6rem}
 .setup-disclosure{padding:0;scroll-margin-top:4rem}
 .setup-disclosure+.setup-disclosure{margin-top:.4rem}
 .setup-disclosure>summary{padding:.65rem .8rem;cursor:pointer}
@@ -740,7 +701,6 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .setup-icon-ok{color:var(--status-good)}.setup-icon-failed{color:var(--status-danger)}.setup-icon-warning{color:var(--status-warning)}
 .setup-icon-configured{color:var(--accent)}
 .setup-page .check-status{display:inline-flex;align-items:center;font-size:.8rem;gap:.25rem}
-.setup-page .check-summary strong{font-size:clamp(.9rem,2vw,1.2rem);line-height:1.2}
 @media(max-width:650px){.setup-camera-summary .setup-indicators{width:100%}}
 .capacity-quality{width:auto;max-width:100%}
 
@@ -817,7 +777,6 @@ body:has(#camera-credentials:is(:target,.is-selected)) :is(.shell-title,.shell-a
 .diagnostic-result h2 { margin:0; color:var(--ink); font-size:clamp(1.1rem,2vw,1.4rem); line-height:1.3; overflow-wrap:anywhere; }
 .diagnostic-result p { margin:.3rem 0 0; color:var(--muted); }
 .diagnostic-result .compact-facts { grid-column:1/-1; padding-top:10px; border-top:1px solid var(--line); }
-.diagnostic-result + .check-summary { margin-top:var(--ui-gap); }
 .diagnostic-note { font-size:.875rem; color:var(--muted); }
 .diagnostic-panel > :is(.diagnostic-note,.compact-facts,.page-toolbar) { margin-block:var(--ui-section-gap); }
 .diagnostic-panel .page-toolbar label { margin:0; font-weight:600; }

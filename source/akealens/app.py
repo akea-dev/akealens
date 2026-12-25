@@ -10,7 +10,7 @@ import socket
 from functools import wraps
 from urllib.parse import urlsplit
 
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Flask, abort, g, redirect, render_template, request, session, url_for
 
 from .auth_local import LoginLimiter, verify_password
 from .config import Settings

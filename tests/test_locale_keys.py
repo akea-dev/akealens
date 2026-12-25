@@ -7,7 +7,6 @@ for those cases, rather than assuming every key appears in a t() call.
 import ast
 import re
 import unittest
-from pathlib import Path
 import jinja2
 from jinja2 import nodes
 from test_i18n import base, i18n

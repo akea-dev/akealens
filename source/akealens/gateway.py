@@ -218,7 +218,7 @@ def validate_offer(sdp, talk):
 
 
 def register(app):
-    from flask import abort, jsonify, request, render_template, redirect, url_for, flash
+    from flask import abort, jsonify, request, redirect, url_for, flash
     from .cameras import safe_context
     from .turn import relay_offer, relay_answer
     state = app.extensions['akealens']

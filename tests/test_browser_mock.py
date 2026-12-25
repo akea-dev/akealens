@@ -1,5 +1,4 @@
-from pathlib import Path
-import jinja2,json,mimetypes
+import json,mimetypes
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 import os

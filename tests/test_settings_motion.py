@@ -11,7 +11,8 @@ from akealens.runtime_settings import RuntimeSettings, validate, BY_KEY
 from akealens.config import Settings
 from camera_context import CameraContext
 from akealens_motion import MotionWatchdog, controller, motion_states, onvif_loop, Event, save_clip
-from motion_policy import MotionPolicy, Receipt
+from event_receipt import Receipt
+from motion_policy import MotionPolicy
 
 class SettingsTests(unittest.TestCase):
     def test_env_initial_values_and_atomic_overrides(self):

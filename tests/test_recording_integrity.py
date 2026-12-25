@@ -36,7 +36,8 @@ from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
 from recording_buffer import MemoryBudget, SegmentSpool
 from recording_fixture import recording_segments
-from motion_policy import MotionPolicy, Observation, Receipt
+from event_receipt import Receipt
+from motion_policy import MotionPolicy, Observation
 from session_fixture import authenticate_fixture
 from timeline_index import connect_index
 from timeline_metadata import file_key, read_metadata

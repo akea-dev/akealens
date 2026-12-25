@@ -17,7 +17,7 @@ from xml.sax.saxutils import escape
 from xml.etree import ElementTree
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 
@@ -26,8 +26,10 @@ from akealens.application_log import history, PROPERTIES
 from durable_files import ensure_dir, publish, sync_dir, sync_file, write_json
 from akealens.quarantine import LOCK as quarantine_lock
 from timeline_metadata import metadata_path, read_metadata, write_metadata
-from akealens_recorder import FILE_RE, log
-from motion_policy import MotionPolicy, MotionReceipt, MOTION_SOURCES, Receipt, local_receipt, people_only, property_name
+from akealens_recorder import log
+from recording_buffer import FILE_RE
+from event_receipt import Receipt, local_receipt
+from motion_policy import MotionPolicy, MotionReceipt, MOTION_SOURCES, people_only, property_name
 from coverage_map import tolerance
 from join_evidence import annotate, correct_tails, JoinEvidence, partition
 from mp4_coverage import GAP_TOLERANCE, MAX_COVERAGE_RANGES, segment_coverage, segment_intervals, segment_profile

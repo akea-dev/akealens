@@ -1,5 +1,4 @@
 """Local tests: no real camera, Flask server, or Docker required."""
-import os
 import sys
 import tempfile
 import unittest

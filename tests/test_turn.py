@@ -4,18 +4,17 @@ import hashlib
 import hmac
 import importlib.util
 import json
-import os
 import sys
 import socket
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'source'))
 from akealens.turn import TurnConfig, IssueLimiter, relay_offer, relay_answer, HEADER
-from akealens.runtime_settings import RuntimeSettings, BY_KEY, validate
+from akealens.runtime_settings import RuntimeSettings, BY_KEY
 from akealens.config import Settings
 from akealens.gateway import Gateway
 

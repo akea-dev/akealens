@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from event_receipt import Receipt, local_receipt
+from event_receipt import local_receipt
 
 MOTION = 'ismotion'
 ALTERNATE = 'motionalarm'

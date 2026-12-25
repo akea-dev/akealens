@@ -4,7 +4,6 @@ from dataclasses import dataclass, replace
 import logging
 import re
 import threading
-import time
 
 log = logging.getLogger('akealens.recording')
 LIMIT = 128

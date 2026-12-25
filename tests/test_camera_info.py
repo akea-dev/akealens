@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
-from akealens.tapo_camera_worker import basic_info, detector, run
+from akealens.tapo_camera_worker import detector, run
 
 
 from akealens.camera_controls import CONTROLS, DETECTORS

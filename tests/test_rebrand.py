@@ -1,5 +1,4 @@
 """Verify brand, locale parity, legacy archive conventions and Compose migration."""
-from pathlib import Path
 from unittest.mock import patch
 from test_i18n import environment, i18n, base
 from akealens import __version__, __build__
