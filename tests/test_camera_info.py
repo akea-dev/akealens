@@ -1,0 +1,463 @@
+"""Tapo camera control regression coverage without a physical camera."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
+from akealens.tapo_camera_worker import basic_info, detector, run
+
+
+from akealens.camera_controls import CONTROLS, DETECTORS
+
+
+class CameraFixture:
+    def __init__(self):
+        self.basicInfo = {'device_info': {'basic_info': {
+            'device_model': 'C200', 'hw_version': '5.0', 'password': 'secret'}}}
+        self.settings = {
+            'motion': {'enabled': 'on', 'digital_sensitivity': '50'},
+            'person': {'enabled': 'off', 'sensitivity': '20'},
+        }
+        self.names = {spec: key for key, spec in {**DETECTORS, **CONTROLS}.items()}
+        self.writes = []
+        self.close = Mock()
+        self.night_modes = Mock(return_value=[])
+        self.normalize = False
+
+    def read(self, spec):
+        return self.settings[self.names[spec]].copy()
+
+    def write(self, spec, fields):
+        kind = self.names[spec]
+        self.writes.append((kind, fields.copy()))
+        self.settings[kind].update(fields)
+        if self.normalize:
+            self.settings[kind][spec.field] = '80'
+
+
+class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        self.camera = CameraFixture()
+        self.factory = Mock(return_value=self.camera)
+
+    def run_control(self, **changes):
+        return run(dict(host='192.168.1.2', user='local', password='secret', **changes), self.factory)
+
+    def test_read_only_allowlist_and_unavailable(self):
+        data = self.run_control()
+        self.assertEqual(data['info'], {'model':'C200', 'hardware':'5.0'})
+        self.assertEqual(data['motion'], {'enabled':True, 'sensitivity':50})
+        self.assertEqual(data['person'], {'enabled':False, 'sensitivity':20})
+        self.assertIsNone(data['pet'])
+        self.assertEqual(self.camera.writes, [])
+        self.camera.close.assert_called_once()
+        self.assertIsNone(detector({'enabled':'unknown'}, 'motion'))
+
+    def test_numeric_sensitivity_and_exact_wire_fields(self):
+        for kind in ('motion', 'person', 'pet', 'vehicle'):
+            field = 'digital_sensitivity' if kind == 'motion' else 'sensitivity'
+            self.camera.settings[kind] = {'enabled':'off', field:'30'}
+            for level in range(1, 11):
+                result = self.run_control(kind=kind, enabled=True, sensitivity=level*10)
+                self.assertEqual(result['message'], 'camera_info_saved')
+                self.assertEqual(self.camera.writes[-1], (kind, {'enabled':'on', field:str(level*10)}))
+                self.assertEqual(result[kind]['sensitivity'], level*10)
+
+    def test_unavailable_unchanged_and_normalized(self):
+        for args, message in [
+            (dict(kind='pet', enabled=True), 'camera_info_unavailable'),
+            (dict(kind='motion', enabled=True, sensitivity=50), 'camera_info_saved')]:
+            self.assertEqual(self.run_control(**args)['message'], message)
+        self.assertEqual(self.camera.writes, [])
+        self.camera.normalize = True
+        data = self.run_control(kind='person', enabled=True, sensitivity=100)
+        self.assertEqual(data['message'], 'camera_info_unverified')
+        self.assertEqual(data['person']['sensitivity'], 80)
+
+    def test_invalid_worker_values_before_connection(self):
+        for raw in (0, 65, 110, '90', True):
+            with self.assertRaises(ValueError):
+                self.run_control(kind='motion', enabled=True, sensitivity=raw)
+        self.factory.assert_not_called()
+
+    def test_baby_presets_and_missing_sensitivity(self):
+        self.camera.settings['baby'] = {'enabled':'off', 'sensitivity':'low'}
+        self.assertEqual(self.run_control(kind='baby', enabled=True, sensitivity='high')['message'], 'camera_info_saved')
+        self.assertEqual(self.camera.writes[-1], ('baby', {'enabled':'on','sensitivity':'high'}))
+        self.camera.settings['pet'] = {'enabled':'off'}
+        self.assertEqual(self.run_control(kind='pet', enabled=True, sensitivity=20)['message'], 'camera_info_unavailable')
+        self.assertEqual(self.run_control(kind='pet', enabled=True)['message'], 'camera_info_saved')
+
+    def test_audio_image_and_night_capability(self):
+        for kind, spec in CONTROLS.items():
+            first, second = spec.options[:2]
+            raw = self.camera.settings[kind] = {spec.field:first}
+            if kind == 'alarm':
+                raw.update(alarm_mode=['sound'], alarm_type='7', light_type='1')
+            if kind == 'night_vision':
+                self.camera.night_modes.return_value = [first, second]
+                blocked = self.run_control(kind=kind, value=spec.options[-1])
+                self.assertEqual(blocked['message'], 'camera_info_unavailable')
+            result = self.run_control(kind=kind, value=second)
+            self.assertEqual(result['message'], 'camera_info_saved', kind)
+            self.assertEqual(result[kind], second)
+            if kind == 'alarm':
+                self.assertEqual(self.camera.writes[-1][1]['alarm_mode'], ['sound'])
+
+    def test_legacy_discovery_and_device_info_without_preset_probe(self):
+        from akealens.tapo_local import client
+        transport = client.LegacyTransport
+        reply = {'result': {'responses': [{'result': {'device_info': {'basic_info': {}}}}]}}
+        discovery = {'error_code': -40413, 'result': {'data': {'encrypt_type': ['3']}}}
+        with patch.object(client.requests, 'get', return_value=Mock(text='', status_code=200)), \
+             patch.object(client, 'discover_login', return_value=discovery), \
+             patch.object(client, 'rejects_legacy_login', return_value=False), \
+             patch.object(transport, 'authenticate', new_callable=AsyncMock), \
+             patch.object(transport, 'send', new_callable=AsyncMock, return_value=reply) as send:
+            camera = client.Camera('192.168.1.2','local','secret')
+            camera.close()
+            requests = send.call_args.args[0]['params']['requests']
+            self.assertEqual([r['method'] for r in requests], ['getDeviceInfo'])
+            send.assert_awaited_once()
+
+    def test_rpc_envelope_and_cache_invalidation(self):
+        from akealens.tapo_local.client import Camera
+        cam = Camera.__new__(Camera)
+        cam.klap = False
+        cam.cache = {}
+        cam.send = Mock(return_value={'result':{'responses':[{'result':{
+            'audio_config':{'microphone':{'mute':'off'}, 'speaker':{'volume':34}}}, 'error_code':0}]}})
+        cam.read(CONTROLS['mic_mute'])
+        self.assertEqual(cam.send.call_args.args[0]['params']['requests'][0]['params']['audio_config']['name'], ['microphone'])
+        cam.read(CONTROLS['mic_mute'])
+        self.assertEqual(cam.send.call_count, 1)
+        cam.write(CONTROLS['speaker_volume'], {'volume':'57'})
+        self.assertEqual(cam.send.call_args.args[0]['params']['requests'], [
+            {'method':'setSpeakerVolume', 'params':{'method':'set','audio_config':{'speaker':{'volume':57}}}}])
+        cam.read(CONTROLS['speaker_volume'])
+        self.assertEqual(cam.send.call_count, 3)
+        cam.send.return_value = {'result':{'responses':[{'error_code':-1}]}}
+        with self.assertRaises(ValueError):
+            cam.call('getDeviceInfo', {})
+
+
+class RouteTests(unittest.TestCase):
+    def setUp(self):
+        from akealens.app import create_app
+        from akealens.config import Settings
+        from akealens.crypto import Vault
+        from akealens.db import Database
+        from akealens.auth_local import hash_password
+        from session_fixture import authenticate_fixture
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        key = Vault.generate_key()
+        vault = Vault(key)
+        settings = Settings(data_dir=root, secret_key='test-key', encryption_key=key,
+                            allow_private_hosts=True)
+        db = Database(root / 'tapo.db')
+        db.migrate()
+        admin = db.add_user('local', 'admin', 'Admin', 'admin', hash_password('admin-test-pw'))
+        viewer = db.add_user('local', 'viewer', 'Viewer', 'user', hash_password('viewer-test-pw'))
+        cid = db.add_camera(admin, 'Test C200', '192.168.1.2', 554, 2020, 'stream1',
+                            vault.encrypt('local-user'), vault.encrypt('local-secret'))
+        db.set_talk_secret(cid, vault.encrypt('tapo-secret'))
+        self.app = create_app(settings, db)
+        self.app.testing = True
+        self.client = self.app.test_client()
+        self.viewer = self.app.test_client()
+        for client, uid in ((self.client, admin), (self.viewer, viewer)):
+            with client.session_transaction() as sess:
+                authenticate_fixture(db, sess, uid)
+        self.url = f'/cameras/{cid}/info'
+        self.state = self.app.extensions['akealens']
+        self.state['resolver'] = lambda host, port: [(2, 1, 6, '', (host, 0))]
+        self.control = Mock(return_value={'info': {'model': 'C200'}, 'motion': {
+            'enabled': True, 'sensitivity': 50}, 'person': None})
+        self.state['tapo_control'] = self.control
+
+    def post(self, **kwargs):
+        return self.client.post(self.url, data=dict(csrf_token='test', **kwargs))
+
+    def test_controls_in_camera_settings(self):
+        page = self.client.get(self.url.removesuffix('/info'))
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'id="camera-controls"', page.data)
+        self.assertIn(b'/settings/checks#camera-1', page.data)
+        self.control.assert_not_called()
+        self.control.return_value.update(mic_volume='30', flip='center')
+        page = self.post(action='read')
+        for field in (b'id="camera_user"', b'id="control-mic_volume"', b'id="control-flip"'):
+            self.assertIn(field, page.data)
+        page = self.post(action='flip', value='off', confirm='yes')
+        self.assertIn(b'id="camera-controls"', page.data)
+        self.assertEqual(self.control.call_args.args[0]['kind'], 'flip')
+
+    def test_get_and_permissions(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('no-store', response.headers['Cache-Control'])
+        self.control.assert_not_called()
+        self.assertEqual(self.viewer.get(self.url).status_code, 403)
+        self.assertEqual(self.viewer.post(self.url, data={'csrf_token':'test','action':'read'}).status_code, 403)
+        self.assertEqual(self.app.test_client().get(self.url).status_code, 302)
+        self.assertEqual(self.client.post(self.url, data={'action':'read'}).status_code, 400)
+        self.control.assert_not_called()
+
+    def test_setup_verification_survives_navigation_and_invalidates_on_change(self):
+        self.assertEqual(self.viewer.get('/settings/checks').status_code, 403)
+        self.assertEqual(self.client.get('/settings/checks').status_code, 200)
+        self.control.assert_not_called()
+        self.control.return_value['led'] = 'on'
+        self.assertEqual(self.post(action='read', auth='tapo', setup='1', password='candidate').status_code, 303)
+        db, vault = self.state['db'], self.state['vault']
+        self.assertEqual(vault.decrypt(db.talk_secret(1)), 'candidate')
+        self.control.reset_mock()
+        settings = self.client.get('/cameras/1')
+        self.assertIn(b'id="control-led"', settings.data)
+        self.assertNotIn(b'id="camera-info-auth"', settings.data)
+        self.control.assert_not_called()
+        self.post(action='read')
+        self.assertEqual(self.control.call_args.args[0]['cloud_password'], 'candidate')
+        self.control.return_value = {'error':'camera_info_failed'}
+        self.assertEqual(self.post(action='read', auth='tapo', setup='1', password='invalid').status_code, 502)
+        self.assertEqual(vault.decrypt(db.talk_secret(1)), 'candidate')
+        self.assertIn(b'id="control-led"', self.client.get('/cameras/1').data)
+        db.set_talk_secret(1, vault.encrypt('new'))
+        self.assertNotIn(b'id="control-led"', self.client.get('/cameras/1').data)
+        self.assertEqual(self.post(action='led',value='off',confirm='yes').status_code, 409)
+
+    def test_setup_auth_summary_and_masked_saved_password(self):
+        from akealens.camera_info import PASSWORD_MASK
+        admin = self.state['db'].user_by_username('local', 'admin')
+        self.state['db'].save_preferences(admin['id'], language='en')
+        self.assertEqual(self.post(action='read', auth='tapo', setup='1', password='verified-fixture').status_code, 303)
+        page = self.client.get('/settings/checks').get_data(as_text=True).split('<main', 1)[1]
+        self.assertIn('data-check="api" data-state="ok"', page)
+        self.assertIn('value="tapo" selected', page)
+        self.assertIn(f'placeholder="{PASSWORD_MASK}"', page)
+        self.assertIn('Password saved', page)
+        self.assertNotIn('verified-fixture', page)
+        for password in ('', PASSWORD_MASK):
+            self.assertEqual(self.post(action='read', auth='tapo', setup='1', password=password).status_code, 303)
+            self.assertEqual(self.control.call_args.args[0]['cloud_password'], 'verified-fixture')
+        self.control.return_value = {'error':'camera_info_auth_failed'}
+        page = self.post(action='read', auth='camera', setup='1').get_data(as_text=True).split('<main', 1)[1]
+        self.assertIn('data-check="api" data-state="ok"', page)
+        self.assertIn('value="camera" selected', page)
+        self.assertIn('value="tapo" selected', self.client.get('/settings/checks').get_data(as_text=True))
+
+    def test_sanitized_lockout_feedback_persists_and_blocks_other_auth_modes(self):
+        from akealens.i18n import t
+        self.control.return_value = {'error': 'camera_info_lockout', 'retry_after': 37,
+                                     'detail': 'fixture-private-reply'}
+        page = self.post(action='read', auth='tapo', setup='1', password='invalid')
+        self.assertEqual(page.status_code, 502)
+        self.assertIn(b'37', page.data)
+        self.assertIn(t('camera_info_lockout').encode(), page.data)
+        self.assertNotIn(b'fixture-private-reply', page.data)
+        db, vault = self.state['db'], self.state['vault']
+        self.assertEqual(vault.decrypt(db.talk_secret(1)), 'tapo-secret')
+        page = self.post(action='read', auth='camera')
+        self.assertEqual(page.status_code, 429)
+        self.assertIn(t('camera_info_retry_after', seconds=37).encode(), page.data)
+        self.control.assert_called_once()
+        self.assertFalse(db.camera_checks(db.camera_by_id(1), db.talk_secret(1)))
+        page = self.client.get('/settings/checks')
+        self.assertIn(t('camera_info_lockout').encode(), page.data)
+        self.control.assert_called_once()
+        guard = self.state['tapo_auth_guard']
+        from akealens.camera_info import AuthGuard
+        from akealens.db import Database
+        reopened = Database(db.path)
+        after_expiry = lambda: guard.clock() + 40
+        self.assertEqual(AuthGuard(reopened).status('192.168.1.2')['error'], 'camera_info_lockout')
+        self.assertEqual(AuthGuard(reopened, after_expiry).status('192.168.1.2')['error'], 'camera_info_manual_retry')
+        self.assertIsNone(AuthGuard(reopened, after_expiry).status('192.168.1.2', manual=True))
+        guard.clock = after_expiry = lambda now=guard.clock(): now + 40
+        self.control.return_value = {'info': {'model': 'C210'}}
+        page = self.post(action='read', auth='tapo', setup='1', password='corrected-password')
+        self.assertEqual(page.status_code, 303)
+        self.assertEqual(vault.decrypt(db.talk_secret(1)), 'corrected-password')
+        self.assertIsNone(db.tapo_auth_state('192.168.1.2'))
+        self.assertNotIn(b'corrected-password', self.client.get('/settings/checks').data)
+
+    def test_missing_cooldown_transient_backoff_and_concurrent_calls(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        db = self.state['db']
+        guard = self.state['tapo_auth_guard']
+        now = [guard.clock()]
+        guard.clock = lambda: now[0]
+        started, resume = threading.Event(), threading.Event()
+        def locked(_):
+            started.set()
+            if not resume.wait(3):
+                raise RuntimeError('fixture timeout')
+            return {'error': 'camera_info_lockout'}
+        self.control.side_effect = locked
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(self.post, action='read', auth='camera')
+            try:
+                self.assertTrue(started.wait(3))
+                other = self.app.test_client()
+                with other.session_transaction() as sess:
+                    from session_fixture import authenticate_fixture
+                    authenticate_fixture(db, sess, 1)
+                concurrent = other.post('/cameras/1/info', data={'csrf_token': 'test', 'action': 'read'})
+                self.assertEqual(concurrent.status_code, 409)
+            finally:
+                resume.set()
+            self.assertEqual(first.result().status_code, 502)
+        self.control.assert_called_once()
+        self.assertEqual(guard.status('192.168.1.2', manual=True)['app_retry_after'], 900)
+        second_addr = '192.168.1.8'
+        transient = lambda: {'error': 'camera_info_connectivity'}
+        for delay in (2, 4, 8, 16, 32, 60, 60):
+            result, called = guard.run(second_addr, True, transient)
+            self.assertTrue(called)
+            self.assertEqual(result['app_retry_after'], delay)
+            self.assertEqual(result['error'], 'camera_info_connectivity')
+            now[0] += delay
+
+    def test_worker_boundary_keeps_credentials_out_of_argv_and_proxy_environment(self):
+        from akealens.camera_info import control
+        payload = {'host': '192.168.1.2', 'user': 'local', 'password': 'fixture-only-secret'}
+        with patch.dict('os.environ', {'HTTPS_PROXY':'http://proxy.example', 'HTTP_PROXY':'http://proxy.example'}), \
+             patch('akealens.camera_info.subprocess.run', return_value=Mock(stdout='{"error":"camera_info_lockout","retry_after":"secret"}')) as process:
+            self.assertEqual(control(payload), {'error':'camera_info_lockout'})
+            args, kwargs = process.call_args
+            self.assertNotIn('fixture-only-secret', str(args))
+            self.assertIn('fixture-only-secret', kwargs['input'])
+            self.assertEqual(kwargs['timeout'], 35)
+            self.assertEqual(kwargs['env']['NO_PROXY'], '*')
+            self.assertNotIn('HTTPS_PROXY', kwargs['env'])
+            self.assertNotIn('HTTP_PROXY', kwargs['env'])
+
+    def test_camera_credentials_are_prefilled_and_unchanged_saves_preserve_checks(self):
+        db, vault = self.state['db'], self.state['vault']
+        db.set_camera_status(1, enabled=1, status='online')
+        before = db.camera_by_id(1)
+        self.assertTrue(db.save_camera_check(before, None, 'stream', True, {'rtsp': True}))
+        for url in ('/cameras/1', self.url):
+            page = self.client.get(url)
+            self.assertIn(b'value="local-user"', page.data)
+            self.assertIn('placeholder="••••••••"', page.get_data(as_text=True))
+            self.assertNotIn(b'local-secret', page.data)
+            self.assertNotIn(before['password_enc'].encode(), page.data)
+        form = dict(csrf_token='test', name=before['name'], host=before['host'],
+                    stream=before['stream'], camera_user='local-user', camera_password='')
+        self.assertEqual(self.viewer.post('/cameras/1', data=form).status_code, 403)
+        self.assertEqual(self.client.post('/cameras/1', data={**form, 'csrf_token': ''}).status_code, 400)
+        for name, password in ((before['name'], ''), ('New name', ''), ('New name', 'local-secret')):
+            self.assertEqual(self.client.post('/cameras/1', data={**form, 'name': name, 'camera_password': password}).status_code, 302)
+            current = db.camera_by_id(1)
+            self.assertEqual(current['username_enc'], before['username_enc'])
+            self.assertEqual(current['password_enc'], before['password_enc'])
+            self.assertTrue(current['enabled'])
+            self.assertEqual(current['status'], 'online')
+            self.assertIn('stream', db.camera_checks(current, None))
+        self.assertEqual(current['name'], 'New name')
+        invalid = self.client.post('/cameras/1', data={**form, 'name': '', 'camera_password': 'unsaved-secret'})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn(b'value="local-user"', invalid.data)
+        self.assertNotIn(b'unsaved-secret', invalid.data)
+        update = {**form, 'camera_user':'changed'}
+        self.assertEqual(self.client.post('/cameras/1', data=update).status_code,409)
+        review = self.client.post('/cameras/1',data=update,headers={'X-Review':'camera'}).json
+        self.assertTrue(db.camera_by_id(1)['enabled'])
+        self.assertEqual(self.client.post('/cameras/1', data={**update,'review':review['review']}).status_code,302)
+        current = db.camera_by_id(1)
+        self.assertEqual(vault.decrypt(current['username_enc']), 'changed')
+        self.assertEqual(current['password_enc'], before['password_enc'])
+        self.assertFalse(current['enabled'])
+        self.assertEqual(db.camera_checks(current, None), {})
+        self.assertEqual(self.client.post('/cameras/1', data={**form, 'camera_user': 'changed', 'camera_password': 'new-secret'}).status_code, 302)
+        updated = db.camera_by_id(1)
+        self.assertEqual(updated['username_enc'], current['username_enc'])
+        self.assertEqual(vault.decrypt(updated['password_enc']), 'new-secret')
+
+    def test_stream_check_records_separate_results_without_enabling_recording(self):
+        from akealens.cameras import ProbeResult
+        self.state['probe'] = Mock(return_value=ProbeResult(True,True,False,'unavailable'))
+        response = self.client.post('/cameras/1/test',data={'csrf_token':'test','setup':'1'})
+        self.assertEqual(response.status_code, 303)
+        db = self.state['db']
+        camera = db.camera_by_id(1)
+        self.assertFalse(camera['enabled'])
+        result = db.camera_checks(camera, None)['stream']
+        self.assertTrue(result['data']['rtsp'])
+        self.assertFalse(result['data']['onvif'])
+        db.set_camera_status(1, host='192.168.1.4')
+        self.assertEqual(db.camera_checks(db.camera_by_id(1), None), {})
+        self.assertFalse(db.save_camera_check(camera,None,'stream',True,{}))
+
+    def test_live_read_and_explicit_auth(self):
+        response = self.post(action='read', auth='camera')
+        self.assertEqual(response.status_code, 200)
+        self.control.assert_called_once_with({'host':'192.168.1.2','user':'local-user','password':'local-secret'})
+        self.assertNotIn(b'local-secret', response.data)
+        self.assertNotIn(b'tapo-secret', response.data)
+        self.assertIn(b'motion-sensitivity', response.data)
+        self.assertIn(b'<option value="50" selected>', response.data)
+        for level in range(1, 11):
+            self.assertIn(f'<option value="{level*10}"'.encode(), response.data)
+        self.assertIn(b'>5</option>', response.data)
+        self.assertIn(b'>10</option>', response.data)
+        self.assertNotIn(b'person-sensitivity', response.data)
+        self.control.reset_mock()
+        self.assertEqual(self.post(action='read', auth='tapo').status_code, 200)
+        self.control.assert_called_once_with({'host':'192.168.1.2','user':'admin',
+                                              'password':'tapo-secret','cloud_password':'tapo-secret'})
+
+    def test_model_controls_render_and_validate(self):
+        self.control.return_value.update(pet={'enabled':False, 'sensitivity':80},
+            baby={'enabled':True, 'sensitivity':'medium'}, mic_volume='0', led='off',
+            night_vision='inf_night_vision', night_modes=['inf_night_vision'])
+        response = self.post(action='read')
+        for name in ('pet-sensitivity','baby-sensitivity','control-mic_volume','control-led','control-night_vision'):
+            self.assertIn(name.encode(), response.data)
+        self.assertNotIn(b'control-flip', response.data)
+        self.assertNotIn(b'value="md_night_vision"', response.data)
+        for action, value in [('mic_volume','101'),('led','maybe'),('flip','180'),('unknown','on')]:
+            self.assertEqual(self.post(action=action,value=value,confirm='yes').status_code,400)
+        self.assertEqual(self.post(action='baby',enabled='on',sensitivity='70',confirm='yes').status_code,400)
+        self.assertEqual(self.post(action='led',value='on',confirm='yes').status_code,200)
+        self.assertEqual(self.control.call_args.args[0]['value'],'on')
+
+    def test_preserve_nonstandard_sensitivity(self):
+        self.control.return_value['motion']['sensitivity'] = 65
+        response = self.post(action='read')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'<option value="" selected>', response.data)
+        self.assertIn(b'(65)', response.data)
+        self.assertEqual(self.post(action='motion', enabled='off', sensitivity='', confirm='yes').status_code, 200)
+        self.assertIsNone(self.control.call_args.args[0]['sensitivity'])
+
+    def test_changes_and_local_scope(self):
+        self.assertEqual(self.post(action='motion', enabled='off', sensitivity='0').status_code, 400)
+        self.assertEqual(self.post(action='motion', enabled='off', sensitivity='101', confirm='yes').status_code, 400)
+        self.control.assert_not_called()
+        for invalid in ('0','9','51','110','abc'):
+            self.assertEqual(self.post(action='motion', enabled='off', sensitivity=invalid, confirm='yes').status_code, 400)
+        self.control.assert_not_called()
+        self.assertEqual(self.post(action='motion', enabled='off', sensitivity='10', confirm='yes').status_code, 409)
+        self.post(action='read')
+        for value in range(10,101,10):
+            self.assertEqual(self.post(action='motion', enabled='off', sensitivity=str(value), confirm='yes').status_code, 200)
+            self.assertEqual(self.control.call_args.args[0]['sensitivity'], value)
+        self.assertFalse(self.control.call_args.args[0]['enabled'])
+        self.control.reset_mock()
+        self.state['resolver'] = lambda host, port: [(2, 1, 6, '', ('8.8.8.8', 0))]
+        self.assertEqual(self.post(action='read').status_code, 400)
+        self.control.assert_not_called()
+        self.state['resolver'] = lambda host, port: [(2, 1, 6, '', ('127.0.0.1', 0))]
+        self.assertEqual(self.post(action='read').status_code, 400)
+        self.control.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

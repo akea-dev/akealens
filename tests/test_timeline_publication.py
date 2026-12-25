@@ -1,0 +1,311 @@
+"""Automatic per-camera indexing without any browser and recovery after failures."""
+import dataclasses
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
+from akealens.app import create_app
+from akealens.cameras import camera_data_dir
+from akealens.config import Settings
+from akealens.crypto import Vault
+from akealens.db import Database
+from akealens.recordings import is_deleted, deletion_rows
+from akealens.retention import run_local_retention
+from akealens.storage import build, resolve
+from akealens.timeline import validated_media
+from akealens_motion import save_pending
+from camera_context import CameraContext
+from recording_activity import RecordingActivity
+from timeline_index import connect_index
+from timeline_metadata import file_key, read_metadata, write_metadata
+from session_fixture import authenticate_fixture
+
+
+@unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
+class TimelinePublication(unittest.TestCase):
+    day = '2024-10-01'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.settings = Settings(data_dir=self.root, secret_key='test',
+                                 encryption_key=Vault.generate_key(), disk_min_free_gb=0)
+        self.db = Database(self.root / 'tapo.db')
+        self.db.migrate()
+        self.admin = self.db.add_user('local', 'admin', 'Admin', 'admin', 'hash')
+        self.viewer = self.db.add_user('local', 'viewer', 'Viewer', 'user', 'hash')
+        self.cameras = [self.db.add_camera(0, f'Cam {i}', 'localhost', 554, 2020, 'stream1', 'u', 'p')
+                        for i in range(2)]
+        self.sample = self.root / 'sample.mp4'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=32x32:rate=5',
+                        '-t', '3', '-c:v', 'mpeg4', str(self.sample)], check=True)
+        self.new_app()
+
+    def new_app(self):
+        if hasattr(self, 'indexer'):
+            self.indexer.close()
+            self.indexer.thread.join(5)
+        self.app = create_app(self.settings, self.db)
+        self.state = self.app.extensions['akealens']
+        self.indexer = self.state['timeline_indexer']
+        def stop(indexer=self.indexer):
+            indexer.close()
+            indexer.thread.join(5)
+        self.addCleanup(stop)
+        self.contexts = []
+        for cid in self.cameras:
+            root = camera_data_dir(self.settings, self.db.camera_by_id(cid))
+            ctx = CameraContext(f'camera-{cid}', 'localhost', data_dir=root,
+                                archive_lock=self.state['archive_lifecycle_lock'],
+                                index_recording=self.indexer.enqueue)
+            ctx = dataclasses.replace(ctx, storage=build(resolve(self.settings, self.db, None, 0),
+                                                         self.settings, ctx))
+            ctx.ensure_dirs()
+            self.contexts.append(ctx)
+
+    def pending(self, ctx, minute, *, bad=False, metadata=True):
+        folder = ctx.events_dir / self.day.replace('-', '')
+        folder.mkdir(exist_ok=True)
+        clip = folder / f'10{minute:02}00.mp4'
+        clip.write_bytes(b'broken video' if bad else self.sample.read_bytes())
+        stamp = datetime.fromisoformat(f'{self.day}T10:{minute:02}:00').timestamp()
+        if metadata:
+            write_metadata(clip, {'version': 1, 'start': stamp, 'motion': stamp, 'requested_end': stamp+3})
+        dest = ctx.storage._folder(self.day) / f'Tapo {self.day} event 10-{minute:02}-00.mp4'
+        return clip, dest
+
+    def index(self, ctx):
+        return ctx.data_dir / 'timeline-index.sqlite3'
+
+    def rows(self, ctx):
+        if not self.index(ctx).exists():
+            return {}
+        with closing(connect_index(self.index(ctx))) as cache:
+            return {key: (value, checked) for key, value, checked in cache.execute('SELECT * FROM durations')}
+
+    def wait_for(self, condition, timeout=12):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if condition():
+                return
+            time.sleep(.05)
+        self.fail('background index did not reconcile in time')
+
+    def client(self, uid):
+        client = self.app.test_client()
+        with client.session_transaction() as session:
+            authenticate_fixture(self.db, session, uid)
+        return client
+
+    def timeline(self, uid, cid):
+        return self.client(uid).get(f'/api/timeline/{cid}?day={self.day}').json
+
+    def test_publish_and_first_read_reuse_validation_for_multiple_cameras(self):
+        with patch('akealens.timeline.validated_media', wraps=validated_media) as probe:
+            for ctx in self.contexts:
+                files = [self.pending(ctx, n) for n in range(3)]
+                self.assertTrue(save_pending(ctx))
+                self.assertEqual(set(self.rows(ctx)), {file_key(dst) for _, dst in files})
+                self.assertTrue(all(abs(value-3)<.2 for value, _ in self.rows(ctx).values()))
+                self.assertTrue(all(not src.exists() and dst.exists() for src, dst in files))
+            # Until this point there were no authenticated timeline requests.
+            self.state['start_timeline_recovery']()
+            for ctx, cid in zip(self.contexts, self.cameras):
+                result = self.timeline(self.viewer, cid)
+                self.assertEqual(len(result['events']), 3)
+                self.assertEqual(result['indexing'], 0)
+            probe.assert_not_called()
+
+    def test_live_activity_survives_known_revision_and_reconciles_on_index_completion(self):
+        cid, other = self.cameras
+        self.db.set_camera_status(cid, enabled=1)
+        ctx = self.contexts[0]
+        activity = RecordingActivity(ctx.data_dir.name)
+        ctx = dataclasses.replace(ctx, recording_activity=activity,
+                                  recording_published=self.state['invalidate_timeline_recording'])
+        fake_worker = SimpleNamespace(ctx=ctx, recorder=('recording', time.time()))
+        self.state['supervisor'] = SimpleNamespace(running={cid: {'worker': fake_worker}},
+            recorder_status=lambda _: None, motion_state=lambda _: 'unknown')
+        client = self.client(self.admin)
+        url = f'/api/timeline/{cid}?day={self.day}'
+        initial = client.get(url).json
+        stamp = datetime.fromisoformat(f'{self.day}T10:00:00').timestamp()
+        event_id = str(round(stamp * 1_000_000))
+        activity.track(event_id, stamp-2, stamp+3, 'recording', time.time())
+        updated = client.get(url + '&known=' + initial['revision']).json
+        self.assertNotIn('events', updated)
+        self.assertEqual(updated['provisional'], [{'id': event_id, 'start': stamp-2, 'end': stamp+3,
+                                                   'status': 'recording'}])
+        self.assertEqual(self.timeline(self.viewer, other)['provisional'], [])
+        self.db.update_camera_permissions({(self.viewer, cid): False})
+        restricted = self.client(self.viewer).get(url)
+        self.assertEqual(restricted.status_code, 404)
+
+        clip, dest = self.pending(ctx, 0, metadata=False)
+        renamed = clip.with_stem(clip.stem + '_' + event_id)
+        clip.rename(renamed)
+        dest = dest.with_stem(dest.stem + '_' + event_id)
+        write_metadata(renamed, {'version':1, 'start':stamp, 'motion':stamp, 'requested_end':stamp+3})
+        activity.acknowledge(event_id, renamed, time.time())
+        with patch('akealens_motion.store_duration', side_effect=sqlite3.OperationalError('busy')), \
+                patch.object(self.indexer, 'enqueue') as enqueue:
+            ctx = dataclasses.replace(ctx, index_recording=enqueue)
+            self.assertTrue(save_pending(ctx))
+            args, kwargs = enqueue.call_args
+            pending = client.get(url + '&known=' + initial['revision']).json
+        self.assertEqual(pending['events'], [])
+        self.assertEqual(pending['unplaced'], [])
+        self.assertEqual([(row['id'], row['status']) for row in pending['provisional']], [(event_id,'processing')])
+
+        mtime = dest.parent.stat().st_mtime_ns
+        self.indexer.process(*args, kwargs['proof'])
+        self.assertEqual(dest.parent.stat().st_mtime_ns, mtime)
+        ready = client.get(url + '&known=' + pending['revision']).json
+        self.assertEqual(ready['provisional'], [])
+        self.assertEqual([e['recording_id'] for e in ready['events']], [event_id])
+        with client.get(ready['events'][0]['url']) as media:
+            self.assertEqual(media.status_code, 200)
+
+    def test_transient_index_write_failure_reuses_proof(self):
+        ctx = self.contexts[0]
+        src, dest = self.pending(ctx, 0)
+        with patch('akealens_motion.store_duration', side_effect=sqlite3.OperationalError('locked')), \
+                patch('akealens.timeline.validated_media', wraps=validated_media) as probe:
+            self.assertTrue(save_pending(ctx))
+            self.assertFalse(src.exists())
+            self.wait_for(lambda: file_key(dest) in self.rows(ctx))
+            self.assertAlmostEqual(self.rows(ctx)[file_key(dest)][0], 3, delta=.2)
+            probe.assert_not_called()
+
+    def test_publication_and_concurrent_timeline_read_are_serialized(self):
+        from timeline_index import store_duration
+        ctx = self.contexts[0]
+        _, dest = self.pending(ctx, 0)
+        started, resume = threading.Event(), threading.Event()
+        def slow_index(*args):
+            started.set()
+            if not resume.wait(5):
+                raise AssertionError('publication test timed out')
+            return store_duration(*args)
+        with patch('akealens_motion.store_duration', side_effect=slow_index), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            writer = pool.submit(save_pending, ctx)
+            try:
+                self.assertTrue(started.wait(5))
+                reader = pool.submit(self.timeline, self.viewer, self.cameras[0])
+                self.assertTrue(dest.exists())
+                self.assertFalse(reader.done())
+            finally:
+                resume.set()
+            self.assertTrue(writer.result(timeout=5))
+            result = reader.result(timeout=5)
+            self.assertEqual(len(result['events']), 1)
+            self.assertEqual(result['indexing'], 0)
+
+    def test_locked_cache_publication_and_restart_recovery(self):
+        ctx = self.contexts[0]
+        _, existing = self.pending(ctx, 0)
+        self.assertTrue(save_pending(ctx))
+        existing_entry = self.rows(ctx)[file_key(existing)]
+        clip, dest = self.pending(ctx, 1)
+        # Simulate a recorder crash after publication, before any retry callback.
+        with closing(sqlite3.connect(self.index(ctx))) as locked:
+            locked.execute('BEGIN EXCLUSIVE')
+            self.assertTrue(save_pending(dataclasses.replace(ctx, index_recording=None)))
+            self.assertTrue(dest.exists())
+            self.assertFalse(clip.exists())
+            self.assertEqual(self.client(self.viewer).get(f'/api/timeline/{self.cameras[0]}?day={self.day}').status_code, 200)
+            locked.rollback()
+        self.assertNotIn(file_key(dest), self.rows(ctx))
+        self.new_app()
+        ctx = self.contexts[0]
+        with patch('akealens.timeline.validated_media', wraps=validated_media) as probe:
+            self.state['start_timeline_recovery']()
+            self.wait_for(lambda: file_key(dest) in self.rows(ctx))
+            self.assertEqual(self.rows(ctx)[file_key(existing)], existing_entry)
+            self.assertAlmostEqual(self.rows(ctx)[file_key(dest)][0], 3, delta=.2)
+            probe.assert_called_once_with(dest, read_metadata(dest))
+
+    def test_uncertain_identity_and_invalid_archive_are_checked_in_background(self):
+        ctx = self.contexts[0]
+        _, dest = self.pending(ctx, 0)
+        bad_pending, bad_dest = self.pending(ctx, 1, bad=True)
+        with patch('akealens_storage.local.os.link', side_effect=OSError('different filesystem')):
+            self.assertFalse(save_pending(ctx))
+        self.assertTrue(bad_pending.exists())
+        self.assertFalse(bad_dest.exists())
+        self.wait_for(lambda: file_key(dest) in self.rows(ctx))
+        first_key = file_key(dest)
+        # A manually replaced archive file must never inherit its prior duration.
+        dest.write_bytes(b'not an MP4')
+        self.assertNotEqual(file_key(dest), first_key)
+        self.state['start_timeline_recovery']()
+        self.wait_for(lambda: file_key(dest) in self.rows(ctx))
+        self.assertIsNone(self.rows(ctx)[file_key(dest)][0])
+        self.assertEqual(self.timeline(self.viewer, self.cameras[0])['events'], [])
+        self.assertTrue(dest.exists())
+
+    def test_hidden_and_removed_recordings_cannot_be_resurrected(self):
+        ctx, other = self.contexts
+        _, hidden = self.pending(ctx, 0)
+        _, removed = self.pending(other, 0)
+        save_pending(ctx)
+        save_pending(other)
+        admin = self.client(self.admin)
+        event = self.timeline(self.admin, self.cameras[0])['events'][0]
+        response = admin.post(event['action_url'], json={'action': 'delete', 'identity': event['identity'],
+                              'confirm': True}, headers={'X-CSRF-Token': 'test'})
+        self.assertEqual(response.status_code, 200)
+        # A missing index entry on a hidden recording remains hidden after recovery.
+        for camera in (ctx, other):
+            with closing(connect_index(self.index(camera))) as cache, cache:
+                cache.execute('DELETE FROM durations')
+        started, resume = threading.Event(), threading.Event()
+        def validate(path, metadata):
+            if path == removed:
+                started.set()
+                if not resume.wait(5):
+                    raise AssertionError('retention race timed out')
+            return validated_media(path, metadata)
+        removed_key = file_key(removed)
+        with patch('akealens.timeline.validated_media', side_effect=validate):
+            self.state['start_timeline_recovery']()
+            try:
+                self.assertTrue(started.wait(8))
+                # Simulate the same file-removal boundary used by retention
+                # while keeping the first camera's hidden recording.
+                with self.state['archive_lifecycle_lock']:
+                    other.storage.remove(self.day, removed.name)
+            finally:
+                resume.set()
+            self.wait_for(lambda: file_key(hidden) in self.rows(ctx))
+            self.wait_for(lambda: not self.indexer.pending)
+        self.assertFalse(removed.exists())
+        self.assertNotIn(removed_key, self.rows(other))
+        self.assertTrue(is_deleted(deletion_rows(self.db, self.cameras[0]), hidden))
+        self.assertEqual(self.timeline(self.viewer, self.cameras[0])['events'], [])
+        self.assertTrue(self.timeline(self.admin, self.cameras[0])['events'][0]['deleted'])
+
+    def test_retention_removes_duration_entry_for_removed_file(self):
+        ctx = self.contexts[0]
+        _, dest = self.pending(ctx, 0)
+        save_pending(ctx)
+        key = file_key(dest)
+        with self.state['archive_lifecycle_lock']:
+            run_local_retention(dataclasses.replace(self.settings, local_keep_days=1),
+                                self.db, None, None, datetime(2024, 10, 10))
+        self.assertFalse(dest.exists())
+        self.assertNotIn(key, self.rows(ctx))

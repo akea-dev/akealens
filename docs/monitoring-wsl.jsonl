@@ -1,0 +1,12 @@
+{"baseline": true, "motion": false, "integrity": true, "mode": "standard", "cpu": 4.98, "rss": 147.7, "peak": 147.7, "written": 327680, "read": 0, "threads": 53, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": true, "motion": true, "integrity": true, "mode": "standard", "cpu": 5.23, "rss": 147.7, "peak": 147.8, "written": 327680, "read": 0, "threads": 53, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": false, "motion": false, "integrity": true, "mode": "standard", "cpu": 5.36, "rss": 146.9, "peak": 146.9, "written": 327680, "read": 0, "threads": 53, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": false, "motion": false, "integrity": true, "mode": "off", "cpu": 5.37, "rss": 146.9, "peak": 146.9, "written": 327680, "read": 0, "threads": 53, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": false, "motion": false, "integrity": false, "mode": "standard", "cpu": 5.0, "rss": 146.9, "peak": 146.9, "written": 327680, "read": 0, "threads": 53, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": false, "motion": false, "integrity": false, "mode": "off", "cpu": 5.25, "rss": 146.9, "peak": 146.9, "written": 327680, "read": 0, "threads": 53, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": false, "motion": false, "integrity": true, "mode": "extended", "cpu": 5.63, "rss": 146.9, "peak": 146.9, "written": 303104, "read": 0, "threads": 53, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": false, "motion": true, "integrity": true, "mode": "standard", "cpu": 5.35, "rss": 146.9, "peak": 146.9, "written": 311296, "read": 0, "threads": 53, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": false, "motion": true, "integrity": true, "mode": "off", "cpu": 6.14, "rss": 148.1, "peak": 168.9, "written": 1576960, "read": 0, "threads": 56, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": false, "motion": true, "integrity": false, "mode": "standard", "cpu": 5.89, "rss": 149.5, "peak": 200.7, "written": 724992, "read": 0, "threads": 56, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": false, "motion": true, "integrity": false, "mode": "off", "cpu": 5.63, "rss": 147.5, "peak": 147.5, "written": 319488, "read": 0, "threads": 55, "backlog": 0, "errors": 0, "segments": [4, 4]}
+{"baseline": false, "motion": true, "integrity": true, "mode": "extended", "cpu": 6.26, "rss": 150.1, "peak": 200.1, "written": 974848, "read": 0, "threads": 58, "backlog": 0, "errors": 0, "segments": [4, 4]}

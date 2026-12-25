@@ -1,0 +1,94 @@
+{%- macro shell_navigation() -%}
+    <button id="menu-open" type="button" class="shell-icon" aria-label="{{ t('Main') }}" title="{{ t('Main') }}" aria-controls="app-menu" aria-expanded="false"><span class="mi" aria-hidden="true">menu</span></button>
+    <a class="shell-brand" aria-label="Akealens" href="{{ url_for('home') }}"><img class="brand-icon" src="{{ url_for('static', filename='favicon.svg') }}" alt="" width="25" height="25"><span>Akealens</span></a>
+{%- endmacro -%}
+<!doctype html>
+<html lang="{{ ui_language() }}" data-ui-locale="{{ ui_locale() }}" data-theme="light" data-preferred-theme="{{ preferences().theme or '' }}" data-account="{{ '1' if current_user() else '0' }}" data-csrf="{{ csrf_token() }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+  <meta name="robots" content="noindex">
+  <title>{% block title %}Akealens{% endblock %}</title>
+  <meta name="application-name" content="Akealens">
+  <meta name="apple-mobile-web-app-title" content="Akealens">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script src="{{ url_for('static', filename='theme.js') }}"></script>
+  <script type="application/json" id="ui-messages">{{ ui_messages()|tojson }}</script>
+  <script src="{{ url_for('static', filename='i18n.js') }}"></script>
+</head>
+<body>
+  {% if frontend_build is defined %}
+  <div id="frontend-update" class="container" data-build="{{ frontend_build }}" data-check="{{ url_for('frontend_version') }}">
+    <a class="btn btn-primary" href="">{{ t('frontend_update') }}</a>
+  </div>
+  {% endif %}
+  {% block shell_header %}
+  {% set heading %}{% block page_title %}{% endblock %}{% endset %}
+  {% set actions %}{% block page_actions %}{% endblock %}{% endset %}
+  <header class="container app-shell-header">
+    <div class="shell-identity">{{ shell_navigation() }}</div>
+    {% if heading|trim %}<h1 class="shell-title">{{ heading }}</h1>{% endif %}
+    {% if actions|trim %}<div class="shell-actions">{{ actions }}</div>{% endif %}
+  </header>
+  {% endblock %}
+  <dialog id="app-menu" class="app-drawer" aria-label="{{ t('Main') }}">
+    <div class="drawer-heading"><strong class="drawer-brand"><img class="brand-icon" src="{{ url_for('static', filename='favicon.svg') }}" alt="" width="30" height="30">Akealens</strong><button type="button" id="menu-close" class="shell-icon" title="{{ t('Close') }}" aria-label="{{ t('Close') }}"><span class="mi" aria-hidden="true">close</span></button></div>
+    <nav class="drawer-links" aria-label="{{ t('Main') }}">
+      {% macro nav_link(endpoint, icon, label, active) %}
+      <a href="{{ url_for(endpoint) }}" {% if active %}aria-current="page"{% endif %}><span class="mi" aria-hidden="true">{{ icon }}</span><span>{{ t(label) }}</span></a>
+      {% endmacro %}
+      {% set endpoint = request.endpoint|default('home') %}
+      {% set credential_view = endpoint == 'settings_page' and request.args.get('view') == 'camera-credentials' and group == 'normal' %}
+      {% set camera_page = credential_view or ((endpoint.startswith('camera_') or endpoint in ('cameras_index', 'talk_settings_save')) and not (endpoint in ('camera_info','camera_test') and request.form.get('setup')=='1')) %}
+      {% if current_user() %}
+      <span class="drawer-user">{{ current_user().display_name }}</span>
+      <span class="drawer-section" id="drawer-operation">{{ t('nav_operation') }}</span>
+      {{ nav_link('home', 'play_circle_outline', 'nav_live_archive', endpoint=='home') }}
+      {% if current_user().role == 'admin' %}
+      <span class="drawer-section" id="drawer-administration">{{ t('nav_administration') }}</span>
+      {{ nav_link('cameras_index', 'videocam', 'Kameras', camera_page) }}
+      {{ nav_link('admin', 'people', 'Users', endpoint=='admin' or endpoint.startswith('admin_')) }}
+      {{ nav_link('settings_page', 'tune', 'Einstellungen', not credential_view and endpoint in ('settings_page','settings_save')) }}
+      <span class="drawer-section" id="drawer-system">{{ t('nav_system') }}</span>
+      {{ nav_link('storage_page', 'storage', 'Speicher', endpoint=='storage_page') }}
+      {{ nav_link('setup_checks', 'show_chart', 'diagnostics', endpoint=='setup_checks' or (endpoint in ('camera_info','camera_test') and request.form.get('setup')=='1')) }}
+      {% endif %}
+      <span class="drawer-section" id="drawer-account">{{ t('nav_account') }}</span>
+      {{ nav_link('profile', 'person', 'my_profile', endpoint=='profile' or endpoint.startswith('profile_')) }}
+      {% endif %}
+      <form method="post" action="{{ url_for('set_language') }}" class="language-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+        <label for="ui-language"><span class="mi" aria-hidden="true">language</span> {{ t('Language') }}</label>
+        <select name="language" id="ui-language" aria-label="{{ t('Language') }}">
+        {% for code, label in ui_languages %}<option value="{{ code }}" {% if ui_language() == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select><button type="submit" class="language-submit" aria-label="{{ t('Set') }}">✓</button>
+      </form>
+      <button type="button" id="theme-toggle" aria-label="{{ t('Switch light and dark theme') }}" title="{{ t('Switch light and dark theme') }}"><span class="mi" aria-hidden="true">brightness_6</span><span>{{ t('appearance') }}</span></button>
+      {% if current_user() %}<form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit"><span class="mi" aria-hidden="true">exit_to_app</span>{{ t('Abmelden') }}</button></form>{% endif %}
+    </nav>
+  </dialog>
+
+  <main class="container app-main">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="alert alert-{{ category if category in ('success', 'danger', 'warning', 'info') else 'info' }}" role="alert">{{ t(message) }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% for note in local_warnings %}<div class="alert alert-warning" role="alert"><span class="mi small" aria-hidden="true">warning</span> {{ note }}</div>{% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <dialog id="setting-help-dialog" class="setting-help-dialog" aria-labelledby="setting-help-title" aria-describedby="setting-help-text">
+    <div class="setting-help-dialog-heading"><h2 id="setting-help-title" class="h5"></h2><button type="button" class="setting-help-close" aria-label="{{ t('Close') }}"><span aria-hidden="true">×</span></button></div>
+    <p id="setting-help-text"></p>
+    <button type="button" class="btn btn-primary setting-help-done">{{ t('Close') }}</button>
+  </dialog>
+  <footer class="app-footer"><div class="container"><span>Akealens</span><a href="{{ url_for('static', filename='licenses.txt') }}">© GPL-3.0-only &amp; licenses</a><span>Version <strong>{{ release_version }}</strong> · Build {{ release_build }}</span></div></footer>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <script src="{{ url_for('static', filename='compact.js') }}"></script>
+  <script src="{{ url_for('static', filename='setting-help.js') }}"></script>
+</body>
+</html>

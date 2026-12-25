@@ -1,0 +1,14 @@
+.git
+__pycache__
+**/__pycache__
+*.pyc
+**/*.pyc
+.env
+*.env
+*.db
+*.mp4
+*.env.*
+**/*.env.*
+*.db.*
+*.sqlite3
+*.sqlite3-*

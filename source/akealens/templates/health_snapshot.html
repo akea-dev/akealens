@@ -1,0 +1,109 @@
+{% from 'diagnostic_widgets.html' import result_icon, local_time with context %}
+{% macro ping_rows(id, ping) %}
+  <p>{{ t(ping.status) }}
+    {% if ping.status == 'Deaktiviert' %}<a href="{{ url_for('setup_checks',tab='tools',_anchor='ping_history') }}">{{ t('setting_ping_history') }}</a>{% endif %}</p>
+  {% if ping.windows %}
+    <p class="diagnostic-note">{{ t('ping_help') }}</p>
+    {% if not ping.storage %}<p>{{ t('ping_storage') }}</p>{% endif %}
+    <nav class="diagnostics-tabs" aria-label="Ping">
+      {% for h, label in [(ping.hours+1,'integrity_previous'), (ping.hours-1,'integrity_next')] %}
+        {% if 0 <= h < 24 %}<a href="{{ url_for('setup_checks',ping=id,hours=h,_anchor='ping-' ~ id) }}">{{ t(label) }} · 1 h</a>{% endif %}
+      {% endfor %}
+    </nav>
+    <ul class="check-list">
+    {% for at, row in ping.windows %}
+      <li>{{ local_time(at) }}
+        {% if row %}
+        <span {% if row.attempts>1 and not row.replies %}data-health-state="unverified"{% endif %}>
+          {{ '%.2f ms'|format(row.mean) if row.mean is not none else '–' }} · {{ row.replies }}/{{ row.attempts }} ·
+          {{ ((row.attempts-row.replies)*100/row.attempts)|round(1) }} %
+          <progress max="{{ row.attempts }}" value="{{ row.attempts-row.replies }}" aria-label="{{ t('ping_loss') }}"></progress>
+        </span>
+        {% else %}<span>{{ t('ping_empty') }}</span>{% endif %}
+      </li>
+    {% endfor %}
+    </ul>
+  {% endif %}
+{% endmacro %}
+{% for cid, ping in (pings|default({})).items() %}
+  <div data-health-live="ping-{{ cid }}">{{ ping_rows(cid, ping) }}</div>
+{% endfor %}
+{% macro checks(items) %}
+  <ul class="check-list">
+    {% for key, status in items %}
+      <li><strong>{{ t('health_' ~ key) }}</strong><span class="check-result">
+        <span data-health-state="{{ status.state }}">{{ t('health_state_' ~ status.state) }}</span>
+        {% if status.at %}<small class="text-muted">{{ status.at|session_date }}</small>{% endif %}
+      </span></li>
+    {% else %}<li>{{ t('health_state_initializing') }}</li>{% endfor %}
+  </ul>
+{% endmacro %}
+{% macro camera_runtime(id) %}{{ checks(health.cameras.get(id, {}).items()) }}{% endmacro %}
+{% macro health_block(group) %}
+  {% if group == 'overview' %}
+    {% set failed = namespace(any=health.checks.values()|selectattr('state', 'equalto', 'failed')|list|length > 0) %}
+    {% for checks in health.cameras.values() %}
+      {% if checks.values()|selectattr('state', 'equalto', 'failed')|list %}{% set failed.any = true %}{% endif %}
+    {% endfor %}
+    {% set tone = 'failed' if health.issues and failed.any else 'warning' if health.issues else 'neutral' if health.issues is none or health.qualified else 'healthy' %}
+    <div class="card app-card diagnostic-result" data-tone="{{ tone }}">
+      {{ result_icon({'failed':'error_outline','warning':'warning','neutral':'info_outline','healthy':'check_circle_outline'}[tone]) }}
+      <div>
+        <h2>{{ t({'failed':'health_headline_failed','warning':'health_status_attention','neutral':'health_status_pending','healthy':'health_headline_healthy'}[tone]) }}</h2>
+        <p>{{ t({'failed':'health_action_help','warning':'health_action_help','neutral':'health_pending_help','healthy':'health_healthy_help'}[tone]) }}</p>
+      </div>
+      {% if health.at %}
+        <dl class="compact-facts">
+          <div><dt>{{ t('health_online') }}</dt><dd>{{ health.online }}/{{ health.enabled }}</dd></div>
+          <div><dt>{{ t('health_issues') }}</dt><dd>{{ health.issues }}</dd></div>
+          <div><dt>{{ t('health_uptime') }}</dt><dd>{{ (health.uptime // 3600) }} h {{ ((health.uptime % 3600)//60) }} min</dd></div>
+          {% if health.sensors|default({}) and health.sensors.temperature is defined %}
+          <div><dt>{{ t('health_temperature') }}</dt><dd>{{ health.sensors.temperature.value }} °C</dd></div>
+          {% endif %}
+          <div><dt>{{ t('health_last_update') }}</dt><dd>{{ local_time(health.at) }}</dd></div>
+        </dl>
+      {% endif %}
+    </div>
+  {% elif group == 'core' %}
+    {{ checks(health.checks.items()|rejectattr('0', 'in', ('storage', 'buffer'))) }}
+    {% for key, reading in (health.sensors|default({})).items() %}
+      {% if key != 'throttle_count' %}
+        <p>{{ t('health_' ~ key) }} · {{ t('health_scope_' ~ reading.scope) }} · {{ reading.value }} {{ '°C' if key == 'temperature' else '%' }}</p>
+      {% endif %}
+    {% endfor %}
+  {% elif group == 'storage' %}
+    {{ checks(health.checks.items()|selectattr('0', 'in', ('storage', 'buffer'))) }}
+    {% if health.free is defined and health.free is not none %}
+      <p>{{ t('capacity_memory_free_storage') }} {{ (health.free / 1073741824)|round(1) }} GiB · {{ t('capacity_memory_reserve') }} {{ health.reserve }} GiB</p>
+    {% endif %}
+    {% if health.buffer %}
+      {% set buffer = health.buffer %}
+      <p>{{ t('capacity_buffer_configured') }} {{ (buffer.configured / 1048576)|int }} MiB · {{ t('capacity_buffer') }} {{ (buffer.used / 1048576)|round(1) }} / {{ (buffer.effective / 1048576)|round(1) }} MiB</p>
+      <p>{{ t('capacity_buffer_reason_' ~ buffer.reason) }}
+        {% if buffer.mount_capacity %} · tmpfs {{ (buffer.mount_free / 1048576)|round(1) }} / {{ (buffer.mount_capacity / 1048576)|round(1) }} MiB{% endif %}
+      </p>
+      <p>{{ t('capacity_buffer_backlog') }} {{ buffer.cameras.values()|sum(attribute='pending') }} · {{ t('capacity_buffer_failures') }} {{ buffer.cameras.values()|sum(attribute='failures') }} · {{ t('capacity_buffer_fallbacks') }} {{ buffer.fallbacks }}</p>
+      <ul class="check-list">
+      {% for id, spool in buffer.cameras.items() %}
+        <li><a href="#camera-{{ id }}">{{ spool.name }}</a>
+          <span>{{ t('capacity_buffer_mode_' ~ spool.mode) }}{% if spool.reason %} · {{ t('capacity_buffer_reason_' ~ spool.reason) }}{% endif %}</span>
+        </li>
+      {% endfor %}
+      </ul>
+    {% endif %}
+  {% elif group == 'events' %}
+    <ul class="check-list">
+      {% for event in health.events %}
+        <li><strong>{{ health.names.get(event.camera, '') }} {{ t('health_' ~ event.component) }}</strong>
+          <span>{{ t('health_state_' ~ event.state) }} · {{ event.at|session_date }}{% if event.duration is defined and event.duration is not none %} · {{ event.duration|int }} s{% endif %}</span>
+        </li>
+      {% else %}<li>{{ t('health_no_events') }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+{% endmacro %}
+{% for group in ('overview', 'core', 'storage', 'events') %}
+  <div data-health-live="{{ group }}">{{ health_block(group) }}</div>
+{% endfor %}
+{% for id in health.cameras %}
+  <div data-health-live="camera-{{ id }}">{{ camera_runtime(id) }}</div>
+{% endfor %}

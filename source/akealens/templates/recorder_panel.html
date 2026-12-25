@@ -1,0 +1,61 @@
+{% if incidents is defined %}
+{% from 'diagnostic_widgets.html' import local_time with context %}
+{% set expires, scope = incidents.mode %}
+<section class="card app-card settings-category" id="recorder-diagnostics">
+  <div class="setting-help-row">
+    <h2 class="h5">{{ t('rec_diag') }}</h2>
+    {{ info('rec_enabled', t('rec_diag'), [t('rec_help'), t('rec_note'), t('rec_window'),
+        t('rec_auto') ~ ' · ' ~ t('stream_diag_timing') ~ ' · ' ~ t('stream_diag_delay') ~ ' · ' ~ t('stream_diag_late') ~ '.',
+        t('rec_read'),
+        'RAM · 512 × ' ~ t('Kamera') ~ ' · max. 64 · ' ~ t('rec_retention') ~ ' · 16 MiB']|join(' ')) }}
+  </div>
+  <h3 class="h5">{{ t('rec_extended') }} · {{ t('Deaktiviert' if expires <= now else 'Aktiv') }}</h3>
+  <form method="post" action="{{ url_for('recorder_mode') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if expires > now %}
+    <p role="status">{{ t('rec_until') }} {{ local_time(expires) }} · {{ ((expires-now)/60)|round(0,'ceil')|int }} min ·
+      {% if scope %}{% for camera in credential_sources if camera.id in scope %}{{ camera.name }} {% endfor %}
+      {% else %}{{ t('rec_all') }}{% endif %}
+      <button class="btn btn-neutral btn-sm" name="action" value="stop">{{ t('rec_stop') }}</button></p>
+    {% endif %}
+    <fieldset>
+      <legend class="h5">{{ t('Kameras') }} · {{ t('default') }} — {{ t('rec_all') }}</legend>
+      {% for camera in credential_sources %}
+      <label class="settings-check"><input type="checkbox" name="camera" value="{{ camera.id }}" {% if expires > now and camera.id in scope %}checked{% endif %}> {{ camera.name }}</label>
+      {% endfor %}
+    </fieldset>
+    <div class="settings-actions">
+      {% if expires <= now %}<select class="form-control" name="hours" aria-label="{{ t('rec_mode') }}"><option value="24">24 h</option><option value="48">48 h</option></select>
+      <button class="btn btn-primary" name="action" value="start">{{ t('rec_mode') }}</button>{% endif %}
+      </div><hr><h3 class="h5">{{ t('rec_manual') }}</h3><div class="settings-actions">
+      <button class="btn btn-neutral" name="action" value="snapshot" {% if not credential_sources %}disabled{% endif %}>{{ t('rec_snapshot') }}</button>
+    </div>
+  </form>
+  <p>{{ t('rec_window') }}</p>
+  <output id="collection" data-url="{{ url_for('collection') }}" data-pending="{{ request.args.get('collecting','0') }}" aria-live="polite"></output>
+  <h3 class="h5">{{ t("rec_saved") }}</h3><div id="report-list">
+  {% if incidents.errors %}<p role="alert">{{ t('rec_loss') }} · {{ incidents.errors }}</p>{% endif %}
+  {% set reasons={'timing':'stream_diag_timing','delay':'stream_diag_delay','segment_stall':'stream_diag_late','hole':'stream_diag_hole','assembly_mismatch':'stream_diag_assembly'} %}
+  {% for report in reports %}
+    <details class="check-details">
+      <summary>{{ local_time(report.started) }} · {{ t('Kamera') }} {{ report.camera }}{% for c in credential_sources if c.id==report.camera %} {{ c.name }}{% endfor %} · {% if report.trigger=='snapshot' %}{{ t('rec_manual') }}{% else %}{{ t('rec_auto') }} · {{ t(reasons[report.trigger]) if report.trigger in reasons else report.trigger }}{% endif %} · {{ t('integrity_partial' if not report.complete or report.counts.get('truncated') else 'capacity_completed') }} · {{ report.counts.get('prehistory_seconds',0) }} / 120 s</summary>
+      <p>{{ local_time(report.started) }} – {{ local_time(report.updated) }}</p>
+      {% for event, count in report.counts.items() %}<span class="diagnostic-note">{{ event }} × {{ count }}</span> {% endfor %}
+      <ol>
+        {% for mono, at, run, event, data in report.timeline %}
+        <li>{{ local_time(at) }} · #{{ run }} · <code>{{ event }} {{ data|tojson }}</code></li>
+        {% endfor %}
+      </ol>
+    </details>
+  {% endfor %}
+  {% if reports %}<a href="{{ url_for('recorder_export') }}">{{ t('rec_export') }} (JSON)</a>{% else %}<button disabled>{{ t('rec_export') }} (JSON)</button>{% endif %}
+  {% if reports %}
+  <form method="post" action="{{ url_for('recorder_mode') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label><input required type="checkbox" name="confirm" value="yes"> {{ t('rec_clear_all') }}</label>
+    <button class="btn btn-neutral" name="action" value="clear">{{ t('rec_clear') }}</button>
+  </form>
+  {% endif %}
+  </div>
+</section>
+{% endif %}

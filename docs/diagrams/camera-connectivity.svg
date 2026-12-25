@@ -1,0 +1,86 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1130" viewBox="0 0 1440 1130">
+  <title>Akealens   /   Camera connectivity</title>
+  <desc>Tapo C200 and C210   ·   LAN defaults   ·   Arrows show who initiates each connection. Media can travel in the reverse direction.</desc>
+  <defs />
+  <rect width="100%" height="100%" fill="#FFFFFF" />
+  <text x="36" y="51.88" fill="#132F46" style="font-family:Arial,sans-serif;font-size:32px;font-weight:700" text-anchor="start">Akealens   /   Camera connectivity</text>
+  <text x="36" y="88.12" fill="#405D71" style="font-family:Arial,sans-serif;font-size:18px;font-weight:400" text-anchor="start">Tapo C200 and C210   ·   LAN defaults   ·   Arrows show who initiates each connection. Media can travel in the reverse direction.</text>
+  <text x="236.0" y="133.44" fill="#405D71" style="font-family:Arial,sans-serif;font-size:16px;font-weight:700" text-anchor="middle">AKEALENS  /  DOCKER HOST</text>
+  <text x="720.0" y="133.44" fill="#405D71" style="font-family:Arial,sans-serif;font-size:16px;font-weight:700" text-anchor="middle">PROTOCOL  /  DESTINATION</text>
+  <text x="1204.0" y="133.44" fill="#405D71" style="font-family:Arial,sans-serif;font-size:16px;font-weight:700" text-anchor="middle">CAMERA  /  LAN</text>
+  <rect x="36" y="160" width="400" height="86" fill="#E4F6F0" stroke="#097565" rx="8" stroke-width="1.6" />
+  <text x="236.0" y="198.8" fill="#097565" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">FFmpeg recorder</text>
+  <text x="236.0" y="220.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Configured recording profile</text>
+  <rect x="1004" y="160" width="400" height="86" fill="#E4F6F0" stroke="#097565" rx="8" stroke-width="1.6" />
+  <text x="1204.0" y="198.8" fill="#097565" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">RTSP server</text>
+  <text x="1204.0" y="220.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">stream1 (HD) or stream2 (SD)</text>
+  <line x1="439.0" y1="209.88" x2="1000.0" y2="209.88" stroke="#097565" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="1004,209.88 992.0,214.88 992.0,204.88" fill="#097565" />
+  <text x="720.0" y="189.12" fill="#097565" style="font-family:Arial,sans-serif;font-size:18px;font-weight:700" text-anchor="middle">RTSP   ·   TCP 554</text>
+  <rect x="36" y="268" width="400" height="86" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="236.0" y="306.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">go2rtc</text>
+  <text x="236.0" y="328.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Direct source when required</text>
+  <rect x="1004" y="268" width="400" height="86" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="1204.0" y="306.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">RTSP server</text>
+  <text x="1204.0" y="328.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Other profile or missing recorder copy</text>
+  <line x1="439.0" y1="317.88" x2="1000.0" y2="317.88" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="1004,317.88 992.0,322.88 992.0,312.88" fill="#195FAD" />
+  <text x="720.0" y="297.12" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:18px;font-weight:700" text-anchor="middle">RTSP   ·   TCP 554</text>
+  <rect x="36" y="376" width="400" height="86" fill="#FFF1E1" stroke="#AB4A0C" rx="8" stroke-width="1.6" />
+  <text x="236.0" y="414.8" fill="#AB4A0C" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Emergency FFmpeg</text>
+  <text x="236.0" y="436.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Direct HLS input without go2rtc</text>
+  <rect x="1004" y="376" width="400" height="86" fill="#FFF1E1" stroke="#AB4A0C" rx="8" stroke-width="1.6" />
+  <text x="1204.0" y="414.8" fill="#AB4A0C" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">RTSP server</text>
+  <text x="1204.0" y="436.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Opposite of the recording profile</text>
+  <line x1="439.0" y1="425.88" x2="1000.0" y2="425.88" stroke="#AB4A0C" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="1004,425.88 992.0,430.88 992.0,420.88" fill="#AB4A0C" />
+  <text x="720.0" y="405.12" fill="#AB4A0C" style="font-family:Arial,sans-serif;font-size:18px;font-weight:700" text-anchor="middle">RTSP   ·   TCP 554</text>
+  <rect x="36" y="484" width="400" height="86" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="236.0" y="522.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">ONVIF client</text>
+  <text x="236.0" y="544.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Capabilities, subscription and PTZ</text>
+  <rect x="1004" y="484" width="400" height="86" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="1204.0" y="522.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">ONVIF services</text>
+  <text x="1204.0" y="544.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Events and supported controls</text>
+  <line x1="439.0" y1="533.88" x2="1000.0" y2="533.88" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="1004,533.88 992.0,538.88 992.0,528.88" fill="#195FAD" />
+  <text x="720.0" y="513.12" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:18px;font-weight:700" text-anchor="middle">SOAP over HTTP   ·   TCP 2020</text>
+  <rect x="36" y="592" width="400" height="86" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="236.0" y="630.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">ONVIF webhook</text>
+  <text x="236.0" y="652.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Private Docker host address</text>
+  <rect x="1004" y="592" width="400" height="86" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="1204.0" y="630.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Event notifications</text>
+  <text x="1204.0" y="652.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Camera calls the subscribed URL</text>
+  <line x1="1001.0" y1="641.88" x2="440.0" y2="641.88" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="436,641.88 448.0,636.88 448.0,646.88" fill="#195FAD" />
+  <text x="720.0" y="621.12" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:18px;font-weight:700" text-anchor="middle">HTTP POST   ·   TCP 8081</text>
+  <rect x="36" y="700" width="400" height="86" fill="#EFF4F7" stroke="#405D71" rx="8" stroke-width="1.6" />
+  <text x="236.0" y="738.8" fill="#405D71" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Local Tapo client</text>
+  <text x="236.0" y="760.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Device information and settings</text>
+  <rect x="1004" y="700" width="400" height="86" fill="#EFF4F7" stroke="#405D71" rx="8" stroke-width="1.6" />
+  <text x="1204.0" y="738.8" fill="#405D71" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Local management</text>
+  <text x="1204.0" y="760.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">KLAP, TPAP or legacy transport</text>
+  <line x1="439.0" y1="749.88" x2="1000.0" y2="749.88" stroke="#405D71" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="1004,749.88 992.0,754.88 992.0,744.88" fill="#405D71" />
+  <text x="720.0" y="729.12" fill="#405D71" style="font-family:Arial,sans-serif;font-size:18px;font-weight:700" text-anchor="middle">Tapo API   ·   TCP 443</text>
+  <rect x="36" y="808" width="400" height="86" fill="#F6EEFC" stroke="#80429E" rx="8" stroke-width="1.6" />
+  <text x="236.0" y="846.8" fill="#80429E" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">go2rtc talkback</text>
+  <text x="236.0" y="868.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Separate WebRTC audio peer</text>
+  <rect x="1004" y="808" width="400" height="86" fill="#F6EEFC" stroke="#80429E" rx="8" stroke-width="1.6" />
+  <text x="1204.0" y="846.8" fill="#80429E" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Camera speaker</text>
+  <text x="1204.0" y="868.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Uses the configured Tapo password</text>
+  <line x1="439.0" y1="857.88" x2="1000.0" y2="857.88" stroke="#80429E" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="1004,857.88 992.0,862.88 992.0,852.88" fill="#80429E" />
+  <text x="720.0" y="837.12" fill="#80429E" style="font-family:Arial,sans-serif;font-size:18px;font-weight:700" text-anchor="middle">Tapo audio   ·   TCP 8800</text>
+  <rect x="36" y="916" width="400" height="86" fill="#EFF4F7" stroke="#405D71" rx="8" stroke-width="1.6" />
+  <text x="236.0" y="954.8" fill="#405D71" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Optional ping history</text>
+  <text x="236.0" y="976.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Reachability diagnostics</text>
+  <rect x="1004" y="916" width="400" height="86" fill="#EFF4F7" stroke="#405D71" rx="8" stroke-width="1.6" />
+  <text x="1204.0" y="954.8" fill="#405D71" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Network stack</text>
+  <text x="1204.0" y="976.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Echo reply if permitted</text>
+  <line x1="439.0" y1="965.88" x2="1000.0" y2="965.88" stroke="#405D71" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="1004,965.88 992.0,970.88 992.0,960.88" fill="#405D71" />
+  <text x="720.0" y="945.12" fill="#405D71" style="font-family:Arial,sans-serif;font-size:18px;font-weight:700" text-anchor="middle">ICMP Echo   ·   No port</text>
+  <text x="720.0" y="1058.12" fill="#132F46" style="font-family:Arial,sans-serif;font-size:18px;font-weight:700" text-anchor="middle">The RTSP rows show possible routes. A shared recorder copy avoids a second camera connection for the same profile.</text>
+  <text x="720.0" y="1094.78" fill="#405D71" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">FFmpeg requests RTSP over TCP. Allow the webhook from the camera LAN only. Keep camera ports and the webhook private.</text>
+</svg>

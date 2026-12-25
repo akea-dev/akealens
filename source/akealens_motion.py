@@ -1,0 +1,1552 @@
+"""Motion detection, ring buffer and reliable local event archiving."""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+import hashlib
+import json
+import os
+import queue
+import re
+import secrets
+import socket
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+import subprocess
+import math
+from xml.sax.saxutils import escape
+from xml.etree import ElementTree
+import threading
+import time
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+
+
+from akealens_storage.base import StorageError
+from akealens.application_log import history, PROPERTIES
+from durable_files import ensure_dir, publish, sync_dir, sync_file, write_json
+from akealens.quarantine import LOCK as quarantine_lock
+from timeline_metadata import metadata_path, read_metadata, write_metadata
+from akealens_recorder import FILE_RE, log
+from motion_policy import MotionPolicy, MotionReceipt, MOTION_SOURCES, Receipt, local_receipt, people_only, property_name
+from coverage_map import tolerance
+from join_evidence import annotate, correct_tails, JoinEvidence, partition
+from mp4_coverage import GAP_TOLERANCE, MAX_COVERAGE_RANGES, segment_coverage, segment_intervals, segment_profile
+from recording_activity import recording_id
+from recording_validation import media_identity, plausible_duration, validated_duration, validated_media, wallclock_valid
+from timeline_index import current_key, store_duration
+
+# the camera's subscription is short-lived: ask for a new one before it expires
+SUBSCRIPTION_SECONDS = 300
+MAX_UNQUALIFIED_SECONDS = 1800
+MAX_UNQUALIFIED_BYTES = 512 * 1024**2
+
+WSSE = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
+WSU = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"
+PASSWORD_DIGEST = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest"
+BASE64_ENCODING = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-soap-message-security-1.0#Base64Binary"
+
+
+def _ignore(kind, detail=""):
+    """Default status sink: the single-user programs only log."""
+
+
+# ---------- ONVIF motion events ----------
+
+def soap_envelope(ctx, body):
+    """SOAP message with a WS-Security UsernameToken (password digest), as ONVIF requires."""
+    nonce = os.urandom(16)
+    created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    digest = base64.b64encode(hashlib.sha1(nonce + created.encode() + ctx.password.encode()).digest()).decode()
+    return (
+        '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Header>'
+        f'<wsse:Security xmlns:wsse="{WSSE}" xmlns:wsu="{WSU}"><wsse:UsernameToken>'
+        f'<wsse:Username>{escape(ctx.user)}</wsse:Username>'
+        f'<wsse:Password Type="{PASSWORD_DIGEST}">{digest}</wsse:Password>'
+        f'<wsse:Nonce EncodingType="{BASE64_ENCODING}">{base64.b64encode(nonce).decode()}</wsse:Nonce>'
+        f'<wsu:Created>{created}</wsu:Created></wsse:UsernameToken></wsse:Security></s:Header>'
+        f'<s:Body>{body}</s:Body></s:Envelope>'
+    ).encode()
+
+
+def soap(ctx, url, body, timeout=30):
+    """POST a SOAP message over a plain socket.
+
+    http.client and urllib hang on this camera: it does not close the connection or give a usable
+    Content-Length for every reply, so we read until the end of the SOAP envelope instead.
+    """
+    host, path = re.match(r"https?://([^/]+)(/.*)", url).groups()
+    if host.startswith("["):  # an IPv6 literal: [address]:port
+        name, _, rest = host[1:].partition("]")
+        port = rest.lstrip(":")
+    else:
+        name, _, port = host.partition(":")
+    payload = soap_envelope(ctx, body)
+    head = (f"POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/soap+xml; charset=utf-8\r\n"
+            f"Content-Length: {len(payload)}\r\n\r\n").encode()
+    data = b""
+    with socket.create_connection((name, int(port or 80)), timeout=timeout) as sock:
+        sock.sendall(head + payload)
+        while not data.rstrip().endswith(b"Envelope>"):
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    reply = data.decode(errors="replace")
+    status = reply.split("\r\n", 1)[0]
+    if " 200 " not in status or "Fault>" in reply:
+        raise RuntimeError(f"ONVIF error: {status} {ctx.scrub(reply[-300:])}")
+    return reply
+
+
+def reach(ctx, url):
+    """The camera advertises its LAN address: swap in the host and port we actually reach it on."""
+    return re.sub(r"//[^/]+/", f"//{ctx.onvif_netloc}/", url, count=1)
+
+
+def notification_items(reply):
+    """Decode bounded wire facts without applying recording configuration."""
+    if re.search(r'<!\s*(DOCTYPE|ENTITY)', reply, re.I):
+        raise ValueError('ONVIF document type is not supported')
+    try:
+        root = ElementTree.fromstring(reply)
+    except ElementTree.ParseError as err:
+        # Some devices omit namespace declarations on otherwise usable messages.
+        notes = re.findall(r"<[^>]*NotificationMessage[^>]*>.*?</[^>]*NotificationMessage>", reply, re.S)
+        if not notes:
+            raise ValueError('invalid ONVIF XML') from err
+        for note in notes:
+            topic = re.search(r"<(?:[\w.-]+:)?Topic(?:\s[^>]*)?>([^<]*)<", note)
+            # Match complete quoted attributes so their contents cannot be
+            # mistaken for a property name or operation.
+            tag_attrs = r"""((?:[^>'"]|"[^"]*"|'[^']*')*)"""
+            attr = r"""([\w.:-]+)\s*=\s*(['"])(.*?)\2"""
+            operation = ''
+            for message in re.findall(r"<(?:[\w.-]+:)?Message\b" + tag_attrs + ">", note, re.S):
+                fields = {key: value for key, _, value in re.findall(attr, message, re.S)}
+                if 'PropertyOperation' in fields:
+                    operation = fields['PropertyOperation']
+            for attributes in re.findall(r"<(?:[\w.-]+:)?SimpleItem\b" + tag_attrs + ">", note, re.S):
+                fields = {key: value for key, _, value in re.findall(attr, attributes, re.S)}
+                if 'Name' in fields and 'Value' in fields:
+                    item = notification_item(fields['Name'], fields['Value'], topic[1] if topic else '', operation)
+                    if item:
+                        yield item
+        return
+
+    def tag(node):
+        return node.tag.rsplit('}', 1)[-1]
+
+    for note in root.iter():
+        if tag(note) != 'NotificationMessage':
+            continue
+        topic = next((child.text or '' for child in note if tag(child) == 'Topic'), '')
+        message = next((node for node in note.iter() if tag(node) == 'Message' and
+                        ('PropertyOperation' in node.attrib or any(tag(child) == 'Data' for child in node))), note)
+        data = [node for node in message.iter() if tag(node) == 'Data']
+        for node in (item for parent in (data or [message]) for item in parent.iter()):
+            if tag(node) == 'SimpleItem':
+                item = notification_item(node.get('Name', ''), node.get('Value', ''), topic,
+                                         message.get('PropertyOperation', ''))
+                if item:
+                    yield item
+
+
+def notification_item(name, raw_value, topic, operation):
+    name = name.lower()
+    if not re.fullmatch(r'[a-z0-9_.-]{1,64}', name):
+        return ('__parse_error__', None, '', '')
+    value = raw_value.lower()
+    state = value in ('1', 'true') if value in ('0', '1', 'false', 'true') else None
+    topic = topic.strip()
+    if not re.fullmatch(r'[a-zA-Z0-9_:./-]{1,128}', topic):
+        topic = ''
+    return name, state, topic, operation.lower()[:24]
+
+
+def recorder_items(ctx, items):
+    for item in items:
+        name, _, topic, _ = item
+        if name in ctx.motion_events or any(word in name + topic.lower() for word in
+                                            ('motion', 'person', 'people', 'animal', 'pet', 'vehicle', 'detect', 'alarm')):
+            yield item
+
+
+def detection_items(ctx, reply):
+    yield from recorder_items(ctx, notification_items(reply))
+
+
+def motion_states(ctx, reply):
+    for name, state, topic, *_ in detection_items(ctx, reply):
+        if state is not None and (prop := property_name(name, topic)) is not None:
+            yield prop, state
+
+
+def audit_detection(ctx, at, items, values=None):
+    if ctx.audit_detection:
+        try:
+            if values is None:
+                ctx.audit_detection(at, items)
+            else:
+                ctx.audit_detection(at, items, values)
+        except Exception:
+            log.warning("Detection audit unavailable; recorder delivery continues")
+
+def deliver_detection(ctx, receipt, found, events, states, report):
+    """Deliver a batch in wire order using its single local receipt."""
+    found = tuple(found)
+    # Both consumers see the same immutable settings even if a callback
+    # publishes another snapshot before this batch leaves the queue.
+    values = ctx.rotation_settings() if ctx.policy_slot and ctx.rotation_settings else None
+    audit_detection(ctx, receipt, found, values)
+    report("onvif_notification", receipt.wall)
+    received_count = len(found)
+    found = tuple(recorder_items(ctx, found))
+    if ctx.motion_watchdog is not None:
+        ctx.motion_watchdog.initialized(found)
+    changes = 0
+    summary = {}
+    for name, value, topic, operation in found:
+        prop = property_name(name, topic)
+        if prop is not None and value is not None and states.get(prop) != value:
+            states[prop] = value
+            changes += 1
+            summary[PROPERTIES.get(prop,'Unknown')] = 'true' if value else 'false'
+        elif prop is None or value is None:
+            summary['Unknown'] = 'unknown'
+        item = (receipt, name, value, topic, operation)
+        events.put(item if values is None else (*item, values))
+    if len(found) < received_count:
+        summary["Unknown"] = "unknown"
+    if summary:
+        history.event('ONVIF','Notification',ctx,**summary)
+    return changes
+
+
+def unsubscribe(ctx, pull_url):
+    """Best-effort cleanup so reconnects do not accumulate camera subscriptions."""
+    try:
+        soap(ctx, pull_url,
+             '<Unsubscribe xmlns="http://docs.oasis-open.org/wsn/b-2"/>', timeout=5)
+    except Exception:
+        pass
+
+
+# Token-addressed ONVIF callback shared by camera workers.
+_WEBHOOK_LOCK = threading.RLock()
+_WEBHOOK_ROUTES = {}
+_WEBHOOK_SERVER = None
+
+
+def _start_webhook_server():
+    global _WEBHOOK_SERVER
+    with _WEBHOOK_LOCK:
+        if _WEBHOOK_SERVER is not None:
+            return
+        port = int(os.getenv("ONVIF_WEBHOOK_PORT", "8081"))
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            timeout = 10  # Bound idle header/body reads on camera callback sockets.
+
+            def reply(self, status, body=b"", content_type="text/plain; charset=utf-8"):
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+
+            def log_message(self, fmt, *args):
+                return  # request path contains the bearer token
+
+            def do_GET(self):
+                self.reply(200, b"ok") if self.path == "/healthz" else self.reply(404)
+
+            def do_POST(self):
+                with _WEBHOOK_LOCK:
+                    route = _WEBHOOK_ROUTES.get(urlsplit(self.path).path)
+                if route is None:
+                    self.reply(404)
+                    return
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    self.reply(400)
+                    return
+                if size < 1 or size > 262144:
+                    self.reply(413)
+                    return
+                try:
+                    raw = self.rfile.read(size)
+                    if len(raw) != size:
+                        self.reply(400)
+                        return
+                except (OSError, ValueError):
+                    self.reply(400, b"invalid ONVIF event")
+                    return
+                ctx, events, states, guard, report = route
+                changes = 0
+                with guard:
+                    receipt = Receipt.now()
+                    with _WEBHOOK_LOCK:
+                        registered = _WEBHOOK_ROUTES.get(urlsplit(self.path).path) is route
+                    if not registered or (ctx.drain and ctx.drain.cutoff is not None):
+                        self.reply(404)
+                        return
+                    try:
+                        found = tuple(notification_items(raw.decode("utf-8")))
+                    except (UnicodeError, ValueError):
+                        audit_detection(ctx, receipt, (('__parse_error__', None, '', ''),))
+                        self.reply(400, b"invalid ONVIF event")
+                        return
+                    changes = deliver_detection(ctx, receipt, found, events, states, report)
+                if changes:
+                    log.info("onvif webhook: received %d state change(s)", changes)
+                body = (b'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
+                        b'<s:Body/></s:Envelope>')
+                self.reply(200, body, "application/soap+xml; charset=utf-8")
+
+            def do_HEAD(self):
+                self.reply(200) if self.path == "/healthz" else self.reply(404)
+
+        class Server(ThreadingHTTPServer):
+            daemon_threads = True
+            allow_reuse_address = True
+
+        _WEBHOOK_SERVER = Server(("0.0.0.0", port), Handler)
+        _WEBHOOK_SERVER.worker = threading.Thread(target=_WEBHOOK_SERVER.serve_forever,
+                                                 name="onvif-webhook", daemon=True)
+        _WEBHOOK_SERVER.worker.start()
+        log.info("onvif webhook listener ready on port %d", port)
+
+
+def webhook_running():
+    return bool(_WEBHOOK_SERVER and _WEBHOOK_SERVER.worker.is_alive())
+
+
+def _register_webhook(ctx, events, report=_ignore):
+    base_url = os.getenv("ONVIF_WEBHOOK_BASE_URL", "").strip().rstrip("/")
+    parts = urlsplit(base_url)
+    if parts.scheme != "http" or not parts.netloc or parts.path not in ("", "/"):
+        raise RuntimeError("ONVIF_WEBHOOK_BASE_URL must be http://host:port")
+    _start_webhook_server()
+    token = secrets.token_urlsafe(32)
+    path = "/onvif/notify/" + token
+    with _WEBHOOK_LOCK:
+        _WEBHOOK_ROUTES[path] = (ctx, events, {}, ctx.motion_ingress or threading.Lock(), report)
+    return token, base_url + path
+
+
+def _unregister_webhook(token):
+    if token:
+        with _WEBHOOK_LOCK:
+            route = _WEBHOOK_ROUTES.pop("/onvif/notify/" + token, None)
+        if route is not None:
+            # Let an accepted callback finish before enqueuing the disconnect reset.
+            with route[3]:
+                pass
+
+
+def subscribe_webhook(ctx, callback_url):
+    device = f"http://{ctx.onvif_netloc}/onvif/device_service"
+    caps = soap(ctx, device, '<GetCapabilities xmlns="http://www.onvif.org/ver10/device/wsdl">'
+                             '<Category>All</Category></GetCapabilities>')
+    found = re.search(r"<[^>]*Events[^>]*>\s*<[^>]*XAddr[^>]*>([^<]+)<", caps)
+    events_url = reach(ctx, found[1]) if found else f"http://{ctx.onvif_netloc}/onvif/service"
+    body = (
+        '<Subscribe xmlns="http://docs.oasis-open.org/wsn/b-2">'
+        '<ConsumerReference><wsa:EndpointReference xmlns:wsa="http://www.w3.org/2005/08/addressing">'
+        f'<wsa:Address>{callback_url}</wsa:Address>'
+        '</wsa:EndpointReference></ConsumerReference>'
+        f'<InitialTerminationTime>PT{SUBSCRIPTION_SECONDS + 30}S</InitialTerminationTime>'
+        '</Subscribe>'
+    )
+    reply = soap(ctx, events_url, body)
+    address = re.search(r"SubscriptionReference>.*?Address[^>]*>([^<]+)<", reply, re.S)
+    if not address:
+        raise RuntimeError("camera returned no webhook subscription reference")
+    return reach(ctx, address[1])
+
+
+def renew_webhook(ctx, subscription_url):
+    return soap(ctx, subscription_url,
+                '<Renew xmlns="http://docs.oasis-open.org/wsn/b-2">'
+                f'<TerminationTime>PT{SUBSCRIPTION_SECONDS + 30}S</TerminationTime>'
+                '</Renew>', timeout=15)
+
+
+class MotionWatchdog:
+    """Coordinate one optional synchronization request per silent interval."""
+    def __init__(self, timeout):
+        self.grace = min(timeout / 2, 30)
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.current = (None, None)
+        self.attempted = None
+        self.initial = None
+
+    def confirm(self, source, last_active):
+        with self.lock:
+            current = (source, last_active)
+            if current != self.current:
+                self.current = current
+                self.wake.set()
+
+    def remaining(self, now):
+        with self.lock:
+            source, at = self.current
+            if at is None or self.current == self.attempted:
+                return math.inf
+            return max(0, at + self.grace - now)
+
+    def request(self):
+        with self.lock:
+            self.attempted = self.current
+            self.initial = set()
+
+    def initialized(self, items):
+        with self.lock:
+            if self.initial is not None:
+                self.initial.update(property_name(name, topic) for name, value, topic, operation in items
+                                    if value is not None and operation == 'initialized')
+
+    def response(self):
+        with self.lock:
+            items, self.initial = self.initial, None
+            source, _ = self.current
+            if items and (source in items if source else any(p in items for p in MOTION_SOURCES)):
+                return 'authoritative initialized state observed'
+            return 'partial initialized state observed' if items and items - {None} else 'no initialized state observed'
+
+
+def onvif_loop(ctx, events, stop, report=_ignore):
+    backoff = 5
+
+    while not stop.is_set():
+        token = subscription = None
+        failed = False
+
+        try:
+            token, callback = _register_webhook(ctx, events, report)
+            subscription = subscribe_webhook(ctx, callback)
+            backoff = 5
+            report("online", "")
+
+            watchdog = ctx.motion_watchdog
+            sync_supported = True
+            response_due = math.inf
+
+            def sync_state(reason):
+                nonlocal sync_supported, response_due
+                if not sync_supported or not ctx.option('motion_sync_enabled', ctx.motion_sync_enabled) or stop.is_set():
+                    return
+                if watchdog is not None:
+                    if response_due != math.inf:
+                        log.info("onvif %s: synchronization %s", ctx.name, watchdog.response())
+                    watchdog.request()
+                log.info("onvif %s: synchronization requested (%s)", ctx.name, reason)
+                try:
+                    soap(ctx, subscription, '<SetSynchronizationPoint xmlns="http://www.onvif.org/ver10/events/wsdl"/>', timeout=5)
+                except Exception as err:
+                    # Keep the working subscription and avoid retry loops on unsupported cameras.
+                    sync_supported = False
+                    if watchdog is not None:
+                        watchdog.response()
+                    response_due = math.inf
+                    message = ctx.scrub(str(err))
+                    status = 'unsupported' if 'actionnotsupported' in message.lower() else 'failed'
+                    log.info("onvif %s: synchronization %s: %s", ctx.name, status, message)
+                else:
+                    log.info("onvif %s: synchronization accepted; awaiting initialized state", ctx.name)
+                    if watchdog is not None:
+                        response_due = time.monotonic() + 5
+
+            renewal = time.monotonic() + SUBSCRIPTION_SECONDS - 45
+            sync_state('subscription')
+            while not stop.is_set():
+                now = time.monotonic()
+                if now >= response_due:
+                    log.info("onvif %s: synchronization %s", ctx.name, watchdog.response())
+                    response_due = math.inf
+                if now >= renewal:
+                    renew_webhook(ctx, subscription)
+                    renewal = time.monotonic() + SUBSCRIPTION_SECONDS - 45
+                    report("online", "renewed")
+                    sync_state('renewal')
+                    continue
+                if watchdog is None:
+                    stop.wait(max(0, renewal - now))
+                    continue
+                watchdog.wake.clear()
+                if stop.is_set():
+                    break
+                silence = watchdog.remaining(now) if sync_supported and ctx.option(
+                    'motion_sync_enabled', ctx.motion_sync_enabled) else math.inf
+                if silence == 0 and response_due == math.inf:
+                    # A nearby renewal can satisfy the same request, but never
+                    # defer the watchdog all the way to the freshness deadline.
+                    if renewal - now <= min(5, watchdog.grace / 2):
+                        silence = math.inf
+                    else:
+                        sync_state('motion silence')
+                        continue
+                if response_due != math.inf:
+                    silence = math.inf  # Keep one initialized-response window in flight.
+                watchdog.wake.wait(max(0, min(silence, renewal - now, response_due - now)))
+
+        except Exception as err:
+            failed = True
+            message = ctx.scrub(str(err))
+            log.warning(
+                "onvif webhook: %s (retry within %ss)",
+                message, backoff
+            )
+            report("offline", message)
+
+        finally:
+            _unregister_webhook(token)
+
+            if subscription:
+                unsubscribe(ctx, subscription)
+
+            # Reset stale motion states after a disconnect.
+            if token and not stop.is_set():
+                with ctx.motion_ingress or nullcontext():
+                    receipt = Receipt.now()
+                    audit_detection(ctx, receipt, [('__reset__', False, '', 'reset')])
+                    events.put((receipt, "__reset__", False))
+
+        if failed:
+            if ctx.recovery:
+                ctx.recovery.wait("onvif", (ctx.onvif_address, ctx.onvif_port), stop, backoff)
+            else:
+                stop.wait(backoff)
+            backoff = min(backoff * 2, 120)
+
+# ---------- ring buffer and events ----------
+
+@dataclass
+class Event:
+    start: float  # epoch seconds of the first motion
+    end: float    # recording stops here, unless late motion pushes it further
+    continuation: bool = False  # no repeated pre-roll on an intentional continuous-motion split
+    interrupted: bool = False
+    qualified: bool = True
+    episode_id: str | None = None
+    episode_start: float | None = None
+    part: int = 0
+    final: bool = False
+    pre: int | None = None
+    nominal: int | None = None
+    stop_reason: str | None = None
+
+
+def segments(ctx):
+    """Ring buffer files as (epoch second the segment starts at, path), oldest first."""
+    paths = {p.name: p for p in ctx.buffer_dir.glob("*.mp4")}
+    if ctx.segment_spool:
+        spool = ctx.segment_spool
+        with spool.lock:
+            paths.update({name: path for name, (path, _) in spool.ram_files.items()})
+    found = []
+    for path in paths.values():
+        match = FILE_RE.match(path.name)
+        if match and not path.is_symlink():
+            stamp = datetime.strptime(match[1] + match[2], "%Y%m%d%H%M%S")
+            start = (stamp.replace(tzinfo=timezone.utc) if match[3] else stamp).timestamp()
+            found.append((start, path))
+    return sorted(found)
+
+
+def retention_start(ctx, event):
+    # Recovered clips can have a longer pre-roll or nominal segment than
+    # the replacement worker. Retain their full source interval.
+    return event.start - max(ctx.pre, event.pre or 0) - 2 * max(ctx.segment, event.nominal or 0)
+
+
+def prune_buffer(ctx, event, now):
+    """Drop segments that no event can need: keep ctx.pre seconds before now, or before the open event."""
+    keep_from = retention_start(ctx, event) if event else now - ctx.pre - 2 * ctx.segment
+    for start, path in segments(ctx):
+        if start < keep_from:
+            if ctx.segment_spool:
+                ctx.segment_spool.discard(path)
+            else:
+                path.unlink(missing_ok=True)
+
+
+def recover_part(out):
+    part = out.with_suffix('.part')
+    if not part.exists() or out.exists():
+        return False
+    metadata = read_metadata(out)
+    # A crash can leave a valid fMP4 prefix with its original full sidecar.
+    # New journal entries retain their input segments until atomic publication.
+    # Never promote a prefix as the committed part or acknowledge its journal.
+    if metadata and metadata.get('episode_id'):
+        part.rename(part.with_name(part.name + '.interrupted-' + secrets.token_hex(4)))
+        sync_dir(part.parent)
+        return False
+    try:
+        seconds = validated_duration(part)
+        if not metadata or not plausible_duration(metadata, seconds):
+            raise ValueError('missing or inconsistent assembly metadata')
+    except (OSError, ValueError):
+        # Preserve interrupted assembly for manual diagnosis, then retry from segments.
+        part.rename(part.with_name(part.name + '.interrupted-' + secrets.token_hex(4)))
+        log.warning("Unrecoverable interrupted assembly retained: %s", out.name)
+        return False
+    # A playable .part can be a finalized prefix of the intended concat.
+    # The sidecar was prepared from the inputs, before assembly completed.
+    if metadata.pop('segments', None) is not None:
+        metadata.pop('gaps', None)
+        metadata['interrupted'] = True
+        write_metadata(out, metadata)
+    publish(part, out)
+    log.info("Recovered interrupted assembly: %s", out.name)
+    return True
+
+
+def recover_interrupted(ctx):
+    """Called once by the motion controller before it starts writing new clips."""
+    examined = 0
+    recovered = []
+    for folder in ctx.events_dir.glob('[0-9]' * 8):
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        for part in folder.glob('*.part'):
+            if part.is_symlink() or not re.fullmatch(r'\d{6}(?:_\d{1,18})?\.part', part.name):
+                continue
+            if examined >= 8:
+                log.warning("More interrupted assemblies retained for manual recovery")
+                return recovered
+            examined += 1
+            target = part.with_suffix('.mp4')
+            if recover_part(target):
+                recovered.append(target)
+    return recovered
+
+
+def join(parts, out, drain=None):
+    """Concatenate mp4 files without re-encoding. Written as .part first so nobody reads it half done."""
+    list_file = out.with_suffix(".txt")
+    part = out.with_suffix(".part")
+    if recover_part(out):
+        return
+    # The longest track (usually AAC padding) is not the video clock.
+    # A duration directive shifts the next file without dropping any packet.
+    metadata = read_metadata(out) or {}
+    timing = metadata.get('segments', ())
+    manifest = []
+    for number, path in enumerate(parts):
+        manifest.append(f"file '{path.resolve().as_posix()}'\n")
+        if len(timing) == len(parts):
+            manifest.append(f"duration {timing[number][1]:.9f}\n")
+        elif metadata.get('skips'):
+            profile = segment_profile(path)
+            if profile:
+                manifest.append(f"duration {profile.duration:.9f}\n")
+    list_file.write_text(''.join(manifest))
+    try:
+        command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
+                        "-i", str(list_file), "-c", "copy",
+                        "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", str(part)]
+        if drain is None:
+            subprocess.run(command, stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=600)
+        else:
+            with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+                drain.assembly = proc
+                try:
+                    try:
+                        code = proc.wait(timeout=600)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        raise
+                    if code:
+                        raise subprocess.CalledProcessError(code, command)
+                finally:
+                    drain.assembly = None
+        seconds = validated_duration(part)
+        if not wallclock_valid(out, seconds):
+            raise ValueError('assembled duration disagrees with event metadata')
+        publish(part, out)
+    finally:
+        list_file.unlink(missing_ok=True)
+        part.unlink(missing_ok=True)
+
+
+def event_segments(ctx, event, *, available=None, persistent_only=False):
+    first, last = event.start - (ctx.pre if event.pre is None else event.pre), event.end
+    # The preceding continuous clip already contains any segment starting before the split.
+    if available is None:
+        available = segments(ctx)
+    if persistent_only and ctx.segment_spool:
+        available = [(start, ctx.buffer_dir / path.name) for start, path in available
+                     if path.name in ctx.segment_spool.durable]
+    selected = [(start, path) for start, path in available
+                if start < last and (start >= event.start if event.continuation
+                                     else start + (event.nominal or ctx.segment) > first)]
+    if event.episode_id and not event.continuation:
+        # A long GOP may start before the nominal pre-roll allowance. Protect
+        # the immediate predecessor and inspect it once, at assembly.
+        older = next(((at, path) for at, path in reversed(available) if at < first), None)
+        if older and older not in selected:
+            at, path = older
+            if not persistent_only:
+                selected.insert(0, older)
+            else:
+                ranges = segment_intervals(path)
+                if ranges and any(at + offset + duration > first for offset, duration in ranges):
+                    selected.insert(0, older)
+    # Legacy recovery has no durable part ownership. Keep its late-segment
+    # rescue path exclusively for old journals, never for new rotations.
+    if not event.episode_id and event.continuation and not selected:
+        selected = [(start, path) for start, path in available
+                    if start < event.start < start + ctx.segment]
+    return selected
+
+
+def event_id(event):
+    return round(event.start * 1_000_000)
+
+
+def quarantine_clip(ctx, event):
+    # Sibling of the rolling files, on the same filesystem. Links survive pruning.
+    folder = ctx.buffer_dir / "quarantine" / str(event_id(event))
+    with quarantine_lock:
+        ensure_dir(folder)
+        if folder.is_symlink() or folder.parent.is_symlink():
+            raise OSError("invalid quarantine directory")
+        marker = folder / "event.json"
+        if marker.is_file() and not marker.is_symlink():
+            return folder
+        for _, path in event_segments(ctx, event, persistent_only=True):
+            target = folder / path.name
+            try:
+                os.link(path, target)
+            except FileExistsError:
+                if target.is_symlink() or not target.samefile(path):
+                    raise OSError("invalid existing quarantine segment")
+        for source in folder.glob("*.mp4"):
+            sync_file(source)
+        # The marker makes the complete set of links durable.
+        write_json(marker, vars(event))
+
+    return folder
+
+
+def measured_segments(spool, excerpts, end, observations=None):
+    if not getattr(spool, 'clocks', None):
+        return None
+    with spool.lock:
+        clocks = [spool.clocks.get(path.name) for _, path in excerpts]
+    if not all(clocks) or len({item[2] for item in clocks}) != 1:
+        return None
+    if clocks[0][0] > end or any(a[0] >= b[0] for a, b in zip(clocks, clocks[1:])):
+        return None
+    if observations is not None:
+        observations.extend(clocks)
+    return [(item[0], path) for item, (_, path) in zip(clocks, excerpts)], clocks[0][2]
+
+
+def coverage_gaps(coverage, precision=GAP_TOLERANCE):
+    gaps = []
+    end = None
+    for start, duration in sorted(coverage):
+        if end is not None and start - end > precision:
+            gaps.append([end, start])
+        end = max(end, start + duration) if end is not None else start + duration
+    return gaps
+
+
+def clip_target(ctx, event):
+    when = datetime.fromtimestamp(event.start)
+    return ctx.events_dir / f"{when:%Y%m%d}" / f"{when:%H%M%S}_{event_id(event)}.mp4"
+
+
+def save_clip(ctx, event):
+    selected = event_segments(ctx, event, persistent_only=True)
+    parts = [path for _, path in selected]
+    when = datetime.fromtimestamp(event.start)
+    target = clip_target(ctx, event)
+    day_dir = target.parent
+    legacy = day_dir / f"{when:%H%M%S}.mp4"
+    # An older controller may have published the clip just before the upgrade.
+    if legacy.is_file() and (read_metadata(legacy) or {}).get("motion") == event.start:
+        return True
+    if target.is_file():
+        # A previous attempt can have renamed the file before a directory sync failed.
+        sync_file(target)
+        sync_dir(target.parent)
+        return True
+    if recover_part(target):
+        return True
+    if getattr(ctx.segment_spool, 'diagnostics', None):
+        ctx.segment_spool.observe('selection', event, parts, ctx.pre)
+    if not parts:
+        log.warning("no buffered video for the event at %s", when)
+        return False
+    ensure_dir(day_dir)
+    def assemble(excerpts, extra_gaps=()):
+        # Publish metadata before the MP4 so recovery has the original time window.
+        gaps = [[before + ctx.segment, after]
+                for (before, _), (after, _) in zip(excerpts, excerpts[1:])
+                if after - before >= ctx.segment * 2]
+        metadata = {"version": 1, "start": excerpts[0][0],
+                    "motion": event.start, "requested_end": event.end}
+        if event.episode_id:
+            metadata.update(episode_version=1, episode_id=event.episode_id,
+                            episode_start=event.episode_start, part=event.part,
+                            final=event.final)
+        diagnostics = getattr(ctx.segment_spool, 'diagnostics', None)
+        counts = [] if diagnostics and diagnostics.monitor.enabled else None
+        # Segment ownership and recovery stay keyed by the immutable filenames.
+        # Map to presentation time only after selecting the files for this clip.
+        observations = []
+        measured = measured_segments(ctx.segment_spool, excerpts, event.end, observations)
+        timed, clock = measured if measured else (excerpts, None)
+        skips = []
+        profiles = [] if clock else None
+        coverage = segment_coverage(timed, counts, skips=skips, profiles=profiles)
+        if coverage is not None:
+            if clock:
+                metadata.update(clock=clock, start=coverage[0][0])
+                if not event.interrupted and not event.stop_reason:
+                    correct_tails(coverage, observations, profiles)
+            if skips:
+                metadata['skips'] = skips
+            metadata["segments"] = coverage
+            gaps = coverage_gaps(coverage, tolerance(metadata))
+            if clock and not event.interrupted and not event.stop_reason:
+                annotate(metadata, observations, profiles, diagnostics)
+                joins = JoinEvidence()
+                joins.add(metadata)
+                gaps, _ = partition(gaps, joins.intervals())
+        if event.stop_reason:
+            metadata['stop_reason'] = event.stop_reason
+        if event.interrupted:
+            metadata["interrupted"] = True
+        if coverage is None:
+            gaps.extend(extra_gaps)
+        # Segments retain exact ranges even when redundant gap annotations
+        # would make the bounded sidecar too large.
+        if gaps and len(gaps) + len(coverage or ()) <= MAX_COVERAGE_RANGES:
+            metadata["gaps"] = sorted(gaps)
+        if coverage and len(coverage) > 600:
+            # Keep the same on-disk reader bound for pathological fragmentation.
+            if len(json.dumps(metadata, separators=(',', ':'))) > 65536:
+                metadata.pop('gaps', None)
+            if len(json.dumps(metadata, separators=(',', ':'))) > 65536:
+                for key in ('segments', 'skips', 'clock', 'head_clock', 'tail_clock', 'uncertain_joins'):
+                    metadata.pop(key, None)
+        write_metadata(target, metadata)
+        paths = [path for _, path in excerpts]
+        if ctx.drain:
+            join(paths, target, ctx.drain)
+        else:
+            join(paths, target)
+        if counts is not None:
+            samples = sum(counts) if coverage and counts and None not in counts else None
+            ctx.segment_spool.observe("assembly", target, samples)
+
+    try:
+        assemble(selected)
+    except (subprocess.CalledProcessError, ValueError):
+        if not event.interrupted or (ctx.drain and ctx.drain.cutoff is not None):
+            raise
+        good, bad = [], []
+        for start, path in selected:
+            result = validated_media(path, None)
+            if not result.cacheable:
+                raise
+            if result.seconds:
+                good.append((start, path))
+            else:
+                bad.append([start, start + ctx.segment])
+        if not good or not bad:
+            raise
+        quarantine_clip(ctx, event)
+        assemble(good, bad)
+    history.event('storage','Clip assembled',ctx,clip=event_id(event),part=event.part,segments=len(parts))
+    log.info("clip saved: event at %s, %d segments, ends %s", when.strftime("%H:%M:%S"), len(parts),
+             datetime.fromtimestamp(event.end).strftime("%H:%M:%S"))
+    return True
+
+
+# Extra grace for a stalled producer after the usual segment close deadline.
+TAIL_GRACE_SECONDS = 30
+
+
+def idle_policy(ctx, policy, values=None):
+    if not ctx.policy_slot or not ctx.rotation_settings or policy.episode is not None:
+        return ctx
+    if values is None:
+        values = ctx.rotation_settings()
+    if values['buffer_segment_seconds'] != ctx.segment or values is ctx.policy_slot[-1]:
+        return ctx
+    ctx = ctx.with_motion_settings(values)
+    policy.post = ctx.post
+    policy.only_people = people_only(ctx.motion_events)
+    policy.timeout = ctx.motion_state_timeout
+    if ctx.motion_watchdog:
+        ctx.motion_watchdog.grace = min(policy.timeout / 2, 30)
+        ctx.motion_watchdog.wake.set()
+    ctx.policy_slot[:] = [ctx, values]
+    return ctx
+
+
+def controller(ctx, events, stop, report=_ignore):
+    journal = ctx.data_dir / "motion-journal.json"
+    spool = ctx.segment_spool
+    recovered_assemblies = recover_interrupted(ctx)
+    pending = []
+    staged = []
+    stage_floor = -math.inf
+    stage_limited = False
+    stage_sizes = {}
+    event = None
+    policy = MotionPolicy(ctx.motion_state_timeout, ctx.post, people_only(ctx.motion_events))
+    last_status = None
+    retries = {}
+    acknowledgements = {}
+    activity = ctx.recording_activity
+
+    max_clip = ctx.clip_duration()
+
+    # Recover unfinished events after a restart.
+    if journal.exists():
+        try:
+            saved = json.loads(journal.read_text())
+            if not isinstance(saved, dict) or not isinstance(saved.get("pending", []), list):
+                raise ValueError("invalid journal structure")
+
+            continuations = saved.get("continuations", [])
+            if (not isinstance(continuations, list) or
+                    not all(type(t) in (int, float) and math.isfinite(t) for t in continuations)):
+                raise ValueError("invalid continuation timestamps")
+
+            interrupted = saved.get("interrupted", [])
+            if not isinstance(saved.get("retries", {}), dict) or not isinstance(interrupted, list):
+                raise ValueError("invalid interruptions")
+
+            def recover(item):
+                clip = Event(**item)
+                if clip.episode_id is not None and (
+                        not isinstance(clip.episode_id, str) or not re.fullmatch('[a-f0-9]{32}', clip.episode_id)
+                        or type(clip.episode_start) not in (int, float) or not math.isfinite(clip.episode_start)
+                        or type(clip.part) is not int or clip.part < 0 or type(clip.final) is not bool
+                        or type(clip.pre) is not int or clip.pre < 0
+                        or type(clip.nominal) is not int or clip.nominal <= 0):
+                    raise ValueError('invalid episode journal')
+                if clip.start in continuations:
+                    clip.continuation = True
+                if (not all(type(v) in (int, float) and math.isfinite(v) for v in (clip.start, clip.end))
+                        or clip.end < clip.start or type(clip.continuation) is not bool):
+                    raise ValueError("invalid journal timestamps")
+                clip.interrupted = clip.start in interrupted
+                return clip
+
+            unqualified = saved.get("unqualified", [])
+            if not isinstance(unqualified, list) or not all(type(t) in (int, float) for t in unqualified):
+                raise ValueError("invalid journal qualification")
+            pending = [recover(item) for item in saved.get("pending", [])
+                       if item["start"] not in unqualified]
+            if saved.get("active") is not None and saved["active"]["start"] not in unqualified:
+                recovered = recover(saved["active"])
+                recovered.end = max(recovered.start, min(recovered.end, time.time()))
+                recovered.interrupted = recovered.final = True
+                pending.append(recovered)
+            for clip in pending:
+                retry = saved.get("retries", {}).get(str(event_id(clip)))
+                if isinstance(retry, list) and len(retry) == 2 and type(retry[0]) is int and retry[0] >= 0:
+                    when = retry[1]
+                    if type(when) in (float, int) and math.isfinite(when):
+                        retries[clip.start] = (retry[0], min(time.time()+30, when))
+        except (KeyError, ValueError, TypeError, OverflowError):
+            # Preserve the broken journal; otherwise every worker restart fails again.
+            quarantine = journal.with_name(f"motion-journal.corrupt-{time.time_ns()}.json")
+            journal.replace(quarantine)
+            sync_dir(journal.parent)
+            pending = []
+            log.warning("invalid motion journal quarantined for %s", ctx.name)
+            report("error", "Invalid motion journal preserved; recording controller restarted")
+
+    def track(clip, phase, now):
+        if activity is not None:
+            pre = 0 if clip.continuation else (ctx.pre if clip.pre is None else clip.pre)
+            activity.track(str(event_id(clip)), clip.start - pre, clip.end, phase, now, clip.episode_id)
+
+    for clip in pending:
+        track(clip, 'pending', time.time())
+    if activity is not None:
+        for path in recovered_assemblies:
+            if not journal_references(ctx, path):
+                activity.acknowledge(recording_id(path.name), path, time.time())
+
+    def persist():
+        def timestamps(clip):
+            if not clip.episode_id:
+                return {"start": clip.start, "end": clip.end}
+            item = {key: getattr(clip, key) for key in
+                    ('start', 'end', 'episode_id', 'episode_start', 'part', 'final', 'pre', 'nominal')}
+            if clip.stop_reason:
+                item['stop_reason'] = clip.stop_reason
+            return item
+
+        clips = pending + staged + ([event] if event else [])
+        payload = {"active": timestamps(event) if event else None,
+                   "pending": [timestamps(item) for item in pending + staged]}
+        if staged or (event and not event.qualified):
+            payload["unqualified"] = [clip.start for clip in clips if not clip.qualified]
+        for key, attr in (("continuations", "continuation"), ("interrupted", "interrupted")):
+            stamps = [item.start for item in clips if getattr(item, attr)]
+            if stamps:
+                payload[key] = stamps
+        if retries:
+            payload["retries"] = {str(event_id(item)): retries[item.start]
+                                  for item in pending if item.start in retries}
+        write_json(journal, payload)
+        if activity is not None:
+            for id_, target in acknowledgements.items():
+                if target is None:
+                    activity.phase(id_, 'quarantine_error', time.time())
+                else:
+                    activity.acknowledge(id_, target, time.time())
+            acknowledgements.clear()
+
+    def protect(available=None):
+        clips = pending + staged + ([event] if event else [])
+        if spool and clips:
+            if available is None:
+                available = segments(ctx)
+            candidates = {path.name: path for clip in clips
+                          for stamp, path in event_segments(ctx, clip, available=available)
+                          if clip.qualified or stamp >= stage_floor}
+            spool.persist(candidates.values())
+            # Use the same snapshot we persisted. A concurrent upload may be
+            # visible to segments() before its predecessors are durable.
+            return available[-1] if available else None
+
+    def tail_ready(clip, latest):
+        if latest is None:
+            return False
+        start, path = latest
+        if start >= clip.end:
+            return True
+        # A complete tail needs no successor. Check actual video timestamps
+        # on the durable copy, since GOP lengths vary and RAM files can move.
+        if path.name not in spool.durable:
+            return False
+        intervals = segment_intervals(ctx.buffer_dir / path.name) or ()
+        return any(start + offset < clip.end <= start + offset + duration
+                   for offset, duration in intervals)
+
+    def discard_staged():
+        if activity is not None:
+            for clip in staged:
+                activity.discard(str(event_id(clip)))
+        staged.clear()
+
+    def bound_staging(now, available):
+        nonlocal stage_floor, stage_limited, stage_sizes
+        first = staged[0] if staged else event
+        requested = first.start - (0 if first.continuation else ctx.pre) - ctx.segment
+        floor = max(stage_floor, now - MAX_UNQUALIFIED_SECONDS)
+        size = 0
+        sizes = {}
+        for stamp, path in reversed(available):
+            if stamp < max(floor, requested):
+                break
+            length = stage_sizes.get(path.name)
+            if length is None:
+                try:
+                    length = path.stat().st_size
+                except FileNotFoundError:
+                    continue  # A RAM segment can move to disk during the snapshot.
+            sizes[path.name] = length
+            size += length
+            if size > MAX_UNQUALIFIED_BYTES:
+                floor = stamp + 0.000001
+                break
+        stage_floor = floor
+        stage_sizes = sizes
+        while staged and staged[0].end <= stage_floor:
+            clip = staged.pop(0)
+            if activity is not None:
+                activity.discard(str(event_id(clip)))
+        if floor > requested and not stage_limited:
+            stage_limited = True
+            report("error", "Unclassified motion exceeded the staging limit; older footage may be unavailable if subsequently qualified")
+
+    def prune(now):
+        protected = pending + ([event] if event and event.qualified else [])
+        if event and not event.qualified:
+            first = staged[0] if staged else event
+            earliest = max(first.start, min(stage_floor + ctx.pre + 2 * ctx.segment, now))
+            protected.append(Event(earliest, now))
+        oldest = min(protected, key=lambda item: retention_start(ctx, item)) if protected else None
+        prune_buffer(ctx, oldest, now)
+
+    def stage_or_queue(clip, now):
+        if clip.qualified:
+            pending.append(clip)
+            track(clip, 'pending', now)
+        else:
+            staged.append(clip)
+            track(clip, 'classifying', now)
+
+    def finish_episode(episode, now):
+        nonlocal event, stage_floor, stage_limited
+        if event is None:
+            return
+        event.final = True
+        event.end = episode.end
+        event.interrupted = episode.reason == 'clock'
+        history.event('recorder','Episode ended' if episode.qualified else 'Episode discarded',
+                      ctx,clip=event_id(event),reason=(episode.reason or 'post_roll_elapsed')
+                      if episode.qualified else 'not_qualified')
+        if episode.qualified and event.end >= event.start:
+            stage_or_queue(event, now)
+        elif activity is not None:
+            activity.discard(str(event_id(event)))
+        discard_staged()
+        event = None
+        stage_floor, stage_limited = -math.inf, False
+        stage_sizes.clear()
+
+    def assemble(clip, failures):
+        if failures >= 3:
+            folder = quarantine_clip(ctx, clip)
+            report("error", f"Clip assembly failed three times; segments preserved in {folder.name} (buffer/quarantine)")
+        elif save_clip(ctx, clip) is False:
+            raise OSError("No persisted video for motion event at " +
+                          datetime.fromtimestamp(clip.start).isoformat(timespec="seconds"))
+
+    last_prune = retry_storage_at = 0.0
+    dirty = True
+    job = None
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clip-assembly") if spool else None
+
+    consumed = False
+    try:
+        while not stop.is_set() or (ctx.drain and not events.empty()):
+            try:
+                at, name, value, *details = events.get(timeout=1)
+            except queue.Empty:
+                at, name, value, details = None, None, None, []
+
+            if name is None and ctx.motion_ingress is not None:
+                # A callback may have captured its receipt while the queue was
+                # empty. Consume it before expiring motion on the current clock.
+                with ctx.motion_ingress:
+                    try:
+                        while name is None:
+                            at, name, value, *details = events.get_nowait()
+                    except queue.Empty:
+                        # No receipt is waiting or being audited. Never change an open episode.
+                        ctx = idle_policy(ctx, policy)
+                    current = Receipt.now()
+            else:
+                current = Receipt.now()
+            if ctx.drain and ctx.drain.cutoff is not None:
+                current = Receipt(ctx.drain.cutoff, ctx.drain.cutoff_mono)
+            now = current.wall
+            receipt = local_receipt(at) if name else current
+            logical_now = receipt.wall
+            previous_end = policy.episode.end if policy.episode else None
+            previous_source = policy.source
+            previous_active = policy.last_active
+            done = policy.advance(receipt)
+            changed = done is not None
+            if done is not None:
+                finish_episode(done, now)
+            if previous_active is not None and policy.last_active is None:
+                log.warning("motion %s: %s expired after %ds without confirmation",
+                            ctx.name, previous_source, ctx.motion_state_timeout)
+
+            if name is not None:
+                values = details.pop() if len(details) == 3 else None
+                ctx = idle_policy(ctx, policy, values)
+                observed = policy.observe(receipt, name.lower(), value, *details)
+                if observed.name in MOTION_SOURCES and observed.name != policy.source and observed.kind == 'transition':
+                    log.debug("motion %s: ignored alternate source %s", ctx.name, observed.name)
+            if previous_source != policy.source and policy.source:
+                log.info("motion %s: authoritative source %s", ctx.name, policy.source)
+            if ctx.motion_watchdog is not None:
+                active = policy.active_receipt
+                ctx.motion_watchdog.confirm(policy.source, active.monotonic if active is not None else None)
+
+            episode = policy.episode
+            if episode is not None:
+                if event is None:
+                    max_clip = ctx.clip_duration()
+                    event = Event(episode.start, episode.start + max_clip, qualified=episode.qualified,
+                                  episode_id=secrets.token_hex(16), episode_start=episode.start,
+                                  pre=ctx.pre, nominal=ctx.segment)
+                    history.event('recorder','Recording started' if episode.qualified else 'Motion detected',
+                                  ctx,clip=event_id(event),trigger=PROPERTIES.get(policy.source,'Unknown'),pre=ctx.pre)
+                    report("motion", MotionReceipt(policy.source, episode.start))
+                    changed = True
+                elif previous_end is not None and episode.end is None:
+                    history.event('recorder','Motion resumed',ctx,clip=event_id(event))
+                if previous_end is None and episode.end is not None:
+                    history.event('recorder','Motion ended' if not episode.reason else 'Motion expired',
+                                  ctx,clip=event_id(event),post=ctx.post,reason=episode.reason)
+                if episode.qualified and not event.qualified:
+                    history.event('recorder','Recording started',ctx,clip=event_id(event),trigger='IsPeople',pre=ctx.pre)
+                    for clip in staged:
+                        clip.qualified = True
+                        stage_or_queue(clip, now)
+                    staged.clear()
+                    stage_sizes.clear()
+                    event.qualified = True
+                    changed = True
+                # The spool exposes only closed uploads. Reserve the first closed
+                # successor for the next part, so even a very short tail owns media.
+                target = event.start + max_clip
+                limit = min(logical_now, episode.end) if episode.end is not None else logical_now
+                while target <= limit:
+                    boundary = target
+                    if spool:
+                        try:
+                            closed = segments(ctx)
+                        except OSError as err:
+                            report("error", ctx.scrub(str(err)))
+                            break
+                        boundary = next((at for at, _ in closed if target <= at < limit), None)
+                        if boundary is None:
+                            break
+                    event.end = boundary
+                    history.event('recorder','Rotation',ctx,clip=event_id(event),part=event.part)
+                    stage_or_queue(event, now)
+                    max_clip = ctx.clip_duration()
+                    target = boundary + max_clip
+                    event = Event(boundary, target, continuation=True, qualified=episode.qualified,
+                                  episode_id=event.episode_id, episode_start=event.episode_start,
+                                  part=event.part + 1, pre=0, nominal=ctx.segment)
+                    changed = True
+                # Keep protecting late GOPs while waiting for the successor.
+                end = episode.end if episode.end is not None else target
+                if spool and episode.end is None and logical_now >= target:
+                    # Avoid rewriting an unchanged journal on every confirmation
+                    # while waiting for delayed closure or a stream reconnect.
+                    end += (1 + int((logical_now - target) // ctx.segment)) * ctx.segment
+                if event.end != end:
+                    event.end = end
+                    changed = True
+
+            status = policy.status
+            if status != last_status:
+                report("motion_state", status)
+                last_status = status
+
+            dirty |= changed
+            if changed and event:
+                track(event, 'recording' if policy.last_active is not None else 'postroll', now)
+            if now < retry_storage_at:
+                continue
+            try:
+                available = None
+                if event is not None and not event.qualified:
+                    available = segments(ctx)
+                    bound_staging(now, available)
+                if dirty:
+                    persist()
+                    dirty = False
+                latest_closed = protect(available)
+                if retry_storage_at:
+                    retry_storage_at = 0
+                    if event:
+                        track(event, 'recording' if policy.last_active is not None else 'postroll', now)
+            except OSError as err:
+                if event:
+                    track(event, 'persistence_error', now)
+                report("error", "Recording persistence failed: " + ctx.scrub(str(err)))
+                if spool and dirty:
+                    spool.fail()
+                retry_storage_at = now + 2
+                continue
+
+            if ctx.drain and ctx.drain.budget:
+                if event is None and events.empty():
+                    ctx.drain.idle.set()
+                if ctx.drain.cutoff is not None:
+                    # Consume accepted receipts and persist the producer tail.
+                    # A completed but unacknowledged assembly is idempotent on recovery.
+                    continue
+            clip = None
+            if job and job[1].done():
+                clip, future = job
+                job = None
+            elif not job:
+                for candidate in pending:
+                    failures, retry_at = retries.get(candidate.start, (0, 0))
+                    closed_split = candidate.episode_id and not candidate.final and spool
+                    complete_at = 0 if candidate.interrupted or closed_split else candidate.end + ctx.segment + 3
+                    if now < max(retry_at, complete_at):
+                        continue
+                    # A closed successor proves the sequential writer advanced
+                    # past the tail. Keep protecting late uploads until then,
+                    # but publish available footage on a sustained outage.
+                    if (spool and candidate.final and not candidate.interrupted
+                            and now < complete_at + TAIL_GRACE_SECONDS
+                            and not tail_ready(candidate, latest_closed)):
+                        continue
+                    track(candidate, 'assembling', now)
+                    if executor:
+                        job = (candidate, executor.submit(assemble, candidate, failures))
+                    else:
+                        clip, future = candidate, None
+                    break
+
+            if clip is not None:
+                try:
+                    if future:
+                        future.result()
+                    else:
+                        assemble(clip, retries.get(clip.start, (0, 0))[0])
+                except Exception as err:
+                    log.exception("could not save or preserve clip; will retry")
+                    report("error", ctx.scrub(str(err)))
+                    retries[clip.start] = (retries.get(clip.start, (0, 0))[0] + 1, time.time() + 30)
+                    track(clip, 'assembly_error', time.time())
+                else:
+                    pending.remove(clip)
+                    failures, _ = retries.pop(clip.start, (0, 0))
+                    if activity is not None:
+                        acknowledgements[str(event_id(clip))] = clip_target(ctx, clip) if failures < 3 else None
+                    dirty = True
+                try:
+                    persist()
+                    dirty = False
+                except OSError as err:
+                    report("error", "Recording persistence failed: " + ctx.scrub(str(err)))
+                    if spool:
+                        spool.fail()
+                    continue
+
+            if now - last_prune > 10:
+                prune(now)
+                last_prune = now
+        consumed = True
+    finally:
+        try:
+            plan = ctx.drain
+            if plan and plan.cutoff is not None and event is not None:
+                event.end = max(event.start, plan.cutoff)
+                event.interrupted = event.final = True
+                event.stop_reason = plan.reason
+                if event.qualified:
+                    pending.append(event)
+                event = None
+                discard_staged()
+                dirty = True
+            if dirty:
+                persist()
+            if spool:
+                protect()
+                prune(time.time())
+            if consumed and plan and plan.cutoff is not None and stop.is_set():
+                plan.durable = True
+                # At most one best-effort tail assembly after the recovery
+                # checkpoint. Never compete with an existing assembly job.
+                if (pending and not job and not retries and plan.budget.remaining() > 10
+                        and spool and ctx.storage and not plan.immediate):
+                    tail = pending[-1]
+                    try:
+                        if save_clip(ctx, tail):
+                            pending.pop()
+                            target = clip_target(ctx, tail)
+                            acknowledgements[str(event_id(tail))] = target
+                            persist()
+                            if plan.budget.remaining() > 5:
+                                save_pending(ctx, report, clips=[target])
+                    except Exception:
+                        log.exception("Final assembly deferred to recovery for %s", ctx.name)
+        except OSError as err:
+            report("error", "Could not drain recording buffer: " + ctx.scrub(str(err)))
+        finally:
+            if executor:
+                executor.shutdown(wait=True, cancel_futures=True)
+
+# ---------- one video per day ----------
+
+def journal_references(ctx, clip):
+    """Wait until clip assembly is acknowledged before moving its only published name."""
+    suffix = clip.stem.partition("_")[2]
+    if not suffix:
+        return False
+    try:
+        payload = json.loads((ctx.data_dir / "motion-journal.json").read_text())
+        events = payload["pending"]
+        if payload["active"]:
+            events.append(payload["active"])
+        return any(str(round(item["start"] * 1_000_000)) == suffix for item in events)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, TypeError, KeyError):
+        return True
+
+
+def pending_recordings(ctx):
+    for day in sorted(ctx.events_dir.glob("[0-9]" * 8)):
+        if day.is_dir() and not day.is_symlink():
+            yield from sorted(day.glob("[0-9]*.mp4"))
+
+
+def save_pending(ctx, report=_ignore, *, clips=None):
+    """Publish completed clips. Return None when the archive lock is busy."""
+    if ctx.storage is None:
+        raise StorageError("local archive not configured")
+    healthy = True
+    activity = ctx.recording_activity
+    for clip in pending_recordings(ctx) if clips is None else clips:
+        if not re.fullmatch(r"\d{6}(?:_\d{1,18})?\.mp4", clip.name) or clip.is_symlink() or not clip.is_file():
+            continue
+        id_ = recording_id(clip.name)
+        if activity is not None and activity.awaiting_ack(id_):
+            continue
+        if (ctx.segment_spool or activity is not None) and journal_references(ctx, clip):
+            continue
+        day_dir = clip.parent
+        try:
+            when = datetime.strptime(day_dir.name + clip.stem[:6], "%Y%m%d%H%M%S")
+        except ValueError:
+            continue
+        title = f"{ctx.playlist_prefix} {when:%Y-%m-%d} event {when:%H-%M-%S}"
+        title += clip.stem[6:]  # Preserve the epoch suffix; legacy clips have none.
+        lock = ctx.archive_lock
+        if lock is not None:
+            if not lock.acquire(blocking=False):
+                return None
+            lock.release()
+        try:
+            source_identity = media_identity(clip.stat())
+            metadata = read_metadata(clip)
+            if activity is not None and id_:
+                now = time.time()
+                if not activity.phase(id_, 'archiving', now) and metadata:
+                    activity.track(id_, metadata['start'], metadata['requested_end'], 'archiving', now, metadata.get('episode_id'))
+            media = validated_media(clip, metadata)
+            if media.seconds is None:
+                raise ValueError('invalid pending recording')
+            if media_identity(clip.stat()) != source_identity or read_metadata(clip) != metadata:
+                raise ValueError('pending recording changed during validation')
+            if activity is not None:
+                activity.phase(id_, 'validated', time.time())
+        except (OSError, ValueError):
+            log.warning("Invalid pending recording retained: %s", clip.name)
+            report("error", "Invalid pending recording retained: " + clip.name)
+            if activity is not None:
+                activity.phase(id_, 'archive_error', time.time())
+            healthy = False
+            continue
+        # Avoid blocking worker shutdown during camera deletion. Serialize
+        # final publication and pending-source unlink with web mutations.
+        if lock is not None and not lock.acquire(blocking=False):
+            return None
+        try:
+            if (clip.is_symlink() or media_identity(clip.stat()) != source_identity
+                    or read_metadata(clip) != metadata):
+                healthy = False
+                continue
+            publication_started = time.monotonic()
+            # Never overwrite a finalized archive with an unrelated clip.
+            dest = ctx.storage._folder(f"{when:%Y-%m-%d}") / (title + '.mp4')
+            if dest.with_suffix('.mp4.nas').exists() and not dest.exists():
+                raise StorageError("Already archived on NAS; pending source retained")
+            if dest.exists():
+                if not dest.samefile(clip):
+                    if dest.stat().st_size != clip.stat().st_size:
+                        raise StorageError("Existing archive differs; pending source retained")
+                    import filecmp
+                    if not filecmp.cmp(dest, clip, shallow=False):
+                        raise StorageError("Existing archive differs; pending source retained")
+                sync_file(dest)
+                sync_dir(dest.parent)
+            else:
+                ctx.storage.put(clip, f"{when:%Y-%m-%d}", title, metadata=metadata)
+            if activity is not None:
+                activity.phase(id_, 'published', time.time())
+            # Optional cache I/O must never prevent publication or source cleanup.
+            # Hard links retain the validated identity; copied or uncertain
+            # files are checked by the bounded timeline worker instead.
+            index = ctx.data_dir / 'timeline-index.sqlite3'
+            key = proof = None
+            try:
+                key = current_key(dest)
+                if (media_identity(dest.stat()) == source_identity
+                        and metadata is not None and read_metadata(dest) == metadata):
+                    proof = (media, metadata, source_identity)
+                    if store_duration(index, dest, key, *proof):
+                        key = None
+            except Exception:
+                log.warning('Timeline index write deferred: %s', title)
+            if activity is not None:
+                activity.phase(id_, 'indexed' if key is None and proof else 'indexing', time.time())
+            if ctx.recording_published is not None:
+                try:
+                    ctx.recording_published(dest)
+                except Exception:
+                    log.warning('Timeline snapshot invalidation deferred')
+            if key is not None and ctx.index_recording is not None:
+                try:
+                    ctx.index_recording(index, dest, key, priority=0, proof=proof)
+                except Exception:
+                    log.warning('Timeline index queue unavailable; recovery will retry')
+            clip.unlink(missing_ok=True)
+            metadata_path(clip).unlink(missing_ok=True)
+            history.event('storage','Clip saved',ctx,clip=id_,target='local',duration=media.seconds,
+                          size=source_identity[2],elapsed=time.monotonic()-publication_started)
+            report("uploaded", title)
+        except (StorageError, OSError) as err:
+            history.event('storage','Publication failed',ctx,30,clip=id_,target='local',
+                          reason='storage' if isinstance(err,StorageError) else 'io')
+            if activity is not None:
+                activity.phase(id_, 'archive_error', time.time())
+            raise
+        finally:
+            if lock is not None:
+                lock.release()
+    # The recorder may be writing a new clip here. Never remove its directory.
+    return healthy
+
+
+def archive_loop(ctx, stop, report=_ignore, interval=60):
+    activity = ctx.recording_activity
+    next_sweep = 0
+    lock_retry = .5
+    while not stop.is_set():
+        # Consume notifications before work. Acknowledgements that arrive during
+        # publication remain queued and signalled for the next iteration.
+        batch, overflow = activity.take() if activity is not None else ((), False)
+        now = time.monotonic()
+        if overflow or now >= next_sweep:
+            batch, next_sweep = None, now + interval
+        if batch != ():
+            try:
+                healthy = save_pending(ctx, report, clips=batch)
+                if healthy is None:
+                    next_sweep = min(next_sweep, time.monotonic() + lock_retry)
+                    lock_retry = min(5, lock_retry * 2)
+                else:
+                    lock_retry = .5
+                    report("archive_state", "ok" if healthy else "error")
+            except (StorageError, OSError) as err:
+                report("archive_state", "error")
+                log.error("local archive failed: %s", ctx.scrub(str(err)))
+                report("error", ctx.scrub(str(err)))
+                stop.wait(600)
+                next_sweep = 0
+                continue
+            except Exception as err:
+                report("archive_state", "error")
+                log.exception("local archive failed")
+                report("error", ctx.scrub(str(err)))
+                stop.wait(interval)
+                next_sweep = 0
+                continue
+        if not stop.is_set():
+            delay = max(0, next_sweep - time.monotonic())
+            (activity.wake if activity is not None else stop).wait(delay)

@@ -1,0 +1,296 @@
+{% from 'diagnostic_widgets.html' import result_icon, local_time with context %}
+<a class="btn btn-neutral btn-sm" href="{{ url_for('setup_checks', tab='recorder', _anchor='recorder-diagnostics') }}">{{ t('rec_diag') }}</a>
+{% macro acknowledge(token, ref=0) %}
+<form method="post" action="{{ url_for('acknowledge_recording') }}" class="page-toolbar">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="days" value="{{ integrity.days }}">
+  <input type="hidden" name="camera" value="{{ integrity.camera }}">
+  <input type="hidden" name="incident" value="{{ ref }}">
+  <input type="hidden" name="snapshot" value="{{ token }}">
+  <button class="btn btn-neutral btn-sm">{{ t('ack_one' if ref else 'ack_all') }}{% if not ref %} ({{ integrity.alerts.count }}){% endif %}</button>
+</form>
+{% endmacro %}
+{% set alerts = integrity.alerts %}
+{% set totals = integrity.totals %}
+{% set episodes = integrity.episodes %}
+{% set points = integrity.points %}
+{% set expected = episodes.covered + episodes.partial + episodes.missing + episodes.unknown + episodes.pending %}
+{% set expected_points = points.covered + points.missing + points.unknown + points.pending %}
+{% set problems = alerts.loss if alerts else episodes.missing or episodes.partial or points.missing %}
+{% set gaps = integrity.gaps + integrity.pending_gaps %}
+{% set unverified = alerts.unknown if alerts else episodes.unknown or points.unknown or totals.unknown %}
+{% set monitor_fault = integrity.health in ('degraded', 'failed') %}
+{% set waiting = episodes.pending or points.pending or integrity.health == 'initializing' %}
+{% set camera_names = namespace(items={}) %}
+{% for camera, _ in entries %}{% set camera_names.items = dict(camera_names.items, **{(camera.id|string):camera.name}) %}{% endfor %}
+{% if not integrity.enabled %}
+  {% set tone, icon, headline, hint = 'neutral', 'pause_circle_outline', 'ui_integrity_paused', 'ui_integrity_paused_help' %}
+ {% elif problems and integrity.planned %}
+  {% set tone, icon, headline, hint = 'warning', 'info_outline', 'incident_planned', none %}
+{% elif problems and (integrity.confirmed or not integrity.removed_episodes) %}
+  {% set tone, icon, headline, hint = 'failed', 'error_outline', 'ui_integrity_problems', 'integrity_recording_warning' %}
+{% elif monitor_fault or gaps or (not alerts and (integrity.periods or integrity.removed_episodes)) %}
+  {% set tone, icon, headline, hint = 'warning', 'warning', 'ui_integrity_incomplete', 'ui_integrity_incomplete_help' %}
+{% elif unverified %}
+  {% set tone, icon, headline, hint = 'warning', 'info_outline', 'ui_integrity_unverified',
+      'ui_integrity_unverified_help' if episodes.covered else 'integrity_verification_unavailable' %}
+{% elif alerts and alerts.acknowledged %}
+  {% set tone, icon, headline, hint = 'healthy', 'check_circle_outline', 'ack_clean', 'ack_history' %}
+{% elif waiting and not (alerts and episodes.covered) %}
+  {% set tone, icon, headline, hint = 'neutral', 'schedule', 'ui_integrity_checking', 'ui_integrity_checking_help' %}
+{% elif not expected %}
+  {% set tone, icon, headline, hint = 'neutral', 'info_outline', 'ui_integrity_no_motion', 'integrity_insufficient' %}
+{% else %}
+  {% set tone, icon, headline, hint = 'healthy', 'check_circle_outline', 'alert_ok' if alerts else 'ui_integrity_verified', none %}
+{% endif %}
+<section class="card app-card diagnostic-panel" aria-labelledby="integrity-result-title">
+  <div class="diagnostic-result" data-tone="{{ tone }}" data-integrity-result="{{ headline }}">
+    {{ result_icon(icon) }}
+    <div>
+      <h2 id="integrity-result-title">{{ t(headline) }}</h2>
+      {% if hint %}<p {% if unverified %}data-integrity-unknown{% endif %} {% if problems %}data-integrity-recording-fault{% endif %}>{{ t(hint) }}</p>{% endif %}
+      {% if not integrity.enabled and expected %}<p>{{ t('ui_integrity_historical') }}</p>{% endif %}
+      {% if integrity.last_check and integrity.enabled %}
+        <p class="diagnostic-note">{{ t('integrity_checked') }} {{ local_time(integrity.last_check) }}</p>
+      {% endif %}
+    </div>
+    {% if expected %}
+    <dl class="compact-facts">
+      <div><dt>{{ t('alert_ok' if alerts else 'ui_integrity_expected_verified') }}</dt><dd>{{ episodes.covered }} / {{ expected }}</dd></div>
+      {% if not alerts or not integrity.anomalies or not alerts.acknowledged %}
+      <div><dt>{{ t('integrity_missing') }}</dt><dd>{{ episodes.missing }}</dd></div>
+      <div><dt>{{ t('ui_integrity_partial') }}</dt><dd>{{ episodes.partial }}</dd></div>
+      <div><dt>{{ t('ui_integrity_unchecked') }}</dt><dd>{{ episodes.unknown }}</dd></div>
+      {% else %}
+      <div><dt>{{ t('integrity_anomalies') }}</dt><dd>{{ alerts.count }}</dd></div>
+      {% endif %}
+      {% if episodes.pending %}<div><dt>{{ t('ui_integrity_pending_count') }}</dt><dd>{{ episodes.pending }}</dd></div>{% endif %}
+      {% if integrity.removed_episodes %}<div><dt>{{ t('integrity_removed') }}</dt><dd>{{ integrity.removed_episodes }}</dd></div>{% endif %}
+    </dl>
+    {% endif %}
+  </div>
+  <p class="diagnostic-note">{{ t('alert_policy') }}</p>
+  {% if alerts and alerts.acknowledged %}
+    <a href="{{ url_for('setup_checks',tab='recording',days=integrity.days,camera=integrity.camera,show='all',_anchor='incidents') }}">{{ t('ack_done') }} ({{ alerts.acknowledged }}) · {{ t('integrity_all_events') }}</a>
+  {% endif %}
+  {% if gaps %}<p class="diagnostic-note" data-integrity-unknown>{{ t('integrity_audit_warning') }}</p>{% endif %}
+  {% if integrity.periods and integrity.enabled %}<p class="diagnostic-note"><a href="#integrity-periods">{{ t('integrity_period_history') }}</a></p>{% endif %}
+  {% if monitor_fault and integrity.enabled %}<p class="diagnostic-note">{{ t('integrity_monitoring_fault') }}</p>{% endif %}
+  {% if integrity.legacy %}<p class="diagnostic-note">{{ t('ui_integrity_old_history') }}</p>{% endif %}
+  <form method="get" action="{{ url_for('setup_checks') }}" class="page-toolbar diagnostic-filters">
+    <input name="tab" value="recording" type="hidden">
+      <label>{{ t('integrity_history') }}
+        <select name="show" class="form-control">
+          <option value="anomalies">{{ t('integrity_anomalies') }}</option>
+          <option value="all" {% if not integrity.anomalies %}selected{% endif %}>{{ t('integrity_all_events') }}</option>
+        </select>
+      </label>
+    <label>{{ t('integrity_period') }}
+      <select name="days" class="form-control">
+        {% for days, label in ((1,'ui_period_day'), (7,'ui_period_week'), (30,'ui_period_month')) %}<option value="{{ days }}" {% if integrity.days == days %}selected{% endif %}>{{ t(label) }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>{{ t('Kameras') }}
+      <select name="camera" class="form-control">
+        <option value="0">{{ t('integrity_all_cameras') }}</option>
+        {% for camera, _ in entries %}
+          <option value="{{ camera.id }}" {% if integrity.camera == camera.id %}selected{% endif %}>{{ camera.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn btn-neutral btn-sm">{{ t('Set') }}</button>
+    {% if not integrity.anomalies and (problems or gaps or unverified or monitor_fault) %}
+    <a class="btn btn-neutral btn-sm" href="{{ url_for('setup_checks', tab='recording', days=integrity.days, camera=integrity.camera, show='anomalies', _anchor='incidents') }}">{{ t('ui_integrity_problem_link') }}</a>
+    {% endif %}
+  </form>
+    {% set stages = {'media':'stream_diag_media','selection':'stream_diag_selection','delay':'stream_diag_delay','reset':'stream_diag_reset','restart':'stream_diag_restart',
+      'late':'stream_diag_late','hole':'stream_diag_hole','timing':'stream_diag_timing',
+      'anchor':'stream_diag_anchor','assembly':'stream_diag_assembly','receipt':'stream_diag_receipt',
+      'persistence':'stream_diag_persistence','collision':'stream_diag_collision','fallback':'stream_diag_fallback'} %}
+  <h3 class="h5" id="incidents">{{ t('integrity_history' if not integrity.anomalies else 'integrity_anomalies') }}</h3>
+  {% if integrity.ack_all and integrity.anomalies %}
+    <p class="diagnostic-note">{{ t('ack_scope') }}</p>
+    {{ acknowledge(integrity.ack_all) }}
+  {% endif %}
+  {% for card in integrity.cards %}
+    <article class="diagnostic-panel recording-incident" id="incident-{{ card.ref }}">
+      {% for alias in card.aliases %}<span id="incident-{{ alias }}"></span>{% endfor %}
+      <h4 class="h5">{{ camera_names.items.get(card.camera|string, t('integrity_camera_removed')) }}</h4>
+      {% if card.acknowledged %}
+        <p class="diagnostic-note">{{ t('ack_done') }} · {{ local_time(card.acknowledged) }}</p>
+      {% endif %}
+      {% for a,b,kind in card.spans %}
+        <p data-health-state="{{ 'unverified' if kind else 'failed' }}">
+          <strong>{{ local_time(a) }} – {{ local_time(b) }} · {{ (b-a)|round(3) }} s</strong>
+          {% if kind %} · {{ t('incident_planned') }}{% endif %}
+        </p>
+      {% else %}
+        {% if not card.loss %}<p class="diagnostic-note">{{ t('integrity_received') }} · {{ local_time(card.first) }}</p>{% endif %}
+      {% endfor %}
+      {% if card.loss %}
+        <p>{{ t('gap_partial' if card.verdict == 'partial' else 'gap_missing' if card.verdict == 'missing' else 'gap_point') }}</p>
+        {% for start, end in card.incomplete_ranges %}
+          <p>{% if start is not none %}{{ local_time(start) }}{% else %}?{% endif %} – {% if end is not none %}{{ local_time(end) }}{% else %}?{% endif %}</p>
+        {% endfor %}
+        {% if not card.spans or card.bounds_unknown %}<p>{{ t('gap_bounds') }}</p>{% endif %}
+        {% if card.restart %}<p>{{ t('gap_restart') }}</p>{% endif %}
+        {% if card.ping_at is defined %}
+          <p>{{ local_time(card.ping_at) }} – {{ local_time(card.ping_at+120) }} · {{ t('ping_context') }}</p>
+        {% endif %}
+      {% elif card.verdict not in ('unknown','pending') %}
+        <p>{{ t('integrity_' ~ card.verdict) }}</p>
+      {% endif %}
+      {% for state in ('pending','unknown') %}
+        {% if card.verdict == state or state in card.unresolved %}<p>{{ t('gap_pending' if state == 'pending' else 'gap_unknown') }}</p>{% endif %}
+      {% endfor %}
+      {% if card.recovered %}<p>{{ t('integrity_recovered') }}</p>{% endif %}
+      {% if card.ack_token %}{{ acknowledge(card.ack_token,card.ref) }}{% endif %}
+      {% if integrity.focus != card.ref %}
+      <a class="btn btn-neutral btn-sm" href="{{ url_for('setup_checks',tab='recording',days=integrity.days,camera=integrity.camera,show='anomalies' if integrity.anomalies else 'all',offset=integrity.offset,incident=card.ref,_anchor='incident-' ~ card.ref) }}">{{ t('gap_details') }}</a>
+      {% else %}
+      <details class="check-details" open>
+        <summary>{{ t('ui_integrity_details') }} ({{ card.n }})</summary>
+        {% for a,b,kind in card.spans %}
+          <p>{{ local_time(a) }} – {{ local_time(b) }} · {{ (b-a)|round(3) }} s · {{ t('health_state_' ~ kind if kind else 'incident_cause') }}</p>
+        {% endfor %}
+        {% set group=card.receipts %}
+      {% for event in group %}
+      <details class="check-details">
+        <summary>{{ camera_names.items.get(event.camera|string, t('integrity_camera_removed')) }} · {{ local_time(event.received) }} · {{ event.event_type }} ·
+          <strong data-health-state="{{ 'failed' if event.status in ('missing','partial') and event.availability == 'present' else 'unverified' }}">{{ t('integrity_' ~ event.status) }}</strong>
+          {% if event.cause %} · {{ t('health_state_' ~ event.cause) }}{% endif %}
+        </summary>
+        <dl class="capacity-values">
+          <div><dt>{{ t('integrity_reason') }}</dt><dd>{{ t('alert_minor' if event.status=='covered' and event.result in ('video_gap','join_timing') else 'integrity_' ~ (event.result or event.reason or 'waiting')) }}
+            {% if event.cause %} · {{ t('health_state_' ~ event.cause) }}{% endif %}
+            {% if event.last_verdict and event.availability != 'present' %} · {{ t('integrity_' ~ event.last_verdict) }}{% endif %}</dd></div>
+          <div><dt>{{ t('integrity_kind') }}</dt><dd>{{ t('integrity_' ~ event.kind) }}{% if event.epoch is none %} · {{ t('integrity_legacy_label') }}{% endif %}</dd></div>
+          <div><dt>{{ t('integrity_state') }}</dt><dd>{{ t('health_state_unverified' if event.state is none else 'integrity_on' if event.state else 'integrity_off') }}</dd></div>
+          {% if event.topic %}<div><dt>ONVIF</dt><dd>{{ event.topic }}</dd></div>{% endif %}
+          <div><dt>{{ t('integrity_received') }}</dt><dd>{{ local_time(event.received) }}</dd></div>
+          {% if event.checked %}<div><dt>{{ t('integrity_checked') }}</dt><dd>{{ local_time(event.checked) }}</dd></div>{% endif %}
+          {% if event.recovered %}<div><dt>{{ t('integrity_recovered') }}</dt><dd>{{ local_time(event.recovered) }}</dd></div>{% endif %}
+          {% if event.start is not none %}
+            <div><dt>{{ t('integrity_expected') }}</dt><dd>{{ local_time(event.start) }} – {{ local_time(event.end) }}</dd></div>
+          {% endif %}
+          {% if event.point_status %}
+            <div><dt>{{ t('integrity_instant') }}</dt><dd>{{ t('integrity_' ~ event.point_status) }}</dd></div>
+          {% endif %}
+          {% if event.end_reason and (event.status != 'pending' or event.end_reason == 'reset') %}<div><dt>{{ t('integrity_end') }}</dt><dd>{{ t('integrity_' ~ event.end_reason) }}</dd></div>{% endif %}
+          {% for obs in event.observations %}
+            <div><dt>{{ t('stream_diag_title') }}</dt><dd>{{ local_time(obs.at) }} · {{ t(stages.get(obs.stage, 'integrity_unknown')) }}</dd></div>
+          {% endfor %}
+          {% if event.evidence.gaps %}
+            <div><dt>{{ t('alert_raw' if alerts else 'integrity_gaps') }}</dt><dd>{% for a, b in event.evidence.gaps %}{{ local_time(a) }} – {{ local_time(b) }} ({{ (b-a)|round(4) }} s)<br>{% endfor %}</dd></div>
+          {% endif %}
+          {% if event.evidence.uncertain_joins %}
+            <div><dt>{{ t('integrity_join_timing') }}</dt><dd>{% for a,b in event.evidence.uncertain_joins %}{{ local_time(a) }} · {{ ((b-a)*1000)|round(2) }} ms<br>{% endfor %}</dd></div>
+          {% endif %}
+          {% if event.evidence.covered %}
+            <div><dt>{{ t('integrity_covered') }}</dt><dd>{% for a, b in event.evidence.covered %}{{ local_time(a) }} – {{ local_time(b) }}<br>{% endfor %}</dd></div>
+          {% endif %}
+        </dl>
+        {% if event.availability == 'present' and camera_names.items.get(event.camera|string) %}
+          <ul class="check-list">
+            {% for day, name in event.evidence.get('recordings', []) %}
+              <li><a href="{{ url_for('media', camera_id=event.camera, day=day, name=name) }}">{{ name }}</a></li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </details>
+      {% endfor %}
+
+        {% for pos,label in [(card.skip-64,'integrity_previous'),(card.skip+64,'integrity_next')] %}
+          {% if pos>=0 and pos<card.n %}
+            <a href="{{ url_for('setup_checks',tab='recording',days=integrity.days,camera=integrity.camera,show='anomalies' if integrity.anomalies else 'all',offset=integrity.offset,incident=card.ref,receipt=pos,_anchor='incident-' ~ card.ref) }}">{{ t(label) }}</a>
+          {% endif %}
+        {% endfor %}
+      </details>
+      {% endif %}
+    </article>
+  {% else %}<p>{{ t('integrity_no_events') }}</p>{% endfor %}
+    <nav class="diagnostics-tabs" aria-label="{{ t('integrity_history') }}">
+      {% set show = 'anomalies' if integrity.anomalies else 'all' %}
+      {% if integrity.offset %}
+        <a href="{{ url_for('setup_checks', tab='recording', days=integrity.days, camera=integrity.camera, show=show, _anchor='incidents', offset=[0, integrity.offset-30]|max) }}">{{ t('integrity_previous') }}</a>
+      {% endif %}
+      {% if integrity.more %}
+        <a href="{{ url_for('setup_checks', tab='recording', days=integrity.days, camera=integrity.camera, show=show, _anchor='incidents', offset=integrity.offset+30) }}">{{ t('integrity_next') }}</a>
+      {% endif %}
+    </nav>
+    {% if integrity.periods %}
+      <details class="check-details" id="integrity-periods">
+        <summary>{{ t('integrity_period_history') }}</summary>
+        <ul class="check-list">
+          {% for entries in integrity.lifecycle %}
+          <li><details class="check-details"><summary>{{ local_time(entries[0].started) }} ·
+            {{ t('health_state_' ~ entries[0].kind) if entries[0].kind in ('shutdown','reconfigure') else t('integrity_interrupted') }}</summary>
+          <ul>{% for period in entries %}
+            <li><strong>{% if period.camera %}{{ camera_names.items.get(period.camera|string, t('integrity_camera_removed')) }} · {{ t('health_state_' ~ period.kind) }}{% elif period.kind == 'shutdown' %}{{ t('health_state_shutdown') }}{% else %}{{ t('integrity_unmonitored' if period.kind == 'off' else 'integrity_interrupted') }}{% endif %}</strong>
+              <span>{{ local_time(period.started) }}{% if period.ended %} – {{ local_time(period.ended) }}{% endif %}</span>
+              {% if period.camera and not period.checkpoint %}<span>{{ t('recorder_unconfirmed') }}</span>{% endif %}
+              {% if period.media_resumed %}<span>{{ t('recorder_resumed') }} · {{ local_time(period.media_resumed) }}</span>{% endif %}</li>
+          {% endfor %}</ul></details></li>{% endfor %}
+        </ul>
+      </details>
+    {% endif %}
+</section>
+
+<section class="card app-card diagnostic-panel">
+  <a href="{{ url_for('setup_checks',tab='tools',_anchor='integrity-monitoring-note') }}">{{ t('integrity_enable') }} · {{ t('Aktiv' if integrity.enabled else 'Deaktiviert') }}</a>
+  <details class="check-details">
+    <summary>{{ t('ui_how_verified') }}</summary>
+    <p>{{ t('ui_integrity_check_explanation') }}</p>
+    <p>{{ t('ui_integrity_how') }}</p>
+  </details>
+  <details class="check-details" id="integrity-history">
+    <summary>{{ t('incident_advanced') }}</summary>
+    <h3>{{ t('ui_integrity_details') }}</h3>  {% if integrity.streams or integrity.stream_rows %}
+    <h3 class="h5">{{ t('stream_diag_title') }}</h3>
+    <p class="text-muted">{{ t('stream_diag_help') }}</p>
+    {% for item in integrity.stream_rows %}
+      <details class="check-details">
+        <summary>{{ camera_names.items.get(item.camera|string, t('integrity_camera_removed')) }} · {{ local_time(item.at) }} · {{ t(stages.get(item.stage, 'integrity_unknown')) }}
+          {% if item.duration is not none %} · {{ item.duration|round(2) }} s{% endif %}</summary>
+        {{ t('stream_diag_frame') }} Δ {{ item.delta if item.delta is not none else '–' }} · {{ t('stream_diag_segment') }} {{ item.segments }} / –
+        {% if item.selected is not none %} · {{ t('stream_diag_comparison') }} {{ item.selected }} / {{ item.output }}{% endif %}
+        {% if item.sampled %}<p>{{ local_time(item.sampled) }}
+          {% if item.free is not none %} · {{ t('capacity_memory_free_storage') }} {{ (item.free / 1073741824)|round(1) }} GiB{% endif %}
+          {% if item.temperature is not none %} · {{ t('health_temperature') }} {{ item.temperature }} °C{% endif %}
+          {% if item.backlog is not none %} · {{ t('health_indexer') }} {{ item.backlog }}{% endif %}
+        </p>{% endif %}
+      </details>
+    {% endfor %}
+    {% for item in integrity.streams %}
+      <details class="check-details">
+        <summary>{{ camera_names.items.get(item.camera|string, t('integrity_camera_removed')) }} · {{ t('stream_diag_segment') }} {{ item.segments }} / {{ item.samples }}
+          {% if item.skipped %} · {{ t('stream_diag_unknown') }} {{ item.skipped }}{% endif %}</summary>
+        <dl class="capacity-values">
+          <div><dt>{{ t('stream_diag_frame') }}</dt><dd>{{ item.frames if item.frames is not none else '–' }}
+            {% if item.age is not none %} · Δ {{ item.delta if item.delta is not none else '–' }} · {{ item.age }} s{% endif %}</dd></div>
+          <div><dt>{{ t('stream_diag_saved') }}</dt><dd>{{ item.saved }}</dd></div>
+          <div><dt>{{ t('stream_diag_comparison') }}</dt><dd>{{ item.selected or '–' }} / {{ item.output or '–' }}</dd></div>
+          <div><dt>{{ t('stream_diag_unknown') }}</dt><dd>{{ item.skipped }}</dd></div>
+        </dl>
+      </details>
+    {% endfor %}
+  {% endif %}
+
+    <p>{{ t('integrity_operation') }} · <strong data-health-state="{{ integrity.health }}">{{ t('health_state_' ~ integrity.health) }}</strong></p>
+    <p>
+      {% if integrity.started %}{{ t('integrity_since') }} {{ local_time(integrity.started) }}{% endif %}
+      {% if integrity.last_check %} · {{ t('integrity_checked') }} {{ local_time(integrity.last_check) }}{% endif %}
+    </p>
+    <dl class="capacity-values">
+      <div><dt>{{ t('integrity_audit_gap') }}</dt><dd>{{ gaps }}</dd></div>
+    </dl>
+    <details class="check-details">
+      <summary>{{ t('integrity_point_coverage') }}{% if expected_points %} · {{ points.covered }}/{{ expected_points }}{% endif %}</summary>
+      <dl class="capacity-values">
+        {% for state, count in points.items() %}<div><dt>{{ t('integrity_' ~ state) }}</dt><dd>{{ count }}</dd></div>{% endfor %}
+      </dl>
+    </details>
+    {% if integrity.legacy %}<p class="text-muted">{{ t('integrity_legacy') }} · {{ integrity.legacy }}</p>{% endif %}
+
+  </details>
+</section>

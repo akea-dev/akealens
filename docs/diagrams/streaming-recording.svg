@@ -1,0 +1,128 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1190" viewBox="0 0 1440 1190">
+  <title>Akealens   /   Streaming and recording</title>
+  <desc>Media flow   ·   Solid arrows show primary paths. Dashed arrows show conditional paths. Browser signalling uses authenticated HTTPS.</desc>
+  <defs />
+  <rect width="100%" height="100%" fill="#FFFFFF" />
+  <text x="36" y="51.88" fill="#132F46" style="font-family:Arial,sans-serif;font-size:32px;font-weight:700" text-anchor="start">Akealens   /   Streaming and recording</text>
+  <text x="36" y="88.12" fill="#405D71" style="font-family:Arial,sans-serif;font-size:18px;font-weight:400" text-anchor="start">Media flow   ·   Solid arrows show primary paths. Dashed arrows show conditional paths. Browser signalling uses authenticated HTTPS.</text>
+  <rect x="36" y="118" width="1368" height="86" fill="#EFF4F7" stroke="#405D71" rx="8" stroke-width="1.6" />
+  <text x="720.0" y="156.8" fill="#405D71" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">IP camera   ·   RTSP 554</text>
+  <text x="720.0" y="178.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">R = recording profile    /    A = other profile    ·    stream1 = HD    /    stream2 = SD</text>
+  <rect x="36" y="300" width="292" height="112" fill="#E4F6F0" stroke="#097565" rx="8" stroke-width="1.6" />
+  <text x="182.0" y="340.8" fill="#097565" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">FFmpeg recorder</text>
+  <text x="182.0" y="362.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Video copy and AAC audio</text>
+  <text x="182.0" y="384.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Independent of live viewing</text>
+  <rect x="548" y="300" width="518" height="112" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="807.0" y="340.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">go2rtc   ·   Shared HD and SD sources</text>
+  <text x="807.0" y="362.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Reuse the matching recorder feed when available.</text>
+  <text x="807.0" y="384.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Otherwise open the requested RTSP profile directly.</text>
+  <rect x="1112" y="300" width="292" height="112" fill="#FFF1E1" stroke="#AB4A0C" rx="8" stroke-width="1.6" />
+  <text x="1258.0" y="340.8" fill="#AB4A0C" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Emergency FFmpeg</text>
+  <text x="1258.0" y="362.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Direct camera input</text>
+  <text x="1258.0" y="384.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Bypasses go2rtc</text>
+  <line x1="181.99980625" y1="206.9999999999935" x2="181.99999166666666" y2="296.0000000000087" stroke="#097565" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="182.0,300 176.99997500001086,288.0000104166927 186.99997499998915,287.99998958335937" fill="#097565" />
+  <rect x="81.0" y="237" width="202" height="30" fill="#FFFFFF" />
+  <text x="182.0" y="257.44" fill="#097565" style="font-family:Arial,sans-serif;font-size:16px;font-weight:700" text-anchor="middle">Recording profile R</text>
+  <line x1="659.9995315" y1="206.99999999997794" x2="659.9998726666668" y2="296.0000000000294" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="8 6" />
+  <polygon points="659.999888,300 654.9998420000368,288.00001916675484 664.9998419999633,287.9999808334215" fill="#195FAD" />
+  <rect x="536.0" y="237" width="248" height="30" fill="#FFFFFF" />
+  <text x="660.0" y="257.44" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:16px;font-weight:700" text-anchor="middle">A or fallback to direct R</text>
+  <line x1="946.00013" y1="297.00000000001666" x2="946.0004266666667" y2="207.99999999997777" stroke="#80429E" stroke-width="2.6" stroke-dasharray="8 6" />
+  <polygon points="946.00044,204 951.0003999999723,216.00001666659998 941.0004000000278,215.99998333326667" fill="#80429E" />
+  <rect x="823.0" y="237" width="246" height="30" fill="#FFFFFF" />
+  <text x="946.0" y="257.44" fill="#80429E" style="font-family:Arial,sans-serif;font-size:16px;font-weight:700" text-anchor="middle">Tapo Talk  ·  8800</text>
+  <line x1="1258.0001937499999" y1="206.9999999999935" x2="1258.0000083333334" y2="296.0000000000087" stroke="#AB4A0C" stroke-width="2.6" stroke-dasharray="8 6" />
+  <polygon points="1258.0,300 1253.000025000011,287.99998958335937 1263.0000249999891,288.0000104166927" fill="#AB4A0C" />
+  <rect x="1128.0" y="237" width="260" height="30" fill="#FFFFFF" />
+  <text x="1258.0" y="257.44" fill="#AB4A0C" style="font-family:Arial,sans-serif;font-size:16px;font-weight:700" text-anchor="middle">Opposite profile A</text>
+  <line x1="331.0" y1="356.0" x2="544.0" y2="356.0" stroke="#097565" stroke-width="2.6" stroke-dasharray="8 6" />
+  <polygon points="548,356.0 536.0,361.0 536.0,351.0" fill="#097565" />
+  <text x="438.0" y="333.78" fill="#097565" style="font-family:Arial,sans-serif;font-size:17px;font-weight:700" text-anchor="middle">R  ·  RTSP push</text>
+  <text x="438.0" y="388.44" fill="#405D71" style="font-family:Arial,sans-serif;font-size:16px;font-weight:400" text-anchor="middle">Bounded FIFO</text>
+  <rect x="36" y="495" width="292" height="104" fill="#E4F6F0" stroke="#097565" rx="8" stroke-width="1.6" />
+  <text x="182.0" y="531.8" fill="#097565" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">MP4 segments</text>
+  <text x="182.0" y="553.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Recording buffer</text>
+  <text x="182.0" y="575.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Retained footage → archive</text>
+  <rect x="374" y="495" width="404" height="104" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="576.0" y="531.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">WebRTC   ·   HD / SD</text>
+  <text x="576.0" y="553.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Receive video and audio</text>
+  <text x="576.0" y="575.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Talk uses a separate audio peer</text>
+  <rect x="824" y="495" width="242" height="104" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="945.0" y="531.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">FFmpeg HLS</text>
+  <text x="945.0" y="553.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Shared per profile</text>
+  <text x="945.0" y="575.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Receive only</text>
+  <rect x="1112" y="495" width="292" height="104" fill="#FFF1E1" stroke="#AB4A0C" rx="8" stroke-width="1.6" />
+  <text x="1258.0" y="531.8" fill="#AB4A0C" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Emergency HLS</text>
+  <text x="1258.0" y="553.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Receive only</text>
+  <text x="1258.0" y="575.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">HD if R is SD, else SD</text>
+  <line x1="182.0" y1="415.0" x2="182.0" y2="491.0" stroke="#097565" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="182.0,495 177.0,483.0 187.0,483.0" fill="#097565" />
+  <line x1="589.9999527228915" y1="414.99999999999534" x2="589.9998190361446" y2="491.0000000000062" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="589.999812,495 584.9998331084415,482.99999120483784 594.9998331084261,483.00000879519934" fill="#195FAD" />
+  <line x1="733.9999508674699" y1="492.0000000000044" x2="733.9998208433735" y2="415.99999999999415" stroke="#80429E" stroke-width="2.6" stroke-dasharray="8 6" />
+  <polygon points="733.999814,412 738.9998345301132,423.99999144576554 728.9998345301277,424.0000085541993" fill="#80429E" />
+  <line x1="944.9998669879518" y1="414.99999999999585" x2="944.9999933493976" y2="491.0000000000055" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="945.0,495 939.9999800481997,483.00000831326963 949.9999800481859,482.99999168676356" fill="#195FAD" />
+  <rect x="835.0" y="439" width="220" height="30" fill="#FFFFFF" />
+  <text x="945.0" y="459.44" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:16px;font-weight:700" text-anchor="middle">Local RTSP 8554</text>
+  <line x1="1258.0" y1="415.0" x2="1258.0" y2="491.0" stroke="#AB4A0C" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="1258.0,495 1253.0,483.0 1263.0,483.0" fill="#AB4A0C" />
+  <rect x="374" y="689" width="188" height="126" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="468.0" y="725.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Direct ICE</text>
+  <text x="468.0" y="747.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Private LAN</text>
+  <text x="468.0" y="769.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">UDP or TCP</text>
+  <text x="468.0" y="791.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">8555</text>
+  <rect x="584" y="689" width="232" height="126" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="700.0" y="725.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">coturn   ·   WAN</text>
+  <text x="700.0" y="747.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Relay to UDP 8555</text>
+  <text x="700.0" y="769.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">UDP 443 or optional</text>
+  <text x="700.0" y="791.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">TLS over TCP 443</text>
+  <rect x="854" y="689" width="550" height="126" fill="#EFF4F7" stroke="#405D71" rx="8" stroke-width="1.6" />
+  <text x="1129.0" y="736.8" fill="#405D71" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Akealens web app and Traefik</text>
+  <text x="1129.0" y="758.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Authenticated HLS and WebRTC signalling</text>
+  <text x="1129.0" y="780.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">HTTPS on TCP 443  ·  WAN with client certificates</text>
+  <line x1="467.9998956" y1="601.9999999999978" x2="467.9999952" y2="685.0000000000028" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="468.0,689 462.9999856000036,677.0000060000086 472.9999855999964,676.9999940000087" fill="#195FAD" />
+  <polygon points="467.999892,599 472.9999063999964,610.9999939999914 462.99990640000357,611.0000059999913" fill="#195FAD" />
+  <line x1="700.0001198666666" y1="601.9999999999972" x2="700.0000055111111" y2="685.0000000000038" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="700.0,689 695.0000165333381,676.9999931111225 705.0000165333286,677.0000068889002" fill="#195FAD" />
+  <polygon points="700.0001239999999,599 705.0001074666618,611.0000068888775 695.0001074666714,610.9999931110998" fill="#195FAD" />
+  <line x1="945.0000083333333" y1="601.9999999999884" x2="945.0002388888889" y2="685.0000000000155" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="945.00025,689 940.000216666686,677.0000138889352 950.0002166666474,676.9999861111573" fill="#195FAD" />
+  <line x1="1257.9999916666666" y1="601.9999999999884" x2="1257.999761111111" y2="685.0000000000155" stroke="#AB4A0C" stroke-width="2.6" stroke-dasharray="8 6" />
+  <polygon points="1257.99975,689 1252.9997833333525,676.9999861111573 1262.9997833333139,677.0000138889352" fill="#AB4A0C" />
+  <rect x="374" y="890" width="188" height="86" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="468.0" y="928.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">LAN browser</text>
+  <text x="468.0" y="950.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">WebRTC</text>
+  <rect x="584" y="890" width="232" height="86" fill="#EAF3FF" stroke="#195FAD" rx="8" stroke-width="1.6" />
+  <text x="700.0" y="928.8" fill="#195FAD" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">WAN browser</text>
+  <text x="700.0" y="950.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Relay-only WebRTC</text>
+  <rect x="854" y="890" width="550" height="86" fill="#EFF4F7" stroke="#405D71" rx="8" stroke-width="1.6" />
+  <text x="1129.0" y="928.8" fill="#405D71" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">LAN or WAN browser</text>
+  <text x="1129.0" y="950.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">HTTPS for all viewers  ·  HLS has no microphone return</text>
+  <line x1="468.0" y1="818.0" x2="468.0" y2="886.0" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="468.0,890 463.0,878.0 473.0,878.0" fill="#195FAD" />
+  <polygon points="468.0,815 473.0,827.0 463.0,827.0" fill="#195FAD" />
+  <line x1="700.0" y1="818.0" x2="700.0" y2="886.0" stroke="#195FAD" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="700.0,890 695.0,878.0 705.0,878.0" fill="#195FAD" />
+  <polygon points="700.0,815 705.0,827.0 695.0,827.0" fill="#195FAD" />
+  <line x1="1129.0" y1="818.0" x2="1129.0" y2="886.0" stroke="#405D71" stroke-width="2.6" stroke-dasharray="none" />
+  <polygon points="1129.0,890 1124.0,878.0 1134.0,878.0" fill="#405D71" />
+  <polygon points="1129.0,815 1134.0,827.0 1124.0,827.0" fill="#405D71" />
+  <rect x="36" y="689" width="292" height="287" fill="#EFF4F7" stroke="#405D71" rx="8" stroke-width="1.6" />
+  <text x="182.0" y="751.3" fill="#405D71" style="font-family:Arial,sans-serif;font-size:20px;font-weight:700" text-anchor="middle">Profile selection</text>
+  <text x="182.0" y="773.28" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">If R is HD, A is SD.</text>
+  <text x="182.0" y="795.28" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">If R is SD, A is HD.</text>
+  <text x="182.0" y="817.28" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle" />
+  <text x="182.0" y="839.28" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Normal HLS reads from</text>
+  <text x="182.0" y="861.28" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">go2rtc on loopback.</text>
+  <text x="182.0" y="883.28" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle" />
+  <text x="182.0" y="905.28" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Emergency HLS reads</text>
+  <text x="182.0" y="927.28" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">A directly from the camera.</text>
+  <text x="720.0" y="1031.62" fill="#80429E" style="font-family:Arial,sans-serif;font-size:18px;font-weight:700" text-anchor="middle">WebRTC arrows include optional microphone return. Only an explicit Talk action opens the separate Tapo audio path.</text>
+  <text x="720.0" y="1075.78" fill="#132F46" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">WAN ingress: UDP 443 goes to coturn on 3478. Optional TURN TLS uses a separate hostname and Traefik SNI passthrough to coturn on 5349.</text>
+  <text x="720.0" y="1114.78" fill="#405D71" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">Keep the go2rtc API (1984) and RTSP listener (8554) on loopback. Do not forward direct ICE (8555) or camera ports to the Internet.</text>
+  <text x="720.0" y="1153.78" fill="#405D71" style="font-family:Arial,sans-serif;font-size:17px;font-weight:400" text-anchor="middle">The recorder can drop live packets under pressure. Direct and shared sources may overlap during recovery.</text>
+</svg>

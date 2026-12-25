@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Add a camera") }} · Akealens{% endblock %}
+{% block page_title %}{{ t('Add a camera') }}{% endblock %}
+{% block page_actions %}<a class="btn btn-neutral btn-sm" href="{{ url_for('cameras_index') }}">{{ t('Kameras') }}</a>{% endblock %}
+{% block content %}
+<div class="nvr-page">
+{% from 'setting_help.html' import info with context %}
+<p class="page-intro text-muted">{{ t("camera_account_help") }}</p>
+{% if error %}<div class="alert alert-danger" role="alert">{{ t(error) }}</div>{% endif %}
+<div class="card app-card">
+  <form method="post" action="{{ url_for('camera_create') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-group"><div class="setting-help-row"><label for="name">{{ t("Name") }}</label>{{ info('camera_name', t("Name")) }}</div>
+      <input class="form-control" id="name" name="name" maxlength="60" required value="{{ request.form.get('name', '') }}"></div>
+    <div class="form-group"><div class="setting-help-row"><label for="host">{{ t("Lokale IP-Adresse oder DNS-Name der Kamera") }}</label>{{ info('camera_host', t("Lokale IP-Adresse oder DNS-Name der Kamera")) }}</div>
+      <input class="form-control" id="host" name="host" placeholder="192.168.1.10" required value="{{ request.form.get('host', '') }}">
+      <small class="text-muted">{{ t("Direkt im LAN erreichbar. RTSP 554 / ONVIF 2020; keine WAN-Portweiterleitung erforderlich.") }}</small></div>
+    {% set local_default = has_credential_default('local') %}
+    {% set tapo_default = has_credential_default('tapo') %}
+    {% if local_default %}
+    <label>{{ t('credential_local') }}<select class="form-control" name="local_mode" data-credential-target="local-fields">
+      <option value="default">{{ t('credential_inherit') }}</option>
+      <option value="individual"{% if request.form.get('local_mode') == 'individual' %} selected{% endif %}>{{ t('credential_individual') }}</option>
+    </select></label>
+    {% endif %}
+    <fieldset class="credential-fields" id="local-fields">
+      <div class="form-group"><div class="setting-help-row"><label for="camera_user">{{ t("Camera account username") }}</label>{{ info('camera_user', t("Camera account username")) }}</div>
+        <input class="form-control" id="camera_user" name="camera_user" autocomplete="off" maxlength="512" value="{{ request.form.get('camera_user', '') }}"></div>
+      <div class="form-group"><div class="setting-help-row"><label for="camera_password">{{ t("Camera account password") }}</label>{{ info('camera_password', t("Camera account password")) }}</div>
+        <input class="form-control" id="camera_password" name="camera_password" type="password" maxlength="512" autocomplete="new-password">
+        <small class="text-muted">{{ t("Stored encrypted and never shown again.") }}</small></div>
+    </fieldset>
+    {% if tapo_default %}
+    <label>{{ t('credential_tapo') }}<select class="form-control" name="tapo_mode" data-credential-target="tapo-fields">
+      <option value="default">{{ t('credential_inherit') }}</option>
+      <option value="individual"{% if request.form.get('tapo_mode') == 'individual' %} selected{% endif %}>{{ t('credential_individual') }}</option>
+    </select></label>
+    {% endif %}
+    <fieldset class="credential-fields" id="tapo-fields">
+      <label>{{ t('Tapo-Kontopasswort') }}<input class="form-control" type="password" name="tapo_password" maxlength="512" autocomplete="new-password"></label>
+      <small class="text-muted">{{ t('setup_credentials_optional') }}</small>
+    </fieldset>
+    <div class="form-group"><div class="setting-help-row"><label for="stream">{{ t("Video quality") }}</label>{{ info('camera_stream', t("Video quality")) }}</div>
+      <select class="form-control" id="stream" name="stream">
+        <option value="stream1">{{ t("High (stream1)") }}</option>
+        <option value="stream2" {% if request.form.get('stream') == 'stream2' %}selected{% endif %}>{{ t("Low (stream2)") }}</option>
+      </select></div>
+    <label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if request.form.get("ptz_inverted")=="1" %}checked{% endif %}> {{ t("ptz_inverted") }}</label><p class="text-muted">{{ t("ptz_inverted_help") }}</p>
+    <button class="btn btn-primary btn-round" type="submit">{{ t("Continue") }}</button>
+  </form>
+</div>
+<script src="{{ url_for('static', filename='credential-fields.js') }}"></script>
+</div>
+{% endblock %}

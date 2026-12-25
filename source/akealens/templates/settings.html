@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% set credentials_selected = group == 'normal' and request.args.get('view') == 'camera-credentials' %}
+{% block title %}{{ t('credential_defaults' if credentials_selected else 'Einstellungen') }} · Akealens{% endblock %}
+{% block page_title %}
+  <span class="settings-view-only">{{ t('Einstellungen') }}</span>
+  {% if group == 'normal' %}<span class="credentials-view-only">{{ t('credential_defaults') }}</span>{% endif %}
+{% endblock %}
+{% block page_actions %}
+  <a href="{{ url_for('home') }}" class="btn btn-neutral btn-sm settings-view-only">{{ t('nav_live_archive') }}</a>
+  {% if group == 'normal' %}<a href="{{ url_for('cameras_index') }}" class="btn btn-neutral btn-sm credentials-view-only">{{ t('Kameras') }}</a>{% endif %}
+{% endblock %}
+{% block content %}
+{% from 'setting_help.html' import info, category_card, checkbox, save_actions with context %}
+<section class="nvr-page settings-page settings-view-only">
+  {% set settings_tab=group %}{% include 'settings_nav.html' %}
+  {% if recorder_state %}<p role="status" class="alert alert-warning">{{ t(recorder_state) }}</p>{% endif %}
+  {% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}
+  {% if restart_pending %}<p class="alert alert-warning">{{ t('settings_restart_pending') }} <code>docker compose restart</code></p>{% endif %}
+  <form method="post" action="{{ url_for('settings_save') }}" class="settings-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="tab" value="{{ group }}">
+    {% for category in fields|default([])|map(attribute='category')|unique %}
+    {% call category_card(category, load_error) %}
+      {% for field in fields|selectattr('category','equalto',category) %}
+      <div class="settings-field">
+        {% if field.kind == 'events' %}
+        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ t('setting_'+field.key) }}</label>{{ info(field.key, t('setting_'+field.key)) }}</div>
+        <select class="form-control" id="{{ field.key }}" name="{{ field.key }}">
+          <option value="IsMotion" {% if values[field.key] != 'IsPeople' %}selected{% endif %}>{{ t('recording_policy_all_motion') }}</option>
+          <option value="IsPeople" {% if values[field.key] == 'IsPeople' %}selected{% endif %}>{{ t('recording_policy_people_only') }}</option>
+        </select>
+        {% elif field.kind == 'profile' %}
+        <div class="setting-help-row"><label class="settings-label" for="hls_profile">{{ t('setting_hls_profile') }}</label>{{ info(field.key, t('setting_hls_profile')) }}</div>
+        <select class="form-control" id="hls_profile" name="hls_profile">
+          {% for profile in ('SD','HD') %}<option value="{{ profile }}" {% if values.hls_profile == profile %}selected{% endif %}>{{ profile }}</option>{% endfor %}
+        </select>
+        {% elif field.kind == 'bool' %}
+        {% if field.key == 'ping_history' %}<input type="hidden" name="ping_present" value="1">{% endif %}
+        {% if field.key == 'turn_tls_enabled' %}
+        {{ checkbox(field.key, values[field.key] and separate_turn_host, not separate_turn_host) }}
+        <small class="settings-hint">{{ turn_host if separate_turn_host else t('hint_turn_tls_enabled') }}</small>
+        {% else %}
+        {{ checkbox(field.key, values[field.key]) }}
+        {% endif %}
+        {% else %}
+        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ t('setting_'+field.key) }}</label>{{ info(field.key, t('setting_'+field.key)) }}</div>
+        <input class="form-control" {% if field.kind!='ip' %}required{% endif %} id="{{ field.key }}" name="{{ field.key }}" value="{{ values[field.key] }}" {% if field.kind == 'ip' %}type="text" inputmode="decimal" maxlength="15"{% else %}type="number" min="{{ field.low }}" max="{{ field.high }}" step="{{ '0.001' if field.kind=='float' else '1' }}"{% endif %}>
+        {% endif %}
+        {% if field.key == 'max_clip_seconds' %}
+        <small class="settings-hint" id="clip-count" role="status"></small>
+        <button type="button" id="clip-suggest" class="btn btn-neutral btn-sm" hidden></button>
+        {% endif %}
+        <small class="text-muted settings-hint">{{ t('default') }}{% if field.key in explicit_env %} (ENV){% endif %}: {% if field.kind=='bool' %}{{ t('Aktiv' if defaults[field.key] else 'Deaktiviert') }}{% elif field.kind=='events' %}{{ t('recording_policy_people_only' if defaults[field.key] == 'IsPeople' else 'recording_policy_all_motion') }}{% else %}{{ defaults[field.key] if defaults[field.key] != '' else '–' }}{% endif %}
+          {% if field.kind in ('int','float') %}
+            · {{ t('setting_range') }} <span id="range-{{ field.key }}">{{ field.low }}–{{ field.high }} · {{ t('setting_step') }} {{ '0.001' if field.kind=='float' else 1 }}</span>
+          {% elif field.kind=='ip' %} · {{ t('private_ip_format') }}
+          {% endif %}
+        </small>
+        <small hidden class="settings-hint" data-impact>{{ t('impact_event' if field.key in ('motion_pre_seconds','motion_post_seconds','motion_events','motion_state_timeout') else 'impact_rotate' if field.key=='max_clip_seconds' else 'export_load' if field.key=='daily_export_enabled' else 'hint_'+field.key) }}</small>
+      </div>
+
+      {% endfor %}
+    {% endcall %}
+    {% endfor %}
+    {{ save_actions(load_error) }}
+  </form>
+  <script defer src="{{ url_for('static',filename='impacts.js') }}" data-tools="{{ url_for('setup_checks',tab='tools') }}"></script>
+</section>
+{% if group == 'normal' %}{% include 'camera_credential_defaults.html' %}{% endif %}
+{% if group == 'advanced' %}<script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>{% endif %}
+{% endblock %}

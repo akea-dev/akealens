@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ t("nav_live_archive") }} · Akealens{% endblock %}
+{% block page_title %}{{ t('nav_live_archive') }}{% endblock %}
+{% block shell_header %}{% if not cameras %}{{ super() }}{% endif %}{% endblock %}
+{% block content %}
+<section id="timeline-app" class="nvr-page nvr-compact" data-mode="live" data-version="{{ release_version|default('') }}" data-build="{{ release_build|default('') }}" data-viewer="{{ current_user().id }}" data-admin="{{ '1' if current_user().role=='admin' else '0' }}" data-zoom="{{ preferences().zoom or '24' }}" data-csrf="{{ csrf_token() }}" {% if turn_shared is defined and turn_shared() %}data-relay-url="{{ url_for('turn_credentials') }}" data-access-mode-url="{{ url_for('access_mode') }}"{% endif %} {% if turn_remote is defined and turn_remote() %}data-turn-url="{{ url_for('turn_credentials') }}"{% endif %}>
+  {% if notice %}<div class="alert alert-warning">{{ notice }}</div>{% endif %}
+  {% if cameras %}
+  <div id="nvr-offline" class="alert alert-warning" role="status" hidden></div>
+  <div class="nvr-layout">
+    <section class="nvr-main">
+      <div class="card nvr-player-card">
+        <div class="nvr-camera-bar">
+          <div class="nvr-camera-navigation">{{ shell_navigation() }}</div>
+          <h1 id="nvr-camera-title" class="sr-only">{{ cameras[0].name }}</h1>
+          <label for="nvr-camera" class="sr-only">{{ t('Kamera') }}</label><select id="nvr-camera" class="form-control">{% for camera in cameras %}<option value="{{ camera.id }}" data-offline="{{ 1 if camera.offline else 0 }}" data-start="{{ url_for('live_start', camera_id=camera.id) }}" data-webrtc="{{ url_for('webrtc_offer', camera_id=camera.id) }}" data-ptz="{{ url_for('live_ptz', camera_id=camera.id) }}">{{ camera.name }}</option>{% endfor %}</select>
+          <div class="nvr-camera-statuses">
+            <span id="nvr-camera-status" class="nvr-status">{{ t('Status wird geladen') }}</span>
+            <span id="nvr-recorder-status" class="nvr-status"></span>
+            <span id="nvr-archive-status" class="nvr-status text-danger" hidden role="status"></span>
+            <span id="nvr-motion-state" class="nvr-motion-state" hidden role="status" title="{{ t('motion_state_active') }}"><span class="mi" aria-hidden="true">fiber_manual_record</span><span class="sr-only">{{ t('motion_state_active') }}</span></span>
+          </div>
+        </div>
+        <div class="nvr-video-stage">
+          <video id="nvr-video" controls playsinline{% if preferences().play_audio == 0 %} muted{% endif %} preload="none" aria-label="{{ t('Kamera Livebild oder Archivaufnahme') }}"></video>
+          <button type="button" hidden id="nvr-unmute" class="btn btn-primary" style="position:absolute;top:1rem;left:1rem;z-index:5">{{ t('enable_sound') }}</button>
+          <div id="nvr-empty" class="nvr-empty"><span class="mi" aria-hidden="true">play_circle_outline</span><strong id="nvr-empty-title">{{ t("Livebild wird geladen …") }}</strong><span id="nvr-empty-note">{{ t("Verbindung zur Kamera") }}</span></div>
+          <div class="nvr-floating">
+            <div class="nvr-floating-right">
+              <div id="nvr-live-tools" class="nvr-overlay-group">
+                <button type="button" id="nvr-talk" class="nvr-icon" aria-label="{{ t('Sprechen') }}" title="{{ t('Sprechen') }}" aria-pressed="false"><span class="mi" aria-hidden="true">mic_off</span></button><button type="button" id="nvr-ptz-toggle" class="nvr-icon" aria-label="{{ t('KAMERASTEUERUNG') }}" title="{{ t('KAMERASTEUERUNG') }}" aria-expanded="false" aria-controls="nvr-ptz-pad"><span class="mi" aria-hidden="true">open_with</span></button>
+                <div id="nvr-ptz-pad" class="nvr-ptz-pad" hidden aria-label="{{ t('Kamera schwenken und neigen') }}">
+                  <button type="button" class="nvr-icon" data-nvr-ptz="left" aria-label="{{ t('Nach links') }}" title="{{ t('Nach links') }}"><span class="mi" aria-hidden="true">arrow_back</span></button>
+                  <button type="button" class="nvr-icon" data-nvr-ptz="up" aria-label="{{ t('Nach oben') }}" title="{{ t('Nach oben') }}"><span class="mi" aria-hidden="true">arrow_upward</span></button>
+                  <button type="button" class="nvr-icon" data-nvr-ptz="down" aria-label="{{ t('Nach unten') }}" title="{{ t('Nach unten') }}"><span class="mi" aria-hidden="true">arrow_downward</span></button>
+                  <button type="button" class="nvr-icon" data-nvr-ptz="right" aria-label="{{ t('Nach rechts') }}" title="{{ t('Nach rechts') }}"><span class="mi" aria-hidden="true">arrow_forward</span></button>
+                </div>
+              </div>
+              <div id="nvr-archive-tools" class="nvr-overlay-group" hidden>
+                <button type="button" id="nvr-prev" class="nvr-icon" aria-label="{{ t('Vorherige Aufnahme') }}" title="{{ t('Vorherige Aufnahme') }}" ><span class="mi" aria-hidden="true">skip_previous</span></button><button type="button" id="nvr-next" class="nvr-icon" aria-label="{{ t('Nächste Aufnahme') }}" title="{{ t('Nächste Aufnahme') }}" ><span class="mi" aria-hidden="true">skip_next</span></button><a id="nvr-download" class="nvr-icon" aria-label="{{ t('Download') }}" title="{{ t('Download') }}" download hidden><span class="mi" aria-hidden="true">file_download</span></a>
+              </div>
+              <button type="button" id="nvr-fullscreen" class="nvr-icon" aria-label="{{ t('Fullscreen') }}" title="{{ t('Fullscreen') }}" ><span class="mi" aria-hidden="true">fullscreen</span></button>
+            </div>
+          </div>
+        </div>
+        <div class="nvr-compact-info">
+          <div class="nvr-current"><span id="nvr-mode-label" class="sr-only">{{ t('LIVEANSICHT') }}</span><span id="nvr-clock-label" class="sr-only">{{ t('LIVE') }}</span><strong id="nvr-time" class="nvr-clock">--:--:--</strong><span id="nvr-playing" class="text-muted"></span></div>
+          <div class="nvr-player-controls">
+            <label for="nvr-quality" class="sr-only nvr-live-only">{{ t('Livequalität') }}</label><select id="nvr-quality" class="form-control nvr-quality nvr-live-only"><option value="hd" {% if preferences().quality != 'sd' %}selected{% endif %}>{{ 'WebRTC · HD' if current_user().role=='admin' else 'HD' }}</option><option value="sd" {% if preferences().quality == 'sd' %}selected{% endif %}>{{ 'WebRTC · SD' if current_user().role=='admin' else 'SD' }}</option>{% if current_user().role=='admin' %}<option value="hls">HLS · {{ settings.hls_profile }}</option>{% endif %}</select>
+            <button type="button" id="nvr-recording-trash" class="nvr-icon nvr-archive-only" title="{{ t('recording_actions' if current_user().role=='admin' else 'recording_user_delete') }}" aria-label="{{ t('recording_actions' if current_user().role=='admin' else 'recording_user_delete') }}" aria-haspopup="dialog" aria-controls="nvr-recording-dialog" hidden><span class="mi" aria-hidden="true">delete_outline</span></button>
+            <label class="sr-only nvr-archive-only" for="nvr-speed">{{ t('Tempo') }}</label><select id="nvr-speed" class="form-control nvr-speed nvr-archive-only"><option value="0.5">{{ "0,5×" if ui_language() in ("de", "ru", "it", "es") else "0.5×" }}</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+            <button type="button" id="nvr-live" class="nvr-icon" aria-label="{{ t('LIVE') }}" title="{{ t('LIVE') }}" aria-pressed="false"><span class="mi" aria-hidden="true">videocam</span></button>
+            <button type="button" id="nvr-live-stop" class="nvr-icon nvr-live-only" aria-label="{{ t('Live beenden') }}" title="{{ t('Live beenden') }}" disabled><span class="mi" aria-hidden="true">stop</span></button>
+          </div>
+        </div>
+        <dialog id="nvr-recording-dialog" class="setting-help-dialog nvr-recording-dialog" aria-labelledby="nvr-recording-dialog-title" aria-describedby="nvr-recording-dialog-note">
+          <h2 id="nvr-recording-dialog-title" class="h5">{{ t('recording_actions' if current_user().role=='admin' else 'recording_user_delete') }}</h2>
+          <p id="nvr-recording-dialog-note"></p>
+          <div class="nvr-recording-dialog-buttons">
+            <button id="nvr-recording-delete" type="button" class="btn {{ 'btn-neutral' if current_user().role=='admin' else 'btn-danger' }}" hidden>{{ t('recording_delete' if current_user().role=='admin' else 'recording_user_delete') }}</button>
+            {% if current_user().role=='admin' %}
+            <button id="nvr-recording-restore" type="button" class="btn btn-neutral" hidden>{{ t('recording_restore') }}</button>
+            <button id="nvr-recording-purge" type="button" class="btn btn-danger" hidden>{{ t('recording_purge') }}</button>
+            <button id="nvr-recording-purge-confirm" type="button" class="btn btn-danger" hidden>{{ t('recording_purge') }}</button>
+            {% endif %}
+            <button id="nvr-recording-cancel" type="button" class="btn btn-neutral" autofocus>{{ t('recording_cancel') }}</button>
+          </div>
+        </dialog>
+        <div class="nvr-status-line"><div class="nvr-compact-status"><span id="nvr-transport" role="status"></span><span id="nvr-turn-state" role="status"></span><span id="nvr-talk-state" role="status"></span><span id="nvr-ptz-state" role="status"></span><span id="nvr-fullscreen-state" role="status"></span></div>
+        <p id="nvr-message" role="status" class="nvr-message">{{ t('Die Zeitachse wird geladen.') }}</p></div>
+      {% if current_user().role=='admin' %}
+      <div class="nvr-button-group">
+        <button type="button" class="btn btn-neutral btn-sm" id="nvr-report">{{ t("live_report") }}</button>
+        <button type="button" class="btn btn-neutral btn-sm" id="nvr-save-report" hidden>{{ t("Download") }} JSON</button>
+      </div>
+      {% endif %}
+      <section class="nvr-timeline-card nvr-integrated-timeline">
+        <div class="nvr-panel-heading nvr-timeline-header">
+          <div><h2 id="nvr-date-title">{{ t("Zeitachse") }}</h2></div>
+          <div class="nvr-button-group nvr-date-zoom"><label class="sr-only" for="nvr-date">{{ t("Datum wählen") }}</label><input class="form-control nvr-date" type="date" id="nvr-date"><div class="nvr-button-group" aria-label="{{ t('Zoom') }}">
+            <button class="btn btn-neutral btn-sm nvr-zoom active" data-hours="24" type="button" aria-pressed="true">{{ t("Tag") }}</button><button class="btn btn-neutral btn-sm nvr-zoom" data-hours="6" type="button" aria-pressed="false">{{ t("6 h") }}</button><button class="btn btn-neutral btn-sm nvr-zoom" data-hours="1" type="button" aria-pressed="false">{{ t("1 h") }}</button><button class="btn btn-neutral btn-sm nvr-zoom" data-hours="0.25" type="button" aria-pressed="false">{{ t("15 min") }}</button>
+          </div></div>
+        </div>
+        <div class="nvr-timeline-wrap"><canvas id="nvr-canvas" height="92" aria-label="{{ t('Zeitachse: rote Bereiche sind Aufnahmen') }}"></canvas><div id="nvr-hover" class="nvr-hover" hidden><img id="nvr-preview" alt="{{ t('Vorschau der Aufnahme') }}" hidden><strong id="nvr-hover-time"></strong><span id="nvr-hover-note"></span></div></div>
+        <label class="sr-only" for="nvr-seek">{{ t("Zeitpunkt auswählen") }}</label><input id="nvr-seek" type="range" min="0" max="86400" step="1" value="0" aria-label="{{ t('Zeitpunkt auswählen') }}">
+        <div class="nvr-timeline-footer">
+          <div class="nvr-legend"><span><i class="legend-recording"></i>{{ t("Aufzeichnung") }}</span><span><i class="legend-provisional"></i>{{ t("timeline_provisional") }}</span><span><i class="legend-empty"></i>{{ t("Keine Aufnahme") }}</span><span><i class="legend-approx"></i>{{ t("Zeit geschätzt") }}</span>{% if current_user().role=="admin" %}<span><i class="legend-deleted"></i>{{ t("recording_deleted") }}</span>{% endif %}</div>
+          <div class="nvr-button-group"><button type="button" class="btn btn-neutral btn-sm" id="nvr-pan-left" aria-label="{{ t('Zeitfenster nach links') }}">←</button><button type="button" class="btn btn-neutral btn-sm" id="nvr-pan-right" aria-label="{{ t('Zeitfenster nach rechts') }}">→</button></div>
+        </div>
+        {% if settings.daily_export_enabled %}<div class="nvr-export" data-hours="{{ settings.max_export_hours }}">
+          <details class="export-range">
+            <summary>{{ t('capacity_process_export') }} · <span id="export-summary"></span></summary>
+            <div class="export-fields">
+              <label>{{ t('range_start') }}<input class="form-control" type="datetime-local" step="1" id="export-start" required></label>
+              <label>{{ t('range_end') }}<input class="form-control" type="datetime-local" step="1" id="export-end" required></label>
+            </div>
+            <p class="nvr-hint">{{ t('export_limit',hours=settings.max_export_hours) }}</p>
+          </details>
+          <button class="btn btn-neutral btn-sm" type="button" id="nvr-export" title="{{ t('capacity_process_export') }}" aria-label="{{ t('capacity_process_export') }}"><span class="mi" aria-hidden="true">movie</span><span class="sr-only">{{ t("capacity_process_export") }}</span></button><a id="nvr-export-download" title="{{ t('MP4 herunterladen') }}" aria-label="{{ t('MP4 herunterladen') }}" class="btn btn-primary btn-sm" hidden download><span class="mi" aria-hidden="true">file_download</span><span class="sr-only">{{ t("MP4 herunterladen") }}</span></a><p id="nvr-export-status" class="nvr-hint" role="status">{{ t("range_hint") }}</p><progress class="value-bar" id="nvr-export-progress" max="100" aria-labelledby="nvr-export-status" hidden></progress></div>{% endif %}
+        <details class="nvr-timeline-help"><summary title="{{ t('Help') }}" aria-label="{{ t('Help') }}"><span class="mi" aria-hidden="true">info_outline</span></summary><p class="nvr-hint">{{ t("Leere Abschnitte werden übersprungen. Mit ← / → wechselst du zwischen Ereignissen; Leertaste pausiert oder startet die Wiedergabe.") }}</p></details>
+      </section>
+      </div>
+    </section>
+    <aside class="nvr-sidebar">
+      <details class="card nvr-side-card nvr-collapsible" id="nvr-calendar-panel" open><summary>{{ t("Kalender") }}</summary><div class="nvr-panel-heading"><button id="nvr-today" type="button" class="btn btn-neutral btn-sm">{{ t("Heute") }}</button></div><div class="nvr-month"><button id="nvr-month-prev" class="btn btn-neutral btn-sm" type="button" aria-label="{{ t('Vorheriger Monat') }}">‹</button><strong id="nvr-month-title"></strong><button id="nvr-month-next" class="btn btn-neutral btn-sm" type="button" aria-label="{{ t('Nächster Monat') }}">›</button></div><div class="nvr-calendar" id="nvr-calendar"></div><p class="nvr-hint">{{ t("Türkise Markierung: Tag mit gespeicherten Videos.") }}</p></details>
+      <details class="card nvr-side-card nvr-collapsible" id="nvr-events-panel" open><summary>{{ t("Ereignisse") }} <span id="nvr-count" class="nvr-count">0</span></summary><a id="nvr-files" hidden>{{ t('files_open') }}</a><div class="nvr-day-summary"  id="nvr-summary">{{ t("Wird geladen …") }}</div><div id="nvr-provisional-events" class="nvr-provisional-events" role="status" hidden></div><div class="nvr-events" id="nvr-events"></div><p id="nvr-index-status" class="nvr-hint" role="status"></p><div class="nvr-sync"><span id="nvr-sync" role="status">{{ t("Automatische Aktualisierung") }}</span><button type="button" class="btn btn-neutral btn-sm" id="nvr-refresh" aria-label="{{ t('Jetzt aktualisieren') }}">↻</button></div></details>
+      <details class="card nvr-side-card" id="nvr-legacy" hidden><summary>{{ t("Weitere Archivdateien") }}</summary><p class="nvr-hint">{{ t("Diese Dateien lassen sich nicht zuverlässig auf der Zeitachse platzieren.") }}</p><div id="nvr-unplaced"></div></details>
+    </aside>
+  </div>
+  {% else %}<div class="card app-card"><h2 class="h5">{{ t("Noch keine Kamera eingerichtet") if current_user().role == 'admin' else t('camera_permissions_empty') }}</h2>{% if current_user().role=='admin' %}<a href="/cameras/new" class="btn btn-primary">{{ t("Kamera hinzufügen") }}</a>{% else %}<p>{{ t("camera_wait_admin") }}</p>{% endif %}</div>{% endif %}
+</section>
+<script defer src="{{ url_for('static', filename='vendor/hls/hls.min.js') }}"></script>
+<script defer src="{{ url_for('static', filename='episode.js') }}"></script>
+<script defer src="{{ url_for('static', filename='live-monitor.js') }}"></script>
+<script defer src="{{ url_for('static', filename='timeline.js') }}"></script>
+{% if settings.daily_export_enabled %}<script defer src="{{ url_for('static', filename='daily-export.js') }}"></script>{% endif %}
+{% endblock %}

@@ -1,0 +1,235 @@
+{% from 'diagnostic_widgets.html' import result_icon, local_time with context %}
+{% set run = capacity.run %}
+{% set outcome = t('capacity_running') if capacity.active else (t('capacity_safety_stop') if run and run.safety_stop else (t('capacity_'+run.status) if run else t('setup_untested'))) %}
+{% set assessment = capacity.assessment|default({'status':'unavailable','additional':none,'use':none}) %}
+{% set valid = assessment.additional is not none %}
+{% set recommended = run.recommended if valid else none %}
+{% set overview = t('capacity_stale') if run and run.stale and not capacity.active else (recommended if recommended is not none else outcome) %}
+{% set lower = valid and run.bound == 'lower' %}
+{% set ram_dependency = valid and run.ram_recommendation is defined and run.ram_recommendation.depends_on_ram %}
+{% if capacity.active %}
+  {% set headline, tone, icon, note = 'ui_capacity_running', 'neutral', 'timelapse', none %}
+{% elif not run %}
+  {% set headline, tone, icon, note = 'ui_capacity_untested', 'neutral', 'videocam', 'ui_capacity_untested_help' %}
+{% elif run.stale %}
+  {% set headline, tone, icon, note = 'ui_capacity_outdated', 'warning', 'schedule', 'ui_capacity_retest' %}
+{% elif valid and assessment.status == 'available' %}
+  {% if lower %}
+    {% set headline = 'ui_capacity_lower_one' if assessment.additional == 1 else 'ui_capacity_lower_more' %}
+  {% else %}
+    {% set headline = 'ui_capacity_one' if assessment.additional == 1 else 'capacity_assess_available' %}
+  {% endif %}
+  {% set tone, icon, note = 'healthy', 'videocam', 'ui_capacity_lower_help' if lower else 'ui_capacity_boundary_help' %}
+{% elif valid and assessment.status == 'above' %}
+  {% set headline, tone, icon, note = 'capacity_assess_above', 'warning', 'warning', 'ui_capacity_above_help' %}
+{% elif valid and assessment.status == 'at' %}
+  {% set headline, tone, icon, note = 'capacity_assess_at', 'neutral', 'info_outline', 'ui_capacity_at_help' %}
+{% elif run.status == 'cancelled' %}
+  {% set headline, tone, icon, note = 'capacity_cancelled', 'neutral', 'pause_circle_outline', 'ui_capacity_try_again' %}
+{% elif run.safety_stop %}
+  {% set headline, tone, icon, note = 'capacity_safety_stop', 'failed', 'warning', 'ui_capacity_unavailable_help' %}
+{% elif run.status == 'failed' %}
+  {% set headline, tone, icon, note = 'ui_capacity_failed', 'failed', 'error_outline', 'ui_capacity_unavailable_help' %}
+{% else %}
+  {% set headline, tone, icon, note = 'capacity_assess_unavailable', 'neutral', 'info_outline', 'ui_capacity_try_again' %}
+{% endif %}
+{% macro value(v, unit='') %}{% if v is not none %}{{ v }}{{ (' ' ~ unit) if unit else '' }}{% else %}{{ t('capacity_unavailable') }}{% endif %}{% endmacro %}
+<div class="diagnostic-panel" data-capacity-result data-running="{{ 'yes' if capacity.active else 'no' }}" data-overview="{{ overview }}" data-quality="{{ capacity.quality|default('1080p') }}">
+  <div class="diagnostic-result" data-tone="{{ tone }}">
+    {{ result_icon(icon) }}
+    <div>
+      <h2 data-benchmark-state="{{ run.status if run else 'untested' }}" data-assessment="{{ assessment.status }}">
+        {% from 'setting_help.html' import info with context %}
+        {{ t(headline, count=assessment.additional) }} {{ info('capacity',t('capacity_how')) }}
+      </h2>
+      {% if note %}<p>{{ t(note) }}</p>{% endif %}
+      {% if run and run.stale and not capacity.active and run.legacy %}<p class="diagnostic-note">{{ t('capacity_legacy') }}</p>{% endif %}
+      {% if run and run.bound == 'range' and valid %}<p>{{ t('capacity_untested_range', first=run.highest+1, last=run.first_unsuccessful-1) }}</p>{% endif %}
+      {% if run and run.ended is defined %}
+      <p class="diagnostic-note">{{ t('capacity_'+run.profile) }} · {{ '1440p' if run.quality == '2k' else '1080p' }} · {{ local_time(run.ended) }}</p>
+      {% endif %}
+    </div>
+    <dl class="compact-facts">
+      <div><dt>{{ t('capacity_enabled') }}</dt><dd>{{ capacity.enabled }}</dd></div>
+      {% if recommended is not none %}
+        <div><dt>{{ t('ui_capacity_tested') }}</dt><dd>{{ value(run.highest) }}</dd></div>
+        <div><dt>{{ t('ui_capacity_total') }}</dt><dd>{{ recommended }}</dd></div>
+      {% endif %}
+    </dl>
+  </div>
+  {% if ram_dependency %}<p class="diagnostic-note">{{ t('capacity_ram_dependency') }}</p>{% endif %}
+  {% if run and not capacity.active and run.status == 'failed' and run.reasons %}
+    <p class="diagnostic-note">{{ t('capacity_limiter') }} · {% for reason in run.reasons %}{{ t('capacity_reason_'+reason) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% endif %}
+  {% if capacity.active and run and run.status == 'running' %}
+    <p role="status">
+      {% if run.recovering or run.phase == 'unloading' %}
+        {{ t('capacity_cpu_recovering' if run.stages and run.stages[-1].stop == 'cpu_protection' else 'capacity_recovering') }}
+      {% else %}
+        {{ t('capacity_progress', stage=run.stage+1, total=run.real+run.simulated, real=run.real, simulated=run.simulated, elapsed=run.phase_elapsed|default(0)) }}
+        · {{ t('capacity_phase_'+(run.phase|default('baseline'))) }}
+        {% if run.stage_reason is defined and run.stage_reason != 'baseline' %} · {{ t('capacity_step_'+run.stage_reason) }}{% endif %}
+      {% endif %}
+      {% if run.highest is defined %} · {{ t('capacity_highest') }} {{ run.highest }}{% endif %}
+    </p>
+    <progress class="value-bar" aria-label="{{ t('capacity_running') }}"></progress>
+  {% endif %}
+
+  <div class="capacity-controls">
+    {% if not capacity.active %}
+    <p>{{ t('ui_capacity_simulation') }}</p>
+    <p class="diagnostic-note">{{ t('capacity_profiles_explain') }}</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('capacity_action') }}" data-capacity-form class="page-toolbar">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if capacity.active %}
+        <button class="btn btn-neutral btn-sm" name="action" value="cancel" {% if capacity.cancelling %}disabled{% endif %}>{{ t('capacity_cancelling' if capacity.cancelling else 'capacity_cancel') }}</button>
+      {% else %}
+        <select class="form-control capacity-quality" name="quality" aria-label="{{ t('capacity_stream_quality') }}">
+          <option value="1080p" {% if capacity.quality != '2k' %}selected{% endif %}>1080p</option>
+          <option value="2k" {% if capacity.quality == '2k' %}selected{% endif %}>1440p (2K)</option>
+        </select>
+        <button class="btn btn-neutral btn-sm" name="action" value="quick">{{ t('capacity_quick') }}</button>
+        <button class="btn btn-primary btn-sm" name="action" value="full">{{ t('capacity_full') }}</button>
+      {% endif %}
+    </form>
+  </div>
+
+  <details class="check-details" data-capacity-details="benchmark">
+    <summary>{{ t('ui_capacity_details') }}</summary>
+    <p>{{ t('ui_capacity_margin') }}</p>
+    <p>{{ outcome }}</p>
+    {% if run and run.ended is defined %}
+      <dl class="capacity-values">
+        <div><dt>{{ t('capacity_configured') }}</dt><dd>{{ capacity.configured }}</dd></div>
+        <div><dt>{{ t('capacity_highest') }}</dt><dd>{{ value(run.highest) }}</dd></div>
+        <div><dt>{{ t('capacity_recommended') }}</dt><dd>{{ value(recommended) }}</dd></div>
+        {% if run.first_unsuccessful is defined and run.first_unsuccessful is not none %}
+        <div><dt>{{ t('capacity_unsuccessful') }}</dt><dd>{{ run.first_unsuccessful }}</dd></div>
+        {% endif %}
+      </dl>
+      {% if run.reasons %}
+        <p>{{ t('capacity_limiter') }} · {% for reason in run.reasons %}{{ t('capacity_reason_'+reason) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+      {% endif %}
+    {% endif %}
+    {% if assessment.use is not none and valid %}
+      <p class="capacity-utilization">{{ t('capacity_relative') }} · {{ assessment.use }}%</p>
+      <meter class="value-bar" min="0" max="100" value="{{ [100, assessment.use]|min }}" aria-valuetext="{{ assessment.use }}%" aria-label="{{ t('capacity_relative') }}">{{ assessment.use }}%</meter>
+    {% endif %}
+    {% if run and run.bound == 'partial' %}<p>{{ t('capacity_preliminary') }}</p>{% endif %}
+    {% if run and run.cpu_recovered and valid %}<p>{{ t('capacity_cpu_recovered_summary') }}</p>{% endif %}
+    {% if ram_dependency and run.ram_recommendation.suggested is not none %}
+      <p>{{ t('capacity_buffer_configured') }} {{ run.ram_recommendation.configured }} MiB → {{ run.ram_recommendation.suggested }} MiB</p>
+    {% endif %}
+    <p class="text-muted">{{ t('capacity_metrics_explain') }}</p>
+    {% if run and run.assumptions is defined %}
+      {% set a = run.assumptions %}
+      <p>{{ a.width }}×{{ a.height }} · {{ a.fps }} fps · {{ a.video }} / {{ a.audio }} · {{ a.nominal_mbit_s }} Mbit/s · {{ t('capacity_settings_profile') }}</p>
+      <p>{{ t('setting_motion_pre_seconds') }} {{ a.pre_seconds }} s · {{ t('setting_motion_post_seconds') }} {{ a.post_seconds }} s · {{ t('setting_buffer_segment_seconds') }} {{ a.segment_seconds }} s</p>
+    {% endif %}
+    {% if run and run.stages %}
+      {% for stage in run.stages %}
+        {% set stats = stage.metrics %}
+        <details class="check-details" data-capacity-details="stage-{{ loop.index }}">
+          <summary>{{ t('capacity_stage', stage=loop.index, real=stage.real, simulated=stage.simulated) }} ·
+            {{ t('capacity_stage_passed' if stage.complete else 'capacity_cpu_stage_stop' if stage.stop == 'cpu_protection'
+              else 'capacity_safety_stop' if stage.stop == 'unsafe' else 'capacity_failed' if stage.stop == 'technical'
+              else 'capacity_stage_stopped') }}</summary>
+          {% if stage.reasons %}
+            <ul>{% for reason in stage.reasons %}{% set advice = t('capacity_advice_'+reason) %}<li>{{ t('capacity_reason_'+reason) }}{% if advice != 'capacity_advice_'+reason %} · {{ advice }}{% endif %}</li>{% endfor %}</ul>
+          {% endif %}
+          {% if stage.warnings and 'busy_core' in stage.warnings %}<p>{{ t('capacity_busy_core') }}</p>{% endif %}
+          {% if stage.cpu_protection %}
+            <div>{{ t('capacity_stop_phase', phase=t('capacity_phase_'+stage.phase)) }}</div>
+            {% for observation in stage.cpu_protection %}
+              <p>{{ t('capacity_cpu_observation', seconds=observation.seconds, count=observation.samples) }}</p>
+              <ul>{% for reason, threshold in observation.thresholds.items() %}
+                <li>{{ t('capacity_reason_'+reason) }} · {{ t('capacity_cpu_threshold', threshold=threshold,
+                  peak=observation.peaks[reason]|round(1)) }}</li>
+              {% endfor %}</ul>
+            {% endfor %}
+          {% endif %}
+          {% if stage.recovery == 'passed' %}<p>{{ t('capacity_recovery_passed') }}</p>
+          {% elif stage.recovery == 'failed' %}<p>{{ t('capacity_recovery_failed') }}</p>{% endif %}
+          {% if stats %}
+            <dl class="capacity-values">
+              {% for key, label, unit in [('cpu','CPU','%'),('container_cpu','CPU (container)','%'),('cpu_throttle','CPU throttling','%'),
+                ('io_wait','I/O wait','%'),('io_pressure','I/O PSI','%'),('memory_pressure','Memory PSI','%'),
+                ('temperature','capacity_reason_temperature','°C'),('web_ms','HTTP /healthz','ms')] %}
+                {% if stats[key] %}
+                  <div><dt>{{ t(label) }} (p95){% if stats.scopes is defined and key in stats.scopes %} · {{ t('health_scope_' ~ stats.scopes[key]) }}{% elif key in ('cpu', 'io_wait') %} · {{ t('health_scope_linux') }}{% endif %}</dt><dd>{{ value(stats[key].p95, unit) }}{% if stats[key].peak is defined %} · {{ t('capacity_metric_peak', peak=stats[key].peak) }}{% endif %}</dd></div>
+                {% endif %}
+              {% endfor %}
+              {% if stage.steady_cpu is defined %}
+                {% for key, label in [('cpu', 'CPU'), ('container_cpu', 'CPU (container)')] %}
+                  {% set steady = stage.steady_cpu[key] %}
+                  {% if steady %}<div><dt>{{ label }} · {{ t('capacity_steady_cpu') }}</dt><dd>{{ value(steady.mean, '%') }} / {{ value(steady.p95, '%') }}</dd></div>{% endif %}
+                {% endfor %}
+              {% endif %}
+              <div><dt>{{ t('capacity_cpu_limit') }}</dt><dd>{{ value(stats.effective_cores) }}</dd></div>
+              <div><dt>{{ t('capacity_memory_free') }}</dt><dd>{{ value(stats.free_memory_mib, 'MiB') }}</dd></div>
+              <div><dt>{{ t('capacity_ingress') }}</dt><dd>{{ value(stage.observed_ingress_mbit_s, 'Mbit/s') }}</dd></div>
+              {% if stage.persistence_mean_ms is defined %}<div><dt>{{ t('capacity_persistence') }}</dt><dd>{{ value(stage.persistence_mean_ms, 'ms') }}</dd></div>{% endif %}
+              <div><dt>{{ t('capacity_buffer_peak') }}</dt><dd>{{ value((stage.buffer.peak/1048576)|round(1), 'MiB') }}</dd></div>
+              <div><dt>{{ t('capacity_buffer_fallbacks') }}</dt><dd>{{ stage.buffer.fallbacks }}</dd></div>
+              {% if stage.buffer.reason is defined %}
+                {% if stage.buffer.mount_capacity and stage.buffer.mount_free is not none %}
+                  <div><dt>{{ t('capacity_tmpfs_free') }}</dt><dd>{{ (stage.buffer.mount_free/1048576)|round(1) }} / {{ (stage.buffer.mount_capacity/1048576)|round(1) }} MiB</dd></div>
+                {% else %}
+                  <div><dt>tmpfs</dt><dd>{{ t('capacity_buffer_reason_' ~ stage.buffer.reason) }}</dd></div>
+                {% endif %}
+                <div><dt>{{ t('capacity_buffer') }}</dt><dd>{{ (stage.buffer.effective/1048576)|round(1) }} MiB</dd></div>
+                {% if stage.buffer.memory %}
+                  <div><dt>{{ t('capacity_memory_reserve') }}</dt><dd>{{ (stage.buffer.memory.reserve/1048576)|round(1) }} / {{ (stage.buffer.memory.total/1048576)|round(1) }} MiB · {{ t('health_scope_' ~ stage.buffer.memory.scope) }}</dd></div>
+                {% endif %}
+                {% for reason, count in stage.buffer.fallback_reasons.items() %}
+                  <div><dt>{{ t('capacity_buffer_reason_' ~ reason) }}</dt><dd>{{ count }}</dd></div>
+                {% endfor %}
+              {% endif %}
+              <div><dt>{{ t('capacity_segments') }}</dt><dd>{{ stage.recording|sum(attribute='segments') }}</dd></div>
+              <div><dt>{{ t('capacity_archives') }}</dt><dd>{{ stage.recording|sum(attribute='archives') }}</dd></div>
+              <div><dt>{{ t('capacity_buffer_failures') }}</dt><dd>{{ stage.recording|sum(attribute='errors') }}</dd></div>
+              <div><dt>{{ t('capacity_buffer_backlog') }}</dt><dd>{{ stage.recording|sum(attribute='backlog') }}</dd></div>
+            </dl>
+            {% for name, device in stats.disks.items() %}
+              <p>{{ t('capacity_path_'+name) }} · {{ value(device.free_mib, 'MiB') }} / {{ value(device.size_mib, 'MiB') }}{% if device.latency_ms is not none %} · {{ value(device.latency_ms, 'ms') }}{% endif %}{% if device.read_mib_s is not none %} · R {{ value(device.read_mib_s, 'MiB/s') }} · W {{ value(device.write_mib_s, 'MiB/s') }}{% endif %}</p>
+            {% endfor %}
+            {% if stats.process_cpu %}
+              <p>{{ t('capacity_process_cpu') }}</p>
+              <dl class="capacity-values">
+                {% for group, name in [('recorder','FFmpeg · ' ~ t('capacity_process_recorder')),
+                  ('archive','FFmpeg · ' ~ t('capacity_process_archive')), ('export','FFmpeg · ' ~ t('capacity_process_export')),
+                  ('simulator',t('capacity_process_simulator')), ('ffprobe','FFprobe'), ('go2rtc','go2rtc'), ('python','Python / Akealens')] %}
+                  {% if group in stats.process_cpu %}<div><dt>{{ name }}</dt><dd>{{ value(stats.process_cpu[group], '%') }}</dd></div>{% endif %}
+                {% endfor %}
+              </dl>
+            {% endif %}
+            {% if stats.cores %}<p class="capacity-cores">CPU p95 · {% for core, percent in stats.cores.items() %}{{ core }} {{ value(percent, '%') }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+          {% endif %}
+        </details>
+      {% endfor %}
+    {% endif %}
+    {% if capacity.buffer %}
+      {% set buffer = capacity.buffer %}
+      <details class="check-details" data-capacity-details="buffer">
+        <summary>{{ t('capacity_buffer') }} · {{ (buffer.used/1048576)|round(1) }} / {{ (buffer.effective/1048576)|round(1) }} MiB</summary>
+        <dl class="capacity-values">
+          <div><dt>{{ t('capacity_buffer_configured') }}</dt><dd>{{ (buffer.configured/1048576)|int }} MiB</dd></div>
+          <div><dt>{{ t('capacity_buffer_peak') }}</dt><dd>{{ (buffer.peak/1048576)|round(1) }} MiB</dd></div>
+          <div><dt>{{ t('capacity_buffer_fallbacks') }}</dt><dd>{{ buffer.fallbacks }}</dd></div>
+          <div><dt>{{ t('capacity_buffer_backlog') }}</dt><dd>{{ buffer.cameras.values()|sum(attribute='pending') }}</dd></div>
+          <div><dt>{{ t('capacity_buffer_failures') }}</dt><dd>{{ buffer.cameras.values()|sum(attribute='failures') }}</dd></div>
+        </dl>
+        {% if buffer.storage_low %}<p class="check-error">{{ t('capacity_reason_storage_space') }}</p>{% endif %}
+        <ul class="check-list">
+          {% for id, recorder in buffer.cameras.items() %}
+            <li><a href="#camera-{{ id }}">{{ recorder.name }}</a><span>
+              {{ t('capacity_buffer_mode_'+recorder.mode) }}
+              {% if recorder.reason %} · {{ t('capacity_buffer_reason_'+recorder.reason) }}{% endif %}
+            </span></li>
+          {% endfor %}
+        </ul>
+      </details>
+    {% endif %}
+  </details>
+</div>

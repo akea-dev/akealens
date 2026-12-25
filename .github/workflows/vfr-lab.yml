@@ -1,0 +1,32 @@
+name: RTSP variable frame rate lab
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tests/rtsp/vfr*.py'
+      - 'tests/test_vfr.py'
+      - '.github/workflows/vfr-lab.yml'
+permissions:
+  contents: read
+jobs:
+  workers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: |
+          python -m pip install -c source/constraints.txt -r source/requirements.txt -r source/requirements-camera.txt
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -version
+      - name: Check burst delivery and concurrent recording across rotation
+        run: |
+          export DATA_DIR="$(mktemp -d)"
+          python tests/rtsp/vfr.py incident
+          python tests/rtsp/vfr_workers.py

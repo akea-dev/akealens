@@ -1,0 +1,4 @@
+<nav class="settings-tabs" aria-label="{{ t('Einstellungen') }}">
+{% set tabs = [('normal',url_for('settings_page'),'settings_general'),('advanced',url_for('settings_page',tab='advanced'),'settings_advanced')] %}
+{% for key,href,label in tabs %}<a class="btn btn-{{ 'primary' if settings_tab==key else 'neutral' }} btn-sm" href="{{ href }}" {% if settings_tab==key %}aria-current="page"{% endif %}>{{ t(label) }}</a>{% endfor %}
+</nav>

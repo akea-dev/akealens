@@ -1,0 +1,57 @@
+<div id="file-browser" class="card app-card" data-range="{{ t('files_range') }}" data-error="{{ t('recording_action_failed') }}"
+     data-play="{{ t('Abspielen') }}" data-download="{{ t('Download') }}" data-manage="{{ t('recording_actions') }}">
+  <form id="file-filters" class="file-line">
+    <label>{{ t('Kamera') }}
+      <select name="camera" class="form-control">
+        <option value="">{{ t('integrity_all_cameras') }}</option>
+        {% for c in cameras %}<option value="{{ c.id }}" {% if c.id==selected %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+      </select>
+    </label>
+    {% for name,label in [('start','files_from'),('end','files_to')] %}
+      <div class="file-boundary">
+        <label for="date-{{ name }}">{{ t(label) }}</label>
+        <input id="date-{{ name }}" class="form-control" type="date" name="{{ name }}" value="{{ day }}">
+        <input class="form-control" aria-label="{{ t(label) }}" type="time" name="{{ name }}Time">
+      </div>
+    {% endfor %}
+    {% if can_add_camera %}<label><input name="deleted" type="checkbox"> {{ t('recording_deleted') }}</label>{% endif %}
+    <button class="btn btn-primary">{{ t('Aktualisieren') }}</button>
+  </form>
+  <p class="text-muted">{{ archive }} · {{ t('files_help') }}</p>
+  <p><a href="/?view=list&amp;legacy=1">{{ t('files_recent') }}</a></p>
+  <div class="file-line">
+    <select id="file-sort" class="form-control" aria-label="{{ t('Dateiansicht') }}">
+      {% for key,label in [('new','files_new'),('old','files_old'),('large','files_large'),('small','files_small')] %}<option value="{{ key }}">{{ t(label) }}</option>{% endfor %}
+    </select>
+    <button type="button" id="file-prev" class="btn btn-neutral" aria-label="{{ t('files_prev') }}">←</button>
+    <span id="file-page"></span>
+    <button type="button" id="file-next" class="btn btn-neutral" aria-label="{{ t('files_next') }}">→</button>
+  </div>
+  <div class="file-line">
+    <label><input type="checkbox" id="file-visible"> {{ t('files_visible') }}</label>
+    <button class="btn btn-neutral" id="file-all">{{ t('files_all') }}</button>
+    <button class="btn btn-neutral" id="file-none">{{ t('files_clear') }}</button>
+    <output id="file-total"></output>
+    <button class="btn btn-primary" id="file-manage">{{ t('recording_actions') }}</button>
+  </div>
+  <p role="status" id="file-result" data-done="{{ t('files_done') }}" data-failed="{{ t('files_failed') }}" data-skipped="{{ t('files_skipped') }}"></p>
+  <div id="file-rows" class="archive-file-list"></div>
+  <dialog id="file-confirm" class="recording-dialog" aria-labelledby="file-title">
+    <h2 id="file-title">{{ t('recording_actions') }}</h2>
+    <p>{{ t('files_scope') }}</p>
+    <div id="file-choices" class="file-line">
+      {% for act in ['delete','restore','purge'] if can_add_camera or act=='delete' %}
+        <button class="btn btn-neutral" data-choice="{{ act }}" data-warning="{{ t('recording_confirm_'+act) }}">{{ t('recording_'+act) }}</button>
+      {% endfor %}
+    </div>
+    <p id="file-warning"></p>
+    <strong id="file-summary"></strong>
+    <ul id="file-scope"></ul>
+    {% if can_add_camera %}<label hidden id="file-danger"><input type="checkbox"> {{ t('recording_confirm_purge') }}</label>{% endif %}
+    <div class="file-line">
+      <button class="btn btn-neutral" id="file-cancel" autofocus>{{ t('recording_cancel') }}</button>
+      <button class="btn btn-danger" id="file-apply" hidden></button>
+    </div>
+  </dialog>
+</div>
+<script defer src="{{ url_for('static', filename='files.js') }}"></script>

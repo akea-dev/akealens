@@ -1,0 +1,63 @@
+# Example external-proxy deployment. Set host IP, data path and network before use.
+name: akealens
+
+services:
+  akealens:
+    image: akealens:local
+    container_name: akealens
+
+    build:
+      context: ./source
+      dockerfile: ../Dockerfile
+
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 60s
+
+    command: ["python", "-u", "-m", "akealens", "run"]
+
+    env_file:
+      - akealens.env
+
+    volumes:
+      - /srv/akealens:/data
+
+    ports:
+      - "${AKEALENS_BIND_IP:?Set AKEALENS_BIND_IP to the private Docker host IPv4 in .env}:8081:8081"
+      - "${AKEALENS_BIND_IP:?Set AKEALENS_BIND_IP to the private Docker host IPv4 in .env}:8555:8555/tcp"
+      - "${AKEALENS_BIND_IP:?Set AKEALENS_BIND_IP to the private Docker host IPv4 in .env}:8555:8555/udp"
+
+    environment:
+      ONVIF_WEBHOOK_BASE_URL: "http://${AKEALENS_BIND_IP:?Set AKEALENS_BIND_IP to the private Docker host IPv4 in .env}:8081"
+      ONVIF_WEBHOOK_PORT: "8081"
+
+    networks:
+      proxy:
+        aliases:
+          - tapo-web
+
+    # Checks the HTTP service and SQLite, not the camera or its recording status.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('PORT', '8080') + '/healthz', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+      - /run/akealens-live:size=64m,mode=1777
+      - /run/akealens-recording:mode=0700
+      - /run/akealens-go2rtc:size=4m,mode=1777
+
+networks:
+  proxy:
+    external: true
+    name: proxy

@@ -1,0 +1,432 @@
+"""Cameras of the multi-account mode: ports, the context handed to the workers, the connection test and the pages."""
+from .runtime_settings import FACTORY, env_default
+import dataclasses
+import hmac
+import json
+from itsdangerous import BadSignature, TimestampSigner
+import logging
+import shutil
+import socket
+import subprocess
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from dataclasses import dataclass
+
+
+from camera_context import CameraContext
+
+from .crypto import VaultError
+from .security import UnsafeHost, assert_public_host, checked_host
+
+log = logging.getLogger("akealens.web")
+STREAMS = ("stream1", "stream2")
+
+
+def camera_data_dir(settings, camera):
+    return settings.data_dir / "users" / str(camera["user_id"]) / f"camera-{camera['id']}"
+
+
+def remove_camera_files(settings, db, camera, supervisor, user_id):
+    from .storage import build, resolve
+
+    cid = camera["id"]
+    work = camera_data_dir(settings, camera).absolute()
+    destination = resolve(settings, db, None, camera["user_id"])
+    destination = dataclasses.replace(destination, root=str(Path(destination.root).resolve()))
+    archive = build(destination, settings, SimpleNamespace(data_dir=work, playlist_prefix="Tapo")).root.absolute()
+    job = db.begin_camera_deletion(cid, archive)
+    archive = Path(job["archive_root"])
+    if supervisor:
+        supervisor.stop_for_deletion(cid)
+
+    # Reject redirected paths, including a symlink in the numeric namespace.
+    # Archive roots intentionally configured as symlinks can be supplied as their real path.
+    if work.resolve() != work or archive.resolve() != archive:
+        raise OSError("camera directory is a symbolic link")
+    staged = archive.with_name(f".deleting-camera-{cid}")
+    witness = archive.with_name(f".deletion-volume-{cid}")
+    if staged.is_symlink() or witness.is_symlink():
+        raise OSError("invalid staging directory")
+    if job["phase"] == "pending":
+        if archive.is_dir():
+            if staged.exists():
+                raise OSError("archive and staging directory both exist")
+            witness.touch(exist_ok=True)
+            archive.rename(staged)
+        elif not staged.is_dir():
+            # Previously archived clips require positive evidence of the volume.
+            # A missing external disk may leave an empty mount point behind.
+            external = archive.parent.parent != (settings.data_dir / "videos").absolute()
+            if camera["last_upload"] is not None or (external and not archive.parent.parent.is_dir()):
+                raise OSError("expected archive is unavailable")
+            if archive.exists():
+                raise OSError("invalid camera archive")
+        db.set_archive_phase(cid, "staged" if staged.is_dir() else "removed")
+        job = db.camera_deletion(cid)
+
+    if job["phase"] == "staged":
+        if not witness.is_file():
+            raise OSError("archive volume unavailable during deletion")
+        if staged.exists():
+            shutil.rmtree(staged)
+        db.set_archive_phase(cid, "removed")
+    witness.unlink(missing_ok=True)
+    try:
+        work.lstat()
+    except FileNotFoundError:
+        pass  # A previous attempt may already have removed the work directory.
+    else:
+        shutil.rmtree(work)
+    if getattr(db, 'nas', None):
+        db._run("UPDATE nas_jobs SET status='delete',retry=0 WHERE camera=?", (cid,))
+        db.nas.wake.set()
+    if not db.delete_camera(user_id, cid):
+        raise OSError("camera deletion could not be finalized")
+
+
+def context_for(camera, vault, settings):
+    """The CameraContext the recording code needs, built from a database row (secrets decrypted here only)."""
+    values = settings.snapshot() if hasattr(settings, "snapshot") else {}
+    return CameraContext(
+        name=f"camera-{camera['id']}",
+        host=camera["host"],
+        port=camera["port"],
+        user=vault.decrypt(camera["username_enc"]),
+        password=vault.decrypt(camera["password_enc"]),
+        stream=camera["stream"],
+        onvif_host=camera["host"],
+        onvif_port=camera["onvif_port"],
+        data_dir=camera_data_dir(settings, camera),
+        pre=int(values.get("motion_pre_seconds", env_default('motion_pre_seconds'))),
+        post=int(values.get("motion_post_seconds", env_default('motion_post_seconds'))),
+        rotation_default=values.get('max_clip_seconds'),
+        rotation_settings=settings.snapshot if 'max_clip_seconds' in values else None,
+        segment=int(values.get("buffer_segment_seconds", env_default('buffer_segment_seconds'))),
+        motion_state_timeout=values.get('motion_state_timeout', FACTORY['motion_state_timeout']),
+        motion_sync_enabled=values.get('motion_sync_enabled', FACTORY['motion_sync_enabled']),
+        disk_min_free_gb=values.get("disk_min_free_gb", settings.disk_min_free_gb),
+        live_video_copy=values.get("live_video_copy"),
+        recorder_copy=getattr(settings, "go2rtc_enabled", False),
+        motion_events=frozenset(
+            value.strip().lower()
+            for value in values.get("motion_events", env_default('motion_events')).split(",")
+            if value.strip()
+        ),
+    )
+
+
+def safe_context(camera, vault, settings, resolver=socket.getaddrinfo):
+    """Like context_for, but the host is resolved and checked now and the context connects to that exact IP,
+    so the name cannot point somewhere private between the check and the connection. Raises UnsafeHost."""
+    ip = checked_host(camera["host"], settings.allow_private_hosts, resolver)
+    return dataclasses.replace(context_for(camera, vault, settings), host=ip, onvif_host=ip)
+
+
+@dataclass
+class ProbeResult:
+    tcp: bool
+    rtsp: bool
+    onvif: bool
+    detail: str
+    rtsp_diagnostic: str = ''
+
+    @property
+    def ok(self):
+        return self.tcp and self.rtsp and self.onvif
+
+
+def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, onvif=None, recorder_evidence=None):
+    """Check, one stage at a time, that the server can reach the camera: the RTSP port, the video stream, ONVIF."""
+    notes = []
+    tcp = rtsp = onvif_ok = False
+    diagnostic = ''
+    try:
+        with connect((ctx.host, ctx.port), timeout=5):
+            tcp = True
+    except OSError as err:
+        notes.append(f"The video port {ctx.port} does not answer ({type(err).__name__}). Check the port forwarding rule.")
+    if recorder_evidence == 'fresh':
+        rtsp = True
+        diagnostic = 'setup_rtsp_recorder_verified'
+    elif tcp:
+        try:
+            done = runner(["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+                           "-of", "default=nw=1", ctx.rtsp_url()],
+                          capture_output=True, text=True, errors="replace", timeout=25)
+            rtsp = done.returncode == 0 and "codec_name" in done.stdout
+            if not rtsp:
+                # Never forward raw subprocess output: it may contain credentials.
+                error = (done.stderr or '').lower()
+                diagnostic = ('setup_rtsp_unverified_busy'
+                              if recorder_evidence == 'active' and any(
+                                  marker in error for marker in ('operation not permitted', '453 not enough bandwidth', '503 service unavailable'))
+                              else 'setup_rtsp_error')
+        except subprocess.TimeoutExpired:
+            diagnostic = 'setup_rtsp_unverified_busy' if recorder_evidence == 'active' else 'setup_rtsp_error'
+            notes.append("Reading the video stream timed out.")
+        except OSError as err:
+            notes.append(f"ffprobe could not run on the server ({type(err).__name__}).")
+    if onvif is None:
+        import akealens_motion
+        def onvif(context):
+            device = f"http://{context.onvif_netloc}/onvif/device_service"
+            reply = akealens_motion.soap(
+                context, device,
+                '<GetCapabilities xmlns="http://www.onvif.org/ver10/device/wsdl">'
+                '<Category>All</Category></GetCapabilities>',
+                timeout=10
+            )
+            if "Events" not in reply:
+                raise RuntimeError("ONVIF events capability not found")
+    try:
+        onvif(ctx)
+        onvif_ok = True
+    except Exception as err:
+        notes.append("setup_onvif_error")
+    detail = "; ".join(notes) if notes else (diagnostic or "RTSP and ONVIF capability reachable; event delivery is not tested.")
+    return ProbeResult(tcp, rtsp, onvif_ok, ctx.scrub(detail), diagnostic)
+
+
+def register(app):
+    from flask import abort, flash, redirect, render_template, request, url_for
+    from .i18n import t, host_detail
+    state = app.extensions["akealens"]
+    settings, db, vault = state["settings"], state["db"], state["vault"]
+    deletion_lock = state.setdefault('archive_lifecycle_lock', threading.RLock())
+    state.setdefault("probe", probe_camera)
+    state.setdefault("supervisor", None)
+
+    def stored_value(camera, field):
+        try:
+            return vault.decrypt(camera[field])
+        except VaultError:
+            return None
+
+    def camera_account_username(camera):
+        actor = app.current_user()
+        if not actor or actor['role'] != 'admin':
+            return ''
+        return stored_value(camera, 'username_enc') or ''
+
+    app.jinja_env.globals['camera_account_username'] = camera_account_username
+    app.jinja_env.globals['has_credential_default'] = lambda kind: bool(db.credential_default(kind))
+
+    def me():
+        return app.current_user()
+
+    def owned(camera_id):
+        camera = db.camera_for_user(me()["id"], camera_id)
+        if camera is None:
+            abort(404)
+        return camera
+
+    def read_form(camera=None):
+        form = request.form
+        name, host = form.get("name", "").strip(), form.get("host", "").strip()
+        user, password = form.get("camera_user", "").strip(), form.get("camera_password", "")
+        stream = form.get("stream", "stream1")
+        inherit_by_default = camera['inherit_local'] if camera else not (user or password) and db.credential_default('local')
+        local_mode = form.get('local_mode', 'default' if inherit_by_default else 'individual')
+        if local_mode not in ('default', 'individual'):
+            return None, 'credential_defaults_missing'
+        inherit_local = local_mode == 'default'
+        if inherit_local and not db.credential_default('local'):
+            return None, 'credential_defaults_missing'
+        if not 1 <= len(name) <= 60:
+            return None, "Give the camera a name of up to 60 characters."
+        if stream not in STREAMS:
+            return None, "Choose stream1 or stream2."
+        if not inherit_local and (not user or len(user) > 512 or len(password) > 512
+                                  or ((not camera or camera['inherit_local']) and not password)):
+            return None, "Enter the camera account username and password (created in the Tapo app)."
+        if password == '••••••••':
+            password = ''
+        if not inherit_local and (not camera or camera['inherit_local']) and not password:
+            return None, "Enter the camera account username and password (created in the Tapo app)."
+        try:
+            assert_public_host(host, settings.allow_private_hosts, state["resolver"])
+        except UnsafeHost as err:
+            return None, t("address_not_allowed", detail=host_detail(str(err)))
+        return {"name": name, "host": host, "user": user, "password": password, "stream": stream,
+                "inherit_local": inherit_local}, None
+
+    def form_page(error=None, status=200, camera=None):
+        return render_template("camera_form.html", error=error, camera=camera), status
+
+    def management_cameras():
+        from .dashboard import camera_cards
+        return camera_cards(db, state.get("supervisor"), me()["id"])
+
+    app.jinja_env.globals['management_cameras'] = management_cameras
+    app.jinja_env.globals['users_losing_last_camera'] = db.users_losing_last_camera
+
+    @app.get("/cameras")
+    @app.admin_required
+    def cameras_index():
+        cameras = management_cameras()
+        if cameras:
+            return camera_view(cameras[0]["id"])
+        return render_template("camera_settings_list.html", cameras=cameras)
+
+    @app.get("/cameras/new")
+    @app.admin_required
+    def camera_new():
+        return form_page()
+
+    @app.post("/cameras/new")
+    @app.admin_required
+    def camera_create():
+        user = me()
+        data, error = read_form()
+        if error:
+            return form_page(error, 400)
+        rtsp_port, onvif_port = 554, 2020  # local Tapo connection, no WAN port forwarding
+        tapo_password = request.form.get('tapo_password', '')
+        inherit_tapo = not tapo_password and db.credential_default('tapo')
+        tapo_mode = request.form.get('tapo_mode', 'default' if inherit_tapo else 'individual')
+        if tapo_mode not in ('default', 'individual') or len(tapo_password) > 512:
+            abort(400)
+        if tapo_password == '••••••••':
+            tapo_password = ''
+        try:
+            camera_id = db.add_camera(0, data["name"], data["host"], rtsp_port, onvif_port, data["stream"],
+                                      vault.encrypt(data["user"]), vault.encrypt(data["password"]),
+                                      inherit_local=data['inherit_local'], inherit_tapo=tapo_mode == 'default',
+                                      tapo_secret=vault.encrypt(tapo_password) if tapo_password else None)
+        except ValueError:
+            return form_page('credential_defaults_missing', 400)
+        db.set_camera_status(camera_id, ptz_inverted=int(request.form.get("ptz_inverted") == "1"))
+        return redirect(url_for("camera_view",camera_id=camera_id))
+
+    @app.get("/cameras/<int:camera_id>")
+    @app.admin_required
+    def camera_view(camera_id):
+        return render_template("camera_view.html", camera=owned(camera_id), result=None, configured=bool(db.talk_secret(camera_id)))
+
+    @app.post("/cameras/<int:camera_id>")
+    @app.admin_required
+    def camera_update(camera_id):
+        camera = owned(camera_id)
+        data, error = read_form(camera)
+        if error:
+            return render_template("camera_view.html", camera=camera, result=None, error=error, configured=bool(db.talk_secret(camera_id))), 400
+        fields = {key: data[key] for key in ("name", "host", "stream") if data[key] != camera[key]}
+        if data['inherit_local']:
+            if not camera['inherit_local']:
+                fields.update(username_enc='', password_enc='', inherit_local=1)
+        else:
+            if camera['inherit_local']:
+                fields.update(inherit_local=0, username_enc=vault.encrypt(data['user']),
+                              password_enc=vault.encrypt(data['password']))
+            else:
+                if data['user'] != stored_value(camera, 'username_enc'):
+                    fields['username_enc'] = vault.encrypt(data['user'])
+                if data['password'] and data['password'] != stored_value(camera, 'password_enc'):
+                    fields['password_enc'] = vault.encrypt(data['password'])
+        connection_changed = bool(set(fields) - {"name"})
+        if connection_changed and camera['enabled']:
+            # Bind the second POST without returning a credential or its plain hash.
+            signer = TimestampSigner(app.secret_key, salt='connection-change')
+            plan = json.dumps([camera_id, camera['host'], camera['stream'], camera['username_enc'],
+                               camera['password_enc'], data], sort_keys=True).encode()
+            digest = signer.get_signature(plan)
+            try:
+                approved = hmac.compare_digest(signer.unsign(request.form.get('review',''), max_age=300), digest)
+            except BadSignature:
+                approved = False
+            if not approved:
+                if request.headers.get('X-Review') == 'camera':
+                    return dict(review=signer.sign(digest).decode(), warning=t('impact_camera'))
+                return render_template("camera_view.html", camera=camera, result=None, error='impact_camera',
+                                       configured=bool(db.talk_secret(camera_id))), 409
+        if connection_changed:
+            fields.update(enabled=0, status="changed")
+        if fields:
+            db.set_camera_status(camera_id, **fields)
+            if connection_changed:
+                state['live_manager'].invalidate([camera_id])
+            if connection_changed and (supervisor := app.extensions['akealens'].get('supervisor')):
+                supervisor.credentials_changed([camera_id])
+        if connection_changed:
+            flash("Saved. Run the connection test again before recording starts.", "info")
+        else:
+            flash("camera_settings_saved", "info")
+        if request.headers.get('X-Review') == 'camera':
+            return dict(saved=True)
+        return redirect(f"/cameras/{camera_id}")
+
+    @app.post("/cameras/<int:camera_id>/orientation")
+    @app.admin_required
+    def camera_orientation(camera_id):
+        owned(camera_id)
+        db.set_camera_status(camera_id, ptz_inverted=int(request.form.get('ptz_inverted') == '1'))
+        return redirect(url_for('camera_view', camera_id=camera_id))
+
+    @app.get("/cameras/<int:camera_id>/guide")
+    @app.admin_required
+    def camera_guide(camera_id):
+        owned(camera_id)
+        return redirect(url_for('camera_view',camera_id=camera_id)+'#network')
+
+    @app.post("/cameras/<int:camera_id>/test")
+    @app.admin_required
+    def camera_test(camera_id):
+        camera = owned(camera_id)
+        try:
+            ctx = safe_context(camera, vault, settings, resolver=state["resolver"])
+            supervisor = state.get("supervisor")
+            evidence = supervisor.rtsp_evidence(camera, ctx) if supervisor and hasattr(supervisor, 'rtsp_evidence') else None
+            result = state["probe"](ctx, recorder_evidence=evidence) if evidence else state["probe"](ctx)
+        except UnsafeHost as err:
+            result = ProbeResult(False, False, False, f"That address is not allowed: {err}.")
+        saved = db.save_camera_check(camera, None, 'stream', result.ok,
+                                     {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
+                                      'rtsp_diagnostic': result.rtsp_diagnostic})
+        if request.form.get('setup') == '1':
+            if not saved:
+                flash('setup_changed', 'warning')
+            return redirect(url_for('setup_checks', _anchor=f'camera-{camera_id}'), code=303)
+        # A diagnostic test must not disable an existing recorder.
+        if saved and not camera["enabled"]:
+            if result.ok:
+                db.set_camera_status(
+                    camera_id, enabled=1, status="ready", last_error=None
+                )
+            else:
+                db.set_camera_status(
+                    camera_id, status="unreachable",
+                    last_error=result.detail[:300]
+                )
+        current = owned(camera_id)
+        check = db.camera_checks(current, None).get('stream') if saved else None
+        return render_template("camera_view.html", camera=current, result=result,
+                               tested_at=check['at'] if check else None,
+                               configured=bool(db.talk_secret(camera_id)))
+
+    @app.post("/cameras/<int:camera_id>/delete")
+    @app.admin_required
+    def camera_delete(camera_id):
+        if request.form.get('confirm') != 'yes': abort(400)
+        try:
+            with deletion_lock, state['camera_access_lock']:
+                actor = app.current_user(refresh=True)
+                if not actor or actor['role'] != 'admin':
+                    abort(403)
+                camera = owned(camera_id)
+                affected = db.users_losing_last_camera(camera_id)
+                if affected and set(request.form.getlist('confirm_affected', type=int)) != {u['id'] for u in affected}:
+                    return render_template("camera_view.html", camera=camera, error="camera_permissions_delete_warning",
+                                           result=None, configured=bool(db.talk_secret(camera_id))), 409
+                gateway = state.get('gateway')
+                if gateway:
+                    gateway.revoke(camera_id=camera_id)
+                state['live_manager'].invalidate([camera_id])
+                state['exports'].invalidate(camera_id)
+                remove_camera_files(settings, db, camera, state["supervisor"], actor["id"])
+        except OSError:
+            log.exception("camera %s deletion is pending", camera_id)
+            return render_template("camera_view.html", camera=owned(camera_id), error="deletion_pending",
+                                   result=None, configured=bool(db.talk_secret(camera_id))), 409
+        flash("Camera deleted, with its recordings on the server.", "info")
+        return redirect(url_for("cameras_index"))

@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Your page") }} · Akealens{% endblock %}
+{% block page_title %}{{ t('Dateiansicht') }}{% endblock %}
+{% block content %}
+{% macro video_groups(playlists, empty) %}
+{% for playlist in playlists %}
+<div class="card app-card">
+  <h3 class="h5">{% if playlist.url %}<a href="{{ playlist.url }}" target="_blank" rel="noopener noreferrer">{{ playlist.title }}</a>{% else %}{{ pending_group(playlist.title) if playlist.id is string and playlist.id.startswith("pending-") else playlist.title }}{% endif %}</h3>
+  <div class="archive-file-list">
+    {% for video in playlist.videos %}
+    <div class="archive-file-row">
+      <div class="video-card" data-kind="{{ video.kind }}" data-ref="{{ video.ref }}" data-title="{{ pending_title(video.title) if video.pending else video.title }}">
+        <span class="video-title">{{ pending_title(video.title) if video.pending else video.title }}{% if video.pending %} <span class="badge badge-idle">{{ t("Noch nicht gespeichert") }}</span>{% endif %}</span>
+        <span class="text-muted video-date">{{ video.published }}{% if video.size %} · {{ video.size }}{% endif %}</span>
+        <div class="video-actions">
+          {% if video.watchable %}<button class="btn btn-primary btn-sm btn-round" type="button" data-watch>{{ t("Abspielen") }}</button>{% endif %}
+          {% if video.kind == 'file' %}
+          <a class="btn btn-neutral btn-sm"
+             href="{{ video.ref }}"
+             download>
+             {{ t("Download") }}
+          </a>
+          {% endif %}
+          {% if video.url %}<a class="btn btn-neutral btn-sm btn-round" href="{{ video.url }}" target="_blank" rel="noopener noreferrer">{{ t("Open the video") }}</a>{% endif %}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% else %}
+<div class="card app-card"><p class="mb-0">{{ t(empty) }}</p></div>
+{% endfor %}
+{% endmacro %}
+<div id="akealens-dashboard">
+
+{% if archive %}{% include "file_browser.html" %}{% else %}
+<div class="page-toolbar archive-toolbar">
+  <p class="text-muted">{{ t("archive_utility_help") }}</p>
+  <div class="dashboard-sync">
+    <span id="akealens-sync" role="status">
+      {{ t("Automatische Aktualisierung") }}
+    </span>
+
+    <button id="akealens-refresh"
+            class="btn btn-neutral btn-sm"
+            type="button">
+      {{ t("Aktualisieren") }}
+    </button>
+  </div>
+</div>
+
+{% if current_user().role=='admin' %}<p><a href="{{ url_for('storage_page') }}">{{ t('Speicherverwaltung') }}</a></p>{% endif %}
+{% endif %}
+<div id="akealens-feed">
+
+{% if pending %}
+<h2 class="h5 section-title">{{ t("Ausstehende Speicherung") }}</h2>
+<p class="text-muted">{{ t("Diese Aufnahmen warten auf die lokale Archivierung. Bei Schreibfehlern bleiben sie erhalten.") }}</p>
+{{ video_groups(pending, "") }}
+{% endif %}
+
+{% if notice %}<div class="alert alert-warning" role="alert">{{ t(notice) }} {% if current_user().role=='admin' %}<a href="/storage">{{ t('Recordings settings') }}</a>{% endif %}</div>{% endif %}
+{% if files %}
+<h2 class="h5 section-title">{{ t("local_recordings") }}</h2>
+{% if files.problem %}
+<div class="alert alert-warning" role="alert">{{ t("The videos could not load just now (the storage did not answer). Your recordings are safe; try again in a few minutes.") }} {% if current_user().role=='admin' %}<a href="/storage">{{ t('Recordings settings') }}</a>{% endif %}.</div>
+{% endif %}
+{{ video_groups(files.playlists, "Noch keine Aufnahmen vorhanden.") }}
+{% endif %}
+</div>
+
+<dialog id="akealens-player"
+        class="recording-dialog"
+        aria-labelledby="akealens-player-title">
+
+  <div class="player-heading">
+    <h2 id="akealens-player-title">{{ t("Video") }}</h2>
+
+    <form method="dialog">
+      <button class="btn btn-neutral btn-sm">
+        {{ t("Schliessen") }}
+      </button>
+    </form>
+  </div>
+
+  <div id="akealens-player-stage"
+       class="video-stage"></div>
+
+</dialog>
+
+</div>
+
+{% endblock %}

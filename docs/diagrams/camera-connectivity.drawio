@@ -1,0 +1,128 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net">
+  <diagram name="Akealens   /   Camera connectivity">
+    <mxGraphModel page="1" pageWidth="1440" pageHeight="1130" grid="1" gridSize="10" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Akealens   /   Camera connectivity" vertex="1" parent="1" style="text;html=0;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=32;fontColor=#132F46;fontStyle=1;spacing=0;">
+          <mxGeometry x="36" y="18" width="1370" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="sub" value="Tapo C200 and C210   ·   LAN defaults   ·   Arrows show who initiates each connection. Media can travel in the reverse direction." vertex="1" parent="1" style="text;html=0;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=18;fontColor=#405D71;fontStyle=0;spacing=0;">
+          <mxGeometry x="36" y="66" width="1370" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="h36" value="AKEALENS  /  DOCKER HOST" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=16;fontColor=#405D71;fontStyle=1;spacing=0;">
+          <mxGeometry x="36" y="112" width="400" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="h520" value="PROTOCOL  /  DESTINATION" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=16;fontColor=#405D71;fontStyle=1;spacing=0;">
+          <mxGeometry x="520" y="112" width="400" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="h1004" value="CAMERA  /  LAN" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=16;fontColor=#405D71;fontStyle=1;spacing=0;">
+          <mxGeometry x="1004" y="112" width="400" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="rec" value="&lt;b style=&quot;font-size:20px;color:#097565&quot;&gt;FFmpeg recorder&lt;/b&gt;&lt;br&gt;Configured recording profile" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#097565;fillColor=#E4F6F0;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="36" y="160" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="recc" value="&lt;b style=&quot;font-size:20px;color:#097565&quot;&gt;RTSP server&lt;/b&gt;&lt;br&gt;stream1 (HD) or stream2 (SD)" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#097565;fillColor=#E4F6F0;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="1004" y="160" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="rece" source="rec" target="recc" edge="1" parent="1" style="edgeStyle=none;html=1;strokeWidth=2.6;strokeColor=#097565;startArrow=none;endArrow=block;endFill=1;startFill=1;dashed=0;exitX=1;exitY=0.58;entryX=0;entryY=0.58;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="rectxt" value="RTSP   ·   TCP 554" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=18;fontColor=#097565;fontStyle=1;spacing=0;">
+          <mxGeometry x="450" y="166" width="540" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="live" value="&lt;b style=&quot;font-size:20px;color:#195FAD&quot;&gt;go2rtc&lt;/b&gt;&lt;br&gt;Direct source when required" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#195FAD;fillColor=#EAF3FF;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="36" y="268" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="livec" value="&lt;b style=&quot;font-size:20px;color:#195FAD&quot;&gt;RTSP server&lt;/b&gt;&lt;br&gt;Other profile or missing recorder copy" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#195FAD;fillColor=#EAF3FF;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="1004" y="268" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="livee" source="live" target="livec" edge="1" parent="1" style="edgeStyle=none;html=1;strokeWidth=2.6;strokeColor=#195FAD;startArrow=none;endArrow=block;endFill=1;startFill=1;dashed=0;exitX=1;exitY=0.58;entryX=0;entryY=0.58;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="livetxt" value="RTSP   ·   TCP 554" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=18;fontColor=#195FAD;fontStyle=1;spacing=0;">
+          <mxGeometry x="450" y="274" width="540" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="em" value="&lt;b style=&quot;font-size:20px;color:#AB4A0C&quot;&gt;Emergency FFmpeg&lt;/b&gt;&lt;br&gt;Direct HLS input without go2rtc" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#AB4A0C;fillColor=#FFF1E1;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="36" y="376" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="emc" value="&lt;b style=&quot;font-size:20px;color:#AB4A0C&quot;&gt;RTSP server&lt;/b&gt;&lt;br&gt;Opposite of the recording profile" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#AB4A0C;fillColor=#FFF1E1;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="1004" y="376" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="eme" source="em" target="emc" edge="1" parent="1" style="edgeStyle=none;html=1;strokeWidth=2.6;strokeColor=#AB4A0C;startArrow=none;endArrow=block;endFill=1;startFill=1;dashed=0;exitX=1;exitY=0.58;entryX=0;entryY=0.58;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="emtxt" value="RTSP   ·   TCP 554" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=18;fontColor=#AB4A0C;fontStyle=1;spacing=0;">
+          <mxGeometry x="450" y="382" width="540" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="onvif" value="&lt;b style=&quot;font-size:20px;color:#195FAD&quot;&gt;ONVIF client&lt;/b&gt;&lt;br&gt;Capabilities, subscription and PTZ" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#195FAD;fillColor=#EAF3FF;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="36" y="484" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="onvifc" value="&lt;b style=&quot;font-size:20px;color:#195FAD&quot;&gt;ONVIF services&lt;/b&gt;&lt;br&gt;Events and supported controls" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#195FAD;fillColor=#EAF3FF;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="1004" y="484" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="onvife" source="onvif" target="onvifc" edge="1" parent="1" style="edgeStyle=none;html=1;strokeWidth=2.6;strokeColor=#195FAD;startArrow=none;endArrow=block;endFill=1;startFill=1;dashed=0;exitX=1;exitY=0.58;entryX=0;entryY=0.58;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="onviftxt" value="SOAP over HTTP   ·   TCP 2020" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=18;fontColor=#195FAD;fontStyle=1;spacing=0;">
+          <mxGeometry x="450" y="490" width="540" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="notify" value="&lt;b style=&quot;font-size:20px;color:#195FAD&quot;&gt;ONVIF webhook&lt;/b&gt;&lt;br&gt;Private Docker host address" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#195FAD;fillColor=#EAF3FF;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="36" y="592" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="notifyc" value="&lt;b style=&quot;font-size:20px;color:#195FAD&quot;&gt;Event notifications&lt;/b&gt;&lt;br&gt;Camera calls the subscribed URL" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#195FAD;fillColor=#EAF3FF;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="1004" y="592" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="notifye" source="notifyc" target="notify" edge="1" parent="1" style="edgeStyle=none;html=1;strokeWidth=2.6;strokeColor=#195FAD;startArrow=none;endArrow=block;endFill=1;startFill=1;dashed=0;exitX=0;exitY=0.58;entryX=1;entryY=0.58;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="notifytxt" value="HTTP POST   ·   TCP 8081" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=18;fontColor=#195FAD;fontStyle=1;spacing=0;">
+          <mxGeometry x="450" y="598" width="540" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="api" value="&lt;b style=&quot;font-size:20px;color:#405D71&quot;&gt;Local Tapo client&lt;/b&gt;&lt;br&gt;Device information and settings" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#405D71;fillColor=#EFF4F7;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="36" y="700" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="apic" value="&lt;b style=&quot;font-size:20px;color:#405D71&quot;&gt;Local management&lt;/b&gt;&lt;br&gt;KLAP, TPAP or legacy transport" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#405D71;fillColor=#EFF4F7;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="1004" y="700" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="apie" source="api" target="apic" edge="1" parent="1" style="edgeStyle=none;html=1;strokeWidth=2.6;strokeColor=#405D71;startArrow=none;endArrow=block;endFill=1;startFill=1;dashed=0;exitX=1;exitY=0.58;entryX=0;entryY=0.58;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="apitxt" value="Tapo API   ·   TCP 443" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=18;fontColor=#405D71;fontStyle=1;spacing=0;">
+          <mxGeometry x="450" y="706" width="540" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="talk" value="&lt;b style=&quot;font-size:20px;color:#80429E&quot;&gt;go2rtc talkback&lt;/b&gt;&lt;br&gt;Separate WebRTC audio peer" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#80429E;fillColor=#F6EEFC;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="36" y="808" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="talkc" value="&lt;b style=&quot;font-size:20px;color:#80429E&quot;&gt;Camera speaker&lt;/b&gt;&lt;br&gt;Uses the configured Tapo password" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#80429E;fillColor=#F6EEFC;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="1004" y="808" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="talke" source="talk" target="talkc" edge="1" parent="1" style="edgeStyle=none;html=1;strokeWidth=2.6;strokeColor=#80429E;startArrow=none;endArrow=block;endFill=1;startFill=1;dashed=0;exitX=1;exitY=0.58;entryX=0;entryY=0.58;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="talktxt" value="Tapo audio   ·   TCP 8800" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=18;fontColor=#80429E;fontStyle=1;spacing=0;">
+          <mxGeometry x="450" y="814" width="540" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="ping" value="&lt;b style=&quot;font-size:20px;color:#405D71&quot;&gt;Optional ping history&lt;/b&gt;&lt;br&gt;Reachability diagnostics" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#405D71;fillColor=#EFF4F7;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="36" y="916" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="pingc" value="&lt;b style=&quot;font-size:20px;color:#405D71&quot;&gt;Network stack&lt;/b&gt;&lt;br&gt;Echo reply if permitted" vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;strokeWidth=1.6;strokeColor=#405D71;fillColor=#EFF4F7;fontColor=#132F46;fontSize=17;spacing=2;">
+          <mxGeometry x="1004" y="916" width="400" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="pinge" source="ping" target="pingc" edge="1" parent="1" style="edgeStyle=none;html=1;strokeWidth=2.6;strokeColor=#405D71;startArrow=none;endArrow=block;endFill=1;startFill=1;dashed=0;exitX=1;exitY=0.58;entryX=0;entryY=0.58;exitPerimeter=0;entryPerimeter=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="pingtxt" value="ICMP Echo   ·   No port" vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=18;fontColor=#405D71;fontStyle=1;spacing=0;">
+          <mxGeometry x="450" y="922" width="540" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="foot" value="The RTSP rows show possible routes. A shared recorder copy avoids a second camera connection for the same profile." vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=18;fontColor=#132F46;fontStyle=1;spacing=0;">
+          <mxGeometry x="36" y="1036" width="1368" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="foot2" value="FFmpeg requests RTSP over TCP. Allow the webhook from the camera LAN only. Keep camera ports and the webhook private." vertex="1" parent="1" style="text;html=0;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=17;fontColor=#405D71;fontStyle=0;spacing=0;">
+          <mxGeometry x="36" y="1074" width="1368" height="30" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

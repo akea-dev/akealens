@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+{% block title %}{{ t('diagnostics') }} · Akealens{% endblock %}
+{% block page_title %}{{ t('diagnostics') }}{% endblock %}
+{% block content %}
+<section class="nvr-page admin-overview setup-page{% if tab == 'tools' %} settings-page{% endif %}">
+  {% set labels = {'ok':'setup_verified','failed':'setup_failed','configured':'setup_configured',
+                    'optional':'setup_optional','disabled':'Deaktiviert','untested':'setup_untested',
+                    'warning':'setup_partial','stale':'setup_stale'} %}
+  {% set icons = {'ok':'check_circle','failed':'error','configured':'settings','optional':'remove_circle_outline',
+                   'disabled':'remove_circle_outline','untested':'help_outline','warning':'warning','stale':'schedule'} %}
+  {% macro dot(state) %}<span class="mi setup-icon setup-icon-{{ state }}" aria-hidden="true">{{ icons[state] }}</span>{% endmacro %}
+  {% macro status(state, text) %}<span class="check-status">{{ dot(state) }}{{ text }}</span>{% endmacro %}
+  {% macro dated(check) %}{% if check %}<small class="text-muted check-time">{{ t('setup_last_test', time=check.at|session_date) }}</small>{% endif %}{% endmacro %}
+  {% macro indicator(key, state, name) %}
+    <span class="setup-indicator" data-indicator="{{ key }}" title="{{ t(labels[state]) }}">
+      {{ dot(state) }}<span>{{ name }}</span><span class="sr-only"> {{ t(labels[state]) }}</span>
+    </span>
+  {% endmacro %}
+
+  <nav class="diagnostics-tabs" aria-label="{{ t('diagnostics') }}">
+    {% for key, title in [('health', 'diag_health'), ('recording', 'diag_recording'), ('recorder','rec_diag'), ('performance', 'capacity_heading'), ('logs','log_title'), ('tools','diag_tools')] if (key!='recording' or integrity_enabled) and (key!='recorder' or incidents.enabled) %}
+      <a href="{{ url_for('setup_checks', tab=key) }}"{% if tab == key %} aria-current="page"{% endif %}>{{ t(title) }}{% if key=='recorder' and incidents is defined and incidents.mode[0]>now %} · {{ t('Aktiv') }}{% endif %}</a>
+    {% endfor %}
+  </nav>
+  {% if tab in ('tools','logs','recorder') %}{% include 'tools.html' %}{% endif %}
+  <div data-diagnostics-health="{{ url_for('diagnostics_health') }}" {% if tab != 'health' %}hidden{% endif %}>
+  {% if tab == 'health' %}
+  {% include 'network.html' %}
+  <a href="{{ url_for('setup_checks',tab='tools',_anchor='ping_history') }}">{{ t('setting_ping_history') }} · {{ t('Aktiv' if ping_enabled else 'Deaktiviert') }}</a>
+  {% from 'health_snapshot.html' import health_block, camera_runtime, ping_rows with context %}
+  <details class="card app-card setup-disclosure" hidden id="live-history" data-viewer="{{ current_user().id }}">
+    <summary>{{ t('rtc_history') }}</summary><ol class="setup-disclosure-body"></ol>
+  </details>
+  <section id="setup-overview" data-health-live="overview">{{ health_block('overview') }}</section>
+  <details class="card app-card setup-disclosure" {% if health.issues %}open{% endif %}>
+    <summary>{{ t('diag_core') }}</summary>
+    <div data-health-live="core" class="setup-disclosure-body">{{ health_block('core') }}</div>
+  </details>
+  <details id="setup-cameras" class="card app-card setup-disclosure" {% if entries %}open{% endif %}>
+    <summary>{{ t('Kameras') }}</summary>
+    <div class="setup-disclosure-body">
+    {% for camera, setup in entries %}
+    <details id="camera-{{ camera.id }}" class="card app-card setup-disclosure setup-camera" data-camera-status="{{ setup.state }}"
+             {% if setup.errors or error_camera == camera.id or
+                    health.cameras.get(camera.id, {}).values()|selectattr('state', 'equalto', 'failed')|list %}open{% endif %}>
+      <summary>
+        <span class="setup-camera-summary">
+          <span class="setup-camera-title"><strong>{{ camera.name }}</strong><code>{{ camera.host }}</code></span>
+          {{ status(setup.state, t(labels[setup.state])) }}
+          <span class="setup-indicators">
+            {% for row in setup.rows %}
+              {{ indicator(row.key, row.state, t('setup_talkback_short') if row.key == 'talkback' else (t('settings_category_recording') if row.key == 'recording' else row.label)) }}
+            {% endfor %}
+          </span>
+        </span>
+      </summary>
+      <div class="setup-disclosure-body">
+        <a class="btn btn-neutral btn-sm" href="{{ url_for('camera_view',camera_id=camera.id) }}">{{ t('Einstellungen') }}</a>
+      {% set auth_feedback = {'error': check_error, 'retry_after': retry_after, 'app_retry_after': app_retry_after} if error_camera==camera.id else setup.auth_block %}
+      {% if auth_feedback and auth_feedback.error %}<p class="alert alert-danger" role="alert">{{ t(auth_feedback.error) }}{% if auth_feedback.retry_after %} {{ t('camera_info_retry_after', seconds=auth_feedback.retry_after) }}{% elif auth_feedback.app_retry_after %} {{ t('camera_info_app_retry_after', seconds=auth_feedback.app_retry_after) }}{% endif %}</p>{% endif %}
+      {% if camera.inherit_tapo %}<p class="text-muted">{{ t('credential_test_override') }}</p>{% endif %}
+      <div data-health-live="camera-{{ camera.id }}">{{ camera_runtime(camera.id) }}</div>
+      {% if setup.ping %}
+      <details id="ping-{{ camera.id }}" class="check-details">
+        <summary>Ping · {{ t('ui_period_day') if setup.ping.status != 'Deaktiviert' else t('Deaktiviert') }}</summary>
+        <div {% if not setup.ping.hours %}data-health-live="ping-{{ camera.id }}"{% endif %}>{{ ping_rows(camera.id, setup.ping) }}</div>
+      </details>
+      {% endif %}
+      <details class="check-details" {% if error_camera == camera.id or setup.errors %}open{% endif %}>
+      <summary>{{ t('setup_test_details') }}</summary>
+      <ul class="check-list">
+        {% for row in setup.rows %}
+        <li data-check="{{ row.key }}" data-state="{{ row.state }}">
+          <div class="check-name"><strong>{{ row.label if row.key in ("rtsp","onvif","api") else t(row.label) }}</strong>{% if row.port is not none %}<small class="text-muted">TCP {{ row.port }}</small>{% endif %}</div>
+          <div class="check-result">
+            {{ status(row.state, t(row.status)) }}
+            {% if row.at is not none %}{{ dated(row) }}{% endif %}
+            {% if row.detail %}<small class="{{ 'check-error' if row.state=='failed' else 'text-muted' }}">{{ t(row.detail) }}</small>{% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      <div class="check-details">
+        {% set stream = setup.checks.get('stream') %}
+        <form method="post" action="{{ url_for('camera_test',camera_id=camera.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="setup" value="1">
+          <p class="text-muted">{{ t('setup_stream_help') }}</p>
+          {% if stream and stream.data.tcp is defined %}<p class="text-muted">{{ t('Video port:') }} {{ t('open' if stream.data.tcp else 'no answer') }} · {{ t('setup_last_test', time=stream.at|session_date) }}</p>{% endif %}
+          <button class="btn btn-neutral btn-sm">{{ t('setup_test_stream') }}</button>
+        </form>
+        <h3 class="h5">Tapo API · TCP 443</h3>
+        <p class="text-muted">{{ t('camera_info_auth_note') }}</p>
+        {% set selected = auth_mode if error_camera == camera.id and auth_mode else (setup.mode or 'camera') %}
+        <form method="post" action="{{ url_for('camera_info', camera_id=camera.id, _anchor='camera-' ~ camera.id) }}"
+              class="check-auth-form" data-camera-auth>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="setup" value="1"><input type="hidden" name="action" value="read">
+          <label for="api-mode-{{ camera.id }}">{{ t('camera_info_auth') }}</label>
+          <select class="form-control" name="auth" id="api-mode-{{ camera.id }}">
+            {% for mode, label in auth_labels.items() %}
+            <option value="{{ mode }}"{% if selected == mode %} selected{% endif %}>{{ t(label) }}</option>
+            {% endfor %}
+          </select>
+          {% for mode in auth_labels %}
+          {% set check = setup.checks.get(mode) %}
+          <div data-auth-method="{{ mode }}" {% if selected != mode %}hidden{% endif %}>
+            {% if check and mode != setup.mode %}
+            <p class="check-status">{{ dot('ok' if check.ok else 'failed') }}{{ t('setup_authenticated' if check.ok else 'setup_failed') }}</p>
+            {{ dated(check) }}
+            {% if not check.ok and check.data.error %}<small class="check-error">{{ t(check.data.error) }}</small>{% endif %}
+            {% endif %}
+          </div>
+          {% endfor %}
+          <div class="form-group" data-auth-password {% if selected != 'tapo' %}hidden{% endif %}>
+            <label for="api-password-{{ camera.id }}">{{ t('Tapo-Kontopasswort') }}</label>
+            <input class="form-control" type="password" id="api-password-{{ camera.id }}" name="password"
+                   autocomplete="new-password" maxlength="512" {% if setup.configured %}placeholder="{{ password_mask }}"{% else %}data-required{% endif %}>
+            {% if setup.configured %}<small>{{ t('setup_password_saved') }}</small>{% endif %}
+            <small>{{ t('setup_password_help') }}</small>
+          </div>
+          <button class="btn btn-primary btn-sm">{{ t('setup_test_api') }}</button>
+        </form>
+      </div>
+      </details>
+      </div>
+    </details>
+    {% else %}<p>{{ t('Keine Kamera vorhanden.') }}</p><a href="{{ url_for('camera_new') }}">{{ t('Kamera hinzufügen') }}</a>{% endfor %}
+    </div>
+  </details>
+  <details class="card app-card setup-disclosure" {% if health.checks.get('storage', {}).state in ('failed','degraded') or health.checks.get('buffer', {}).state == 'degraded' %}open{% endif %}>
+    <summary>{{ t('diag_storage') }}</summary>
+    <div data-health-live="storage" class="setup-disclosure-body">{{ health_block('storage') }}</div>
+  </details>
+  <details class="card app-card setup-disclosure" id="remote-access" {% if turn_errors or turn_busy %}open{% endif %}>
+    <summary>
+      <span class="setup-camera-summary">
+        <strong>{{ t('settings_category_remote') }}</strong>
+        {% set external_state = 'failed' if turn_errors else turn_external.state %}
+        {{ status(external_state, t(remote_status)) }}
+        {% if turn_external.at is defined %}{{ dated(turn_external) }}{% endif %}
+        {% if turn_external.state == 'ok' %}
+          <span class="setup-indicators">
+            {{ indicator('https', 'ok', 'HTTPS') }}
+            {{ indicator('turn', 'ok', 'TURN') }}
+            {% for medium, label in turn_media.items() %}
+              {{ indicator(medium, 'ok' if label in turn_external.media else 'untested', t(label)) }}
+            {% endfor %}
+          </span>
+        {% endif %}
+      </span>
+    </summary>
+    <div class="setup-disclosure-body">
+      {% if turn_available %}
+      <p class="text-muted">{{ t('turn_check_note') }}</p>
+      {% endif %}
+      {% if turn_busy %}<p class="alert alert-danger" role="alert">{{ t('turn_busy') }}</p>{% endif %}
+      <ul class="check-list">
+        {% for row in turn_rows %}
+        <li data-turn-check="{{ row.key }}" data-state="{{ row.state }}">
+          <div class="check-name"><strong>{{ t(row.label) }}</strong></div>
+          {% set statuses = {'ok':'setup_verified','failed':'setup_failed','optional':'turn_check_disabled','untested':'setup_untested','stale':'turn_check_retest'} %}
+          {% if row.key == 'external' %}
+            {% set statuses = dict(statuses, ok='turn_manual_verified', failed='turn_manual_failed') %}
+          {% elif row.key in ('config','enabled') %}
+            {% set statuses = dict(statuses, ok='setup_configured') %}
+          {% endif %}
+          <div class="check-result">
+            {% set present = 'configured' if row.state=='ok' and row.key in ('config','enabled') else row.state %}
+            {{ status(present, t(statuses[row.state])) }}
+            {% if row.at is defined %}{{ dated(row) }}{% endif %}
+            {% if row.actor is defined %}<small class="text-muted">{{ t('turn_manual_actor', actor=row.actor) }}</small>{% endif %}
+            {% if row.detail and row.detail != 'turn_check_retest' %}<small class="text-muted">{{ t(row.detail) }}</small>{% endif %}
+            {% if row.media %}{% set media_labels = namespace(items=[]) %}{% for medium in row.media %}{% set media_labels.items = media_labels.items + [t(medium)] %}{% endfor %}<small class="text-muted">{{ t('turn_manual_media', media=media_labels.items|join(' · ')) }}</small>{% endif %}
+            {% if row.key == 'external' and turn_available %}
+              <details class="check-details">
+                <summary>{{ t('turn_manual_action') }}</summary>
+                <form method="post" action="{{ url_for('setup_turn_external', _anchor='remote-access') }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="revision" value="{{ turn_revision }}">
+                  <p class="text-muted">{{ t('turn_manual_help') }}</p>
+                  <label class="check-confirm"><input type="checkbox" name="external" value="yes"> {{ t('turn_manual_confirm') }}</label>
+                  <fieldset class="check-media">
+                    <legend>{{ t('turn_manual_select') }}</legend>
+                    {% for medium, label in turn_media.items() %}
+                    <label><input type="checkbox" name="{{ medium }}" value="yes"> {{ t(label) }}</label>
+                    {% endfor %}
+                  </fieldset>
+                  <div class="nvr-button-group">
+                    <button name="outcome" value="ok" class="btn btn-primary btn-sm">{{ t('turn_manual_pass') }}</button>
+                    <button name="outcome" value="failed" class="btn btn-neutral btn-sm">{{ t('turn_manual_fail') }}</button>
+                    {% if row.at is defined %}<button name="outcome" value="reset" class="btn btn-neutral btn-sm">{{ t('turn_manual_reset') }}</button>{% endif %}
+                  </div>
+                </form>
+              </details>
+            {% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if turn_available %}
+      <form method="post" action="{{ url_for('setup_turn_test', _anchor='remote-access') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-neutral btn-sm">{{ t('turn_check_run') }}</button>
+      </form>
+      {% endif %}
+      <a href="{{ url_for('settings_page', tab='advanced', _anchor='settings_category_remote') }}">{{ t('Einstellungen') }}</a>
+    </div>
+  </details>
+  <details class="card app-card setup-disclosure">
+    <summary>{{ t('diag_events') }}</summary>
+    <div data-health-live="events" class="setup-disclosure-body">{{ health_block('events') }}</div>
+  </details>
+  {% endif %}
+  </div>
+  <section class="card app-card setup-camera" id="system-performance" data-capacity
+           data-fragment="{{ url_for('capacity_fragment') }}" {% if tab != 'performance' %}hidden{% endif %}>
+    {% if tab == 'performance' %}{% include 'system_performance.html' %}{% endif %}
+  </section>
+  {% if tab == 'recording' %}
+    {% include 'recording_integrity.html' %}
+  {% endif %}
+  <script src="{{ url_for('static', filename='diagnostics.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='capacity.js') }}" defer></script>
+</section>
+{% endblock %}

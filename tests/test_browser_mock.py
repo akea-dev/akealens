@@ -1,0 +1,651 @@
+from pathlib import Path
+import jinja2,json,mimetypes
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+import os
+from unittest.mock import patch
+from test_i18n import environment, i18n, base
+from akealens import __version__, __build__
+from akealens.runtime_settings import FACTORY
+lang=os.environ.get('TEST_LANG','de')
+remote=os.environ.get('TEST_TURN')=='1'
+with patch.object(i18n,'language',return_value=lang):
+ e=environment(lang)
+ url_for=e.globals['url_for']
+ e.globals['url_for']=lambda name,**kw: '/static/'+kw['filename'] if name=='static' else url_for(name,**kw)
+ e.globals['turn_shared']=lambda:True
+ if remote:e.globals['turn_remote']=lambda:True
+ if os.environ.get('TEST_ROLE')=='user':
+  e.globals['current_user']=lambda:dict(id=2,role='user',display_name='Viewer')
+ html=e.get_template('timeline.html').render(cameras=[{'id':1,'name':'Test Camera'}],can_add_camera=False,settings=FACTORY)
+# Load the real rendered asset URLs; only the media stack is simulated.
+setup=r'''
+const nativeInterval = window.setInterval;
+window.setInterval = (fn, delay, ...args) => {
+  if(delay===10000)window.testTimelinePoll=fn;
+  if(delay===1000 && fn.name==='tickClock')window.testClock=fn;
+  return nativeInterval(fn, delay, ...args);
+};
+window.testPlayCalls=0;window.testOffers=[];window.ptzRequests=[];window.turnRequests=0;window.micTracks=[];window.peers=[];window.hlsStarts=0;window.recordingRequests=[];window.recordingStates={};
+class FakeTrack extends EventTarget {constructor(kind){super();this.kind=kind;this.muted=false;this.readyState='live';}stop(){this.readyState='ended';}}
+class FakeMedia {constructor(ts=[]){this.ts=ts;}getTracks(){return this.ts;}getVideoTracks(){return this.ts.filter(t=>t.kind==='video');}getAudioTracks(){return this.ts.filter(t=>t.kind==='audio');}addTrack(t){this.ts.push(t);}}
+window.MediaStream=FakeMedia;
+Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{const t=new FakeTrack('audio');window.micTracks.push(t);return new FakeMedia([t]);}}});
+window.RTCPeerConnection=class {
+ getConfiguration(){return this.config;}
+ async getStats(){return new Map([['v',{type:'inbound-rtp',kind:'video',framesDecoded:Math.floor(performance.now()/50)}],['t',{type:'transport',selectedCandidatePairId:'p'}],['p',{localCandidateId:'l'}],['l',this.config.iceTransportPolicy==='relay'?{candidateType:'relay',protocol:'udp',relayProtocol:window.fakeTransport||'udp'}:{candidateType:'host'}]]);}
+ constructor(config){this.config=config;this.iceGatheringState='complete';this.connectionState='new';this.trans=[];window.peers.push(this);}addTransceiver(k,o){let kind=typeof k==='string'?k:k.kind;let t={kind,direction:o.direction,currentDirection:o.direction};this.trans.push(t);return t;}async createOffer(){return {type:'offer',sdp:'v=0\r\n'+this.trans.map(t=>`m=${t.kind} 9 UDP/TLS/RTP/SAVPF 8\r\na=${t.direction}\r\n`).join('')+(this.config.iceTransportPolicy==='relay'?'a=candidate:1 1 UDP 1234 172.30.85.3 49160 typ relay\r\n':'')};}async setLocalDescription(v){
+ if(this.config.iceTransportPolicy==='relay'&&(window.peers.length<=2||window.singleTalk)&&!window.iceFault)this.iceGatheringState='gathering';
+ if(window.iceFault){
+   v.sdp=v.sdp.replace(/^a=candidate:.*$/gm,'');
+   if(window.iceFault==='timeout')this.iceGatheringState='gathering';
+   if(window.iceFault===486)this.onicecandidateerror?.({errorCode:486,address:'hidden'});
+ }
+ this.localDescription=v;
+}async setRemoteDescription(){this.connectionState='connected';this.iceConnectionState='connected';if(this.trans.some(t=>t.kind==='audio'&&t.direction==='sendonly')){this.trans.filter(t=>t.kind==='video').forEach(t=>t.currentDirection='inactive');}else if(this.trans.some(t=>t.kind==='video')){this.ontrack?.({track:new FakeTrack('video')});if(this.trans.some(t=>t.kind==='audio'))this.ontrack?.({track:new FakeTrack('audio')});}}close(){this.connectionState='closed';}};
+Object.defineProperty(HTMLMediaElement.prototype,'srcObject',{get(){return this._obj||null;},set(v){this._obj=v;},configurable:true});
+HTMLMediaElement.prototype.play=async function(){window.testPlayCalls++;};HTMLMediaElement.prototype.pause=function(){};HTMLMediaElement.prototype.load=function(){};HTMLMediaElement.prototype.canPlayType=function(){return 'probably';};
+window.fetch=async(url,opts={})=>{
+ const u=String(url);const ok=data=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+ if(u==='/access_mode'){
+   if(opts.cache!=='no-store')throw Error('cached access');
+   return ok({remote:window.testPath??!!document.getElementById('timeline-app').dataset.turnUrl});
+ }
+ if(u==='/turn_credentials'){window.turnRequests++;return ok({iceServers:[{urls:(window.turnRequests===1||window.singleTalk)?['turn:turn.example.test:443?transport=udp']:['turn:turn.example.test:443?transport=udp','turns:turn.example.test:443?transport=tcp'],username:'123:1',credential:'test'}],iceTransportPolicy:'relay'});}
+ if(u.includes('/live_ptz/')){window.ptzRequests.push(new URLSearchParams(opts.body).get('direction'));return ok({ok:true});}
+ if(u.includes('/webrtc_offer/')){const p=new URLSearchParams(opts.body);window.testOffers.push({quality:p.get('quality'),offer:p.get('sdp')});return ((window.rejectRTC&&p.get('quality')!=='talk')||(window.rejectTalk&&p.get('quality')==='talk'))?new Response(JSON.stringify({error:'test fallback'}),{status:503}):ok({sdp:'v=0\r\n'});}
+ if(u.startsWith('/api/recordings/')){
+   const id=u.split('/').pop(), request=JSON.parse(opts.body);
+   window.recordingRequests.push({id,...request,csrf:opts.headers['X-CSRF-Token']});
+   if(request.action==='delete')window.recordingStates[id]='hidden';
+   if(request.action==='restore')delete window.recordingStates[id];
+   if(request.action==='purge')window.recordingStates[id]='purged';
+   return ok({ok:true});
+ }
+ if(u.startsWith('/api/timeline/')){const response={day:'2026-12-05',today:'2026-12-05',days:['2026-12-05'],timezone:'Europe/Zurich',camera:{id:1,name:'Test Camera',status:'online',enabled:true},start:1796425200,end:1796511600,now:1796450000,events:[{id:"a",start:1796428800,end:1796428860,duration:60,offset:0,url:"/media/test-a.mp4",preview:"/media/test-a.jpg",approx:false},{id:"b",start:1796432400,end:1796432460,duration:60,offset:0,url:"/media/test-b.mp4",preview:"/media/test-b.jpg",approx:false}],unplaced:[],indexing:0,errors:0};
+   response.camera.offline_ids=window.offlineIds||[];
+   response.remote_access=window.testPath;
+   const admin=document.getElementById('timeline-app')?.dataset.admin==='1';
+   response.events=response.events.map(e=>({...e,identity:'identity-'+e.id,action_url:'/api/recordings/'+e.id,deleted:window.recordingStates[e.id]==='hidden'}))
+     .filter(e=>window.recordingStates[e.id]!=='purged'&&(admin||!e.deleted));
+   const stage=window.testPublication;
+   response.revision=stage==='ready'?'fixture-ready':'fixture-base';
+   response.provisional=stage&&stage!=='ready'?[{id:'motion-test',start:1796449950,end:1796450000,status:stage}]:[];
+   if(stage==='ready')response.events.push({id:'new',start:1796449950,end:1796450000,duration:50,offset:0,url:'/media/new.mp4',identity:'identity-new'});
+   if(stage && new URL(u,location.href).searchParams.get('known')===response.revision)
+     return ok({day:response.day,today:response.today,now:response.now,camera:response.camera,revision:response.revision,provisional:response.provisional});
+   if(window.testUnplaced)response.unplaced=[{title:'Invalid archive',url:'/media/invalid.mp4',identity:'identity-invalid',action_url:'/api/recordings/invalid',reason:'recording_invalid',invalid:true}];
+   return ok(response);}
+
+ if(u.startsWith('/api/export/status/')){
+   const step=window.exportStep||0;
+   if(step===0)return ok({status:'running',count:2,progress:{phase:'preparing',completed:1,total:2}});
+   if(step===1)return ok({status:'running',count:2,progress:{phase:'preparing',completed:2,total:2,validating:true}});
+   if(step===2)return ok({status:'running',count:2,progress:{phase:'merging',percent:null}});
+   if(step===3)return ok({status:'running',count:2,progress:{phase:'merging',percent:54}});
+   if(step===4)return ok({status:'running',count:2,progress:{phase:'finishing',percent:null}});
+   return ok({status:'ready',count:2,remaining_minutes:180,download:'/api/export/download/test'});
+ }
+ if(u.startsWith('/api/export/')){window.exportRequest=JSON.parse(opts.body);return ok({status_url:'/api/export/status/test'});}
+ if(u.includes('/live_start/')){window.hlsStarts++;if(window.acceptHLS)return ok({playlist:'/mock-playlist.m3u8',profile:'HD'});return new Response(JSON.stringify({error:'test HLS requested'}),{status:503});}
+ if(u.includes('/mock-playlist.m3u8'))return new Response('#EXTM3U\n#EXTINF:1,\na.ts\n#EXTINF:1,\nb.ts');
+ return new Response('',{status:404});
+};
+'''
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'),args=['--no-sandbox','--disable-dev-shm-usage'],timeout=8000)
+ mobile=os.environ.get('TEST_MOBILE')=='1'
+ page=b.new_page(viewport={'width':375 if mobile else 1280,'height':800},has_touch=mobile,is_mobile=mobile);errors=[];page.on('pageerror',lambda err:errors.append(str(err)))
+ static_requests=[]; asset_errors=[]
+ def serve(route):
+  path=urlsplit(route.request.url).path
+  if path=='/':
+   route.fulfill(content_type='text/html',body=html)
+  elif path.startswith('/static/'):
+   static_requests.append(path)
+   asset=base/'static'/path.removeprefix('/static/')
+   # HLS.js is downloaded by the image build, not checked into source.
+   # This scenario supplies FakeHls below to exercise the fallback.
+   if path=='/static/vendor/hls/hls.min.js' and not asset.is_file():
+    route.fulfill(content_type='application/javascript',body='/* HLS fixture */')
+   elif asset.is_file():
+    route.fulfill(content_type=mimetypes.guess_type(asset.name)[0] or 'application/octet-stream',body=asset.read_bytes())
+   else:
+    asset_errors.append(path);route.fulfill(status=404)
+  else:
+   # Stub media requests (no physical camera or actual playback in this test).
+   route.fulfill(status=204)
+ page.route('**/*',serve)
+ page.on('console',lambda msg: asset_errors.append(msg.text) if msg.type=='error' else None)
+ page.add_init_script(setup)
+ page.goto('http://akealens.test/')
+ page.evaluate('document.fonts.ready')
+ assert '/static/app.css' in static_requests
+ assert '/static/vendor/hls/hls.min.js' in static_requests
+ assert '/static/vendor/material-icons/material-icons-outlined.woff2' in static_requests
+ assert not any('now-ui-kit/' in path or 'bootstrap' in path or 'jquery' in path or 'popper' in path for path in static_requests),static_requests
+ assert page.evaluate('typeof window.jQuery==="undefined" && typeof window.Popper==="undefined" && typeof window.bootstrap==="undefined"')
+ page.wait_for_function("document.querySelector('#nvr-transport').textContent===expected".replace('===expected','==='+json.dumps('WebRTC · HD'+(' · TURN/UDP' if remote else ' · '+i18n.CATALOGS[lang]['rtc_direct']))),timeout=5000)
+ page.locator("#nvr-files[href]").wait_for(state="attached")
+ assert page.locator("#nvr-files").get_attribute("href")=="/?view=list&camera=1&day=2026-12-05"
+ assert page.evaluate('window.peers[0].config.iceServers.length')==(1 if remote else 0)
+ assert page.evaluate('window.turnRequests')==(1 if remote else 0)
+ if remote:
+  assert page.evaluate('peers[0].config.iceServers[0].urls.length===1 && peers[0].iceGatheringState==="gathering"')
+  assert page.evaluate('window.peers[0].config.iceTransportPolicy')=='relay'
+  for protocol,expected in [('tls','TURN/TLS'),('tcp',i18n.CATALOGS[lang]['integrity_unknown']),('udp','TURN/UDP')]:
+   page.evaluate('p=>window.fakeTransport=p',protocol)
+   page.wait_for_function("p=>document.querySelector('#nvr-transport').textContent.endsWith(p)",arg=expected,timeout=7500)
+ else:
+  if os.environ.get('TEST_ROLE')!='user':
+   assert page.evaluate("JSON.stringify(sessionStorage).includes('WebRTC · HD')")
+ print('Simulated WebRTC HD started'+(' through TURN' if remote else ' directly'))
+ # Same document and camera, changing authoritative ingress, no Network Information API required.
+ for path in (not remote, remote):
+  if path==remote:
+   page.evaluate('''(path)=>{
+    Object.defineProperty(document,'hidden',{value:true,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.testPath=path;window.testTimelinePoll();
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+   }''',path)
+  else:
+   page.evaluate('(path)=>{window.testPath=path; window.testTimelinePoll();}',path)
+  page.wait_for_function("""path=>document.querySelector('#nvr-transport').textContent===
+      'WebRTC · HD'+(path?' · TURN/UDP':' · '+akealensT('rtc_direct'))""",arg=path,timeout=5000)
+  assert page.evaluate('peers.filter(p=>p.connectionState!=="closed").length===1 && !micTracks.length')
+  assert page.evaluate('peers.at(-1).config.iceServers.length')==int(path)
+ assert page.evaluate('turnRequests')==int(remote)+1
+ if mobile:
+  assert not page.locator('#nvr-calendar-panel').evaluate('(e)=>e.open')
+  assert not page.locator('#nvr-events-panel').evaluate('(e)=>e.open')
+  assert page.locator('#nvr-talk').bounding_box()['width']>=44
+  page.locator('#nvr-calendar-panel summary').click();assert page.locator('#nvr-calendar-panel').evaluate('(e)=>e.open')
+ if mobile:page.locator('#nvr-events-panel summary').click()
+ page.wait_for_function("window.testTimelinePoll && document.querySelector('#nvr-events [data-event-id=a]')")
+ # Exercise the production handlers without waiting for the ten-second poll.
+ page.evaluate("""async () => {
+   const c=document.querySelector('#nvr-canvas'), seek=document.querySelector('#nvr-seek');
+   const next=()=>new Promise(r=>requestAnimationFrame(r));
+   const preset=h=>document.querySelector('.nvr-zoom[data-hours="'+h+'"]').click();
+   const r=c.getBoundingClientRect(), x=f=>r.left+8+(r.width-16)*f;
+   const wheel=(f,d)=>c.dispatchEvent(new WheelEvent('wheel',{clientX:x(f),deltaY:d,cancelable:true}));
+   const check=(v,msg)=>{if(!v)throw Error(msg)};
+   const calls=testPlayCalls;
+   preset(24);const day=Number(seek.max);
+   wheel(.25,-200);await next();
+   check(Number(seek.max)<day && !document.querySelector('.nvr-zoom.active'),'intermediate zoom');
+   for(let i=0;i<12;i++)wheel(.7,-500);
+   await next();check(+seek.max===59,'one-minute minimum');
+   preset(1);check(+seek.max===3599,'one hour');
+   const capture=c.setPointerCapture;c.setPointerCapture=()=>{};
+   const ptr=(type,id,f)=>c.dispatchEvent(new PointerEvent(type,{pointerType:'touch',pointerId:id,clientX:x(f)}));
+   ptr('pointerdown',2,.3);ptr('pointerdown',3,.7);ptr('pointermove',3,.9);
+   ptr('pointercancel',3,.9);ptr('pointerup',2,.3);c.click();await next();
+   c.setPointerCapture=capture;
+   check(Math.abs(+seek.max-2399)<35 && testPlayCalls===calls,'pinch without seek');
+   preset(.25);check(+seek.max===899,'quarter hour');preset(24);
+   const v=document.querySelector('#nvr-video'),label=document.querySelector('#nvr-time');
+   Object.defineProperties(v,{paused:{value:false,configurable:true},readyState:{value:4,configurable:true},
+      currentTime:{value:10,writable:true,configurable:true}});
+   testTimelinePoll();await next();await next();
+   testClock();const first=label.textContent;
+   await new Promise(r=>setTimeout(r,1100));v.currentTime=11;testClock();
+   check(first!==label.textContent && label.textContent!=='--:--:--','running clock');
+   testClock();check(label.textContent==='--:--:--','stalled clock');
+   delete v.currentTime;delete v.paused;delete v.readyState;
+ }""")
+ live_play_count=page.evaluate('window.testPlayCalls')
+ for stage,key in (('recording','timeline_provisional_recording'),('processing','timeline_provisional_processing')):
+  page.evaluate('(stage) => {window.testPublication=stage; window.testTimelinePoll();}',stage)
+  page.wait_for_function("(key) => document.querySelector('#nvr-provisional-events small')?.textContent === window.akealensT(key)",arg=key)
+  assert page.locator('#nvr-provisional-events [data-recording-id=motion-test]').count()==1
+  assert page.locator('#nvr-provisional-events :is(button,a)').count()==0
+ page.evaluate("window.testPublication='ready';window.testTimelinePoll();")
+ page.wait_for_function("document.querySelector('#nvr-events [data-event-id=new]') && document.querySelector('#nvr-provisional-events').hidden")
+ assert page.evaluate('window.testPlayCalls')==live_play_count
+ assert page.locator('#nvr-live').get_attribute('aria-pressed')=='true'
+ page.evaluate("window.testPublication=null;window.testTimelinePoll();")
+ page.wait_for_function("!document.querySelector('#nvr-events [data-event-id=new]')")
+ if mobile:page.locator('#nvr-events-panel summary').click()
+ page.locator('#menu-open').click();assert page.locator('#app-menu').evaluate('(e)=>e.open')
+ if os.environ.get('TEST_ROLE')=='user':
+  assert not page.locator('#app-menu a[href="/settings_page"]').count()
+  assert not page.locator('#nvr-talk-settings').count()
+  assert page.locator('#nvr-quality option').count()==2
+ page.keyboard.press('Escape');page.wait_for_function("!document.querySelector('#app-menu').open")
+ page.wait_for_function("document.querySelector('#menu-open').getAttribute('aria-expanded')==='false'")
+ page.locator('#nvr-ptz-toggle').click();assert page.locator('#nvr-ptz-pad').is_visible()
+ page.locator('[data-nvr-ptz=left]').click()
+ page.wait_for_function("""window.ptzRequests.length===1 && window.ptzRequests[0]==="left" && !document.querySelector('[data-nvr-ptz=left]').disabled""")
+ page.locator('#nvr-ptz-toggle').click();assert not page.locator('#nvr-ptz-pad').is_visible()
+ assert page.locator('#nvr-video').evaluate('(e)=>e.controls && !e.muted && e.srcObject.getAudioTracks().length===1')
+ assert page.locator('#nvr-live').count()==1
+ assert not page.locator('.nvr-video-stage #nvr-live, #nvr-live-edge, #nvr-live-audio').count()
+ assert page.locator('#nvr-live').get_attribute('aria-label')==page.evaluate("window.akealensT('LIVE')")
+ assert page.locator('#nvr-live').get_attribute('aria-pressed')=='true'
+ assert page.locator('#nvr-live-stop').is_enabled()
+ assert not page.locator('#nvr-speed').is_visible()
+ assert not page.locator('#nvr-recording-trash').is_visible()
+ active_color=page.locator('#nvr-live').evaluate('e=>getComputedStyle(e).backgroundColor')
+ def assert_live_layout():
+  assert page.evaluate("""() => {
+   const stage=document.querySelector('.nvr-video-stage').getBoundingClientRect();
+   const live=document.querySelector('#nvr-live').getBoundingClientRect();
+   const card=document.querySelector('.nvr-player-card').getBoundingClientRect();
+   const floating=document.querySelector('.nvr-floating').getBoundingClientRect();
+   const full=document.querySelector('#nvr-fullscreen').getBoundingClientRect();
+   const bar=document.querySelector('.nvr-camera-bar');
+   return bar.contains(document.getElementById('menu-open')) && bar.contains(document.getElementById('nvr-camera-status'))
+    && live.width>=40 && live.top>=stage.bottom && live.left>=card.left && live.right<=card.right+1
+    && floating.left>stage.left+30 && full.right<=stage.right && full.top>=stage.top
+    && !!document.querySelector('.nvr-player-controls #nvr-live');
+  }"""),(lang,page.viewport_size)
+ def assert_live_layout_all_widths():
+  for width in (1280,768,430,375,320):
+   page.set_viewport_size({'width':width,'height':800})
+   assert page.locator('.app-footer span').last.inner_text() == f'Version {__version__} · Build {__build__}'
+   assert page.evaluate('''() => {
+    const footer = document.querySelector('.app-footer').getBoundingClientRect();
+    const main = document.querySelector('main').getBoundingClientRect();
+    return footer.height > 0 && footer.top >= main.bottom - 1 && footer.right <= innerWidth + 1;
+   }''')
+   for theme in ('light','dark'):
+    page.evaluate('(theme)=>document.documentElement.dataset.theme=theme',theme)
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),(lang,width,theme)
+    assert_live_layout()
+   if lang=='de' and width in (1280,375) and not mobile:
+    page.evaluate("document.documentElement.dataset.theme='light'")
+    mode=page.locator('#timeline-app').get_attribute('data-mode')
+    page.screenshot(path=f'/tmp/player-17-{mode}-{width}.png',full_page=True)
+  page.evaluate("document.documentElement.dataset.theme='light'")
+  page.set_viewport_size({'width':1280,'height':800})
+
+ assert page.locator('#nvr-canvas').evaluate('(e)=>e.closest(".nvr-player-card")!==null')
+ assert_live_layout_all_widths()
+ page.set_viewport_size({'width':1920,'height':945})
+ assert page.evaluate("""() => {
+  const video=document.querySelector('.nvr-video-stage').getBoundingClientRect();
+  const canvas=document.querySelector('#nvr-canvas').getBoundingClientRect();
+  const calendar=document.querySelector('#nvr-calendar-panel').getBoundingClientRect();
+  const card=document.querySelector('.nvr-player-card').getBoundingClientRect();
+  return video.top<100 && video.height>innerHeight*.56 && video.height<=innerHeight*.65+1
+   && canvas.bottom<=innerHeight && Math.abs(card.top-calendar.top)<=1;
+ }""")
+ page.set_viewport_size({'width':1280,'height':800})
+ assert page.evaluate("""() => {
+  const r=id=>document.getElementById(id).getBoundingClientRect();
+  return r('nvr-quality').right<=r('nvr-live').left && r('nvr-live').right<=r('nvr-live-stop').left;
+ }""")
+ print('Drawer, PTZ overlay and 320–1280px layout checks passed')
+ if os.environ.get('TEST_ROLE')!='user':
+  page.locator('#nvr-report').evaluate('(button)=>{button.click();button.click()}')
+  with page.expect_download(timeout=5000) as download:
+   page.locator('#nvr-save-report').evaluate('(button)=>button.click()')
+  report=json.loads(download.value.path().read_text())
+  assert (report['version'],report['build'])==(__version__,__build__)
+ page.evaluate('window.originalVideo=document.querySelector("#nvr-video").srcObject;window.originalPeer=window.peers.at(-1)')
+ def start_mic():
+  page.locator('#nvr-talk').evaluate('(e)=>e.click()')
+  page.wait_for_function("document.querySelector('#nvr-talk-state').textContent===window.akealensT('Mikrofon aktiv · Zum Beenden erneut tippen.')",timeout=5000)
+  assert page.evaluate('window.peers.at(-1).trans.length===2 && window.peers.at(-1).trans[0].kind==="video" && window.peers.at(-1).trans[0].direction==="recvonly" && window.peers.at(-1).trans[0].currentDirection==="inactive" && window.peers.at(-1).trans[1].kind==="audio" && window.peers.at(-1).trans[1].direction==="sendonly"')
+  assert page.evaluate('window.testOffers.at(-1).quality==="talk" && window.testOffers.at(-1).offer.includes("m=video") && window.testOffers.at(-1).offer.includes("a=recvonly") && window.testOffers.at(-1).offer.includes("a=sendonly")')
+  assert page.evaluate('window.micTracks.at(-1).readyState==="live"')
+ def assert_live_unchanged():
+  assert page.evaluate('window.originalPeer.connectionState==="connected" && document.querySelector("#nvr-video").srcObject===window.originalVideo')
+  assert page.locator('#nvr-transport').text_content()=='WebRTC · HD'+(' · TURN/UDP' if remote else ' · '+i18n.CATALOGS[lang]['rtc_direct'])
+ page.evaluate('''()=>{
+    const saved=navigator.mediaDevices.getUserMedia;
+    navigator.mediaDevices.getUserMedia=async()=>{
+        navigator.mediaDevices.getUserMedia=saved;
+        throw new DOMException("blocked","NotAllowedError");
+    };
+    document.querySelector("#nvr-talk").click();
+ }''')
+ page.wait_for_function('document.querySelector("#nvr-talk-state").textContent.includes("NotAllowedError")',timeout=3000)
+ assert_live_unchanged()
+ assert page.evaluate('!micTracks.length && !testOffers.some(t=>t.quality==="talk")')
+ print('Permission denial before talk offer verified')
+ # A stalled native offer must not hold the microphone indefinitely.
+ page.evaluate("""()=>{
+   window.realOffer=RTCPeerConnection.prototype.createOffer;
+   RTCPeerConnection.prototype.createOffer=()=>new Promise(r=>window.releaseOffer=r);
+   window.realTimeout=window.setTimeout;
+   window.setTimeout=(f,ms,...args)=>realTimeout(f,ms===32000?250:ms,...args);
+ }""")
+ page.locator('#nvr-talk').evaluate('(e)=>e.click()')
+ page.wait_for_function('!!window.releaseOffer',timeout=3000)
+ page.wait_for_function('micTracks.at(-1).readyState==="ended"',timeout=2000)
+ page.evaluate("""()=>{
+   window.setTimeout=realTimeout; RTCPeerConnection.prototype.createOffer=realOffer;
+   releaseOffer({type:'offer',sdp:'late'});
+ }""")
+ assert_live_unchanged()
+ for cycle in range(20):
+  if remote and cycle==0:
+   page.evaluate('window.singleTalk=true')
+  start_mic()
+  if remote and cycle==0:
+   assert page.evaluate('peers.at(-1).iceGatheringState==="gathering" && peers.at(-1).config.iceServers[0].urls.length===1')
+   page.evaluate('window.singleTalk=false')
+  page.locator('#nvr-talk').evaluate('(e)=>e.click()')
+  assert page.evaluate('micTracks.every(t=>t.readyState==="ended") && peers.filter(p=>p.connectionState!=="closed").length===1')
+ assert_live_unchanged()
+ # Simulate the native media controls by changing HTMLMediaElement state.
+ # Browser-native controls are not application DOM buttons.
+ page.locator('#nvr-video').evaluate('e=>e.volume=0.35')
+ def set_audio(muted):
+  page.locator('#nvr-video').evaluate('(e, muted)=>e.muted=muted',muted)
+  assert_audio(muted)
+ def assert_audio(muted):
+  page.wait_for_function('muted=>{const video=document.querySelector("#nvr-video");return video.muted===muted && video.volume===0.35}',arg=muted,timeout=3000)
+ def assert_live_noop():
+  before=page.evaluate("""() => {
+   const v=document.querySelector('#nvr-video');
+   return [window.testOffers.length,window.peers.length,window.testPlayCalls,window.hlsStarts,window.hlsDestroyed||0,v.currentTime,v.muted,v.volume];
+  }""")
+  # Activate via keyboard as well as click; neither may play, seek or restart.
+  page.locator('#nvr-live').focus()
+  page.keyboard.press('Enter')
+  page.locator('#nvr-live').click()
+  after=page.evaluate("""() => {
+   const v=document.querySelector('#nvr-video');
+   return [window.testOffers.length,window.peers.length,window.testPlayCalls,window.hlsStarts,window.hlsDestroyed||0,v.currentTime,v.muted,v.volume];
+  }""")
+  assert after==before,(before,after)
+  assert page.locator('#nvr-live').get_attribute('aria-pressed')=='true'
+ set_audio(False)
+ start_mic();assert_live_unchanged();assert_audio(False)
+ assert_live_noop();assert_live_unchanged()
+ assert page.evaluate('window.micTracks.at(-1).readyState==="live" && window.peers.at(-1).connectionState==="connected"')
+ set_audio(True);set_audio(False);set_audio(True)
+ page.locator('#nvr-talk').evaluate('(e)=>e.click()');assert_live_unchanged();assert_audio(True)
+ start_mic();assert_live_unchanged();assert_audio(True)
+ set_audio(False)
+ page.locator('#nvr-talk').evaluate('(e)=>e.click()');assert_live_unchanged();assert_audio(False)
+ print('Native audio and microphone are independent; active Live button is a no-op during talkback')
+ assert page.evaluate('window.peers.at(-1).connectionState==="closed" && window.micTracks.at(-1).readyState==="ended"')
+ page.evaluate('window.rejectTalk=true');page.locator('#nvr-talk').evaluate('(e)=>e.click()')
+ page.wait_for_function("document.querySelector('#nvr-talk .mi').textContent==='mic_off'",timeout=5000)
+ assert_live_unchanged();assert_audio(False);assert page.evaluate('window.micTracks.at(-1).readyState==="ended"')
+ page.evaluate('window.rejectTalk=false');start_mic();assert_live_unchanged()
+ page.evaluate('window.peers.at(-1).connectionState="failed";window.peers.at(-1).onconnectionstatechange()')
+ assert_live_unchanged();assert_audio(False);assert page.evaluate('window.micTracks.at(-1).readyState==="ended"')
+ start_mic();assert_live_unchanged()
+ print('Separate microphone peer start, stop, rejection and disconnect preserve the live peer and media')
+ page.locator('#nvr-today').evaluate('(e)=>e.click()');page.wait_for_function("document.querySelector('#nvr-mode-label').textContent===window.akealensT('ARCHIVWIEDERGABE')",timeout=3000)
+ assert page.locator('#nvr-talk .mi').text_content()=='mic_off';assert not page.locator('#nvr-live-tools').is_visible();assert page.evaluate('window.micTracks.every(t=>t.readyState==="ended")');assert page.evaluate('document.querySelector("#nvr-video").srcObject===null');print('Archive transition stops mic and clears peer media')
+ if not mobile:
+  page.evaluate('offlineIds=[1];testTimelinePoll()')
+  page.wait_for_function("!document.querySelector('#nvr-offline').hidden")
+  assert page.locator('#timeline-app').get_attribute('data-mode')=='archive'
+  page.evaluate('offlineIds=[];testTimelinePoll()')
+ assert page.locator('#nvr-live').is_visible() and page.locator('#nvr-live').get_attribute('aria-pressed')=='false'
+ assert page.locator('#nvr-live').evaluate('e=>getComputedStyle(e).backgroundColor')!=active_color
+ assert page.locator('#nvr-speed').is_visible() and not page.locator('#nvr-quality').is_visible() and not page.locator('#nvr-live-stop').is_visible()
+ assert page.locator('#nvr-prev').is_visible() and page.locator('#nvr-next').is_visible()
+ assert_live_layout_all_widths()
+ set_audio(True);set_audio(False)
+ # Choose a gap between the two test recordings and ensure the next clip is selected.
+ page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-a.mp4'")
+ page.locator('#nvr-seek').evaluate("e=>{e.value='5400';e.dispatchEvent(new Event('change'));}")
+ page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-b.mp4'")
+ assert page.locator('#nvr-video').get_attribute('src')=='/media/test-b.mp4'
+ print('Archive gap selects next recording in the unified player')
+ # The compact action row must work at 320px (including localized mobile UI).
+ trash=page.locator('#nvr-recording-trash')
+ dialog=page.locator('#nvr-recording-dialog')
+ page.set_viewport_size({'width':320,'height':800})
+ assert trash.is_visible() and trash.bounding_box()['width']>=40
+ assert page.evaluate("""() => {
+  const r=id=>document.getElementById(id).getBoundingClientRect();
+  return r('nvr-recording-trash').right<=r('nvr-speed').left && r('nvr-speed').right<=r('nvr-live').left &&
+         r('nvr-recording-trash').top===r('nvr-live').top;
+ }""")
+ assert not page.locator('#nvr-recording-actions').count()
+ is_admin=os.environ.get('TEST_ROLE')!='user'
+ assert trash.get_attribute('aria-label')==page.evaluate("window.akealensT("+json.dumps('recording_actions' if is_admin else 'recording_user_delete')+")")
+ def open_trash():
+  trash.tap() if mobile else trash.click()
+  assert dialog.is_visible()
+  assert page.evaluate("document.activeElement.id==='nvr-recording-cancel'")
+  assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+ def select_b():
+  page.locator('[data-event-id=b]').evaluate('e=>e.click()')
+  page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-b.mp4' && !document.querySelector('#nvr-recording-trash').hidden")
+ open_trash();page.locator('#nvr-recording-cancel').click()
+ assert not dialog.is_visible() and page.evaluate('window.recordingRequests.length===0')
+ open_trash()
+ if is_admin:
+  assert page.locator('#nvr-recording-purge').is_visible()
+  page.locator('#nvr-recording-purge').click()
+  assert page.locator('#nvr-recording-purge-confirm').is_visible()
+  assert page.evaluate('window.recordingRequests.length===0')
+  page.locator('#nvr-recording-cancel').click()
+  open_trash()
+ else:
+  assert not page.locator('#nvr-recording-purge, #nvr-recording-restore').count()
+  assert page.locator('#nvr-recording-dialog-note').text_content()==page.evaluate("window.akealensT('recording_user_confirm')")
+  assert page.locator('#nvr-recording-delete').text_content()==page.evaluate("window.akealensT('recording_user_delete')")
+ page.locator('#nvr-recording-delete').click()
+ page.wait_for_function("window.recordingRequests.length===1 && document.querySelector('#nvr-message').textContent===window.akealensT("+json.dumps('recording_action_ok' if is_admin else 'recording_user_deleted')+")")
+ assert page.evaluate("window.recordingRequests[0].action==='delete' && window.recordingRequests[0].identity==='identity-b' && window.recordingRequests[0].confirm===true && window.recordingRequests[0].csrf==='test'")
+ assert not trash.is_visible()
+ if is_admin:
+  assert page.locator('[data-event-id=b]').evaluate("e=>e.classList.contains('recording-deleted')")
+  select_b();open_trash()
+  assert not page.locator('#nvr-recording-delete').is_visible()
+  assert page.locator('#nvr-recording-restore').is_visible()
+  page.locator('#nvr-recording-restore').click()
+  page.wait_for_function("window.recordingRequests.length===2 && !document.querySelector('[data-event-id=b]').classList.contains('recording-deleted')")
+  select_b();open_trash();page.locator('#nvr-recording-purge').click()
+  assert page.evaluate('window.recordingRequests.length===2')
+  page.locator('#nvr-recording-purge-confirm').click()
+  page.wait_for_function("window.recordingRequests.length===3 && !document.querySelector('[data-event-id=b]')")
+  assert page.evaluate("window.recordingRequests.map(r=>r.action).join(',')==='delete,restore,purge'")
+ else:
+  assert not page.locator('[data-event-id=b]').count()
+ # Invalid finalized recordings remain manageable through their compact list icon.
+ page.evaluate('window.testUnplaced=true;window.recordingStates={}')
+ page.locator('#nvr-refresh').evaluate('e=>e.click()')
+ page.wait_for_function("document.querySelector('#nvr-unplaced .nvr-icon')!==null")
+ page.locator('#nvr-unplaced .nvr-icon').evaluate('e=>e.click()')
+ assert dialog.is_visible()
+ page.keyboard.press('Escape');assert not dialog.is_visible()
+ page.evaluate('window.testUnplaced=false')
+ page.locator('#nvr-refresh').evaluate('e=>e.click()')
+ page.wait_for_function("!document.querySelector('#nvr-unplaced .nvr-icon')")
+ select_b()
+ print('Compact recording deletion, cancel, role-specific choices, restore and destructive confirmation passed')
+
+ # At the narrowest supported viewport the button must be reachable, not
+ # just present in the DOM; exercise actual pointer/touch activation.
+ page.set_viewport_size({'width':320,'height':800})
+ if mobile:assert page.locator('#nvr-live').bounding_box()['width']>=44
+ def activate_live():
+  if mobile:page.locator('#nvr-live').tap()
+  else:page.locator('#nvr-live').click()
+ activate_live()
+ page.wait_for_function("document.querySelector('#nvr-transport').textContent===expected".replace('===expected','==='+json.dumps('WebRTC · HD'+(' · TURN/UDP' if remote else ' · '+i18n.CATALOGS[lang]['rtc_direct']))),timeout=5000)
+ assert not trash.is_visible()
+ print('Return to live at 320px')
+ assert_audio(False)
+ assert page.locator('#nvr-live').get_attribute('aria-pressed')=='true'
+ assert page.evaluate('window.peers.at(-1).connectionState==="connected"')
+ page.locator('#nvr-live-stop').click()
+ assert page.locator('#nvr-live').is_visible() and page.locator('#nvr-live').get_attribute('aria-pressed')=='false'
+ assert page.locator('#nvr-live-stop').is_disabled()
+ assert page.evaluate('window.peers.at(-1).connectionState==="closed"')
+ assert_audio(False)
+ activate_live()
+ page.wait_for_function('document.querySelector("#nvr-transport").textContent.startsWith("WebRTC · HD")')
+ assert_audio(False)
+ assert page.locator('#nvr-live').get_attribute('aria-pressed')=='true' and page.locator('#nvr-live-stop').is_enabled()
+ print('Archive and stop both return to live without losing native mute/volume state')
+ page.set_viewport_size({'width':1280,'height':800})
+ # A lost peer reconnects directly before resorting to HLS.
+ page.evaluate('window.beforeReconnect=window.peers.length;window.peers.at(-1).connectionState="failed";window.peers.at(-1).onconnectionstatechange()')
+ page.wait_for_function('window.peers.length>window.beforeReconnect && document.querySelector("#nvr-transport").textContent.startsWith("WebRTC")',timeout=8000)
+ assert page.evaluate('window.hlsStarts')==0
+ assert_audio(False)
+ print('WebRTC loss reconnects without HLS')
+ page.evaluate(r"""() => {
+   window.acceptHLS=true;window.rejectRTC=true;window.hlsDestroyed=0;
+   window.retryDelays=[];
+   const timer=window.setTimeout;window.setTimeout=(fn,ms,...args)=>{
+     if(ms>=29000 && ![32000,75000,95000].includes(ms)){
+       window.retryDelays.push(ms);ms=700;
+     }
+     return timer(fn,ms===27000?150:ms,...args);
+   };
+   window.Hls=class {static isSupported(){return true;}static Events={ERROR:'err',MEDIA_ATTACHED:'attach',MANIFEST_PARSED:'manifest'};
+     constructor(){this.callbacks={};this.liveSyncPosition=90;}on(k,fn){this.callbacks[k]=fn;}attachMedia(){this.callbacks.attach();}
+     loadSource(){this.callbacks.manifest();}destroy(){window.hlsDestroyed++;}};
+ }""")
+ page.select_option('#nvr-quality','sd');page.wait_for_function('window.hlsStarts===1',timeout=15000)
+ page.wait_for_function('window.retryDelays.length>=2',timeout=5000)
+ if remote:
+  assert page.evaluate('retryDelays[0]>=29000 && retryDelays[1]>=59000')
+  page.evaluate("window.iceFault='timeout'")
+  page.wait_for_function('retryDelays.length>=3',timeout=4000)
+  assert page.evaluate('retryDelays[2]>=119000 && retryDelays[2]<140000')
+  page.evaluate("window.iceFault='missing'")
+  page.wait_for_function('retryDelays.length>=4',timeout=4000)
+  assert page.evaluate('retryDelays[3]>=239000 && retryDelays[3]<280000')
+  page.evaluate('window.iceFault=486')
+  page.wait_for_function('retryDelays.at(-1)>599000',timeout=4000)
+  assert i18n.CATALOGS[lang]['turn_quota'] in page.locator('#nvr-turn-state').text_content()
+  assert page.evaluate("peers.every(pc=>pc.connectionState==='closed'&&!pc.onicecandidateerror&&!pc.ontrack)")
+  page.evaluate('window.iceFault=null')
+ assert page.evaluate('window.hlsDestroyed')==0
+ assert page.locator('#nvr-transport').text_content()==i18n.CATALOGS[lang]['HLS · HD (Fallback)']+' · '+i18n.CATALOGS[lang]['live_shared']
+ assert_audio(False)
+ # A seekable HLS fixture would have triggered the removed jump-to-live path.
+ page.evaluate("""() => {
+  const v=document.querySelector('#nvr-video');
+  Object.defineProperties(v,{readyState:{value:4,configurable:true},
+    seekable:{value:{length:1,start:()=>0,end:()=>100},configurable:true},
+    currentTime:{value:12,writable:true,configurable:true}});
+ }""")
+ if remote:
+  assert page.locator('#nvr-transport').is_visible()
+  assert page.locator('#nvr-talk').is_disabled()
+  assert i18n.CATALOGS[lang]['turn_hls_no_talk'] in page.locator('#nvr-turn-state').text_content()
+  set_audio(True);set_audio(False);set_audio(True)
+ else:
+  assert page.locator('#nvr-talk').is_disabled()
+  set_audio(True);set_audio(False);set_audio(True)
+ assert_audio(True)
+ page.evaluate("""() => {
+  const v=document.querySelector('#nvr-video');
+  delete v.readyState;delete v.seekable;delete v.currentTime;
+ }""")
+ if remote:
+  # Keep the TURN quota, but retry directly after an authenticated LAN switch.
+  page.evaluate('window.beforeLanDelays=retryDelays.length;window.beforeLan=turnRequests;window.testPath=false;window.testTimelinePoll()')
+ page.evaluate('window.rejectRTC=false')
+ page.wait_for_function('document.querySelector("#nvr-transport").textContent.startsWith("WebRTC · SD")',timeout=6000)
+ if remote:
+  assert page.evaluate('!retryDelays.slice(beforeLanDelays).some(ms=>ms>599000) && turnRequests===beforeLan && !peers.at(-1).config.iceServers.length && micTracks.every(t=>t.readyState==="ended")')
+ assert page.evaluate('window.hlsDestroyed')==1
+ assert not page.locator('#nvr-talk').is_disabled()
+ assert page.locator('#nvr-turn-state').text_content()==''
+ assert_audio(True)
+ print('Automatic HLS fallback, failed recovery retains HLS, successful recovery returns to WebRTC')
+
+ page.locator('#nvr-export').evaluate('(e)=>e.click()')
+ phases = [('preparing',1,False),('preparing',2,True),('merging',None,False),('merging',54,False),('finishing',None,False)]
+ for index,(phase,done,validating) in enumerate(phases):
+  page.evaluate('(step) => { window.exportStep = step; }',index)
+  page.wait_for_function("""v=>{
+    const expected=v.phase==='finishing' ? window.akealensT('export_phase_finishing')
+      : v.phase==='merging' ? (v.done==null ? window.akealensT('export_phase_merging')
+      : window.akealensT('export_phase_merging_percent',{percent:v.done}))
+      : window.akealensT('export_phase_preparing',{done:v.done,count:2})
+        +(v.validating?' · '+window.akealensT('export_phase_validating'):'');
+    return document.querySelector('#nvr-export-status').textContent===expected;
+  }""",arg={'phase':phase,'done':done,'validating':validating},polling=100,timeout=7000)
+  progress=page.locator('#nvr-export-progress')
+  assert progress.is_visible()
+  assert progress.get_attribute('value') == (str(done) if done is not None else None)
+  assert not page.locator('#nvr-export-download').is_visible()
+ page.evaluate('(step) => { window.exportStep = step; }',len(phases))
+ page.wait_for_function("!document.querySelector('#nvr-export-download').hidden",polling=100,timeout=7000)
+ assert page.locator('#nvr-export-progress').evaluate('e=>e.value')==100
+ assert page.evaluate('window.exportRequest.start')=='2026-12-05T00:00' and page.evaluate('window.exportRequest.end')=='2026-12-05T06:53:20';assert page.locator('#nvr-export-download').get_attribute('href')=='/api/export/download/test';print('Simulated range export and download')
+ assert page.locator('#nvr-camera-title').text_content()=='Test Camera'
+ assert page.locator('#nvr-date').input_value()=='2026-12-05'
+ assert page.locator('#nvr-export-status').text_content()==page.evaluate("window.akealensT('export_ready',{date:'2026-12-05',count:2,minutes:180})")
+ assert page.locator('#nvr-calendar .weekday').first.text_content()==page.evaluate("window.akealensT('Mo')")
+ # Only the latest generation owns a peer under rapid profile switching.
+ for i in range(50):
+  page.select_option('#nvr-quality','hd' if i%2==0 else 'sd')
+ page.wait_for_function("document.querySelector('#nvr-transport').textContent.startsWith('WebRTC · SD')",timeout=6000)
+ assert page.evaluate('peers.filter(p=>p.connectionState!=="closed").length')==1
+ assert page.evaluate('micTracks.every(t=>t.readyState==="ended")')
+ print('50 rapid selections retained a single peer')
+ # A late offer may resolve after an explicit stop. It cannot replace a new peer.
+ page.evaluate("""()=>{
+   const original=window.fetch;
+   window.fetch=async (u,o)=>{
+     if(String(u).includes('/webrtc_offer/')) {
+       window.fetch=original;
+       return new Promise(resolve=>window.lateAnswer=()=>resolve(new Response(JSON.stringify({sdp:'late'}))));
+     }
+     return original(u,o);
+   };
+ }""")
+ page.select_option('#nvr-quality','hd')
+ page.wait_for_function('!!window.lateAnswer',timeout=5000)
+ page.locator('#nvr-live-stop').evaluate('e=>e.click()')
+ page.evaluate('lateAnswer()')
+ assert page.evaluate('peers.every(p=>p.connectionState==="closed") && micTracks.every(t=>t.readyState==="ended")')
+ assert not errors,errors
+ assert not asset_errors,asset_errors
+ # Simulate a browser that requires a user gesture for audible playback.
+ setup_blocked = """() => {
+   window.blockSound=true;
+   const play=HTMLMediaElement.prototype.play;
+   HTMLMediaElement.prototype.play=async function(){
+     if(window.blockSound&&!this.muted)throw new DOMException('gesture required','NotAllowedError');
+     return play.call(this);
+   };
+ }"""
+ page.evaluate(setup_blocked)
+ page.evaluate("document.querySelector('#nvr-video').muted=false")
+ page.locator('#nvr-live').evaluate('e=>e.click()')
+ page.wait_for_function("!document.querySelector('#nvr-unmute').hidden && document.querySelector('#nvr-video').muted",timeout=5000)
+ page.evaluate("window.blockSound=false")
+ page.locator('#nvr-unmute').evaluate("e=>e.click()")
+ page.wait_for_function("document.querySelector('#nvr-unmute').hidden && !document.querySelector('#nvr-video').muted")
+ assert page.evaluate('micTracks.every(t=>t.readyState==="ended")')
+ print('Blocked audible autoplay retained video and offered manual sound')
+ if not mobile:
+  html=html.replace('data-offline="0"', 'data-offline="1"').replace(
+      'Test Camera</option>', 'Test Camera</option><option value="2">Second</option>', 1)
+  page.add_init_script('window.offlineIds=[1,2,999]')
+  page.reload()
+  page.wait_for_function("document.querySelector('#nvr-offline').textContent.includes('(2)')")
+  assert page.evaluate('!testOffers.length && !hlsStarts')
+  page.evaluate('offlineIds=[2];testTimelinePoll()')
+  page.wait_for_function('testOffers.length===1')
+  assert 'Second' in page.locator('#nvr-offline').text_content()
+  page.select_option('#nvr-camera','2')
+  assert page.evaluate('testOffers.length===1 && !hlsStarts')
+  assert page.locator('#nvr-empty-title').text_content()==page.evaluate("akealensT('camera_offline')")
+  page.select_option('#nvr-camera','1')
+  page.wait_for_function('testOffers.length===2')
+  page.evaluate("""()=>{
+    const original=window.fetch;
+    window.fetch=(u,o)=>String(u).includes('/webrtc_offer/') ?
+      new Promise(resolve=>window.pendingOffer=resolve) : original(u,o);
+  }""")
+  page.select_option('#nvr-quality','sd')
+  page.wait_for_function('!!window.pendingOffer')
+  page.evaluate('offlineIds=[1];testTimelinePoll()')
+  page.wait_for_function("document.querySelector('#nvr-empty-title').textContent===akealensT('camera_offline')")
+  page.evaluate('pendingOffer(new Response("",{status:503}))')
+  assert page.evaluate('!hlsStarts')
+  assert not errors,errors
+ b.close()

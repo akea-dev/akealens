@@ -1,0 +1,218 @@
+"""Role-based archive mutations; pending/recorder files are never touched."""
+import hashlib
+from pathlib import Path
+import logging
+import re
+import sqlite3
+from contextlib import closing
+import time
+from datetime import date
+from types import SimpleNamespace
+
+from flask import abort, jsonify, request
+from akealens_storage.base import sidecar_name
+from timeline_index import connect_index, current_key, discard_media
+from timeline_metadata import archive_exists, file_key, metadata_path, read_metadata
+from .cameras import camera_data_dir
+from .storage import build, resolve
+from .integrity import mark_removal, restore_removal
+
+log = logging.getLogger('akealens.archive')
+
+
+def recording_identity(path, key=None):
+    return hashlib.sha256((key if key is not None else file_key(path)).encode()).hexdigest()
+
+
+def deletion_rows(db, cid):
+    return {row['path']: row for row in db._all(
+        'SELECT * FROM recording_deletions WHERE camera_id=?', (cid,))}
+
+
+def is_deleted(rows, path, key=None):
+    row = rows.get(str(path))
+    return bool(row and row['identity'] == recording_identity(path, key))
+
+
+def prune_markers(db, cid, storage, now):
+    """Expire orphan markers only after repeated absence on an available archive.
+    Rotation clears exact markers immediately; a temporary mount outage must not
+    resurrect deleted clips. Camera deletion cascades.
+    """
+    if not storage.root.is_dir() or storage.root.is_symlink():
+        return
+    for row in deletion_rows(db, cid).values():
+        path = Path(row['path'])
+        if path.parent.parent != storage.root:
+            continue
+        try:
+            missing = not archive_exists(path) or not is_deleted({str(path): row}, path)
+        except OSError:
+            continue
+        if not missing and row['missing_since'] is not None:
+            db._run('UPDATE recording_deletions SET missing_since=NULL WHERE camera_id=? AND path=?',
+                    (cid, str(path)))
+        elif missing and row['missing_since'] is None:
+            db._run('UPDATE recording_deletions SET missing_since=? WHERE camera_id=? AND path=?',
+                    (now, cid, str(path)))
+        elif missing and now - row['missing_since'] > 30*86400:
+            db._run('DELETE FROM recording_deletions WHERE camera_id=? AND path=? AND identity=?',
+                    (cid, str(path), row['identity']))
+
+
+def episode_files(index, storage, episode, limit=None):
+    """Resolve index hints against this camera's current archive under the lifecycle lock."""
+    from .media import NAME_RE
+    with closing(connect_index(index)) as cache:
+        cursor = cache.execute(
+            'SELECT key,part,final FROM episode_parts WHERE episode=? ORDER BY part', (episode,))
+        last = None
+        for count, (key, part, final) in enumerate(cursor, 1):
+            if limit and count > limit:
+                raise ValueError('too many files')
+            path = Path(key.rsplit('|', 3)[0])
+            day = path.parent.name[-10:]
+            if (not NAME_RE.fullmatch(path.name) or date.fromisoformat(day).isoformat() != day or path.parent != storage._folder(day)
+                    or current_key(path) != key):
+                raise ValueError('stale path')
+            metadata = read_metadata(path)
+            if (not metadata or metadata.get('episode_id') != episode or metadata['part'] != part
+                    or metadata['final'] != bool(final) or (last and (last[1] or last[0]+1 != part))):
+                raise ValueError('incomplete episode')
+            last = part, final
+            yield day, path, key
+        if not last or not last[1]:
+            raise ValueError('episode still open')
+
+
+def register(app):
+    from .media import NAME_RE
+    state = app.extensions['akealens']
+    db, settings, vault = state['db'], state['settings'], state['vault']
+
+    @app.post('/api/recordings/<int:camera_id>/<day>/<name>')
+    @app.login_required
+    def recording_action(camera_id, day, name):
+        return apply_action(camera_id, day, name, request.get_json(silent=True))
+
+    def apply_action(camera_id, day, name, raw, expected=None, hidden=False):
+        user = app.current_user()
+        completed = 0
+        if not isinstance(raw, dict):
+            abort(400)
+        action = raw.get('action')
+        if action not in ('delete', 'restore', 'purge') or raw.get('confirm') is not True:
+            abort(400)
+        if action in ('restore', 'purge') and user['role'] != 'admin':
+            abort(403)
+        try:
+            if date.fromisoformat(day).isoformat() != day or not NAME_RE.fullmatch(name):
+                abort(404)
+        except ValueError:
+            abort(404)
+        with state['archive_lifecycle_lock']:
+            if expected is not None:
+                user = app.current_user(refresh=True)
+                if not user or (action != 'delete' and user['role'] != 'admin'):
+                    abort(403)
+            camera = db.camera_for_user(user['id'], camera_id)
+            if not camera or db.camera_deletion(camera_id):
+                abort(404)
+            storage = build(resolve(settings, db, vault, camera['user_id']), settings,
+                            SimpleNamespace(data_dir=camera_data_dir(settings, camera), playlist_prefix='Tapo'))
+            path = storage._folder(day) / name
+            try:
+                if storage.root.is_symlink() or path.parent.is_symlink() or path.is_symlink() or not archive_exists(path):
+                    abort(404)
+                key = file_key(path)
+                identity = recording_identity(path, key)
+                if raw.get('identity') != identity:
+                    abort(409)  # stale browser selection or replaced file
+                metadata = read_metadata(path) or {}
+                episode = metadata.get('episode_id')
+                index = camera_data_dir(settings, camera) / 'timeline-index.sqlite3'
+                if episode:
+                    if raw.get('episode') != episode:
+                        abort(409)
+                    files = list(episode_files(index, storage, episode, 256 if expected is not None else 10000))
+                    if (day, path, key) not in files:
+                        abort(409)
+                else:
+                    files = [(day, path, key)]
+                markers = deletion_rows(db, camera_id)
+                if expected is not None:
+                    if any(side.is_symlink() for _, target, _ in files for side in
+                           (metadata_path(target), target.with_name(sidecar_name(target.name)))):
+                        abort(409)
+                    from .file_view import verify
+                    verify(index, files, expected, hidden, markers)
+                for day, path, key in files:
+                    name = path.name
+                    if is_deleted(markers, path, key) != (action == 'restore') and action != 'purge':
+                        abort(409)
+                    # A crash between publishing and unlinking the pending source
+                    # must not allow a deleted video to be republished on restart.
+                    match = re.fullmatch(r'Tapo \d{4}-\d{2}-\d{2} event (\d{2})-(\d{2})-(\d{2})(_\d{1,18})?\.mp4', name)
+                    if (action != 'restore' or expected is not None) and match:
+                        pending = camera_data_dir(settings, camera) / 'events' / day.replace('-','') / (
+                            ''.join(match.groups()[:3]) + (match[4] or '') + '.mp4')
+                        if pending.exists() or pending.is_symlink():
+                            return jsonify(error='recording_action_failed'), 409
+                # Commit visibility for the entire selection before irreversible I/O.
+                with db._lock, db._conn:
+                    for _, path, key in files:
+                        identity = recording_identity(path, key)
+                        if action == 'restore':
+                            db._conn.execute('DELETE FROM recording_deletions WHERE camera_id=? AND path=? AND identity=?',
+                                             (camera_id, str(path), identity))
+                        else:
+                            db._conn.execute("""INSERT INTO recording_deletions
+                                (camera_id,path,identity,deleted_at,deleted_by) VALUES (?,?,?,?,?)
+                                ON CONFLICT(camera_id,path) DO UPDATE SET identity=excluded.identity,
+                                deleted_at=excluded.deleted_at,deleted_by=excluded.deleted_by,missing_since=NULL
+                                WHERE recording_deletions.identity!=excluded.identity""",
+                                (camera_id, str(path), identity, time.time(), user['id']))
+                state['invalidate_archive'](camera_id)
+                state['exports'].invalidate(camera_id)
+                for day, path, key in files:
+                    name = path.name
+                    identity = recording_identity(path, key)
+                    if state['integrity'].enabled:
+                        if action == 'restore':
+                            restore_removal(db, camera_id, day, name)
+                        else:
+                            mark_removal(db, camera_id, day, name, read_metadata(path))
+                    if action == 'purge':
+                        # Only the selected finalized video and its exact sidecars.
+                        # Unlink sidecars first so an I/O failure remains retryable.
+                        for sidecar in (path.with_name(sidecar_name(name)), metadata_path(path)):
+                            if sidecar.is_symlink():
+                                raise OSError('unexpected sidecar symlink')
+                            sidecar.unlink(missing_ok=True)
+                        if recording_identity(path) != identity:
+                            abort(409)
+                        if state.get('nas') and state['nas'].row(path):
+                            state['nas'].purge(path)
+                        path.unlink(missing_ok=True)
+                        # Duration and preview caches are rebuildable. Explicitly
+                        # discard matching entries without touching other videos.
+                        index = camera_data_dir(settings, camera) / 'timeline-index.sqlite3'
+                        try:
+                            discard_media(index, [key])
+                        except (OSError, sqlite3.Error):
+                            log.warning('Could not prune optional recording index for camera %s', camera_id)
+                        db._run('DELETE FROM recording_deletions WHERE camera_id=? AND path=? AND identity=?',
+                                (camera_id, str(path), identity))
+                        try:
+                            path.parent.rmdir()
+                        except OSError:
+                            pass
+                    completed += 1
+                    db.add_event(camera_id, 'recording_' + action, f'account {user["id"]}: {day}/{name}')
+            except (OSError, ValueError, sqlite3.Error):
+                log.warning('Recording %s failed for camera %s: %s', action, camera_id, name)
+                return jsonify(error='recording_action_failed', completed=completed), 409
+            return jsonify(ok=True)
+
+    from .file_view import register_files
+    register_files(app, apply_action)

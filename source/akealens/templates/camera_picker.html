@@ -1,0 +1,25 @@
+{% macro picker(cameras, selected=none) %}
+<div class="page-toolbar camera-toolbar">
+  {% if cameras %}
+  <details class="camera-picker">
+    <summary>
+      <span class="mi" aria-hidden="true">videocam</span>
+      <span class="sr-only">{{ t('Kamera') }}:</span>
+      <strong>{{ selected.name if selected else t('Kameras') }}</strong>
+      <span class="mi picker-chevron" aria-hidden="true">expand_more</span>
+    </summary>
+    <ul>
+      {% for item in cameras %}
+      <li><a href="{{ url_for('camera_view', camera_id=item.id) }}" {% if selected and selected.id == item.id %}aria-current="page"{% endif %}>
+        <span>{{ item.name }}</span><small class="nvr-status{{ ' online' if item.online else '' }}">{{ t('online' if item.online else item.status if item.enabled else 'Nicht aktiv') }}</small>
+      </a></li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page', view='camera-credentials') }}"><span class="mi" aria-hidden="true">key</span> {{ t('credential_defaults') }}</a>
+</div>
+{% endmacro %}
+{% macro add_camera() %}
+<a href="{{ url_for('camera_new') }}" class="btn btn-primary btn-sm"><span class="mi" aria-hidden="true">add</span> {{ t('Kamera hinzufügen') }}</a>
+{% endmacro %}

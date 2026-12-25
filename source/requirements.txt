@@ -1,0 +1,5 @@
+Flask>=3.0
+cryptography>=42
+waitress>=3.0
+tzdata>=2024.1
+smbprotocol>=1.17,<2

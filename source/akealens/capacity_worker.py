@@ -1,0 +1,639 @@
+"""Isolated real-time RTSP and recording workloads for the capacity sampler."""
+from contextlib import suppress
+import dataclasses
+import json
+import logging
+import math
+import os
+from pathlib import Path
+import queue
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+from akealens_storage.local import LocalStorage
+from camera_context import CameraContext
+from camera_worker import CameraWorker
+from durable_files import write_json
+from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool, MIB, is_tmpfs
+from timeline_metadata import read_metadata
+
+from .capacity import CAPACITY_REASONS, PROFILES, finish, results
+from .capacity_metrics import (CPU_REASONS, CPU_THRESHOLDS, SYNTHETIC_CPU_THRESHOLDS, Metrics, bottlenecks,
+                               emergency, recovery_healthy, summarize, warnings)
+from .export_core import concat_files
+
+
+log = logging.getLogger('akealens.benchmark.worker')
+STOP = threading.Event()
+SAMPLE_SECONDS = 2
+MAX_SAMPLE_SECONDS = SAMPLE_SECONDS + 1
+CPU_LIMIT_SECONDS = 3 * SAMPLE_SECONDS
+
+
+def wait(seconds, parent):
+    if STOP.wait(max(0, seconds)) or os.getppid() != parent:
+        raise InterruptedError('benchmark stopped')
+
+
+def rtsp_server(config, source, parent):
+    # go2rtc opens only an ephemeral loopback RTSP listener. No HTTP API or WebRTC listener.
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        port = listener.getsockname()[1]
+    command = ('exec:ffmpeg -nostdin -hide_banner -loglevel error -re -stream_loop -1 -i '
+               + shlex.quote(config['fixture']) + ' -map 0:v:0 -map 0:a:0 -c copy '
+               '-rtsp_transport tcp -f rtsp {output}')
+    server_config = source / 'rtsp.json'
+    write_json(server_config, dict(api={'listen': ''}, webrtc={'listen': ''},
+                                   rtsp={'listen': f'127.0.0.1:{port}'},
+                                   streams={'bench': command}, log={'level': 'warn'}))
+    proc = subprocess.Popen([config['go2rtc'], '-config', str(server_config)], cwd=source)
+    try:
+        for _ in range(30):
+            if proc.poll() is not None:
+                raise RuntimeError('virtual RTSP service exited')
+            with suppress(OSError):
+                with socket.create_connection(('127.0.0.1', port), timeout=.15):
+                    return proc, port
+            wait(.15, parent)
+        raise RuntimeError('virtual RTSP service did not start')
+    except BaseException:
+        proc.terminate()
+        raise
+
+
+class VirtualCamera:
+    def __init__(self, number, port, config, source, archive, receiver, budget):
+        self.receiver = receiver
+        self.motion = queue.Queue()
+        self.uploads = 0
+        self.errors = 0
+        name = f'virtual-{number:02d}'
+        ctx = CameraContext(name, '127.0.0.1', port=port, stream='bench', data_dir=source / name,
+                            pre=config['pre'], post=config['post'],
+                            segment=config['segment'], disk_min_free_gb=config['disk_min_free_gb'],
+                            playlist_prefix='Capacity', storage=LocalStorage(archive / name, 'Capacity'))
+        ctx.ensure_dirs()
+        self.spool = SegmentSpool(ctx, budget)
+        ctx = dataclasses.replace(ctx, segment_spool=self.spool, segment_url=receiver.register(self.spool))
+        self.worker = CameraWorker(ctx, self.report)
+        self.worker.start(motion_events=self.motion, archive_interval=4)
+
+    def report(self, kind, detail):
+        if kind == 'uploaded':
+            self.uploads += 1
+        elif kind == 'error':
+            self.errors += 1
+            log.warning('synthetic recorder: %s', detail)
+
+    def trigger(self, active):
+        self.motion.put((time.time(), 'IsMotion', active))
+
+    def clips(self, since=None):
+        paths = sorted(self.worker.ctx.storage.root.rglob('*.mp4'))
+        if since is None:
+            return paths
+        return [path for path in paths
+                if (metadata := read_metadata(path)) and metadata['motion'] >= since]
+
+    def trim(self):
+        for path in self.clips()[:-2]:
+            day = path.parent.name.removeprefix('Capacity ')
+            self.worker.ctx.storage.remove(day, path.name)
+
+
+LIVE_SECONDS = 6
+PLAYBACK_SECONDS = 6
+EXPORT_SECONDS = 30
+MOTION_SECONDS = 4
+SETTLE_SAMPLES = 3
+
+
+def motion_plan(count, config, full):
+    """Rotate cohorts with offset starts, then overlap two briefly in Full."""
+    segment, pre, post = (config[key] for key in ('segment', 'pre', 'post'))
+    warm = max(pre + segment, 2 * segment) + 4
+    cohort = max(1, (count + 2) // 4)
+    gap = min(16 if full else 12, post + MOTION_SECONDS + 4)
+    waves = []
+    for index in range(count):
+        wave, offset = divmod(index, cohort)
+        waves.append((warm + wave * gap + offset * .5, index))
+    latest = waves[-1][0]
+    if full and count > 1:
+        # Pressure from a second cohort during a brief live session. Avoid
+        # repeating the same camera if there was only one cohort.
+        waves.extend((latest + offset * .5, index) for offset, index in
+                     enumerate(range(min(cohort, count - cohort))))
+    events = sorted((at + delay, index, active) for at, index in waves
+                    for delay, active in ((0, True), (MOTION_SECONDS, False)))
+    # Keep the steady-state evaluation separate from the planned live/burst interval.
+    live_at = latest if full else warm
+    last_event = events[-1][0]
+    return warm, live_at, last_event + post + segment + 10, events
+
+
+class UserLoad:
+    """One short live session, then archive playback and a bounded export."""
+    def __init__(self, port, archive, reserve):
+        self.port = port
+        self.work = archive / 'export'
+        self.reserve = reserve
+        self.live = self.viewer = self.merger = None
+        self.stop = threading.Event()
+        self.playback_bytes = 0
+        self.export_bytes = 0
+        self.error = None
+
+    def start_live(self):
+        self.live = subprocess.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-rtsp_transport', 'tcp',
+                                      '-timeout', '3000000', '-i', f'rtsp://127.0.0.1:{self.port}/bench',
+                                      '-t', str(LIVE_SECONDS), '-c', 'copy', '-f', 'null', '-'],
+                                     stdout=subprocess.DEVNULL)
+
+    def advance(self, clip):
+        if self.live is None or self.live.poll() is None:
+            return
+        if self.live.returncode:
+            self.error = 'live'
+        elif self.viewer is None and clip is not None:
+            self.viewer = threading.Thread(target=self.play, args=(clip,), daemon=True)
+            self.viewer.start()
+        elif self.viewer is not None and not self.viewer.is_alive() and self.merger is None:
+            self.merger = threading.Thread(target=self.export, args=(clip,), daemon=True)
+            self.merger.start()
+
+    def play(self, clip):
+        ending = time.monotonic() + PLAYBACK_SECONDS
+        try:
+            with clip.open('rb') as stream:
+                while time.monotonic() < ending and not self.stop.is_set():
+                    data = stream.read(64 * 1024)
+                    if not data:
+                        break
+                    self.playback_bytes += len(data)
+                    self.stop.wait(len(data) / (320 * 1024))
+        except OSError as err:
+            self.error = type(err).__name__
+
+    def export(self, clip):
+        from .export_core import ExportError
+
+        def cancel():
+            if STOP.is_set() or self.stop.is_set():
+                raise ExportError('benchmark cancelled')
+
+        try:
+            self.work.mkdir(exist_ok=True)
+            copies = min(6, max(1, (96 * MIB) // clip.stat().st_size))
+            concat_files([clip] * copies, self.work, round(self.reserve * 1024**3), timeout=EXPORT_SECONDS,
+                         check_cancelled=cancel)
+            self.export_bytes = (self.work / 'day.mp4').stat().st_size
+        except Exception as err:
+            log.exception('synthetic export failed')
+            self.error = type(err).__name__
+        finally:
+            (self.work / 'day.mp4').unlink(missing_ok=True)
+
+    @property
+    def done(self):
+        return self.merger is not None and not self.merger.is_alive() and self.export_bytes > 0
+
+    def close(self):
+        self.stop.set()
+        if self.live is not None and self.live.poll() is None:
+            self.live.terminate()
+            try:
+                self.live.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.live.kill()
+                self.live.wait()
+        for thread in (self.viewer, self.merger):
+            if thread is not None:
+                thread.join(2)
+        return not any(thread is not None and thread.is_alive() for thread in (self.viewer, self.merger))
+
+
+def footprint(paths):
+    seen = set()
+    size = 0
+    for path in paths:
+        for item in path.rglob('*'):
+            with suppress(FileNotFoundError):
+                info = item.stat()
+                key = (info.st_dev, info.st_ino)
+                if key not in seen:
+                    size += info.st_blocks * 512
+                    seen.add(key)
+    return size
+
+
+def stop_recorders(cameras):
+    for camera in cameras:
+        camera.worker.stop_event.set()
+        camera.worker.motion_stop.set()
+
+
+class SafetyChecks:
+    def __init__(self, config, synthetic=False):
+        self.reserve = config['reserve'] * 1024
+        self.paths = tuple(Path(config[key]) for key in ('source', 'archive', 'ram'))
+        self.synthetic = synthetic
+        self.thresholds = SYNTHETIC_CPU_THRESHOLDS if synthetic else CPU_THRESHOLDS
+        self.streak = {}
+        self.channels = set()
+        self.cpu_windows = {}
+        self.tripped = []
+
+    def check(self, sample):
+        self.tripped = []
+        observed = emergency(sample, self.reserve, self.thresholds)
+        critical = [reason for reason in observed if reason not in CPU_REASONS]
+        if footprint(self.paths) > 1536 * MIB:
+            critical.append('test_budget')
+        self.streak = {key: self.streak.get(key, 0) + 1 for key in critical}
+        reasons = [key for key, count in self.streak.items()
+                   if count >= (1 if key in ('storage_space', 'memory', 'temperature', 'test_budget') else 3)]
+        interval = sample.get('interval', 0)
+        channels = {key for key in self.thresholds if sample[key] is not None
+                    and math.isfinite(sample[key]) and sample[key] >= 0}
+        if (not 0 < interval <= MAX_SAMPLE_SECONDS or not channels.intersection({'cpu', 'container_cpu'})
+                or self.channels - channels):
+            return [*critical, 'metrics_unavailable']
+        self.channels |= channels
+        # Host and container each get their own interval streak. The container
+        # guard also counts measured quota pressure, as before.
+        for group in (('cpu',), ('container_limits', 'cpu_throttle')):
+            hot = [key for key in group if key in observed]
+            if not hot:
+                self.cpu_windows.pop(group, None)
+                continue
+            window = self.cpu_windows.setdefault(group, dict(seconds=0., samples=0, thresholds={}, peaks={}))
+            window['seconds'] += interval
+            window['samples'] += 1
+            for key in hot:
+                field = CPU_REASONS[key]
+                window['thresholds'][key] = self.thresholds[field]
+                window['peaks'][key] = max(window['peaks'].get(key, 0), sample[field])
+            sustained = (window['samples'] >= 2 and window['seconds'] >= CPU_LIMIT_SECONDS
+                         if self.synthetic else window['samples'] >= 3)
+            if sustained:
+                self.tripped.append({**window, 'seconds': round(window['seconds'], 2)})
+        if self.tripped:
+            # Even a single competing critical signal makes a CPU protection
+            # stop ineligible for a retry. Its own guard keeps the same timing.
+            return [*critical, *dict.fromkeys(key for window in self.tripped for key in window['peaks'])]
+        return reasons
+
+
+def run_stage(run, config, metrics, result_path, archive, budget, cameras, port, duration, plan):
+    state = time.monotonic()
+    started_at = time.time()
+    metrics.reset()
+    samples, steady = [], []
+    safety = SafetyChecks(config, synthetic=bool(plan))
+    reasons = []
+    protection, stage = False, None
+    phase = 'baseline' if not plan else 'warming'
+    segment = config['segment']
+    counts = [(cam.spool.completed, cam.errors, cam.spool.failures) for cam in cameras]
+    checked_uploads = [cam.uploads for cam in cameras]
+    archived = [[] for _ in cameras]
+    initial_bytes = sum(cam.spool.accepted_bytes for cam in cameras)
+    initial_sync = sum(cam.spool.sync_seconds for cam in cameras)
+    initial_synced = sum(cam.spool.persisted for cam in cameras)
+    workload = UserLoad(port, archive, config['reserve']) if cameras else None
+    clip = None
+    settled = 0
+    last_live_active = False
+    required = (8 if run['profile'] == 'quick' else 16) if plan else 6
+    if plan:
+        warm, live_at, archive_at, events = plan
+        # The stage can finish sooner once the real pipeline has published
+        # every clip and there has been a quiet observation period.
+        end = archive_at + PLAYBACK_SECONDS + EXPORT_SECONDS + 12
+        events = iter(events)
+        event = next(events, None)
+    else:
+        warm = live_at = archive_at = 0
+        end = duration
+        event = None
+        events = iter(())
+    try:
+        elapsed = 0
+        next_sample = SAMPLE_SECONDS
+        last_checkpoint = -6
+        while True:
+            next_event = event[0] if event else end
+            wait(min(next_sample, next_event, end) - elapsed, config['parent'])
+            elapsed = time.monotonic() - state
+            if elapsed >= next_sample:
+                sample = metrics.sample()
+                samples.append(sample)
+                next_sample = elapsed + SAMPLE_SECONDS
+                live_active = bool(workload and workload.live and workload.live.poll() is None)
+                if not plan or (elapsed - SAMPLE_SECONDS >= warm and not (live_active or last_live_active)
+                                and (workload.merger is None or workload.done and settled)):
+                    steady.append(sample)
+                last_live_active = live_active
+                phase = ('baseline' if not plan else 'warming' if elapsed < warm
+                         else 'validating' if settled else 'recording')
+                run.update(phase=phase, phase_elapsed=int(elapsed))
+                if plan:
+                    run['sampled_at'] = state + elapsed
+                reasons = safety.check(sample)
+                for camera, (_, errors, failures) in zip(cameras, counts):
+                    spool = camera.spool
+                    missed = (elapsed > max(20, 2 * segment + 6) and
+                              (not spool.last_completed or time.time() - spool.last_completed > 2*segment+6))
+                    if camera.errors > errors or spool.failures > failures or missed or spool.pending > 3:
+                        reasons.append('recording')
+                        break
+                if reasons:
+                    stop_recorders(cameras)
+                    if workload and workload.error:
+                        reasons.append('user_workload')
+                    protection = True
+                    break
+                if plan and workload.done and event is None and all(cam.spool.pending == 0 for cam in cameras):
+                    settled += 1
+                else:
+                    settled = 0
+                if elapsed >= last_checkpoint + 6:
+                    write_json(result_path, run)
+                    last_checkpoint = elapsed
+            if plan:
+                while event and elapsed >= event[0]:
+                    _, index, active = event
+                    cameras[index].trigger(active)
+                    event = next(events, None)
+                if elapsed >= live_at and workload.live is None:
+                    workload.start_live()
+                for index, camera in enumerate(cameras):
+                    uploads = camera.uploads
+                    if uploads != checked_uploads[index]:
+                        archived[index] = camera.clips(since=started_at)
+                        checked_uploads[index] = uploads
+                if clip is None and archived[0]:
+                    clip = archived[0][-1]
+                workload.advance(clip)
+                if workload.error:
+                    reasons = ['user_workload']
+                    break
+                if (elapsed >= warm + duration and elapsed >= archive_at - 5 and settled >= SETTLE_SAMPLES
+                        and len(steady) >= required
+                        and all(archived)):
+                    break
+            if elapsed >= end:
+                break
+        info = summarize(samples)
+        normal = summarize(steady)
+        health = [dict(segments=cam.spool.completed - count, archives=len(clips),
+                       errors=cam.errors - errors + cam.spool.failures - failures, backlog=cam.spool.pending)
+                  for cam, (count, errors, failures), clips in zip(cameras, counts, archived)]
+        if not reasons:
+            reasons = bottlenecks(info, steady)
+            cpu_samples = max(sum(sample[key] is not None for sample in steady) for key in ('cpu', 'container_cpu'))
+            if cpu_samples < required or info.get('free_memory_mib') is None:
+                reasons.append('metrics_unavailable')
+            if cameras and not all(cam['segments'] >= 2 and cam['archives'] >= 1 and
+                                   cam['errors'] == 0 and cam['backlog'] == 0 for cam in health):
+                reasons.append('recording')
+            if workload and (not workload.done or not workload.playback_bytes or settled < SETTLE_SAMPLES):
+                reasons.append('user_workload')
+        synced = sum(cam.spool.persisted for cam in cameras) - initial_synced
+        sync_ms = ((sum(cam.spool.sync_seconds for cam in cameras) - initial_sync) * 1000 / synced
+                   if synced else None)
+        seconds = max(time.monotonic() - state, 1)
+        if protection:
+            if plan and set(reasons) <= CPU_REASONS.keys():
+                stop = 'cpu_protection'
+            else:
+                stop = 'technical' if set(reasons) == {'metrics_unavailable'} else 'unsafe'
+        else:
+            stop = ('capacity' if set(reasons) <= CAPACITY_REASONS else 'technical') if reasons else None
+        stage = dict(real=run['real'], simulated=len(cameras), seconds=round(seconds),
+                    complete=not reasons, stop=stop, phase=phase, reasons=list(dict.fromkeys(reasons)),
+                    cpu_protection=safety.tripped,
+                    warnings=warnings(info), metrics=info, steady_cpu={key: normal.get(key) for key in
+                        ('cpu', 'container_cpu')}, steady_samples=len(steady),
+                    recording=health, buffer=budget.snapshot(),
+                    persistence_mean_ms=round(sync_ms, 1) if sync_ms is not None else None,
+                    observed_ingress_mbit_s=round((sum(cam.spool.accepted_bytes for cam in cameras) -
+                                                  initial_bytes) * 8 / seconds / 1e6, 2),
+                    user_load=dict(playback_bytes=workload.playback_bytes if workload else 0,
+                                   export_bytes=workload.export_bytes if workload else 0,
+                                   live_exit=workload.live.poll() if workload and workload.live else None))
+    finally:
+        if workload and not workload.close() and stage is not None:
+            stage.update(complete=False, stop='technical')
+            stage['reasons'].append('cleanup')
+    return stage
+
+
+def unload(cameras, receiver, server, discard=False):
+    stop_recorders(cameras)
+    if server and server.poll() is None:
+        server.terminate()
+    if not discard:
+        if receiver:
+            receiver.close()
+        return
+    deadline = time.monotonic() + 12
+    for camera in cameras:
+        for thread in camera.worker.threads:
+            thread.join(max(0, deadline - time.monotonic()))
+        if camera.worker.alive:
+            raise RuntimeError('synthetic recording workers did not stop')
+        receiver.unregister(camera.spool)
+        with camera.spool.writer:
+            for path in (camera.spool.ram_dir, camera.spool.ctx.data_dir, camera.spool.ctx.storage.root):
+                if path.exists():
+                    shutil.rmtree(path)
+            camera.spool.budget.unregister(camera.spool.owner)
+    receiver.close()
+    if server is not None:
+        server.wait(timeout=3)
+
+
+def recover(run, config, metrics, result_path, baseline):
+    """Require three quiet samples and explicit production clearance after unloading."""
+    gate = Path(config['source']) / 'recovered.json'
+    gate.unlink(missing_ok=True)
+    token = str(run['stage'])
+    run.update(recovering=token, simulated=0, phase_elapsed=0)
+    write_json(result_path, run)
+    deadline = min(config['deadline'], time.monotonic() + max(24, 2 * config['segment'] + 15))
+    metrics.reset()
+    streak = 0
+    safety = SafetyChecks(config)
+    while time.monotonic() + SAMPLE_SECONDS < deadline:
+        wait(SAMPLE_SECONDS, config['parent'])
+        sample = metrics.sample()
+        if reasons := safety.check(sample):
+            return reasons
+        streak = streak + 1 if recovery_healthy(sample, baseline, safety.reserve) else 0
+        if streak >= SETTLE_SAMPLES:
+            with suppress(FileNotFoundError):
+                if json.loads(gate.read_text()).get('stage') == token:
+                    return []
+    return ['recovery']
+
+
+def growth_step(stage, reserve_mib):
+    """Use the least available headroom. These bands only select the next load."""
+    stats = stage['metrics']
+    cpu = [row['p95'] for row in stage.get('steady_cpu', {}).values() if row]
+    peak = max(cpu, default=80)
+    step = 1 if peak >= 80 else 2 if peak >= 60 else 4 if peak >= 40 else max(4, stage['simulated'])
+    memory = stats.get('free_memory_pct')
+    if memory is None or memory < 30:
+        step = min(step, 1)
+    elif memory < 45:
+        step = min(step, 2)
+
+    def p95(key):
+        return (stats.get(key) or {}).get('p95') or 0
+
+    disks = stats.get('disks', {})
+    buffer = stage.get('buffer', {})
+    close_to_ram_limit = buffer.get('effective', 0) > 0 and buffer['peak'] >= .8 * buffer['effective']
+    warming_up = p95('temperature') >= 70 and (stats.get('temperature_change') or 0) >= 3
+    if (p95('temperature') >= 75 or warming_up or p95('memory_pressure') >= 1 or p95('io_wait') >= 7 or
+            p95('io_pressure') >= 5 or p95('web_ms') >= 250 or p95('cpu_throttle') >= 2 or
+            any(d['free_mib'] < reserve_mib + 256 or (d.get('latency_ms') or 0) >= 18
+                for d in disks.values())):
+        step = 1
+    elif (p95('temperature') >= 70 or p95('io_wait') >= 4 or p95('web_ms') >= 125 or
+          buffer.get('fallbacks') or close_to_ram_limit):
+        step = min(step, 2)
+    elif not disks or not (stats.get('io_wait') or any(d.get('latency_ms') is not None for d in disks.values())):
+        step = min(step, 4)
+    return step
+
+
+def execute(config):
+    result_path = Path(config['result'])
+    run = results(result_path)
+    profile = run['profile']
+    baseline_time, duration, ceiling = PROFILES[profile]
+    source, archive = Path(config['source']), Path(config['archive'])
+    ram_settings = SimpleNamespace(ram_buffer_enabled=config['ram_enabled'], ram_buffer_mib=config['ram_mib'])
+    budget = MemoryBudget(ram_settings, Path(config['ram']), mounted=lambda p: is_tmpfs(p.parent) and p.is_dir(),
+                          benchmark=True)
+    metrics = Metrics({'recorder': source, 'archive': archive}, config['port'] if config['probe_web'] else None,
+                      config['parent'])
+    run['assumptions'] = dict(width=config.get('width', 1920), height=config.get('height', 1080),
+                              fps=20, video='H.264', audio='AAC', nominal_mbit_s=config.get('bitrate', 2.4),
+                              pre_seconds=config['pre'], post_seconds=config['post'],
+                              segment_seconds=config['segment'])
+    cameras = []
+    receiver = server = None
+    baseline = None
+    low, high = 0, None
+    last_limit = []
+    target, reason = 0, 'baseline'
+    refinements = 1 if profile == 'quick' else (ceiling - 1).bit_length()
+    try:
+        while True:
+            plan = motion_plan(target, config, full=profile == 'full') if target else None
+            needed = plan[2] + PLAYBACK_SECONDS + EXPORT_SECONDS + 16 if plan else baseline_time + 4
+            wait(0, config['parent'])
+            now = time.monotonic()
+            if now + needed >= config['deadline']:
+                if high is not None and now < config['deadline']:
+                    return finish(run, 'capacity_reached', last_limit)
+                return finish(run, 'failed', [*last_limit, 'timeout'])
+            run.update(stage=len(run['stages']), simulated=target, recovering=None, phase_elapsed=0,
+                       phase='warming' if target else 'baseline', stage_reason=reason, sampled_at=now if target else None)
+            write_json(result_path, run)
+            budget.reset_observation()
+            if target and receiver is None:
+                server, port = rtsp_server(config, source, config['parent'])
+                receiver = SegmentReceiver()
+            for number in range(len(cameras), target):
+                wait(.15, config['parent'])
+                cameras.append(VirtualCamera(number+1, port, config, source, archive, receiver, budget))
+            stage = run_stage(run, config, metrics, result_path, archive, budget, cameras,
+                              port if target else None, duration if target else baseline_time, plan)
+            if server is not None and server.poll() is not None:
+                stage.update(complete=False, stop='technical')
+                stage['reasons'].append('worker_error')
+            run['stages'].append(stage)
+            if stage['complete']:
+                low = target
+                run['highest'] = run['real'] + low
+                if not target:
+                    baseline = stage['metrics']
+                for camera in cameras:
+                    camera.trim()
+            write_json(result_path, run)
+            if not stage['complete']:
+                reasons = stage['reasons']
+                if (not target or stage['stop'] not in ('capacity', 'cpu_protection') or not reasons
+                        or set(reasons) - (CPU_REASONS.keys() if stage['stop'] == 'cpu_protection' else CAPACITY_REASONS)):
+                    return finish(run, 'failed', reasons)
+                high, last_limit = target, reasons
+            if high is not None:
+                refine = high - low > 1 and refinements > 0
+                if not stage['complete'] and (refine or stage['stop'] == 'cpu_protection'):
+                    stage['recovery'] = 'checking'
+                    run.update(phase='unloading', phase_elapsed=0)
+                    write_json(result_path, run)
+                    try:
+                        unload(cameras, receiver, server, discard=True)
+                    except (OSError, RuntimeError, subprocess.SubprocessError):
+                        log.exception('could not unload benchmark work before refinement')
+                        stage['recovery'] = 'failed'
+                        return finish(run, 'failed', [*last_limit, 'cleanup'])
+                    cameras, receiver, server = [], None, None
+                    if reasons := recover(run, config, metrics, result_path, baseline):
+                        stage['recovery'] = 'failed'
+                        return finish(run, 'failed', [*last_limit, *reasons])
+                    stage['recovery'] = 'passed'
+                wait(0, config['parent'])
+                if not refine:
+                    return finish(run, 'capacity_reached', last_limit)
+                target, reason = (low + high) // 2, 'refine'
+                refinements -= 1
+            elif not target:
+                target, reason = min(4, ceiling), 'first'
+            elif target < ceiling:
+                target, reason = min(ceiling, low + growth_step(stage, config['reserve'] * 1024)), 'increase'
+            else:
+                return finish(run, 'completed')
+    except InterruptedError:
+        return finish(run, 'cancelled')
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        log.exception('isolated benchmark failed')
+        return finish(run, 'failed', ['worker_error'])
+    finally:
+        unload(cameras, receiver, server)
+
+
+if __name__ == '__main__':
+    logging.basicConfig(level=logging.WARNING)
+    signal.signal(signal.SIGTERM, lambda *_: STOP.set())
+    config = json.loads(Path(sys.argv[1]).read_text())
+    result_path = Path(config['result'])
+    exit_code = 1
+    try:
+        os.nice(10)
+        result = execute(config)
+        write_json(result_path, result)
+        exit_code = 0
+    except Exception:
+        log.exception('benchmark worker exited unexpectedly')
+    finally:
+        # If the parent disappeared, no supervisor is left to reap the group.
+        if os.getppid() != config['parent'] and os.getpid() == os.getpgrp():
+            os.killpg(os.getpgrp(), signal.SIGKILL)
+        # Normal completion and cancellation are reaped by the web supervisor.
+        os._exit(exit_code)

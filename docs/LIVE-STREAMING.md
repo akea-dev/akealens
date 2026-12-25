@@ -1,0 +1,110 @@
+# Live streaming
+
+## Streaming and recording
+
+[![Recording, shared live sources, direct emergency HLS and browser delivery over LAN or WAN](diagrams/streaming-recording.svg)](diagrams/streaming-recording.svg)
+
+[Open full size](diagrams/streaming-recording.svg) · [Editable draw.io file](diagrams/streaming-recording.drawio) · [Camera connections and ports](INSTALLATION.md#camera-connectivity) · [Remote access](../TURN-SETUP.md)
+
+Arrows show media flow. **R** is the recording profile and **A** is the other camera profile. The table shows where live video comes from when the recorder publishes a usable copy.
+
+| Live route | R = stream1 (HD) | R = stream2 (SD) |
+| --- | --- | --- |
+| WebRTC or shared HLS in HD | Recorder copy via go2rtc | Camera stream1 via go2rtc |
+| WebRTC or shared HLS in SD | Camera stream2 via go2rtc | Recorder copy via go2rtc |
+| Emergency HLS | FFmpeg reads stream2 directly | FFmpeg reads stream1 directly |
+
+If the matching feed is absent or reports a writer error, [source selection](../source/akealens/live_source.py) can use the camera directly through go2rtc. [Emergency HLS](../source/akealens/live.py) bypasses go2rtc entirely. Sources can overlap during recovery, so the table does not set a maximum connection count.
+
+Signalling remains authenticated through the web app. The private go2rtc API and RTSP listener bind to loopback. No extra port, public direct ICE, TURN quota change or new setting is required. ICE selects among allowed transports. Check the active path in live view. Browser statistics can omit the relay protocol.
+
+## Playback and recovery
+
+- HD and SD select WebRTC. Choosing HLS explicitly skips WebRTC probes. All HLS playback is receive-only. Talk requires a fresh user action on WebRTC and stops on loss, fallback or backgrounding. PTZ remains independent.
+- Start with the configured HLS preference (HD by default). Each new normal HLS viewer joins its profile's single producer. WebRTC and HLS consume the same registered camera source. A camera may also have an on-demand Opus audio conversion for WebRTC. HLS uses the existing mono AAC conversion. H.264 is copied by default. Preserve the existing opt-in video encoder for incompatible cameras.
+- A stalled HD player retries in SD. A WAN connection failure alone does not select emergency mode. If a shared FFmpeg producer dies or its playlist stops advancing, its profile cools down for 30 seconds. If both requested and SD paths have failed or gateway registration is unavailable, emergency HLS copies the opposite stream directly (HD recording → SD, SD recording → HD). It still requires a working camera, FFmpeg, app and HTTPS path. A single stalled client cannot evict other viewers. An otherwise healthy SD producer remains preferred over opening direct camera connections.
+- The foreground watchdog samples once per second. It observes presented frames where supported, with playback quality or media time as fallbacks. A 9.5 second rendering stall triggers recovery. For a stable peer with fresh stats, nine seconds without new inbound packets plus 7.5 seconds without a rendered frame also triggers recovery. A buffered picture can delay detection after packet loss. A black scene with advancing frames is valid. Pause, autoplay blocking, backgrounding and suspended clocks should not trigger recovery.
+- WebRTC gets 10 seconds on LAN or 12 on WAN initially. The complete attempt bounds all stages. A recovery peer has 32 seconds while HLS remains visible. A decoded-frame delta gates the switch when supported. The server limits signalling to two slots, one second of access-lock waiting and an eight-second upstream SDP timeout. A browser abort cannot forcibly remove an upstream peer. The gateway and TURN server expire abandoned state. Global termination remains reserved for existing access revocation and service lifecycle operations.
+- HLS retries have exponential delay from one to 30 seconds plus jitter. Remote RTC probes back off from 30 seconds to five minutes with jitter and at least ten minutes on observed TURN 486. LAN probes normally wait one minute. Emergency HLS checks shared availability after 40–45 seconds with a short muted test player. It switches after video progresses. A new player can briefly buffer. A downgraded shared SD player stays SD until WebRTC recovers or the user reselects. Explicit stop, archive and access denial end automatic recovery.
+- Admission counts cameras (default eight), with at most two shared FFmpeg slots per camera and one independent emergency slot. Up to three producers per camera can overlap. Idle cleanup normally takes 35–38 seconds. The existing 8 MiB free-space guard is a snapshot, not a future reservation. The 64 MiB tmpfs and actual bitrate may constrain small systems well before the configured ceiling. Start small and monitor RAM, egress and recording.
+
+## Recorder copy and fallback
+
+The first FFmpeg output writes recording segments. A second output copies encoded video and audio over RTSP/TCP to the existing loopback listener. There is no UDP-to-RTSP FFmpeg bridge and no second AAC encoder in the recorder. The live output accepts initial audio packets even without keyframe flags and limits interleaving to 100 ms at both muxing stages. A 128-packet FIFO sheds live packets under pressure, retries after failure and resumes at a keyframe. A null tee slave isolates writer failures.
+
+The gateway declares 128 empty private publish targets at startup. Each camera endpoint and profile keeps its own target for the process lifetime, including recorder restarts. Unused targets create no network traffic. If all targets have been assigned, new sources use direct on-demand access. Browser requests still use authenticated camera names. On registration, wait briefly for a video publisher before negotiating, up to 2.5 s plus the last local API request. An already active source needs only a local readiness check. The browser must still negotiate ICE and wait for a decodable keyframe. The existing on-demand audio-only Opus conversion remains available for incompatible browser codecs.
+
+The optional report identifies profile and generation. Queue, connection and writer counters count observed log messages. A local publication retry does not imply camera failure. Native Tapo talk is separate. Emergency HD may exceed a weak connection’s capacity.
+
+## Diagnostics
+
+During a five-minute administrator report, repeat the same camera and quality on normal and private mobile Chrome without clearing browser state. Record UTC, selected transport, decoded frames, HTTP result and gateway wait/work times. Activate talk explicitly for more than five seconds to compare successive outbound counters. Confirm the speaker independently. A stalled browser negotiation after permission is cancelled after 32 seconds. Only the play button or an explicit user action can restore sound when the browser blocks autoplay.
+
+
+Admins can start a five-minute report in Live View and download JSON before leaving the page. The latest 360 events stay in memory. Camera numbers are per-report pseudonyms. No recordings, SDP, network addresses, credentials or raw error strings are exported. Browser evidence includes the selected path, ICE, per-interval inbound counters, rendered progress and monotonic durations. RTT and jitter are seconds. Missing statistics are unknown. Server snapshots contain app-wide signalling counters and last timings plus this camera's HLS slots. They do not count actual TURN allocations or active WebRTC peers. A 429 is admission pressure, a reported 486 is a TURN capacity signal, and an unanswered offer alone cannot diagnose a mobile operator.
+
+## Reproduction and evidence
+
+Use a disposable Linux test environment with the test venv, Chromium, FFmpeg, GStreamer RTSP fixture, iproute2, user namespaces and the pinned go2rtc binary. Never apply traffic shaping on the host. The lab wrapper creates a private network namespace with its own loopback and dummy interface.
+
+```sh
+export GO2RTC=/usr/local/bin/go2rtc
+bash tests/live_lab.sh --netem
+RTSP_TEST_AAC=1 bash tests/live_lab.sh
+python tests/benchmark_hls.py --seconds 15 --cameras 2 --viewers 10 --profile HD --faults
+WEBRTC_SMOKE=1 bash tests/image/turn_smoke.sh
+```
+
+Local WSL observations with synthetic 640×360 and 320×180 at 15 fps, go2rtc 1.10.0 and Chromium. These are individual runs.
+
+| Check | Observation |
+| --- | --- |
+| Baseline fc4e157 | Independent copy recorder and WebRTC HD used two camera RTSP sockets. Joining HLS HD raised that to three. |
+| Shared HD | The same workload stayed at two sockets. Adding shared SD raised it to three. Both PCMA and AAC fixtures delivered H.264 and AAC HLS. |
+| Gateway termination | Direct SD delivered a two-segment playlist in about 2.5 s. Recorder stayed running. After closing live producers only the recorder socket remained. |
+| Two cameras, ten authenticated viewers each | One camera socket and one HLS process each. In 15.9 s, segment GET p95 was 44.2 ms, FFmpeg RSS about 52 MiB per camera and combined window 380888 bytes. |
+| Network impairment | UDP both directions on 8555. Configured 20/75/200 ms per leg, 0/25/75 ms jitter, 0/3/10% loss. Observed ICE RTT samples 41/148/353 ms. The two netem queues reported cumulative drops 0/0, 1/16 and 30/107. |
+| Media-only interruption | With ICE still connected and downstream RTP suppressed the watchdog reported no RTP at 11.96 s from filter installation. Decoding resumed on restoration. This isolated check observes detection and recovery of the original peer. |
+| Ingress | Docker coturn and browser direct → TURN/UDP → HLS → direct with advancing video and subsequent access revocation. Separate allocation tests exercised 486 and TLS 1.3 via Traefik SNI. |
+| Rapid selection | 50 alternating profile admissions reused compatible producers. Mock browser profile changes retained only the latest peer. |
+
+Pending field validation includes physical Pi 4 resource limits, long numbered recordings, real Tapo session limits, Safari and Android, end-to-end TURN/TLS selection, both 5G locations, extended quota expiry and full latency distributions across the outage, bandwidth and handoff matrix. The tests do not establish a specific carrier fault or a universal recovery time.
+
+## December 24 historical UDP bridge measurements for #213
+
+Linux x86-64 under WSL, synthetic RTSP, go2rtc 1.10.0, Chromium and FFmpeg. Run `bash tests/live_lab.sh --copy` with `GO2RTC` set to the binary. Repeat with `--sd`, `--netem` and `RTSP_TEST_AAC=1`. Each run uses an isolated network namespace. The network test shapes the isolated WebRTC path only.
+
+| Measurement | Observed result |
+| --- | --- |
+| Original HD recorder with HD WebRTC then HD and SD HLS | 2, 2 and 3 camera RTSP connections. First frames after 1.30 s in one run. |
+| Copy with HD or SD recording | 1 connection with same-profile WebRTC and HLS, 2 with the other profile. 50 alternating HLS starts reused both tokens. |
+| First frames and playlist | Approx. 4.6–6.3 s for WebRTC. Same-profile HLS with warm WebRTC took 2.85–3.66 s for two entries. These are individual observations. |
+| Warm second viewer with `--copy --cycles` | 50 Chromium reloads, offers and closes with the first viewer connected. Frames in 1.003 s median and 1.023 s p95 including a fixed 600 ms gather wait. One upstream RTSP connection at each ten-cycle sample. Consumer count returned to baseline. |
+| Gateway termination | 2 connections with opposite-profile emergency HLS, back to 1 after cleanup. Both profiles produced H.264 with AAC. |
+| Independent muxer faults | Identical numbered input produced byte-identical MP4 segments with no reader, a failed FIFO sink and a saturated one-packet test queue. |
+| Full worker with copy enabled | Normal and rotated runs each launched once, with 1 and 3 clips respectively and no measured gap. An intentional camera interruption produced two launches and a visible 8.454 s gap. |
+
+The previous UDP bridge design added audio and loopback work even when idle. Cold startup, long-run resource ceilings and intermittent camera behavior need Pi measurements before rollout. The lab does not establish real WAN talk, mobile Chrome profile isolation, seamless source migration for already-connected peers or a hard upper bound on transient connections during faults.
+
+### Comparing mobile reports
+
+Start Live Streaming Diagnostics before starting another live attempt. Keep the same camera, account, requested quality and network. Record normal, private and clean sessions separately without erasing site data. The first event marks report activation. Camera numbers are aliases within a report. Compare UTC times, run, rtcAttempt and talkId. Check the number of relays and last numeric ICE error at cancellation, then signalling, selected pair, media deltas and cleanup. For talk, confirm actual sound at the camera independently.
+
+A single TURN URL may still have outstanding gathering work after a relay appears. The same 500 ms grace for additional candidates now applies to one or multiple URLs. The outbound offer still requires a relay for remote access. A cancellation with gathering in progress alone cannot tell whether a candidate existed.
+
+## Direct RTSP validation on Pi 4 and Chromium
+
+An isolated ARM64 container used the bundled 1080p20 H.264/AAC fixture through a separate synthetic RTSP server. No network except loopback, no host data mounts, read-only root, temporary recording space, 0.65 CPU and 256 MiB limits. Both runs used the same recorder input and measured the whole test container including the synthetic source. CPU percentages refer to one core. Memory includes tmpfs. These short windows are indicative, not sustained-load estimates.
+
+| Measurement | UDP bridge | RTSP push |
+| --- | ---: | ---: |
+| First fragmented MP4 media block from an active recorder | 6.983 s | 1.126 s |
+| No viewer, 6 s | 22.31% | 18.51% |
+| One viewer, about 7 s | 41.84% | 17.59% |
+| Container memory at end of viewer sample | 95.2 MiB | 66.8 MiB |
+
+The recorder publishes only when its primary video comes from encoded input packets. An encoder-backed fixture with raw input bypasses publication because FFmpeg 7 can fail inside RTP before the optional H.264 filter rejects raw frames. A repeat Pi run with the guard measured 0.835 s to first media, 13.82% idle, 16.99% with viewer and 65.5 MiB.
+
+Both audio and video counters advanced. During a six-second suspension of the isolated gateway the direct recorder produced three additional files. After gateway termination and restart the same recorder published again. Spot checks found H.264 and AAC in the recordings.
+
+Browser checks are separate. Run `bash tests/live_lab.sh --copy --cycles --browser-ice` in the isolated Linux lab and repeat with `RTSP_TEST_AAC=1` and `--sd`. This uses ICE completion polling in place of the older fixed 600 ms test delay. On local Chromium with an active publisher, HD/PCMA and SD/AAC reached advancing video in 0.79 and 1.04 s respectively. A simultaneous cold recorder start also incurs camera probing and publication time. Browser startup across real 5G and the physical camera GOP remain unmeasured.

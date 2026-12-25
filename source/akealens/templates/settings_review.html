@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block page_title %}{{ t('impact_review') }}{% endblock %}
+{% macro show(v) %}{{ t('Aktiv' if v else 'Deaktiviert') if v is boolean else t('recording_policy_people_only' if v=='IsPeople' else 'recording_policy_all_motion') if v in ('IsMotion','IsPeople') else v }}{% endmacro %}
+{% macro size(n) %}{{ '—' if n is none else (n|filesizeformat(true)) }}{% endmacro %}
+{% block content %}
+<section class="nvr-page settings-page">
+  <article class="card app-card settings-category">
+    <h2>{{ t('impact_review') }}</h2>
+    {% if stale %}<p role="alert">{{ t('impact_stale') }}</p>{% endif %}
+    {% for key in proposed if key in changes or (preview and key in storage) %}
+      <p>{{ t('setting_'+key) }} · {{ show(current[key]) }} → <strong>{{ show(proposed[key]) }}</strong>
+      {% if key in changes and changes[key] not in warnings and key not in storage %}<br>{{ t(changes[key]) }}{% endif %}</p>
+    {% endfor %}
+    {% if 'impact_restart' in warnings or 'impact_remote' in warnings %}
+      <p>{{ t('Kameras') }} ({{ cameras|length }}) · {{ cameras|map('last')|join(', ') }}</p>
+    {% endif %}
+    {% for warning in warnings if warning!='settings_restart_pending' %}<p class="alert alert-warning">{{ t(warning) }}</p>{% endfor %}
+    {% if pending %}<p>{{ t('settings_restart_pending') }} <code>docker compose restart</code></p>{% endif %}
+    {% if preview %}
+      {% if preview.network %}<p>{{ t('nas_title') }} · {{ t('nas_info') }}</p>{% endif %}
+      <h3>{{ t('settings_category_retention') }}</h3>
+      <p>{{ t('Kameras') }} ({{ archives|length }}) · {{ archives|map('last')|join(', ') }}</p>
+      <p>{{ t('capacity_memory_free_storage') }} {{ size(preview.free) }} · {{ t('impact_used') }} {{ size(preview.used) }}</p>
+      {% if preview.risk is defined %}
+        <p>{{ t('impact_due') }} ≈ {{ size(preview.due.total) }} → {{ size(preview.risk.total) }} (+{{ size(preview.additional) }})</p>
+        {% if preview.risk.count %}<p>{{ preview.risk.count }} × MP4 · {{ preview.risk.oldest }} – {{ preview.risk.newest }}</p>{% endif %}
+      {% endif %}
+      {% if preview.incomplete %}<p>{{ t('impact_incomplete') }}</p>{% endif %}
+      <p class="alert {{ 'alert-warning' if preview.incomplete or preview.risk.count else 'alert-info' }}">{{ t('impact_delete' if preview.incomplete or preview.risk.count else 'impact_safe') }}</p>
+      <p{% if preview.pause %} class="alert alert-warning"{% endif %}>{{ t('impact_space') }}</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('settings_save') }}" class="settings-actions">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="review" value="{{ review }}">
+      <input type="hidden" name="tab" value="{{ group }}">
+      <input type="hidden" name="action" value="{{ action }}">
+      {% for k,v in payload.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+      <a autofocus class="btn btn-neutral" href="{{ target }}">{{ t('recording_cancel') }}</a>
+      <button class="btn btn-primary">{{ t('impact_accept' if preview and (preview.incomplete or preview.risk.count) else 'impact_apply' if 'impact_restart' in warnings else 'settings_reset' if action=='reset' else 'Einstellungen speichern') }}</button>
+    </form>
+  </article>
+</section>
+{% endblock %}

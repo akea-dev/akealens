@@ -1,0 +1,208 @@
+"""Exercise authenticated File View against real temporary archive indexes."""
+import unittest
+import test_recording_deletion as fixtures
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from recording_validation import Media, media_identity
+from timeline_index import store_duration
+from timeline_metadata import file_key, write_metadata
+from akealens.file_view import boundary
+
+
+class FileView(unittest.TestCase):
+    setUp = fixtures.RecordingDeletion.setUp
+    client = fixtures.RecordingDeletion.client
+
+    def publish(self, path, offset=0, **fields):
+        start = datetime.fromisoformat(self.day+'T10:00').timestamp()+offset
+        meta = dict(version=1,start=start,motion=start,requested_end=start+3,**fields)
+        write_metadata(path, meta)
+        self.assertTrue(store_duration(self.index,path,file_key(path),Media(3,()),meta,
+                                       media_identity(path.stat())))
+
+    def send(self, op, status=200, client=None, **kwargs):
+        body = dict(op=op,key=getattr(self,'key',None),version=getattr(self,'version',0))
+        res = (client or self.a_client).post('/api/files',json={**body,**kwargs},headers={'X-CSRF-Token':'test'})
+        self.assertEqual(res.status_code,status)
+        if status == 200 and 'version' in res.json:
+            self.key, self.version = res.json['key'], res.json['version']
+        return res.json
+
+    def test_boundaries(self):
+        zone=ZoneInfo('Europe/Zurich')
+        for day,hours in [('2026-03-29',23),('2026-10-25',25),('2026-10-25T02:10',1)]:
+            self.assertEqual(boundary(day,True,zone)-boundary(day,False,zone),hours*3600)
+        with self.assertRaises(ValueError):
+            boundary('2026-03-29T02:30',False,zone)
+        self.publish(self.a)
+        self.publish(self.b,60)
+        self.assertEqual(self.send('open',start=self.day,end=self.day+'T10:01')['total'],1)
+        self.assertEqual(self.send('open',start=self.day+'T10:01')['total'],1)
+
+    def test_permissions_and_snapshot(self):
+        self.publish(self.a)
+        self.assertEqual(self.u_client.post('/api/files',json={'op':'open'}).status_code,400)
+        self.send('open',404,camera=99999)
+        self.assertEqual(self.u_client.get('/?view=list&camera=99999').status_code,404)
+        user=self.u_client
+        self.send('open',403,user,hidden=True)
+        row=self.send('open',client=user)['rows'][0]
+        self.send('page',409)
+        self.send('select',400,user,ids=['../x'],value=True)
+        self.send('select',client=user,ids='all',value=True)
+        self.send('prepare',403,user,action='purge')
+        ticket=self.send('prepare',client=user,action='delete')['ticket']
+        self.publish(self.b,60)
+        self.send('execute',409,user,ticket=ticket,action='purge',confirm=True)
+        self.assertEqual(self.send('execute',client=user,ticket=ticket,action='delete',confirm=True)['done'],1)
+        self.send('execute',409,user,ticket=ticket,action='delete',confirm=True)
+        self.assertEqual([r['name'] for r in self.send('open',client=user)['rows']],[self.b.name])
+        self.assertTrue(self.a.exists())
+        hidden=self.send('open',hidden=True)['rows']
+        self.assertEqual([r['name'] for r in hidden],[row['name']])
+        ticket=self.send('prepare',id=hidden[0]['id'],action='restore')['ticket']
+        self.assertEqual(self.send('execute',ticket=ticket,action='restore',confirm=True)['done'],1)
+
+    def test_purge_replacement_pending_and_retry(self):
+        self.publish(self.a)
+        self.publish(self.b,60)
+        self.send('open')
+        self.send('select',ids='all',value=True)
+        ticket=self.send('prepare',action='purge')['ticket']
+        self.send('execute',409,ticket=ticket,action='purge',confirm=True)
+        self.b.write_bytes(b'replaced')
+        pending=self.work/'events'/'20241001'/'100000.mp4'
+        pending.parent.mkdir(parents=True,exist_ok=True)
+        pending.write_bytes(b'pending')
+        result=self.send('execute',ticket=ticket,action='purge',confirm=True,permanent=True)
+        self.assertEqual((result['done'],result['skipped'],result['failed']),(0,1,1))
+        pending.unlink()
+        ticket=self.send('prepare',action='purge')['ticket']
+        result=self.send('execute',ticket=ticket,action='purge',confirm=True,permanent=True)
+        self.assertEqual(result['done'],1)
+        self.assertFalse(self.a.exists())
+        self.assertTrue(self.b.exists())
+
+    def test_episode_scope_and_cancellation(self):
+        fields=dict(episode_version=1,episode_id='a'*32,episode_start=datetime.fromisoformat(self.day+'T10:00').timestamp())
+        self.publish(self.a,part=0,final=False,**fields)
+        self.assertEqual(self.send('open')['total'],0)
+        self.publish(self.b,60,part=1,final=True,**fields)
+        row=self.send('open')['rows'][0]
+        preview=self.send('prepare',action='delete',id=row['id'])
+        self.assertEqual(preview['count'],2)
+        self.send('cancel')
+        self.send('execute',409,ticket=preview['ticket'],action='delete',confirm=True)
+        row=self.send('open',start=self.day+'T10:01')['rows'][0]
+        ticket=self.send('prepare',action='delete',id=row['id'])['ticket']
+        self.assertEqual(self.send('execute',ticket=ticket,action='delete',confirm=True)['skipped'],1)
+
+    def test_global_numeric_sort_and_page_selection(self):
+        for n in range(43):
+            path=self.a.with_name(f'Tapo {self.day} event 10-00-00_{n}.mp4')
+            path.write_bytes(b'x'*(n+9))
+            self.publish(path,n)
+        self.send('open')
+        for order,size in [('old',9),('new',51),('small',9),('large',51)]:
+            rows=self.send('page',sort=order)['rows']
+            self.assertEqual(rows[0]['size'],size)
+        self.assertEqual(self.send('select',ids=[r['id'] for r in rows],value=True)['count'],40)
+        self.assertEqual(self.send('page',page=1,sort='small')['count'],40)
+        self.assertEqual(self.send('select',ids='all',value=True)['bytes'],sum(range(9,52)))
+        self.assertEqual(self.send('open')['count'],0)
+
+
+    def test_browser_confirmation(self):
+        import os
+        import threading
+        from werkzeug.serving import make_server
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest('Playwright unavailable')
+        self.publish(self.a)
+        self.publish(self.b,60)
+        server=make_server('127.0.0.1',0,self.app)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url=f'http://127.0.0.1:{server.server_port}'
+        cookie=self.a_client.get_cookie(self.app.config['SESSION_COOKIE_NAME'])
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'),args=['--no-sandbox'])
+            for width in (390,1180):
+                page=browser.new_page(viewport=dict(width=width,height=980),has_touch=width==390)
+                page.set_default_timeout(5000)
+                page.context.add_cookies([dict(url=url,name=cookie.key,value=cookie.value)])
+                page.goto(url+f'/?view=list&camera={self.cid}&day={self.day}')
+                page.locator('.file-entry').first.wait_for()
+                page.evaluate('(theme)=>document.documentElement.dataset.theme=theme','dark' if width==390 else 'light')
+                self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth'))
+                check=page.locator('#file-visible')
+                if width==390:
+                    check.tap()
+                else:
+                    check.focus()
+                    page.keyboard.press('Space')
+                page.locator("#file-total",has_text="2 ·").wait_for()
+                if os.getenv('FILE_SCREENSHOTS'):
+                    page.screenshot(path=f'docs/screenshots/files-{width}.png')
+                page.locator('#file-manage').click()
+                page.locator('[data-choice=purge]').click()
+                page.locator('#file-apply').wait_for()
+                self.assertTrue(page.locator('#file-apply').is_disabled())
+                page.locator('#file-cancel').click()
+                page.locator('#file-confirm').wait_for(state='hidden')
+                self.assertTrue(self.a.exists() and self.b.exists())
+                page.close()
+            browser.close()
+
+
+    def test_revoked_camera(self):
+        self.publish(self.a)
+        self.db.add_camera(0,'Second','localhost',555,2020,'stream2','u','p')
+        user=self.u_client
+        row=self.send('open',client=user)['rows'][0]
+        ticket=self.send('prepare',client=user,action='delete',id=row['id'])['ticket']
+        self.db.update_camera_permissions({(self.user,self.cid):False})
+        self.send('execute',409,user,ticket=ticket,action='delete',confirm=True)
+        self.send('open',404,user,camera=self.cid)
+        self.assertEqual(self.send('open',client=user)['total'],0)
+        self.assertEqual(self.send('open')['total'],1)
+
+    def test_large_index_only(self):
+        from contextlib import closing
+        import time
+        from timeline_index import connect_index
+        from unittest.mock import patch
+        # Only index hints. No physical clips or probing during global ordering.
+        n=20000
+        with closing(connect_index(self.index)) as cache,cache:
+            keys=[f'{self.a.parent}/Tapo {self.day} event 10-00-00_{i}.mp4|{i}|{i+10000}|1' for i in range(n)]
+            cache.executemany('INSERT INTO durations VALUES(?,3,1)',[(k,) for k in keys])
+            cache.executemany("INSERT INTO export_media VALUES(?,1,'{}','[]')",[(k,) for k in keys])
+            cache.executemany('INSERT INTO coverage_media VALUES(?,?,?)',[(k,1700000000+i,1700000003+i) for i,k in enumerate(keys)])
+        start=time.monotonic()
+        with patch('subprocess.run', side_effect=AssertionError('unexpected media probe')):
+            data=self.send('open',sort='large')
+            self.assertEqual((data['total'],len(data['rows'])),(n,40))
+            self.assertEqual(self.send('page',page=499,sort='small')['rows'][-1]['size'],29999)
+        print('20k index open and last page (seconds)',round(time.monotonic()-start,3))
+
+    def test_continuation_token_cannot_be_replayed(self):
+        for n in range(17):
+            path=self.a.with_name(f'Tapo {self.day} event 10-00-00_{n}.mp4')
+            path.write_bytes(b'fixture')
+            self.publish(path,n)
+        self.send('open')
+        self.send('select',ids='all',value=True)
+        token=self.send('prepare',action='delete')['ticket']
+        first=self.send('execute',ticket=token,confirm=True,action='delete')
+        self.assertEqual(first['done'],16)
+        self.assertNotEqual(first['ticket'],token)
+        self.send('execute',409,ticket=token,confirm=True,action='delete')
+        last=self.send('execute',ticket=first['ticket'],confirm=True,action='delete')
+        self.assertEqual(last['done'],17)
+        self.assertIsNone(last['ticket'])
+        self.assertEqual(self.send('open',hidden=True)['total'],17)

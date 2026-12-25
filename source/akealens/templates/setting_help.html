@@ -1,0 +1,32 @@
+{# Shared setting help. Keep buttons outside labels so they never toggle form inputs. #}
+{% macro info(key, label, help_text=none) -%}
+<button type="button" class="setting-help-trigger" data-help-key="{{ key }}" data-help-title="{{ label }}" data-help-text="{{ help_text or t('help_'+key) }}" aria-label="{{ t('help_for', field=label) }}" aria-haspopup="dialog" aria-controls="setting-help-dialog"><span aria-hidden="true">?</span></button>
+{%- endmacro %}
+
+{% macro category_card(category, load_error) %}
+    <details open class="card app-card settings-category" data-settings-category="{{ category }}" aria-labelledby="{{ category }}">
+      <summary class="h5 settings-category-heading" id="{{ category }}">{{ t(category) }}</summary>
+      <fieldset {% if load_error %}disabled{% endif %} aria-labelledby="{{ category }}">
+        <div class="settings-grid">
+          {{ caller() }}
+        </div>
+      </fieldset>
+      {% if category == 'settings_category_remote' %}
+      <div class="settings-category-details">
+        <h4 class="settings-detail-heading">TURN</h4><p>{{ t('turn_configured' if turn_configured else 'turn_not_configured') }}</p>{% if turn_host %}<p><code>{{ turn_host }}</code></p>{% endif %}<p class="text-muted">{{ t('turn_proxy_note') }}</p>
+      </div>
+      {% endif %}
+    </details>
+{% endmacro %}
+
+{% macro checkbox(key, checked, disabled=false) %}
+        <div class="setting-help-row"><label class="settings-check settings-label"><input type="checkbox" id="{{ key }}" name="{{ key }}" value="1" {% if disabled %}disabled{% endif %}{% if checked %}checked{% endif %}> {{ t('setting_'+key) }}</label>{{ info(key, t('setting_'+key)) }}</div>
+{% endmacro %}
+
+{% macro save_actions(load_error) %}
+    <div class="card app-card settings-save-card">
+      <fieldset {% if load_error %}disabled{% endif %}>
+      <div class="settings-actions"><button class="btn btn-primary" name="action" value="save" type="submit">{{ t('Einstellungen speichern') }}</button><button class="btn btn-neutral" name="action" value="reset" type="submit" formnovalidate>{{ t('settings_reset') }}</button>{{ info('settings_reset', t('settings_reset')) }}</div>
+      </fieldset>
+    </div>
+{% endmacro %}

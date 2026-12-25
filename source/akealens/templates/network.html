@@ -1,0 +1,47 @@
+{% if network_storage is defined %}
+{% set nas = network_storage() %}
+{% set modes = {'local':'Deaktiviert','primary':'nas_primary','backup':'nas_backup','archive':'nas_archive'} %}
+{% if edit_nas and not nas.host %}<p class="page-intro text-muted">{{ t("Alle Aufnahmen bleiben auf deinem lokalen System.") }}</p>{% endif %}
+{% if edit_nas or nas.host %}
+<section class="card app-card" id="nas">
+  <h2 class="h5">{{ t('nas_title') }} · SMB</h2>
+  {% if nas.host %}
+  <p class="text-break">//{{ nas.host }}/{{ nas.share }}{% if nas.folder %}/{{ nas.folder }}{% endif %} · {{ t(modes[nas.mode]) }}</p>
+  <div class="storage-details-grid">
+    <p>{{ t('nas_status') }}<br><strong>{{ nas.stored }} · {{ nas.pending }} ({{ nas.bytes }}) · {{ nas.failed }}</strong></p>
+    <p>{{ t('nas_last') }}<br><strong>{{ nas.synced }} · {{ nas.free }} ({{ nas.checked }})</strong></p>
+  </div>
+  {% if nas.security %}
+    <p class="{{ 'text-muted' if nas.security.encrypted else 'alert alert-warning' }}">SMB {{ nas.security.dialect }} · {{ t('nas_secure' if nas.security.encrypted else 'nas_clear') }}</p>
+  {% endif %}
+  {% if nas.error %}<p role="alert" class="alert alert-warning">{{ t(nas.error) }}</p>{% endif %}
+  {% if nas.pressure %}<p class="alert alert-warning">{{ t('nas_overflow') }} · {{ t('Aktiv') }}</p>{% endif %}
+  {% endif %}
+  {% if edit_nas %}
+  <form method="post" action="{{ url_for('storage_smb') }}" id="nas-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <select class="form-control mb-3" name="mode" aria-label="{{ t('nas_title') }}">
+      {% for key,label in modes.items() %}<option value="{{ key }}"{% if nas.mode == key %} selected{% endif %}>{{ t(label) }}</option>{% endfor %}
+    </select>
+    <div data-nas-fields>
+      <div class="storage-details-grid">
+        {% for key,label in [('host','nas_host'),('share','nas_share'),('folder','nas_folder'),('days','nas_days')] %}
+        <label>{{ t(label) }}<input class="form-control" name="{{ key }}" value="{{ nas[key]|default('') }}" {% if key == 'days' %}type="number" min="1" max="36500"{% elif nas.total %}readonly{% endif %}></label>
+        {% endfor %}
+        <label>{{ t('Username') }}<input class="form-control" name="user" autocomplete="off" placeholder="DOMAIN\user"></label>
+        <label>{{ t('Passwort:') }}<input class="form-control" name="password" type="password" autocomplete="new-password"></label>
+      </div>
+      {% if nas.host %}<p class="text-muted">{{ t('Username') }} / {{ t('Passwort:') }} {{ t('Leave empty to keep the current one') }}</p>{% endif %}
+      <div><label><input type="checkbox" name="require_encryption" value="1" {% if nas.require_encryption %}checked{% endif %}> {{ t('nas_require') }}</label>
+      <input type="hidden" name="encryption_control" value="1"></div>
+      <label class="my-3"><input type="checkbox" name="overflow" {% if nas.overflow %}checked{% endif %}> {{ t('nas_overflow') }}</label>
+      <p><button class="btn btn-neutral" name="action" value="test">{{ t('nas_test') }}</button> <output role="status" data-error="{{ t('nas_offline') }}"></output></p>
+    </div>
+    <p class="text-muted">{{ t('nas_info') }}</p>
+    <button type="submit" name="action" value="save" class="btn btn-primary">{{ t('Speichern') }}</button>
+  </form>
+  <script src="{{ url_for('static', filename='network.js') }}"></script>
+  {% endif %}
+</section>
+{% endif %}
+{% endif %}

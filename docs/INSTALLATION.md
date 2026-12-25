@@ -1,0 +1,344 @@
+# Install and operate Akealens
+
+[Project overview](../README.md) · [Updates and rollback](../UPDATE.md) · [Remote access](../TURN-SETUP.md) · [Validation](VALIDATION.md)
+
+## New LAN installation
+
+The project has been tested with Tapo C200 and C210 cameras. Confirm RTSP and ONVIF support on the specific hardware and firmware, and enable camera motion detection. See the [model and hardware checks](VALIDATION.md#physical-raspberry-pi-and-camera-acceptance).
+
+You need Git, Python 3 for the key examples, Docker Engine and Compose v2 on 64-bit Linux, an HTTPS reverse proxy and a Tapo camera with a local camera account. Have a DNS name and a valid TLS server certificate ready for the proxy. Modern browsers require HTTPS for the microphone and for Akealens' persistent login.
+
+**Upgrading?** Work from the active deployment directory. Keep the existing ENV, keys, Compose overrides, proxy aliases and persistent paths. Follow the [update and rollback guide](../UPDATE.md) before starting the new image.
+
+### 1. Clone and configure secrets
+
+```sh
+git clone https://github.com/akea-dev/akealens.git
+cd akealens
+umask 077
+cp -n akealens.env.example akealens.env
+chmod 600 akealens.env
+```
+
+Generate two independent keys on a trusted terminal and paste them into `akealens.env`. Keep them out of Git, logs and screenshots. Python's second expression generates a URL-safe 32-byte Fernet key with standard-library modules.
+
+```sh
+python3 -c 'import secrets; print(secrets.token_hex(32))'  # SECRET_KEY
+python3 -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())'  # ENCRYPTION_KEY
+```
+
+Set `PUBLIC_URL` to the LAN site such as `https://camera.example.com`, and set `TZ` to your local timezone. Preserve `ENCRYPTION_KEY` when updating or moving existing data so the camera credentials remain readable.
+
+Create a separate `.env` next to `compose.yaml` with the Docker host’s private IPv4 address. Replace this example with the host address reachable from the cameras.
+
+```dotenv
+AKEALENS_BIND_IP=192.168.1.100
+```
+
+Compose reads `.env` to bind ports and construct the ONVIF callback URL. The service reads `akealens.env` for keys, time zone and the other application options. For direct LAN WebRTC, set `GO2RTC_LAN_IP` in `akealens.env` to the host address reachable by browsers. The camera itself uses a different address, for example `192.168.1.10`.
+
+### 2. Prepare the storage and proxy network
+
+Choose a local persistent path (the example uses `/srv/akealens`). Create it before starting Compose, restrict host access and ensure the container user can write to it. With the supplied image, use:
+
+```sh
+sudo install -d -m 0700 /srv/akealens
+```
+
+If you customize the runtime UID/GID, set ownership explicitly for that service. Attach any separate archive mount before starting and set `STORAGE_LOCAL_ROOT` to its path inside the container. The initial start must have enough space for the buffer, archive and exports.
+
+For a new proxy network, choose an unused private subnet and reserve a proxy IP outside the dynamic pool. The example leaves `172.30.80.10` free for Traefik. Skip network creation if you have an existing proxy network. Inspect its IPAM and reserve a free address there.
+
+```sh
+docker network create --driver bridge --subnet 172.30.80.0/24 --ip-range 172.30.80.128/25 proxy
+```
+
+Point the reverse proxy at `http://akealens:8080` on this network and have it preserve the public Host and set the forwarded HTTPS scheme. Join the proxy to the external network with its reserved static IP. For a concrete Traefik example and checks after recreation, see [the reserved proxy address](../TURN-SETUP.md#reserve-the-proxy-ip-required-for-both-topologies).
+
+If Traefik already has a server certificate for the LAN name, load a file-provider fragment like this. Add your configured `certResolver` under `tls` if using Traefik for certificate issuance.
+
+```yaml
+http:
+  routers:
+    akealens-lan:
+      rule: "Host(`camera.example.com`)"
+      entryPoints: [websecure]
+      service: akealens-lan
+      tls: {}
+  services:
+    akealens-lan:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: http://akealens:8080
+```
+
+Set `TRUSTED_PROXY_HOPS=1` and `TRUSTED_PROXY_IP=172.30.80.10` in `akealens.env`, substituting the actual immediate proxy IP. Waitress ignores forwarded headers from other peers. Restrict access to the Docker network. Keep the backend TCP 8080 unpublished.
+
+### 3. Start and record an event
+
+Check the two addresses from step 1 before running Compose. Leaving `GO2RTC_LAN_IP` blank adds no explicit LAN candidate. Direct WebRTC can then fall back to HLS. Adjust the storage bind mount and the external network name if needed. The ports below are for private networks.
+
+| Source → destination | Default port | Purpose |
+| --- | --- | --- |
+| Browser → proxy | TCP 443 | HTTPS, signalling, clips and HLS |
+| Browser → Docker host | TCP/UDP 8555 | Direct WebRTC |
+| Akealens → camera | TCP 554, 2020 | RTSP audio/video and ONVIF |
+| Camera → Docker host | TCP 8081 | HTTP POST for ONVIF event notifications |
+| Akealens → camera | TCP 443, 8800 | Optional Tapo settings API and talkback |
+
+```sh
+docker compose config --quiet
+docker compose build akealens
+docker compose up -d --no-build
+docker compose ps
+docker compose exec akealens python -m akealens create-admin
+```
+
+The interactive command prompts for the Akealens username and password. On success, `create-admin` prints `Administrator <username> created.` to standard output and exits with status 0. A duplicate username or a password shorter than eight characters produces an error on standard error and exits with status 1.
+
+The container health check covers HTTP and SQLite. Camera reachability and recording have separate status in the UI.
+
+For unattended provisioning, the first startup can instead create an admin from `ADMIN_USERNAME` and `ADMIN_PASSWORD` when no users exist. Skip the interactive command in this case. Remove the bootstrap variables once the account exists and recreate the container to clear them from its environment.
+
+1. Sign in over HTTPS with the new Akealens administrator account. Choose **Cameras → Add camera**. Enter a name, the camera's address and the local camera credentials created in the Tapo app. [Example form](screenshots/camera-new.png).
+2. Choose **Continue** and run **Test connection** on the camera's **Cameras** page. A successful test there enables recording. A check in **Diagnostics** only updates the diagnostic results. The optional Tapo account password is separate from the local account.
+3. Verify that the camera is enabled and appears in **Live & Archive**. If you want independent recording checks for the first event, enable **Recording integrity monitoring** in **Diagnostics → Diagnostic settings** before triggering motion.
+4. Walk through the camera's detection area, then let motion stop. Allow for post-roll, segment closure and indexing. Open the event and verify playback before and after the trigger. The ONVIF capability check alone cannot establish event delivery.
+5. Review [camera permissions](#camera-permissions-and-default-credentials), retention and free space before adding other accounts or cameras.
+
+Under **My profile**, each user can choose language, theme, preferred camera, live quality, opening sound and timeline zoom. A browser may require a click before playing sound. Microphone access requires a separate action.
+
+## Camera connectivity
+
+[![Camera connections and LAN ports. The camera sends events back to the Docker host on TCP 8081.](diagrams/camera-connectivity.svg)](diagrams/camera-connectivity.svg)
+
+[Open full size](diagrams/camera-connectivity.svg) · [Editable draw.io file](diagrams/camera-connectivity.drawio) · [Streaming and recording](LIVE-STREAMING.md#streaming-and-recording)
+
+Read the arrows as connection attempts. For example, the recorder opens RTSP to the camera, then video flows back. The three RTSP rows show possible uses of the same port. The connection test also probes RTSP with FFprobe.
+
+**If live video works but events are missing**, check both directions. Akealens subscribes to the camera’s ONVIF service on TCP 2020. The camera then sends HTTP notifications to the private address advertised by `ONVIF_WEBHOOK_BASE_URL`. With the supplied [Compose configuration](../compose.yaml), that address is `http://<AKEALENS_BIND_IP>:8081`. Check that the camera can reach it across any VLAN or firewall. Trigger motion and verify that an event appears.
+
+Camera settings and talkback use separate local Tapo services. Availability depends on firmware and credentials. Optional ping history measures reachability independently of recording.
+
+## Settings and archive
+
+- The Settings page saves overrides in `/data/application-settings.json`. Reset uses ENV defaults. Invalid settings files are left intact for repair. go2rtc enablement/address changes require container recreation or restart. Changing the buffer segment length restarts camera workers. Reserve and motion settings are applied without replacing healthy workers. See [Recorder diagnostics](RECORDER-DIAGNOSTICS.md).
+- New cameras are available to all active accounts by default. Administrators can restrict individual users to selected cameras. Administrators manage accounts, cameras and storage. HTTPS sessions can be remembered for up to 30 days and revoked under **My profile**. HLS does not carry microphone talkback.
+- **Advanced settings → Maximum concurrent HLS cameras** limits active cameras to 1–8 (default 8). The ceiling leaves headroom during camera switches and starts no idle producers. Viewers share one FFmpeg process per camera, profile and route. A camera can have two shared profiles and one direct emergency producer during a transition. At capacity, existing cameras remain accessible and a different camera waits for a slot. Lowering the limit leaves current viewers connected. Idle cameras release their slots after about 35–38 seconds.
+- Start with the smallest limit you need. Each extra camera requires CPU, RAM and space in the shared 64 MiB HLS tmpfs. The app refuses a new producer below 8 MiB free. This check cannot reserve future space for bitrate spikes. Monitor recording continuity and free space, particularly with HD or video re-encoding.
+- In **Advanced settings → HLS stream profile**, SD uses the camera substream (`stream2`). HD uses its main stream (`stream1`, default). This is a preference for new playback. A stalled HD player can switch to shared SD. A failed or disabled gateway permits direct emergency playback using the other camera profile (HD recording → SD playback, SD recording → HD playback). All HLS paths are receive-only. See [live paths and recovery](LIVE-STREAMING.md). The player reports the actual profile. Recording and WebRTC quality remain independent.
+- HD can increase network traffic considerably. Allow the stream bitrate per viewer on the outgoing link. A main stream using a codec unsupported by the browser may not play with video copy. Start with SD and check camera connection limits before switching to HD. See [HLS test results](HLS-VALIDATION.md).
+- Deleting a clip as a user hides it for all regular users. Administrators can view hidden clips, restore them or confirm permanent removal of that MP4 and its exact sidecars. Retention limits still apply to hidden clips. A hidden clip invalidates previous export links for the camera. Deleting a camera is a separate operation that removes its entire archive and working directories.
+- Exports skip hidden, missing or invalid clips and require compatible video/audio formats. The index stores validated duration and full stream signatures keyed to the recording's identity and timeline metadata. The bounded background indexer handles new or missed recordings. Duration-only entries remain usable on the timeline and get full validation when selected for export. A warm export links unchanged recordings and creates the MP4 by stream copy with `+faststart`. Preparation counts files. Merge progress uses output timestamps when durations are available. The archive must support hard links and finalized files should be treated as immutable. Replace files rather than editing an indexed MP4 in place with its original timestamp.
+- An export can run for up to 30 minutes. Finished downloads stay available for up to 180 minutes by default (adjustable from 30 to 1440 minutes). Disk pressure, reaching the three-job limit, a deleted recording or a restart can remove access sooner. Clips with incompatible video or audio formats remain individually downloadable.
+- Retention can permanently delete clips based on age, archive quota and free space. The recorder pauses when the host falls below the configured reserve (at least 1 GiB).
+
+## File view
+
+In **Live & Archive**, open **Events → Open in File View**. The current camera and day are preselected. Check the archive time zone, adjust the range and refresh. A date alone covers the whole day. With explicit times, the start is included and the end excluded. Matching clips appear in full even when only part overlaps. Use the read-only recent list for pending, unindexed or older files.
+
+**This page** selects the visible rows. **Select all matches** includes other pages of the current result. Review the count and file size before choosing **Manage recording**. Check which parts of a multi-file event the confirmation includes. Refresh after changes or if a selection expires. A user deletion hides the recording for all regular users. Administrators can filter for deleted clips and restore or permanently remove them. [Desktop](screenshots/files-1180.png) · [Mobile](screenshots/files-390.png).
+
+## Controlled stops and recorder changes
+
+The supplied Compose service gives Akealens 60 seconds to stop. Keep this value in overrides and update tools. [Existing installations](../UPDATE.md) must recreate the service to adopt it. SIGTERM starts a shared 55-second budget. Idle workers finish promptly. Active workers keep accepting motion and post-roll for up to 30 seconds in parallel. A file rotation alone does not finish an episode. The remaining time lets FFmpeg close its upload and the controller protect the journal and selected segments before optional assembly. A subsequent start resumes pending work. Hung storage, SIGKILL and power loss can still lose open or volatile media.
+
+A settings save records the desired values immediately. Changing the buffer segment length drains and restarts the affected recorder workers. Motion policy, pre-roll, post-roll and timeout changes apply between events. Synchronization and disk reserve changes do not require a worker restart. Repeated edits use the latest valid settings without extending the wait. Rotation alone applies at the next part. RAM mode and capacity affect new allocations through the shared budget. Account and appearance changes leave recorders running. Camera connection or credential changes, disable and deletion skip the natural wait. A writer that takes too long retains its files until it exits. Refresh Settings for the pending or delayed notice and inspect camera and storage health if it persists.
+
+![Pending recorder change](screenshots/recorder-pending.png)
+
+ONVIF subscriptions belong to camera workers. A replacement subscribes again and accepts a confirmed active state, including an initialization notification. Some cameras only send changes. No motion is inferred across the gap. The observation and first completed segment can resume at different times. Keep the existing archive mount in place until all pending recordings have published. There is no live storage migration.
+
+**Recording Integrity** checks expected footage independently using receipt times, qualification and post-roll. A planned stop can still leave Partial or Missing footage. History identifies planned shutdown or recorder reconfiguration when a measured gap overlaps the interruption. This is timing evidence and cannot exclude a simultaneous stream or storage fault. Monitoring interruptions appear separately. During recovery, a recent check can show Pending while publication or indexing finishes. A stale check, unverified index after ten minutes, or outstanding staging after an hour can show Unknown and retry. An unconfirmed handoff means persistence could not be established. A confirmed checkpoint can still have missing media. Unknown remains appropriate for insufficient evidence. Disabling monitoring leaves recording enabled and stops audit collection.
+
+![Simulated four-second gap during recorder reconfiguration](screenshots/recorder-interruption.png)
+
+## Recording duration and export
+
+In **Settings → Advanced → Recording Engine**, choose the buffer segment length and **Recording clip rotation interval (seconds)** together. The segment can be 2–30 seconds. The interval must span at least five nominal segments, in whole multiples up to 1800 seconds. For example, changing the segment from 5 to 7 seconds makes a 60-second interval invalid. Select **Use 63 s** or enter another multiple before saving.
+
+The interval is a target. With 5-second segments, 5 seconds of pre-roll and a 30-second interval, the first MP4 can run for roughly 35–40 seconds. Files rotate on closed segment boundaries. Event end and post-roll determine the last part.
+
+![Six nominal segments per recording clip](screenshots/clip-rotation.png)
+
+The optional environment values are `BUFFER_SEGMENT_SECONDS`, `MAX_CLIP_SECONDS` and `MAX_EXPORT_HOURS`. Omit the clip override to derive the smallest valid multiple at or above 120 seconds (126 for 7-second segments). Reset restores deployment defaults. An invalid explicit pair locks edits and logs a configuration error. Repair the deployment or the preserved settings file and restart. No database conversion or historic video rewrite is needed.
+
+Changing only the rotation interval applies at the next part or new event. Changing segment length drains and restarts the recorder. The journal retains the previous pre-roll and nominal segment length for queued media. A restart can interrupt capture. Recovered active footage is marked interrupted and fresh motion starts a separate episode. ONVIF freshness and post-roll remain independent. During long motion or post-roll the recorder waits for a closed successor and assigns each crossing segment to its preceding file. Keyframes, the first pre-roll and the last post-roll affect actual file length.
+
+On each visible day the timeline groups adjacent finalized parts from the same camera, even across motion event IDs, when the measured gap or overlap is at most 150 ms. Interruptions, missing parts and deleted clips break continuity. This display rule never changes the recorder, files or Recording Integrity evidence. Clock overlap alone does not prove that frames are duplicates, so stream copy preserves the original samples.
+
+Start anywhere in the sequence. **Download** prepares one MP4 for a closed multi-file sequence using the existing export limits and format checks. Wait for the export link below the timeline. During recording the button stays disabled. Single files download directly. For a sequence made up of separate events the download covers the selected day's group of files. Deletion and restore still apply to the original episode of the selected part.
+
+The timeline shows finalized footage separately from recording or processing ranges. Use the timeline to jump to a different part. Compatible fragmented MP4 files play through a sliding browser buffer. Individual-file fallback can pause on transitions. Select the next calendar day to follow an episode past midnight. Older recordings without an episode ID remain independent. Hiding, restoring and purging a closed episode affect its retained parts. Archive retention still acts on individual files. Incomplete groups may require index recovery before these actions are available.
+
+![Time selection in the archive timezone](screenshots/export-range.png)
+
+Expand **Export** below the timeline. Set both local dates and times in the indicated archive timezone, then use the movie button. The end is excluded. Choose past times and avoid repeated or nonexistent times at daylight-saving changes. Only indexed, finalized recordings are eligible. Retry after processing finishes if the newest recording is absent. Empty intervals are omitted. The default elapsed limit is 24 hours even if little motion occurred. Administrators can set 1–24 hours under **Advanced → Export**. This also limits event MP4 generation. For a longer episode, export a shorter interval.
+
+Export automatically includes the previous keyframe and runs up to the next keyframe when a selection starts or ends inside a recording. Existing clients may still send `align` with either value. The server ignores it. No settings changes are needed. The elapsed limit applies to the requested interval. Only authorized files intersecting that interval can contribute. Check the reported source times before sharing a download.
+
+Uncertain timing, reordered video, gaps or unsupported cuts can include a complete boundary recording. Additional footage across the job is limited to one hour. If this fails, use smaller ranges or individual downloads. Overlapping footage can repeat when a safe join cannot be established. Legacy times are estimates. Gaps contribute to unavailable time and are omitted from playback. The source span can therefore be much longer than the MP4. See [validation and limits](VALIDATION.md#episode-and-range-validation).
+
+## Recording buffer and recovery
+
+The Compose example mounts a dedicated, mode-0700 tmpfs at `/run/akealens-recording`. **Settings → Advanced → Recording Engine** enables the RAM buffer by default with a shared 250 MiB logical ceiling. Set `RAM_BUFFER_ENABLED` and `RAM_BUFFER_MIB` (16–4096) for deployment defaults. An application override can change the budget without restarting the RTSP stream. Docker/Linux sets the mount limit when no size is specified. It is commonly half the memory visible to the Linux kernel, including the Docker VM where applicable. This is a filesystem ceiling, allocated on demand, and is separate from the container memory limit. The effective buffer uses the actual mount capacity and Linux/cgroup headroom. tmpfs may use swap, which can still write to an SD card. At two 3 Mbit/s streams, 100 MiB represents about 140 seconds of aggregate footage before filesystem overhead and reserves. Use **Diagnostics** to see actual usage and fallback. Benchmark RAM can grow on demand while maintaining at least 10% available memory for each visible Linux and finite cgroup limit. An absolute safety floor and room for production can apply first. Disk fallback counts are mode/reason transitions, not segment counts.
+
+The recorder stores idle segments in tmpfs when available, then prunes expired footage. An unavailable mount, disabled setting, memory pressure or a full shared budget routes new data to the persistent buffer. The recorder can spill an open segment to disk while FFmpeg continues to stream-copy video. tmpfs may use Linux swap. The example requires no new capabilities. For custom Compose files, add the recording tmpfs alongside the existing mounts and recreate the container once. Existing Compose deployments without it use disk buffering.
+
+The Timeline shows provisional recording ranges, including during live viewing. The next successful refresh shows accepted recording activity. The dashed range indicates intended recording time. Playback, downloads, and archive actions become available when a clip is validated and indexed. The archive worker wakes after the event journal durably acknowledges the assembled clip. Storage retries and restart reconciliation still run in the background.
+
+The event journal records motion and its time window. Completed pre-roll and event segments are synced and atomically handed off on the persistent filesystem, including during long events and post-roll. The archive worker separately assembles, validates and publishes clips. On restart the recorder reconciles interrupted handoffs and tries to recover unfinished events. Recoverable source segments remain available for retry, and repeated assembly failures are retained under `buffer/quarantine`. Incomplete disk writes are retained as `.incomplete` for inspection.
+
+A power cut can lose footage in the open segment, footage whose event has yet to be detected and files still waiting to sync. Physical durability depends on the drive and filesystem honouring flushes. Shorter segments reduce the normal handoff interval and increase filesystem work. Keyframes, delayed notifications and slow storage affect the interval. Keep the persistent disk reserve of at least 1 GiB above expected recording and archive needs. The reserve does not apply to tmpfs.
+
+## Diagnostics and system capacity
+
+**System Health** shows whether services and cameras are running and highlights anything that needs attention. Expand the service and storage sections for the underlying evidence. An enabled camera may be online before its first ONVIF notification. Expand a camera for actual observations and separately dated manual tests. Run camera or remote tests after a relevant configuration change or when stored test evidence is stale. Optional CPU/SoC or Linux/cgroup readings appear only where supported. The current view refreshes every 30 seconds and keeps recent state transitions for 30 days.
+
+Choose 1080p or 1440p (2K) in **Diagnostics → Camera capacity**. **Quick Test** gives a preliminary estimate using fewer stages. **Full Benchmark** tests more stages, adds a brief burst of overlapping motion and live viewing, and can check skipped camera counts after a capacity limit if production and system load recover. Either test can be cancelled. Short recording windows usually allow the Quick Test to finish in a few minutes. Longer pre-roll, post-roll or segment settings extend the test, up to 15 minutes for Quick and 35 minutes for Full.
+
+Virtual cameras continuously buffer pre-encoded H.264/AAC over loopback RTSP. Motion rotates through cohorts of roughly a quarter of the virtual cameras, with at least one camera per cohort. Long configured post-roll windows can overlap. Every virtual camera in a passing stage must publish a clip through the real recorder and archive. A short live session, paced archive read and bounded stream-copy export add occasional user load. The details show CPU, memory, storage and recording measurements. CPU by process group is an estimate and can miss short-lived processes. Simulation overhead counts toward measured load.
+
+The result starts with the estimated number of additional cameras and shows how many are enabled, successfully tested and recommended in total. The recommended total is the highest fully passed total of real plus simulated cameras, multiplied by 0.90 and rounded down. Passing all attempted stages estimates capacity under the tested conditions without establishing the upper limit. Open **Advanced benchmark details** for stage evidence and limiting factors. Sustained host or container CPU load limits a stage at 70% mean or 85% p95 during regular load, with at least three elevated samples for the p95 criterion. A busy individual CPU core is reported as a warning. During synthetic load, the CPU protection stops the stage after at least six seconds of consecutive intervals averaging at least 95% host CPU or 95% container CPU. Samples normally span about two seconds and include the first elevated interval. Measured quota throttling retains its separate 12% threshold. A single burst resets the count when the load falls again. Missing or delayed measurements can end the run. Recording health, temperature, memory, storage and service protections apply throughout, including during bursts.
+
+The enabled cameras continue recording during the test. Synthetic work uses isolated directories and reserves limited RAM and disk space. A critical condition or production recording problem stops further load. The last result for each resolution is saved independently, and selecting the resolution displays it. Results from older methods, before a relevant configuration change, or older than 30 days are marked outdated. Local RTSP does not measure camera Wi-Fi, WAN, browser WebRTC decoding or long-term storage capacity. The recommendation is advisory.
+
+## Camera diagnostics and recording recovery
+
+See the [camera diagnostics screenshot](screenshots/camera-diagnostics.webp) for an example of the connection and authentication results.
+
+**Diagnostics** shows RTSP and ONVIF separately from Tapo API authentication. Choose the authentication method supported by the firmware. When a Tapo account password is saved, leave the masked field blank to reuse it. A successfully tested replacement is encrypted and shared with the camera's talkback configuration. Camera settings show verified controls with live readback. Capabilities depend on model and firmware. Numeric motion sensitivity levels 1–10 map to 10–100 in the Tapo API. Baby cry detection uses presets. Test a readback after changing values.
+
+If live or recorded video stops, start with the camera's network status, RTSP write progress, archive status, port access and free disk space. Invalid pending recordings stay available for diagnosis. Optional `QUARANTINE_KEEP_DAYS` and `QUARANTINE_QUOTA_GB` apply to completed quarantined events only.
+
+The index samples both ends of each clip and checks metadata and timing. Damage in the middle of a clip may be detectable only during playback. Files without reliable timing are listed separately from timeline events. See [validation](VALIDATION.md) for sample coverage and physical checks.
+
+
+## Troubleshooting
+
+| Symptom | Where to start |
+| --- | --- |
+| Compose reports a missing bind address or network | Check the project `.env`, host IPv4 and external network name. Run `docker compose config --quiet` from the deployment directory. |
+| The container is healthy but the archive is empty | Check that recording is enabled on **Cameras**. Verify RTSP, ONVIF, camera detection, the callback route to TCP 8081 and local free space in **Diagnostics → System Health**. Try **All motion** while testing event delivery. |
+| The live player falls back to HLS | Check the selected transport, `GO2RTC_LAN_IP` and TCP/UDP 8555 on the LAN. For remote access review [TURN troubleshooting](../TURN-SETUP.md#troubleshooting). Talkback requires WebRTC. |
+| A recording is missing or seems short | Compare the event time, archive time zone, camera permissions and deleted filter. Check pending work and [Recording Integrity](#recording-integrity) if it was active for the event. Monitoring cannot reconstruct observations from before it was enabled. |
+| The NAS is unavailable | Check staging space, queue and credentials in **Storage**. Keep the local catalog and key. Follow [SMB recovery](SMB.md#recovery-and-limitations). |
+| A diagnostic tab is missing | Sign in as administrator. Enable the relevant monitor in **Diagnostics → Diagnostic settings** and save. |
+
+When reporting a problem include the footer version and build, camera model and firmware, transport and approximate time with time zone. Review [diagnostic exports](RECORDER-DIAGNOSTICS.md) before sharing. Omit private names, addresses, credentials and camera footage.
+
+## Factory settings
+
+The authoritative field list is [runtime_settings.py](../source/akealens/runtime_settings.py). Change the field metadata there first. Update the commented ENV examples and the acceptance table in [test_factory_defaults.py](../tests/test_factory_defaults.py) together. These tests check type validation, the complete default snapshot and the deployment example. Recording Integrity uses INTEGRITY_DEFAULT in the same module and stores its explicit choice with SQLite audit epochs. NAS policy is configured per destination.
+
+For UI-managed fields, saved overrides take precedence over explicit environment values and then the factory baseline. Default labels show the reset baseline. ENV marks explicit deployment values. Reset removes saved overrides for the selected group. Diagnostics reset also disables Recording Integrity. Infrastructure keys and secrets remain outside UI reset. Review [upgrade behavior](../UPDATE.md) before resetting retention.
+
+The recording baseline is all motion, 10 seconds before, 25 seconds after, 6-second segments and 120-second rotation. New installations keep 30 days, reserve 2 GiB and have no total quota. See [the complete list](../akealens.env.example) for all ENV-backed controls. TURN and TURN over TLS are off. The HLS ceiling allocates no streams until requested.
+
+## Camera permissions and default credentials
+
+On **Users**, select an account from the list below the account actions, then set its camera permissions. On **Cameras**, choose a camera from the selector above its settings to manage the same permissions by camera. New cameras are available to all active accounts by default. Administrators always have access to every camera. To remove all access from an account, deactivate it. Deleting a user's last accessible camera requires confirmation and keeps their remaining exclusions.
+
+Open **Cameras → Camera credential defaults** to set the shared local camera account (RTSP/ONVIF) and the TP-Link password (Tapo API and talkback) independently. Enter each credential set or select an existing camera to copy its individual credentials. The Tapo account method uses the configured password with the username required by the local camera protocol. New cameras inherit configured defaults unless you choose individual credentials. Existing cameras retain their saved credentials until you opt them in. Review the affected cameras before saving a new default. A local credential change can restart recording connections for inheriting cameras. The encrypted database credentials require the same `ENCRYPTION_KEY` after migration or recovery.
+
+For a Tapo API authentication error, check the password and the camera's lockout state. Diagnostics lets you retry manually after the displayed wait. RTSP recording, ONVIF and live viewing continue when their own camera connection is working.
+
+## Persistent paths
+
+Keep `tapo.db`, `application-settings.json`, `capacity-result-*.json` and any legacy `capacity-result.json`, camera directories under `users/<namespace>/camera-<id>/` and the archive under `videos/<namespace>/camera-<id>/` or your configured archive mount. The camera ID and historical namespace remain stable. The current database schema is 20. Back up the entire data volume, the separate archive if present, both environment files, Compose overrides and any remote-access secrets together. Follow the [stopped snapshot procedure](../UPDATE.md#before-changing-the-running-service). Keep current and older deployment keys available for rollback.
+
+Use [validation](VALIDATION.md) for development commands and the [third-party notices](../THIRD_PARTY_NOTICES.md) before distributing source or images.
+
+### Recording Integrity
+
+**Diagnostics → Recording Integrity** independently looks for valid saved video when a camera reports movement. Use the date and camera filters to see how many expected recordings were verified, were missing or incomplete, remain unverified, or are still being checked. The total includes unverified and pending results. Use **Recording anomalies** to focus on problems and **All notifications** to include acknowledged entries. Open an incident for receipt times and evidence. **Advanced diagnostics** shows monitor operation and stream observations. Acknowledgement applies to all administrators and retains the history. [How alerts work](RECORDER-DIAGNOSTICS.md#recording-integrity-alerts). An empty selection has insufficient evidence for a coverage result.
+
+An administrator can change **Recording integrity monitoring** under **Diagnostics → Diagnostic settings**. It is off on a new installation. An existing explicit choice in the database survives an upgrade. Enable it and save to make the Recording Integrity tab available. Turning it off takes effect without restarting or interrupting recording, viewing, indexing or export. The monitor stops collecting data and checking archives. The page retains earlier results and lists the unmonitored time. Turning it back on starts a fresh observation period. Work still awaiting verification at the cutover is marked unverified, and a pre-roll that crosses the start of the new period cannot establish full-episode coverage. History follows the 30-day retention policy while monitoring is active. Older results keep their original verdicts and are labelled as using the earlier verification model, which could miss recorder decision failures.
+
+The verifier saves detection facts using local receipt time before deriving its own obligations. A valid positive signal from either recognized motion source can establish a detection obligation. Parallel confirmations share an episode. Persistent disagreements can leave the full interval unverified while individual receipt times can still be checked. In People only mode, an associated person transition can qualify a motion episode. On receipt, it can be within one second before motion, during motion, or up to one second after it stops while the episode remains open. Person detections alone never start or extend an episode.
+
+Checks run about once per minute and allow a bounded time for archiving and indexing. They compare actual video from the same camera with expected pre-roll, motion and post-roll. Timing comes from closed video segments and validated playback duration. A loss alert requires missing footage or a continuous gap of at least one second. Separate shorter gaps are never summed. See [timeline timing and coverage](TIMELINE-CLOCK.md) for the handling of older files and uncertain joins. If the archive is inaccessible or audit input is incomplete, results are marked unverified. The recorder and monitor share the notification transport, local clock, media index, host and storage. Physical movement or a transport failure that produces no receivable notification may go undetected.
+
+New recorder segments use fragmented MP4. During clip assembly, Akealens reads the video track’s sample timing from segment metadata and skips the media payload. It preserves discontinuities present in the segment clocks and uses the existing archive validation and index. A Healthy monitor can still show Unknown coverage if a clip lacks reliable source timing. An older archive or recovered partial assembly may remain Unknown even when the video is playable. An update keeps existing recordings and audit history and requires no reindexing.
+
+## Motion recording
+
+**All motion** keeps every motion episode. **People only** captures the same
+motion and pre-roll while the camera classifies it. An associated person
+notification keeps the whole episode, including earlier clips and pre-roll.
+People only requires the camera to send both motion and person notifications.
+Existing `MOTION_EVENTS=IsMotion` and `MOTION_EVENTS=IsMotion,IsPeople` values
+and equivalent saved settings map to All motion. `MOTION_EVENTS=IsPeople`
+and equivalent saved settings map to People only.
+
+Akealens uses the camera's `CellMotionDetector/Motion` `IsMotion` or
+`VideoSource/MotionAlarm` `State` notifications. It starts with the first
+observed motion source. It can prefer IsMotion upon observing it while the
+alternate source is inactive or reporting the same state in the same burst.
+The selected source stays in use across idle periods and is rediscovered
+after disconnect. Motion controls the start, post-roll and continuation.
+Repeated confirmations refresh motion. A person transition within one second
+before motion or up to one second into post-roll can qualify an episode.
+An initialized or repeatedly active person state cannot qualify a new episode.
+A camera that omits person-off notifications can consequently miss subsequent
+classifications until it reports an inactive person state or reconnects.
+
+Unqualified clips share the existing buffer and disk reserve. Per camera,
+the rolling staging window is limited to 30 minutes or 512 MiB, with room
+for the current segment and ring buffer. If the limit is exceeded, Akealens
+reports the condition and older unqualified footage can age out. A late
+qualification retains the footage still available, and Recording Integrity
+checks the full expected episode for gaps. Qualified footage survives a
+recorder restart through the existing motion journal. An interrupted episode
+with no recorded qualification is discarded. Recorded policy snapshots and
+the results of previous audit windows are preserved.
+
+**Motion state timeout** defaults to 300 seconds. ONVIF subscription renewal
+remains independent at about 255 seconds. If synchronization is enabled and
+motion is active without a confirmation, Akealens requests a snapshot after
+half the configured motion timeout, capped at 30 seconds. This leaves half
+the shortest supported timeout (15 seconds) for the response, and avoids
+waiting minutes with the default timeout. Only one request is made for that
+silence interval. Subscription and renewal can satisfy a nearby request.
+A successful SOAP response acknowledges the request. Actual initialized
+motion notifications are logged separately when observed, and a valid active
+or inactive notification updates recording state. If the camera does not
+respond, the configured motion timeout still applies.
+
+
+## Estimate how many cameras you can add
+
+Open **Diagnostics → Camera capacity** and select the resolution closest to the
+cameras you plan to add. The result gives an estimated number of additional
+cameras for the current installation. It shows the highest validated total,
+the recommended total and the number of enabled cameras separately. A limit
+at a higher test stage does not indicate a problem with the current cameras.
+
+Quick Test uses a shorter workload and a smaller range. Full Benchmark first
+measures the enabled cameras, then tries four additional streams. With plenty
+of headroom it can double the synthetic load. Near a limit it adds four, two
+or one stream depending on steady CPU use, available memory, storage
+responsiveness and temperature. High or rising temperature, tight storage
+space and heavy RAM-buffer usage can reduce the step. The existing equipment
+and recording safety thresholds apply. A CPU-only protection stop removes the
+synthetic load and requires both quiet system measurements and confirmation
+that production recording is healthy before testing a lower untested count.
+Recovery is required even if the last failed and passed counts are adjacent.
+A critical condition, failed recovery or cancellation leaves only preliminary
+evidence. If there is time to finish safely after recovery but insufficient
+time to test the middle count, the report marks the untested range. When all
+attempted loads pass, the highest validated count is a lower bound.
+
+The recommendation is 90% of the highest fully passed total, rounded down.
+Subtract the number of enabled cameras and use zero if that difference is
+negative. This is a margin in camera count. CPU, storage and memory reserves
+depend on the workload. Retest after adding cameras or changing stream,
+recording, storage or hardware settings. The test adds temporary load and
+can be cancelled. It uses local streams and the existing recording,
+playback and export pipeline. Camera Wi-Fi and remote access remain outside
+the test. The detailed results include measured quota throttling, storage
+responsiveness, temperature and recording tmpfs availability. Only a
+reported fallback counts as a disk fallback.
+
+For existing remote installations, review [the optional TURN quota update and rollback](../TURN-SETUP.md#updating-the-allocation-limit). The application does not rewrite private configuration or restart coturn.

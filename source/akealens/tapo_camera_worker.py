@@ -1,0 +1,171 @@
+"""Isolated, bounded Tapo control process. No raw camera replies or secrets leave it."""
+import contextlib
+import json
+import logging
+import sys
+
+from .camera_controls import BABY_LEVELS, CONTROLS, DETECTORS
+from .tapo_local.errors import CameraError, Lockout, SettingRejected, UnsupportedSetting
+
+
+def basic_info(raw):
+    if not isinstance(raw, dict):
+        return {}
+    if isinstance(raw.get('device_info'), dict):
+        raw = raw['device_info'].get('basic_info', {})
+    if not isinstance(raw, dict):
+        return {}
+    aliases = {'model': ('device_model', 'model'), 'hardware': ('hw_version', 'hw_ver'),
+               'firmware': ('sw_version', 'fw_ver', 'firmware_version'),
+               'mac': ('mac', 'mac_address')}
+    return {key: str(raw[k])[:120] for key, keys in aliases.items()
+            for k in next(([k] for k in keys if isinstance(raw.get(k), (str, int))), [])}
+
+
+def detector(raw, kind):
+    if not isinstance(raw, dict) or raw.get('enabled') not in ('on', 'off'):
+        return None
+    value = raw.get('digital_sensitivity' if kind == 'motion' else 'sensitivity')
+    if kind == 'baby':
+        return {'enabled': raw['enabled'] == 'on', 'sensitivity': value if value in BABY_LEVELS else None}
+    if not isinstance(value, (int, str)) or isinstance(value, bool) or not str(value).isdigit():
+        value = None
+    else:
+        value = int(value)
+        if not 0 <= value <= 100:
+            value = None
+    return {'enabled': raw['enabled'] == 'on', 'sensitivity': value}
+
+
+def read_setting(camera, kind):
+    spec = (DETECTORS if kind in DETECTORS else CONTROLS)[kind]
+    try:
+        raw = camera.read(spec)
+        if kind in DETECTORS:
+            return detector(raw, kind)
+        value = str(raw[spec.field])
+        if value in spec.options:
+            return value
+    except (SettingRejected, KeyError, TypeError):
+        # Firmware may reject an individual feature while the session remains valid.
+        return None
+
+
+def apply(camera, kind, payload, night_modes):
+    current = read_setting(camera, kind)
+    if current is None:
+        return 'camera_info_unavailable'
+    if kind in DETECTORS:
+        spec = DETECTORS[kind]
+        requested = payload.get('sensitivity')
+        expected = dict(current, enabled=payload['enabled'])
+        fields = {'enabled': 'on' if expected['enabled'] else 'off'}
+        if requested is not None:
+            if current['sensitivity'] is None:
+                return 'camera_info_unavailable'
+            expected['sensitivity'] = requested
+            if requested != current['sensitivity']:
+                fields[spec.field] = str(requested)
+    else:
+        spec = CONTROLS[kind]
+        expected = payload['value']
+        if kind == 'night_vision' and expected not in night_modes:
+            return 'camera_info_unavailable'
+        fields = {spec.field: expected}
+        if kind == 'alarm':
+            raw = camera.read(spec)
+            for key in ('alarm_mode', 'alarm_type', 'light_type'):
+                if key in raw:
+                    fields[key] = raw[key]
+    if expected != current:
+        try:
+            camera.write(spec, fields)
+        except UnsupportedSetting:
+            return 'camera_info_unavailable'
+        except SettingRejected:
+            return 'camera_info_unverified'
+    return 'camera_info_saved' if read_setting(camera, kind) == expected else 'camera_info_unverified'
+
+
+def run(payload, factory):
+    kind = payload.get('kind')
+    if kind is not None:
+        if kind in DETECTORS:
+            value = payload.get('sensitivity')
+            if value is not None:
+                if kind == 'baby':
+                    valid = value in BABY_LEVELS
+                else:
+                    valid = type(value) is int and str(value) in DETECTORS[kind].options
+                if not valid:
+                    raise ValueError('unsupported sensitivity level')
+            if type(payload.get('enabled')) is not bool:
+                raise ValueError('invalid enabled state')
+        elif kind not in CONTROLS or payload.get('value') not in CONTROLS[kind].options:
+            raise ValueError('unsupported setting')
+    camera = factory(payload['host'], payload['user'], payload['password'], payload.get('cloud_password', ''))
+    try:
+        result = {'info': basic_info(camera.basicInfo)}
+        modes = camera.night_modes() if read_setting(camera, 'night_vision') is not None else []
+        result['night_modes'] = [mode for mode in CONTROLS['night_vision'].options if mode in modes]
+        if kind is not None:
+            result['message'] = apply(camera, kind, payload, result['night_modes'])
+        for key in (*DETECTORS, *CONTROLS):
+            result[key] = read_setting(camera, key)
+        if result['night_vision'] not in result['night_modes']:
+            result['night_vision'] = None
+        return result
+    finally:
+        camera.close()
+
+
+def restrict_connections(host):
+    # Keep normal Python network calls pinned to the validated IPv4/port.
+    # This is defense in depth, not an OS-level sandbox.
+    def audit(event, args):
+        if event == 'socket.connect':
+            address = args[1]
+            if not isinstance(address, tuple) or address[:2] != (host, 443):
+                raise PermissionError('camera control target not allowed')
+        elif event == 'socket.getaddrinfo' and args[0] != host:
+            raise PermissionError('camera control name resolution not allowed')
+    sys.addaudithook(audit)
+
+
+def failure_result(exc):
+    """Only fixed, translated keys and validated lockout delays cross stdout."""
+    if isinstance(exc, CameraError):
+        result = {'error': exc.message_key}
+        if isinstance(exc, Lockout) and exc.retry_after is not None:
+            result['retry_after'] = exc.retry_after
+        return result
+    if isinstance(exc, ImportError):
+        return {'error': 'camera_info_dependency'}
+    import requests
+    if isinstance(exc, (requests.Timeout, TimeoutError)):
+        return {'error': 'camera_info_timeout'}
+    if isinstance(exc, requests.ConnectionError):
+        return {'error': 'camera_info_connectivity'}
+    if isinstance(exc, (requests.RequestException, ValueError, KeyError, TypeError, IndexError)):
+        return {'error': 'camera_info_protocol'}
+    return {'error': 'camera_info_failed'}
+
+
+def main():
+    # The dependency may log protocol bodies and URLs containing session tokens.
+    # This isolated process publishes only sanitized JSON (stderr is discarded).
+    logging.disable(logging.CRITICAL)
+    try:
+        payload = json.load(sys.stdin)
+        restrict_connections(payload['host'])
+        with contextlib.redirect_stdout(sys.stderr):
+            from .tapo_local.client import Camera
+            result = run(payload, Camera)
+    except Exception as exc:
+        result = failure_result(exc)
+    # stdout is an internal JSON channel; no third-party exception text is returned.
+    print(json.dumps(result))
+
+
+if __name__ == '__main__':
+    main()

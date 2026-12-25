@@ -1,0 +1,51 @@
+name: Independent image
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build locally for the native runner
+        run: docker build --pull --no-cache -t akealens:smoke -f Dockerfile ./source
+      - name: Pinned coturn startup and private UDP security smoke
+        run: bash tests/image/turn_smoke.sh
+      - name: Shared hostname with isolated Traefik TLS contexts
+        run: bash tests/image/shared_proxy_smoke.sh
+      - name: Active recording SIGTERM and recovery
+        run: bash tests/image/active.sh
+      - name: Fresh install, media and restart
+        run: bash tests/image/smoke.sh
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: before
+      - name: Reopen a fixture created with the previous application source
+        run: bash tests/image/smoke.sh before/source
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies and Chromium
+        run: |
+          python -m pip install -c source/constraints.txt -r source/requirements.txt -r source/requirements-camera.txt playwright
+          python -m playwright install --with-deps chromium
+          command -v ffmpeg >/dev/null || sudo apt-get install -y ffmpeg
+          ffmpeg -version
+      - name: Single Traefik with shared hostname and dedicated TLS entrypoints
+        run: python tests/image/single_proxy_smoke.py
+      - name: Run full discovery and mobile browser scenario
+        run: |
+          python -m unittest discover -s tests
+          TEST_LANG=th TEST_ROLE=user TEST_MOBILE=1 python tests/test_browser_mock.py
+          TEST_TURN=1 TEST_LANG=en TEST_ROLE=user TEST_MOBILE=1 python tests/test_browser_mock.py

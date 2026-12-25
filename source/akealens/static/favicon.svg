@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="Akealens">
+  <rect width="192" height="192" rx="42" fill="#102b39"/>
+  <circle cx="96" cy="96" r="64" fill="#183d4b" stroke="#7ce6d9" stroke-width="4"/>
+  <g fill="#35d4c2" stroke="#102b39" stroke-width="2" stroke-linejoin="round">
+    <path d="M96 34 A62 62 0 0 1 149.7 65 L112 65 L79 38 Z" transform="rotate(0 96 96)"/>
+    <path d="M96 34 A62 62 0 0 1 149.7 65 L112 65 L79 38 Z" transform="rotate(60 96 96)"/>
+    <path d="M96 34 A62 62 0 0 1 149.7 65 L112 65 L79 38 Z" transform="rotate(120 96 96)"/>
+    <path d="M96 34 A62 62 0 0 1 149.7 65 L112 65 L79 38 Z" transform="rotate(180 96 96)"/>
+    <path d="M96 34 A62 62 0 0 1 149.7 65 L112 65 L79 38 Z" transform="rotate(240 96 96)"/>
+    <path d="M96 34 A62 62 0 0 1 149.7 65 L112 65 L79 38 Z" transform="rotate(300 96 96)"/>
+  </g>
+  <circle cx="96" cy="96" r="33" fill="#102b39" stroke="#7ce6d9" stroke-width="3"/>
+  <circle cx="96" cy="96" r="15" fill="#35d4c2"/>
+  <circle cx="90" cy="90" r="5" fill="#d0fff9"/>
+</svg>

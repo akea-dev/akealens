@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Speicher") }} · Akealens{% endblock %}
+{% block page_title %}{{ t('Speicher') }}{% endblock %}
+{% block content %}
+<section class="nvr-page admin-overview storage-page">
+
+  {% if problem %}<p class="alert alert-warning" role="alert">{{ t("Ein Teil der Speicherstatistik konnte nicht gelesen werden.") }}</p>{% endif %}
+  <section class="card app-card">
+    <h2 class="h5">{{ t("LOKALER DATENTRÄGER") }}</h2>
+    {% if disk_percent is not none %}
+    <h3 class="h4">{{ disk_used }} <small class="text-muted">{{ t("disk_used", total=disk_total) }}</small></h3>
+    <meter min="0" max="100" value="{{ disk_percent }}" class="value-bar local-meter" aria-label="{{ t('Datenträgerbelegung') }}">{{ disk_percent }} %</meter>
+    <p class="mb-1">{{ t("disk_free", percent=disk_percent, free=disk_free) }}</p>
+    {% else %}<p>{{ t("Datenträgerstatus nicht verfügbar.") }}</p>{% endif %}
+    <p class="text-muted mb-0">{{ t("shared_storage_note") }}</p>
+  </section>
+  {% with edit_nas=true %}{% include 'network.html' %}{% endwith %}
+  <div class="storage-metrics">
+    {% for label,value in [('archive_total',usage),('Dateien',count),('Älteste Aufnahme',oldest or '–'),('Heute gespeichert',today_bytes)] %}
+    <div class="card app-card"><span class="text-muted">{{ t(label) }}</span><strong>{{ value }}</strong></div>
+    {% endfor %}
+  </div>
+  {% if extra %}<p class="text-muted">{{ t("archive_extra") }} · {{ extra }}</p>{% endif %}
+  <p class="text-muted">{{ t("duration_index", duration=duration_label if indexed_count else "–", indexed=indexed_count, count=count) }}</p>
+  <section class="card app-card">
+    <h2 class="h5">{{ t("Aufnahmen je Kamera") }}</h2>
+    <ul class="storage-cameras">
+      {% for camera in cameras %}
+      <li>
+        <div class="storage-camera-line"><strong>{{ camera.name }}</strong><span>{{ camera.used }} · {{ t("Dateien") }}: {{ camera.count }}</span></div>
+        {% if camera.share is defined and camera.share is not none %}
+        <div class="storage-camera-share">{{ t('storage_archive_share') }} · <strong data-percent="{{ camera.share }}">{{ camera.share }} %</strong></div>
+        <meter class="value-bar archive-meter" min="0" max="100" value="{{ camera.share }}" aria-label="{{ t('storage_archive_share') }} · {{ camera.name }}">{{ camera.share }} %</meter>
+        {% endif %}
+      </li>
+      {% else %}<li>{{ t("Noch keine Kamera vorhanden.") }}</li>{% endfor %}
+    </ul>
+  </section>
+  <div class="storage-details-grid">
+    <section class="card app-card">
+      <h2 class="h5">{{ t("shared_retention") }}</h2>
+      <p>{{ t("retention_current", keep=t("retention_days", days=keep) if keep else t("unbegrenzt"), quota=(quota|string ~ " GiB") if quota else t("unbegrenzter Speicher")) }}</p>
+      <div class="nvr-button-group">
+        <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page', _anchor='settings_category_retention') }}">{{ t('settings_category_retention') }}</a>
+        <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page', tab='advanced', _anchor='settings_category_storage_protection') }}">{{ t('settings_category_storage_protection') }}</a>
+      </div>
+    </section>
+    <section class="card app-card"><h2 class="h5">{{ t("quarantine_title") }}</h2><p>{{ t("quarantine_usage", count=quarantine_count|default(0), size=quarantine_size|default("–")) }}</p><p class="text-muted mb-0">{{ t("quarantine_note") }}</p></section>
+  </div>
+  <section class="card app-card"><h2 class="h5">{{ t('Dateiansicht') }}</h2><p class="text-muted">{{ t('archive_utility_help') }}</p><a href="{{ url_for('home',view='list') }}" class="btn btn-neutral btn-sm">{{ t('Dateiansicht') }}</a></section>
+</section>
+{% endblock %}

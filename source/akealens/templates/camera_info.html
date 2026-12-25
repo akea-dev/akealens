@@ -1,0 +1,107 @@
+{% set setup = camera_setup(camera) if camera_setup is defined else {'checks':{},'mode':none} %}
+{% set verified = setup.checks.get(setup.mode) %}
+{% set data = data or (verified.data if verified else {}) %}
+<section id="camera-controls" aria-label="{{ t('camera_info_title') }}">
+  <div class="card app-card">
+    <h2 class="h5">{{ t('camera_info_connection') }}</h2>
+    <p>{{ t('setting_motion') }} · {{ t('cam_audio') }} · {{ t('cam_image') }}</p>
+    <p class="text-muted">{{ t('camera_info_intro') }}</p>
+    <p>{{ t('Address') }}: <code>{{ camera.host }}:443</code></p>
+    {% if verified %}
+    <p>{{ t('setup_verified') }} · {{ t('camera_info_tapo_account' if setup.mode=='tapo' else 'camera_info_local_account') }} · {{ verified.at|session_date }}</p>
+    <form method="post" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-primary" name="action" value="read">{{ t('camera_info_read') }}</button>
+    </form>
+    {% else %}<p>{{ t('setup_api_help') }}</p>{% endif %}
+    <a href="{{ url_for('setup_checks', _anchor='camera-' ~ camera.id) }}">{{ t('diagnostics') }}</a>
+    {% set auth_feedback = data if data.error else setup.auth_block %}
+    {% if auth_feedback and auth_feedback.error %}<p class="alert alert-danger mt-3" role="alert">{{ t(auth_feedback.error) }}{% if auth_feedback.retry_after %} {{ t('camera_info_retry_after', seconds=auth_feedback.retry_after) }}{% elif auth_feedback.app_retry_after %} {{ t('camera_info_app_retry_after', seconds=auth_feedback.app_retry_after) }}{% endif %}</p>{% endif %}
+    {% if data.message %}<p class="alert alert-{{ 'success' if data.message=='camera_info_saved' else 'warning' }} mt-3" role="status">{{ t(data.message) }}</p>{% endif %}
+  </div>
+  {% if 'info' in data %}
+  <div class="card app-card">
+    <h2 class="h5">{{ t('camera_info_device') }}</h2>
+    <dl class="settings-infra">
+      {% for key,label in [('model','camera_info_model'),('hardware','camera_info_hardware'),('firmware','camera_info_firmware'),('mac','camera_info_mac')] %}
+      <dt>{{ t(label) }}</dt><dd>{{ data.info.get(key,'–') }}</dd>
+      {% endfor %}
+    </dl>
+  </div>
+  {% for kind,label in [('motion','setting_motion'),('person','setting_people'),('pet','cam_pet'),('vehicle','cam_vehicle'),('baby','cam_baby')] %}
+  {% set detection=data.get(kind) %}
+  {% if detection is none and kind in ('motion','person') %}
+  <p class="text-muted">{{ t(label) }} · {{ t('camera_info_unavailable') }}</p>
+  {% elif detection is not none %}
+  <div class="card app-card">
+    <h2 class="h5">{{ t(label) }}</h2>
+    <form method="post" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="settings-grid">
+        <div><label for="{{ kind }}-enabled">{{ t('Status:') }}</label>
+          <select id="{{ kind }}-enabled" name="enabled" class="form-control">
+            <option value="on" {% if detection.enabled %}selected{% endif %}>{{ t('Aktiv') }}</option>
+            <option value="off" {% if not detection.enabled %}selected{% endif %}>{{ t('Deaktiviert') }}</option>
+          </select>
+        </div>
+        {% if kind == 'baby' and detection.sensitivity is not none %}
+        <div><label for="baby-sensitivity">{{ t('cam_sensitivity') }}</label>
+          <select id="baby-sensitivity" name="sensitivity" class="form-control">
+            {% for value in ('low','medium','high') %}
+            <option value="{{ value }}" {% if detection.sensitivity==value %}selected{% endif %}>{{ t('cam_' ~ value) }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% elif detection.sensitivity is not none %}
+        <div><label for="{{ kind }}-sensitivity">{{ t('camera_info_sensitivity') }}</label>
+          <select id="{{ kind }}-sensitivity" name="sensitivity" class="form-control">
+            {% if detection.sensitivity not in range(10,101,10) %}
+            <option value="" selected>{{ t('camera_info_sensitivity_keep',value=detection.sensitivity) }}</option>
+            {% endif %}
+            {% for level in range(1,11) %}
+            <option value="{{ level*10 }}" {% if detection.sensitivity==level*10 %}selected{% endif %}>{{ level }}</option>
+            {% endfor %}
+          </select>
+          <small class="text-muted">{{ t('camera_info_sensitivity_note',value=detection.sensitivity) }}</small>
+        </div>
+        {% endif %}
+      </div>
+      <label class="settings-check"><input type="checkbox" name="confirm" value="yes" required> {{ t('camera_info_confirm') }}</label>
+      <button class="btn btn-primary" name="action" value="{{ kind }}" type="submit">{{ t('camera_info_apply') }}</button>
+    </form>
+  </div>
+  {% endif %}
+  {% endfor %}
+  {% for group, kinds in [('cam_audio',['mic_volume','mic_mute','mic_noise','speaker_volume','alarm','led']), ('cam_image',['day_night','night_vision','flip','white_light'])] %}
+  {% set available = namespace(keys=[]) %}
+  {% for kind in kinds if data.get(kind) is not none %}
+    {% set available.keys = available.keys + [kind] %}
+  {% endfor %}
+  {% if available.keys %}
+  <div class="card app-card">
+    <h2 class="h5">{{ t(group) }}</h2>
+    {% for kind in available.keys %}
+    <form method="post" class="mb-3" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="confirm" value="yes">
+      <label for="control-{{ kind }}">{{ t('cam_' ~ kind) }}</label>
+      {% if kind in ('mic_volume','speaker_volume') %}
+      <input class="form-control" type="number" id="control-{{ kind }}" name="value" min="0" max="100" required value="{{ data[kind] }}">
+      {% else %}
+      <select class="form-control" id="control-{{ kind }}" name="value">
+        {% for value in (data.night_modes if kind=='night_vision' else controls[kind].options) %}
+        {% set label = ('cam_day' if value=='off' else 'cam_night') if kind=='day_night' and value!='auto' else 'cam_' ~ value %}
+        <option value="{{ value }}" {% if data[kind]==value %}selected{% endif %}>{{ t(label) }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <button class="btn btn-primary btn-sm" name="action" value="{{ kind }}">{{ t('camera_info_apply') }}</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-muted">{{ t(group) }} · {{ t('camera_info_unavailable') }}</p>
+  {% endif %}
+  {% endfor %}
+  {% endif %}
+</section>

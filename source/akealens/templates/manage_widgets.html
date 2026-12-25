@@ -1,0 +1,31 @@
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+{% macro admin_password() %}<label class="manage-confirm">{{ t('admin_confirm_password') }}<input class="form-control" type="password" name="admin_confirm_password" autocomplete="current-password" maxlength="512" required></label>{% endmacro %}
+{% macro icon(name) %}<span class="mi" aria-hidden="true">{{ name }}</span>{% endmacro %}
+{% macro action(id, label, icon_name, url, danger=false, subject=none, primary=false) %}
+<button type="button" class="btn {{ 'btn-danger' if danger else 'btn-primary' if primary else 'btn-neutral' }} btn-sm" data-manage-open="{{ id }}">{{ icon(icon_name) }} {{ label }}</button>
+<dialog class="manage-dialog" id="{{ id }}" aria-labelledby="{{ id }}-title{% if subject %} {{ id }}-subject{% endif %}">
+  <h3 id="{{ id }}-title">{{ label }}</h3>
+  {% if subject %}<p class="dialog-subject" id="{{ id }}-subject">{{ subject }}</p>{% endif %}
+  <form action="{{ url }}" method="post">
+    {{ csrf() }}{{ caller() }}{{ admin_password() }}
+    <div class="nvr-button-group"><button type="button" class="btn btn-neutral" data-manage-close>{{ t('Close') }}</button><button class="btn {{ 'btn-danger' if danger else 'btn-primary' }}" type="submit">{{ label }}</button></div>
+  </form>
+</dialog>
+{% endmacro %}
+{% macro permission_check(key, label, allowed, disabled=false, status='') %}
+<label class="manage-permission-row">
+  {% if not disabled %}<input type="hidden" name="shown" value="{{ key }}">
+    {% if allowed %}<input type="hidden" name="previously_allowed" value="{{ key }}">{% endif %}
+  {% endif %}
+  <input type="checkbox" name="allowed" value="{{ key }}"{% if allowed %} checked{% endif %}{% if disabled %} disabled{% endif %}>
+  <strong>{{ label }}</strong>{% if status %}<small>{{ status }}</small>{% endif %}
+</label>
+{% endmacro %}
+{% macro permission_submit() %}
+<button type="button" class="btn btn-primary btn-sm" data-manage-open="permission-confirm">{{ t('Save') }}</button>
+<dialog class="manage-dialog" id="permission-confirm" aria-labelledby="permission-confirm-title">
+  <h3 id="permission-confirm-title">{{ t('camera_permissions') }}</h3>
+  {{ admin_password() }}
+  <div class="nvr-button-group"><button type="button" class="btn btn-neutral" data-manage-close>{{ t('Close') }}</button><button class="btn btn-primary" type="submit">{{ t('Save') }}</button></div>
+</dialog>
+{% endmacro %}

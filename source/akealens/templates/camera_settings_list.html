@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% from 'camera_picker.html' import picker, add_camera with context %}
+{% block title %}{{ t('Kameras') }} · Akealens{% endblock %}
+{% block page_title %}{{ t('Kameras') }}{% endblock %}
+{% block page_actions %}{{ add_camera() }}{% endblock %}
+{% block content %}
+<section class="nvr-page">
+  {{ picker(cameras) }}
+  {% if not cameras %}<div class="card app-card"><p class="mb-0">{{ t('Keine Kamera vorhanden.') }}</p></div>{% endif %}
+</section>
+{% endblock %}

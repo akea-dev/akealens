@@ -1,0 +1,89 @@
+# Akealens
+
+Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras. It records events to local storage and brings live view, camera controls and archive playback together in a browser. Normal recording keeps the camera's H.264 video without re-encoding it.
+
+Version [**1.0.0**](VERSION) · Build [26Q4.1-beta.7](BUILD) · [Changelog](CHANGELOG.md)
+
+The product version follows MAJOR.MINOR.PATCH. Beta builds use YYQq.n-beta.b, where the year and quarter identify the series, n counts releases in that quarter and b counts beta builds for that release. The page footer and live diagnostic reports show both values. Frontend refreshes use a separate content hash.
+
+- Keep recordings local or configure [SMB storage](docs/SMB.md) for primary storage, backup or age-based archiving. Read the retention and recovery notes before enabling it.
+- Review a motion event as its parts become available. Download a finished event or [export a camera and time range](docs/INSTALLATION.md#recording-duration-and-export).
+  The export can start earlier or end later to keep selected footage. Check the reported source times before sharing.
+- Watch HD/SD live video with WebRTC or use the HLS fallback. Use pan, tilt and two-way audio on supported cameras.
+- Record ONVIF motion with configurable pre-roll, post-roll and retention. Optionally keep only motion episodes with camera-detected people. The shared RAM buffer reduces idle writes and saves motion segments to persistent storage as they close.
+- Share cameras with local administrator and user accounts. Administrators can restore hidden clips or confirm permanent deletion.
+- Use the interface in English, German, French, Italian, Spanish, Russian, Thai or Simplified Chinese.
+
+## Tested hardware
+
+The project has been tested with **Tapo C200 and C210** cameras and on a **Raspberry Pi 4 running 64-bit Linux**. Other Tapo models with RTSP/ONVIF may work. Detection events, pan and tilt, camera settings and talkback depend on the firmware and configuration. The camera may require the Tapo app for initial setup. See the tested scenarios and remaining hardware checks in the [validation guide](docs/VALIDATION.md).
+
+## Documentation
+
+| Task | Guide |
+| --- | --- |
+| Set up the recorder | [LAN installation](docs/INSTALLATION.md#new-lan-installation) · [First recording](docs/INSTALLATION.md#3-start-and-record-an-event) · [Factory settings](docs/INSTALLATION.md#factory-settings) |
+| Understand the architecture | [Camera connections and ports](docs/INSTALLATION.md#camera-connectivity) · [Streaming and recording](docs/LIVE-STREAMING.md#streaming-and-recording) |
+| Find, save or delete footage | [File view](docs/INSTALLATION.md#file-view) · [Time-range export](docs/INSTALLATION.md#recording-duration-and-export) · [SMB storage](docs/SMB.md) |
+| Manage access | [Camera permissions](docs/INSTALLATION.md#camera-permissions-and-default-credentials) · [Optional remote access](TURN-SETUP.md) |
+| Investigate a problem | [Troubleshooting](docs/INSTALLATION.md#troubleshooting) · [Live streaming](docs/LIVE-STREAMING.md) · [Recorder diagnostics](docs/RECORDER-DIAGNOSTICS.md) |
+| Maintain an installation | [Backup, update and rollback](UPDATE.md) · [Hardware checks](docs/VALIDATION.md#physical-raspberry-pi-and-camera-acceptance) |
+
+## Quick start
+
+Use a 64-bit Linux host (AMD64 or ARM64), Docker Engine with Compose v2, local archive storage, a Tapo camera account and an HTTPS reverse proxy on your LAN.
+
+1. Follow the [installation guide](docs/INSTALLATION.md) through step 2. Set `AKEALENS_BIND_IP` in the Compose project’s `.env` and application settings in `akealens.env`. Prepare the persistent storage directory and external proxy network before starting.
+2. Build and start Akealens.
+
+   ```sh
+   docker compose build akealens
+   docker compose up -d --no-build
+   docker compose ps
+   docker compose exec akealens python -m akealens create-admin
+   ```
+
+3. Once `create-admin` confirms account creation, sign in over HTTPS. Choose **Cameras → Add camera**, enter the local camera account and select **Continue**. Run **Test connection** on the camera page to enable recording. Trigger motion, allow time for post-roll and play the finished recording.
+
+Keep backend HTTP and camera ports private. For an existing installation, preserve the data, keys and deployment settings and follow the [update and rollback guide](UPDATE.md). For optional access over the Internet, follow the [HTTPS client-certificate and TURN guide](TURN-SETUP.md).
+
+## Interface
+
+![Akealens live player with camera controls, timeline and calendar](docs/screenshots/timeline.webp)
+
+These screenshots show version 1.0.0, build 26Q4.1-beta.7, with simulated events and an AI-generated garden scene in the player.
+
+- [Mobile timeline](docs/screenshots/mobile.webp) and [navigation menu](docs/screenshots/menu.webp)
+- [Recording clip rotation interval](docs/screenshots/clip-rotation.png) and [range export](docs/screenshots/export-range.png)
+- [Pending recorder changes](docs/screenshots/recorder-pending.png) and [interruption evidence](docs/screenshots/recorder-interruption.png)
+- [Recording settings](docs/screenshots/settings.webp) and [storage overview](docs/screenshots/storage.webp)
+- [System health](docs/screenshots/setup-check.webp), [camera diagnostics](docs/screenshots/camera-diagnostics.webp), [recording integrity](docs/screenshots/recording-integrity.webp) and [camera capacity](docs/screenshots/ux-82/capacity.webp).
+- [Screenshot gallery](docs/screenshots/ux-82/README.md) with desktop, tablet and mobile examples in both themes.
+
+## Recording and monitoring defaults
+
+New installations record all motion with 10 seconds of pre-roll and 25 seconds of post-roll. Local retention starts at 30 days with a 2 GiB free-space reserve. Review **Settings** before relying on the archive. Space pressure can remove recordings earlier.
+
+**Diagnostics → System Health** is available immediately. To verify saved footage against received events, enable **Recording integrity monitoring** under **Diagnostics → Diagnostic settings**. The separate **Recorder diagnostics** switch enables incident reports. Both are off by default. See the [48-hour observation guide](docs/RECORDER-DIAGNOSTICS.md#observe-for-48-hours).
+
+## Camera ping history
+
+Camera ping monitoring defaults to on. Use **Diagnostics → Diagnostic settings → Camera ping monitoring** to change it live. Saved choices override `PING_HISTORY`. An explicit 0 remains off because an old sample value is indistinguishable from a deliberate opt-out. On upgrade remove an inherited stock line or enable it in Diagnostic settings. **Diagnostics → System Health → Cameras → Ping** retains the previous 24 hours. A background task uses Linux ICMP datagram sockets and each active camera worker’s validated address. No ping binary, raw socket or extra container capability is needed. If the runtime denies ICMP, the panel reports that monitoring is unavailable.
+
+The task staggers probes about five seconds apart per camera. Each completed two-minute window shows local start time, average latency of successful replies, replies over attempts and the percentage unanswered. Skipped probes do not count. The separate `ping-history.sqlite3` file keeps 24 hours of summaries while monitoring runs. Busy storage can leave blank windows. The main database is unchanged.
+
+A camera can ignore pings while recording normally. Recording Integrity can mention repeated misses in an overlapping window if the camera has also answered pings. These observations cannot establish the cause of a gap, change its verdict or trigger recovery.
+
+## Feedback and security
+
+Use [GitHub Issues](https://github.com/akea-dev/akealens/issues) for bug reports and feature requests. Include the build number and steps to reproduce the problem. Remove credentials, network details and identifiable footage before posting.
+
+For suspected vulnerabilities, follow the [private reporting instructions](SECURITY.md). Please keep security reports out of public issues.
+
+## Credits and licensing
+
+Copyright © 2026 Akealens contributors. Akealens is free software under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). You may use, modify and redistribute it under those terms. It is provided without warranty to the extent permitted by law.
+
+Akealens is a modified version of [Tapo Uploader by Luigi Elle Balotta](https://github.com/LuigiElleBalotta/tapo-uploader). Changes in 2026 include local recording, camera control, storage and the web interface. The [original MIT notice](source/licenses/tapo-uploader-MIT.txt) and [third-party terms](THIRD_PARTY_NOTICES.md) remain in effect. This release supplies source and bundled assets. Users build the image locally. No codec patent clearance is implied.
+
+TP-Link and Tapo are third-party trademarks. Akealens is an independent project with no affiliation or endorsement.

@@ -1,0 +1,2 @@
+{% macro result_icon(icon) %}<span class="result-icon" aria-hidden="true"><span class="mi">{{ icon }}</span></span>{% endmacro %}
+{% macro local_time(timestamp) %}<time data-local-time="{{ timestamp }}" title="{{ timestamp|audit_date }}">{{ timestamp|audit_date }}</time>{% endmacro %}

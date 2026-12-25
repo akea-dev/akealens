@@ -1,0 +1,67 @@
+{% from 'setting_help.html' import info, category_card, checkbox, save_actions with context %}
+{% if tab=="tools" %}
+{% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}
+<form method="post" action="{{ url_for('diagnostic_options') }}" class="settings-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% call category_card('settings_category_monitoring', load_error) %}
+    {% for key, checked, default_value in [('ping_history',ping_enabled,defaults.ping_history), ('integrity_enabled',integrity_enabled,integrity_default), ('rec_enabled',incidents.enabled,defaults.rec_enabled)] %}
+    <div class="settings-field" {% if key=='rec_enabled' %}id="recorder-diagnostics" data-enabled="{{ incidents.enabled|int }}"{% elif key=='integrity_enabled' %}id="integrity-monitoring-note"{% endif %}>
+      {{ checkbox(key, checked) }}
+      <small class="text-muted settings-hint">{{ t('default') }}{% if key in explicit_env %} (ENV){% endif %}: {{ t('Aktiv' if default_value else 'Deaktiviert') }}</small>
+      {% if key=='integrity_enabled' and not checked %}<small class="settings-hint">{{ t('integrity_enable') }} · {{ t('integrity_unmonitored') }} · {{ t('ui_integrity_paused_help') }}</small>{% endif %}
+    </div>
+    {% endfor %}
+  {% endcall %}
+  {% call category_card('settings_category_logging', load_error) %}
+    {% for key, choices in [('log_mode', modes), ('log_capacity', capacities)] %}
+    <div class="settings-field">
+      <div class="setting-help-row"><label class="settings-label" for="{{ key }}">{{ t('setting_'+key) }}</label>{{ info(key, t('setting_'+key)) }}</div>
+      <select class="form-control" id="{{ key }}" name="{{ key }}">
+        {% for caption in choices %}
+        {% set value = loop.index0 if key=='log_mode' else caption %}
+        <option value="{{ value }}" {% if value==options[key] %}selected{% endif %}>{{ caption }}</option>
+        {% endfor %}
+      </select>
+      <small class="text-muted settings-hint">{{ t('default') }}{% if key in explicit_env %} (ENV){% endif %}: {{ modes[defaults[key]] if key=='log_mode' else defaults[key] }}</small>
+    </div>
+    {% endfor %}
+    <div class="settings-field">
+      {{ checkbox('log_keep', options.log_keep) }}
+      <small class="text-muted settings-hint">{{ t('default') }}{% if 'log_keep' in explicit_env %} (ENV){% endif %}: {{ t('Aktiv' if defaults.log_keep else 'Deaktiviert') }}</small>
+    </div>
+  {% endcall %}
+  {{ save_actions(load_error) }}
+</form>
+{% elif tab=='recorder' %}
+{% include 'recorder_panel.html' %}
+{% else %}
+<details open class="card app-card setup-disclosure" id="app-logs" data-url="{{ url_for('application_logs') }}">
+  <summary>{{ t('log_title') }}</summary>
+  <div class="setup-disclosure-body">
+    <details><summary>? {{ t('log_title') }}</summary>{{ t('log_note') }} {{ t('help_log_mode') }}</details>
+    <div class="settings-actions">
+      <button class="btn btn-neutral" id="log-stop">{{ t('rec_stop') }}</button>
+      <button class="btn btn-neutral" id="log-pause">{{ t('log_pause') }}</button>
+      <label><input id="log-follow" type="checkbox" checked> {{ t('log_follow') }}</label>
+      <label>{{ t('log_search') }} <input class="form-control" id="log-search" type="search" maxlength="100"></label>
+      <select class="form-control" id="log-level" aria-label="{{ t('log_level') }}"><option value="">{{ t('log_level') }}</option><option>DEBUG</option><option>CRITICAL</option><option>INFO</option><option>WARN</option><option>ERROR</option></select>
+      <select class="form-control" id="log-component" aria-label="{{ t('log_component') }}"><option value="">{{ t('log_component') }}</option></select>
+      <select class="form-control" id="log-camera" aria-label="{{ t('Kamera') }}"><option value="">{{ t('rec_all') }}</option>{% for c in credential_sources %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>
+      <button class="btn btn-neutral" id="log-expand" aria-pressed="false">↕ {{ t('log_title') }}</button>
+      <button class="btn btn-neutral" id="log-clear">{{ t('log_clear') }}</button>
+      <button class="btn btn-neutral" id="log-copy">{{ t('log_copy') }}</button>
+      <button class="btn btn-neutral" id="log-download">↓ TXT · {{ t('log_search') }}</button>
+      <a class="btn btn-neutral" href="{{ url_for('application_logs',txt=1) }}">↓ TXT · {{ t('log_title') }}</a>
+      <button class="btn btn-neutral" id="log-reset">{{ t('log_reset') }}</button>
+      <form method="post" action="{{ url_for('diagnostic_options') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label><input type="checkbox" required name="confirm" value="yes"> {{ t('log_delete') }}</label>
+        <button class="btn btn-neutral" name="action" value="delete">{{ t('log_delete') }}</button>
+      </form>
+    </div>
+    <output id="log-status" aria-live="polite"></output>
+    <pre tabindex="0" id="log-text"></pre>
+  </div>
+</details>
+{% endif %}
+<script src="{{ url_for('static',filename='tools.js') }}" defer></script>

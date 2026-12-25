@@ -1,0 +1,149 @@
+"""Command line: `python -m akealens create-admin` and `python -m akealens run`."""
+import argparse
+import getpass
+import logging
+import os
+import sys
+import signal
+import threading
+from recording_stop import StopBudget
+
+from .auth_local import hash_password
+from .config import Settings, SettingsError
+from .db import Database
+
+
+from .http_config import WAITRESS_OUTPUT, waitress_proxy_options
+
+
+def create_admin(db, username, password):
+    """Create a local administrator. Returns its id, or None if that username already exists."""
+    if db.user_by_username("local", username):
+        return None
+    return db.add_user("local", username, username, "admin", hash_password(password))
+
+
+def _open(environ):
+    settings = Settings.from_env(environ)
+    settings.validate_for_web()
+    db = Database(settings.data_dir / "tapo.db")
+    db.migrate()
+    return settings, db
+
+
+def main(argv=None, environ=None):
+    environ = os.environ if environ is None else environ
+    parser = argparse.ArgumentParser(prog="python -m akealens")
+    commands = parser.add_subparsers(dest="command", required=True)
+    admin = commands.add_parser("create-admin", help="create a local administrator")
+    admin.add_argument("--username", default=environ.get("ADMIN_USERNAME"))
+    admin.add_argument("--password", default=environ.get("ADMIN_PASSWORD"))
+    commands.add_parser("run", help="start the web app")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        settings, db = _open(environ)
+    except SettingsError as err:
+        sys.exit(f"Configuration error: {err}")
+
+    if args.command == "create-admin":
+        username = args.username or input("Username: ").strip()
+        password = args.password or getpass.getpass("Password: ")
+        try:
+            created = create_admin(db, username, password)
+        except ValueError as err:
+            sys.exit(str(err))
+        if created is None:
+            sys.exit("That username already exists.")
+        print(f"Administrator {username} created.")
+        return
+
+    # run: the first start can create the administrator from the environment
+    if not db.list_users() and environ.get("ADMIN_USERNAME") and environ.get("ADMIN_PASSWORD"):
+        create_admin(db, environ["ADMIN_USERNAME"], environ["ADMIN_PASSWORD"])
+    try:
+        proxy_options = waitress_proxy_options(environ, settings.trusted_proxy_hops)
+    except SettingsError as err:
+        sys.exit(f"Configuration error: {err}")
+    if "trusted_proxy" in proxy_options:
+        logging.info("HTTP: trusted reverse proxy %s (%s hop(s))",
+                     proxy_options["trusted_proxy"], proxy_options["trusted_proxy_count"])
+    elif settings.trusted_proxy_hops:
+        logging.warning("HTTP: TRUSTED_PROXY_HOPS set without TRUSTED_PROXY_IP; forwarded headers ignored")
+    from waitress import serve
+
+    from .app import create_app
+    from .crypto import Vault
+    from .supervisor import Supervisor
+
+    from .runtime_settings import RuntimeSettings
+    settings = RuntimeSettings(settings, environ)
+    db.initialize_shared_limits(settings)
+    supervisor = Supervisor(db, Vault(settings.encryption_key), settings)
+    try:
+        app = create_app(settings, db)
+        turn = app.extensions['akealens']['turn']
+        if turn and turn.shared_host and ('trusted_proxy' not in proxy_options or settings.trusted_proxy_hops != 1):
+            raise SettingsError('Shared hostname requires exactly one reserved trusted reverse proxy IP')
+    except (ValueError, OSError, KeyError) as err:
+        sys.exit(f"Configuration error: {err}")
+    app.extensions["akealens"]["supervisor"] = supervisor  # the personal page shows what the workers report
+    app.extensions["akealens"]["benchmark"].recover_interrupted()
+    supervisor.archive_lifecycle_lock = app.extensions["akealens"]["archive_lifecycle_lock"]
+    indexer = app.extensions["akealens"]["timeline_indexer"]
+    supervisor.index_recording = indexer.enqueue
+    supervisor.recording_published = app.extensions["akealens"]["invalidate_timeline_recording"]
+    integrity = app.extensions["akealens"]["integrity"]
+    try:
+        integrity.start()
+    except Exception:
+        integrity.reconcile_failed = True
+        logging.warning("Recording integrity startup deferred", exc_info=True)
+    supervisor.integrity = integrity
+    app.extensions["akealens"]["incidents"].start(supervisor)
+    from .application_log import history
+    history.restore(app.extensions['akealens']['settings'])
+    app.extensions["akealens"]["nas"].start()
+    supervisor.start()
+    app.extensions["akealens"]["start_timeline_recovery"]()
+    from .gateway import Gateway
+    gateway = Gateway(settings, turn=app.extensions["akealens"]["turn"])
+    app.extensions["akealens"]["gateway"] = gateway
+    gateway.start()
+    health = app.extensions["akealens"]["health"]
+    health.start()
+    app.extensions["akealens"]["ping_history"].start(supervisor)
+    budget = None
+    def terminate(_signum, _frame):
+        nonlocal budget
+        if budget is None:
+            budget = StopBudget()
+            supervisor._stop.set()
+            raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, terminate)
+    try:
+        serve(app, host=environ.get("HOST", "0.0.0.0"), port=int(environ.get("PORT", "8080")),
+              **WAITRESS_OUTPUT, **proxy_options)
+    finally:
+        budget = budget or StopBudget()
+        supervisor._stop.set()
+        # Independent services can exit while cameras are still capturing.
+        cleanup = [threading.Thread(target=service.close, daemon=True)
+                   for service in (app.extensions["akealens"]["benchmark"], gateway)]
+        for task in cleanup:
+            task.start()
+        if supervisor.stop_all(budget):
+            health.close(timeout=budget.remaining())
+            indexer.close()
+            handoff = threading.Thread(target=history.save,
+                                       args=(app.extensions['akealens']['settings'], budget.deadline), daemon=True)
+            handoff.start()
+            handoff.join(budget.remaining())
+        for task in cleanup:
+            task.join(budget.remaining())
+        # Keep repeated SIGTERM harmless during interpreter teardown too.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+
+if __name__ == "__main__":
+    main()

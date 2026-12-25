@@ -1,0 +1,490 @@
+"""Admin-only, on-demand Tapo information and narrowly scoped detection controls."""
+from .runtime_settings import INTEGRITY_DEFAULT
+import ipaddress
+import json
+import math
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+
+from flask import abort, flash, make_response, redirect, render_template, request, url_for
+from .integrity_alerts import digest
+from .camera_controls import CONTROLS, DETECTORS
+from .security import checked_host, UnsafeHost
+from .tapo_local.errors import safe_retry_delay
+
+
+# One control operation at a time; no network work in the recorder or background polling.
+CONTROL_LOCK = threading.Lock()
+PASSWORD_MASK = '••••••••'
+AUTH_LABELS = {'camera': 'setup_auth_camera', 'tapo': 'Tapo-Kontopasswort'}
+CHECK_MAX_AGE = 30 * 86400
+PRIVATE_V4 = tuple(ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+
+
+WORKER_ERRORS = {
+    'camera_info_failed', 'camera_info_dependency', 'camera_info_timeout',
+    'camera_info_connectivity', 'camera_info_protocol', 'camera_info_auth_failed',
+    'camera_info_lockout', 'camera_info_unavailable',
+}
+
+
+def sanitized_error(data):
+    key = data.get('error')
+    result = {'error': key if isinstance(key, str) and key in WORKER_ERRORS else 'camera_info_failed'}
+    if result['error'] == 'camera_info_lockout':
+        delay = safe_retry_delay(data.get('retry_after'))
+        if delay is not None:
+            result['retry_after'] = delay
+    return result
+
+
+def control(payload):
+    interpreter = Path('/opt/akealens-camera/bin/python')
+    if not interpreter.is_file():
+        interpreter = Path(sys.executable)
+    source_dir = Path(__file__).resolve().parents[1]
+    # Credentials are passed on stdin, never in argv, logs or browser data.
+    env = {k: v for k, v in os.environ.items()
+           if k in ('PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'SSL_CERT_FILE', 'SSL_CERT_DIR')}
+    env['PYTHONUNBUFFERED'] = '1'
+    env['NO_PROXY'] = '*'
+    try:
+        done = subprocess.run([str(interpreter), '-m', 'akealens.tapo_camera_worker'], input=json.dumps(payload),
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                              timeout=35, check=True, env=env, cwd=source_dir)
+        result = json.loads(done.stdout)
+        if not isinstance(result, dict):
+            return {'error': 'camera_info_failed'}
+        return sanitized_error(result) if result.get('error') else result
+    except subprocess.TimeoutExpired:
+        return {'error': 'camera_info_timeout'}
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return {'error': 'camera_info_failed'}
+
+
+def active_auth_method(checks):
+    # Keep the existing behavior: a successful explicit test enables its method.
+    return max((mode for mode in AUTH_LABELS if checks.get(mode, {}).get('ok')),
+               key=lambda mode: checks[mode]['at'], default=None)
+
+
+def setup_status_rows(camera, setup):
+    """Describe only fingerprint-valid stored checks and configuration flags.
+
+    The stream result contains independent outcomes; an API alternate is
+    sufficient if either valid authentication method worked. Configuration is
+    not evidence of operational success. Missing outcomes are not failures.
+    """
+    checks = setup['checks']
+    rows = []
+
+    def row(key, label, port, state, status, check=None, detail=None):
+        rows.append(dict(key=key, label=label, port=port, state=state,
+                         status=status, at=check['at'] if check else None, detail=detail))
+
+    stream = checks.get('stream')
+    for key, label, port, failure in (
+        ('rtsp', 'RTSP', camera['port'], 'setup_rtsp_error'),
+        ('onvif', 'ONVIF', camera['onvif_port'], 'setup_onvif_error'),
+    ):
+        outcome = stream['data'].get(key) if stream else None
+        diagnostic = stream['data'].get('rtsp_diagnostic') if stream and key == 'rtsp' else None
+        if outcome is True:
+            row(key, label, port, 'ok', 'setup_verified', stream,
+                'setup_onvif_scope' if key == 'onvif' else diagnostic)
+        elif diagnostic == 'setup_rtsp_unverified_busy':
+            row(key, label, port, 'untested', 'setup_untested', stream, diagnostic)
+        elif outcome is False:
+            row(key, label, port, 'failed', 'setup_failed', stream, failure)
+        else:
+            row(key, label, port, 'untested', 'setup_untested')
+
+    api = [checks[k] for k in AUTH_LABELS if k in checks]
+    mode = active_auth_method(checks)
+    if mode:
+        row('api', 'Tapo API', 443, 'ok', 'setup_authenticated', checks[mode], AUTH_LABELS[mode])
+    elif api:
+        latest = max(api, key=lambda check: check['at'])
+        row('api', 'Tapo API', 443, 'failed', 'setup_failed', latest,
+            latest['data'].get('error') or 'camera_info_failed')
+    else:
+        row('api', 'Tapo API', 443, 'untested', 'setup_untested')
+    row('talkback', 'setup_talkback_credentials', None,
+        'configured' if setup['configured'] else 'optional',
+        'setup_credentials_configured' if setup['configured'] else 'setup_credentials_optional')
+    row('recording', 'settings_category_recording', None,
+        'configured' if camera['enabled'] else 'disabled',
+        'setup_recording_configured' if camera['enabled'] else 'setup_recording_disabled')
+    return rows
+
+
+
+TRANSIENT_ERRORS = {'camera_info_timeout', 'camera_info_connectivity'}
+
+
+class AuthGuard:
+    """Persist an API-only retry gate by the resolved camera address."""
+    def __init__(self, db, clock=None):
+        self.db = db
+        self.clock = clock or time.time
+
+    def status(self, host, *, manual=False):
+        record = self.db.tapo_auth_state(host)
+        if not record:
+            return None
+        delay = math.ceil(record['retry_at'] - self.clock())
+        if delay > 0:
+            key = 'retry_after' if record['device_delay'] else 'app_retry_after'
+            return {'error': record['error'], key: delay}
+        if record['requires_manual'] and not manual:
+            return {'error': 'camera_info_manual_retry'}
+        return None
+
+    def run(self, host, manual, operation):
+        blocked = self.status(host, manual=manual)
+        if blocked:
+            return blocked, False
+        previous = self.db.tapo_auth_state(host) or {}
+        self.db.save_tapo_auth_state(host, 'camera_info_retry_interrupted', self.clock() + 40, requires_manual=True)
+        result = operation()
+        error = result.get('error')
+        if error == 'camera_info_lockout':
+            delay = safe_retry_delay(result.get('retry_after'))
+            self.db.save_tapo_auth_state(host, error, self.clock() + (delay or 900),
+                                         device_delay=delay is not None, requires_manual=True)
+            if delay is None:
+                result['app_retry_after'] = 900
+        elif error == 'camera_info_auth_failed':
+            self.db.save_tapo_auth_state(host, error, self.clock() + 30, requires_manual=True)
+            result['app_retry_after'] = 30
+        elif error in TRANSIENT_ERRORS:
+            recent = self.clock() - previous.get('retry_at', 0) < 60
+            count = min(6, previous.get('failures', 0) + 1) if recent else 1
+            delay = min(60, 2 ** count)
+            self.db.save_tapo_auth_state(host, error, self.clock() + delay, failures=count,
+                                         requires_manual=bool(previous.get('requires_manual')))
+            result['app_retry_after'] = delay
+        elif previous.get('requires_manual') and error not in (None, 'camera_info_unavailable'):
+            self.db.save_tapo_auth_state(host, error, self.clock() + 30, requires_manual=True)
+            result['app_retry_after'] = 30
+        else:
+            self.db.clear_tapo_auth_state(host)
+        return result, True
+
+
+def register(app):
+    state = app.extensions['akealens']
+    db, vault, settings = state['db'], state['vault'], state['settings']
+    state.setdefault('tapo_control', control)
+    guard = state['tapo_auth_guard'] = AuthGuard(db)
+
+    def query_camera(camera, mode, secret, candidate, change, manual):
+        host = checked_host(camera['host'], settings.allow_private_hosts, state['resolver'])
+        ip = ipaddress.ip_address(host)
+        # This integration is for directly reachable local Tapo cameras only.
+        if not any(ip in network for network in PRIVATE_V4):
+            raise UnsafeHost('local IPv4 required')
+        def query():
+            if mode == 'tapo':
+                password = candidate or vault.decrypt(secret)
+                credentials = {'user': 'admin', 'password': password, 'cloud_password': password}
+            else:
+                credentials = {'user': vault.decrypt(camera['username_enc']),
+                               'password': vault.decrypt(camera['password_enc'])}
+            data = state['tapo_control']({'host': host, **credentials, **change})
+            if not isinstance(data.get('info'), dict) or not data['info'] or data.get('error'):
+                return sanitized_error(data)
+            return data
+
+        data, attempted = guard.run(host, manual, query)
+        return data, (200 if 'error' not in data else 502 if attempted else 429), attempted
+
+    def setup_for(camera):
+        secret = db.talk_secret(camera['id'])
+        stale = {}
+        checks = db.camera_checks(camera, secret, stale=stale)
+        mode = active_auth_method(checks)
+        return {'checks': checks, 'stale': stale, 'mode': mode, 'configured': bool(secret),
+                'auth_block': guard.status(camera['host'])}
+
+
+    app.jinja_env.globals.update(camera_setup=setup_for, controls=CONTROLS)
+
+    # Explicit POST only, per-process cooldown + single concurrent probe.
+    from .turn_checks import TurnChecks, MEDIA
+    from .turn_probe import probe as turn_probe
+    diagnostics = state['turn_checks'] = TurnChecks(state)
+    turn_lock = threading.Lock()
+    last_turn_probe = -float('inf')
+
+    def check_page(error=None, status=200, camera_id=None, retry_after=None, auth_mode=None, turn_busy=False, app_retry_after=None):
+        cameras = [(cam, setup_for(cam)) for cam in db.cameras_for_user(app.current_user()['id'])
+                   if not db.camera_deletion(cam['id'])]
+        cutoff = time.time() - CHECK_MAX_AGE
+        for camera, setup in cameras:
+            rows = setup['rows'] = setup_status_rows(camera, setup)
+            stale = setup['stale']
+            for row in rows:
+                key = row['key']
+                invalidated = stale.get('stream') if key in ('rtsp', 'onvif') else (
+                    max((stale[mode] for mode in AUTH_LABELS if mode in stale), default=None) if key == 'api' else None)
+                if row['at'] is not None and row['at'] < cutoff:
+                    row.update(state='stale', status='setup_stale')
+                elif row['at'] is None and invalidated:
+                    row.update(state='stale', status='setup_stale', at=invalidated, detail='setup_changed')
+            setup['errors'] = sum(row['state'] == 'failed' for row in rows)
+            setup['connected'] = all(row['state'] == 'ok' for row in rows if row['key'] in ('rtsp', 'onvif'))
+            if setup['errors']:
+                setup['state'] = 'failed'
+            elif setup['connected']:
+                setup['state'] = 'ok'
+            elif any(row['state'] == 'stale' for row in rows):
+                setup['state'] = 'stale'
+            elif any(row['state'] == 'ok' for row in rows):
+                setup['state'] = 'warning'
+            else:
+                setup['state'] = 'untested'
+        turn_rows, available, revision = diagnostics.page()
+        external = next(row for row in turn_rows if row['key'] == 'external')
+        if available:
+            for row in turn_rows:
+                if row.get('at', time.time()) < cutoff and row['state'] not in ('stale', 'optional'):
+                    row.update(state='stale', detail='turn_check_retest', media=[])
+        turn_errors = sum(row['state'] == 'failed' for row in turn_rows) if available else 0
+        remote_status = ('turn_check_disabled' if not available else
+                         'setup_failed' if turn_errors else
+                         {'ok':'turn_manual_verified','stale':'setup_stale','untested':'setup_untested',
+                          'failed':'turn_manual_failed','optional':'turn_check_disabled'}[external['state']])
+        tab = request.args.get('tab', 'health') if request.method == 'GET' else 'health'
+        if tab not in {'health', 'recording', 'performance', 'tools', 'recorder', 'logs'}:
+            tab = 'health'
+        if ((tab=='recording' and not state['integrity'].enabled) or
+                (tab=='recorder' and not state['incidents'].enabled)):
+            tab = 'tools'
+            flash('Deaktiviert','warning')
+        if tab == 'health':
+            selected = request.args.get('ping', type=int)
+            hours = max(0, min(23, request.args.get('hours', 0, type=int)))
+            for camera, setup in cameras:
+                if camera['enabled']:
+                    setup['ping'] = state['ping_history'].view(camera['id'], hours if selected == camera['id'] else 0)
+        integrity = None
+        if tab == 'recording':
+            days = request.args.get('days', default=1, type=int)
+            days = days if days in (1, 7, 30) else 1
+            camera_filter = request.args.get('camera', default=0, type=int)
+            if camera_filter and camera_filter not in {cam['id'] for cam, _ in cameras}:
+                abort(404)
+            offset = max(0, min(100000, request.args.get('offset', default=0, type=int)))
+            anomalies = request.args.get('show') != 'all'
+            focus = request.args.get('incident', 0, type=int)
+            skip = request.args.get('receipt', 0, type=int)
+            integrity = state['integrity'].report(camera_filter, days, offset, anomalies,
+                                                  max(0,min(2**63-1,focus)), max(0,min(1000000,skip)), overview=True)
+            alerts = integrity.get('alerts')
+            if alerts and alerts.open:
+                integrity['ack_all'] = digest([days,camera_filter,sorted(alerts.open)])
+            state['ping_history'].context(integrity['cards'])
+            integrity.update(days=days, camera=camera_filter, offset=integrity.get("offset", offset), anomalies=anomalies)
+        from .application_log import MODES
+        from .runtime_settings import CAPACITIES
+        evidence = state['incidents']
+        return render_template('setup_checks.html', incidents=evidence, now=time.time(),
+                               ping_enabled=state['ping_history'].enabled,
+                               integrity_enabled=state['integrity'].enabled, integrity_default=INTEGRITY_DEFAULT, explicit_env=state['settings'].explicit_env,
+                               defaults=state['settings'].defaults, load_error=state['settings'].load_error,
+                               modes=MODES, capacities=CAPACITIES, options=state['settings'].snapshot(), credential_sources=db.all_cameras() if tab in ('recorder','logs') else [],
+                               reports=evidence.reports() if tab=='recorder' else [], entries=cameras, tab=tab, integrity=integrity,
+                               health=state['health'].current,
+                               capacity=state['benchmark'].status(request.args.get('quality')),
+                               check_error=error, error_camera=camera_id, retry_after=retry_after, app_retry_after=app_retry_after,
+                               turn_rows=turn_rows, turn_available=available, turn_revision=revision,
+                               turn_external=external, turn_errors=turn_errors, remote_status=remote_status,
+                               turn_media=MEDIA, turn_busy=turn_busy,
+                               auth_mode=auth_mode, auth_labels=AUTH_LABELS, password_mask=PASSWORD_MASK), status
+
+    @app.get('/diagnostics')
+    @app.get('/settings/checks')
+    @app.admin_required
+    def setup_checks():
+        return check_page()
+
+    @app.post('/diagnostics/recording/acknowledge')
+    @app.admin_required
+    def acknowledge_recording():
+        days = request.form.get('days',type=int)
+        camera = request.form.get('camera',type=int)
+        ref = request.form.get('incident',type=int)
+        token = request.form.get('snapshot','')
+        if (days not in (1,7,30) or camera is None or ref is None or not 0<=ref<2**63
+                or camera and camera not in {c['id'] for c in db.all_cameras()} or not token):
+            abort(400)
+        monitor = state['integrity']
+        report = monitor.report(camera,days,0,True,focus=ref,overview=True)
+        alerts = report['alerts']
+        if ref:
+            card = next((g for g in report['cards'] if g['ref']==ref),{})
+            keys = card.get('ack_keys',[])
+            expected = card.get('ack_token')
+        else:
+            keys = sorted(alerts.open)
+            expected = digest([days,camera,keys])
+        if not keys or token != expected:
+            flash('ack_changed','warning')
+        else:
+            try:
+                now = monitor.clock()
+                with db._lock, db._conn:
+                    db._conn.executemany(
+                        'INSERT OR IGNORE INTO integrity_acknowledgements VALUES (?,?)',
+                        ((key,now) for key in keys))
+                flash('ack_saved','success')
+            except sqlite3.Error:
+                flash('settings_write_error','danger')
+        return redirect(url_for('setup_checks', tab='recording', days=days, camera=camera),code=303)
+
+    @app.post('/settings/checks/recording')
+    @app.admin_required
+    def recording_monitoring():
+        choice = request.form.get('enabled', '0')
+        if choice not in ('0', '1'):
+            abort(400)
+        try:
+            state['integrity'].set_enabled(choice == '1')
+        except (OSError, sqlite3.Error):
+            flash(app.jinja_env.globals['t']('integrity_setting_error'), 'error')
+        else:
+            flash('settings_saved','success')
+        if request.form.get('tools'):
+            return redirect(url_for('setup_checks', tab='tools', _anchor='integrity-monitoring-note'), code=303)
+        return redirect(url_for('setup_checks', tab='recording'), code=303)
+
+    @app.get('/diagnostics/health')
+    @app.admin_required
+    def diagnostics_health():
+        health = state['health'].current
+        history = state['ping_history']
+        pings = {c['id']:history.view(c['id']) for c in db.cameras_for_user(app.current_user()['id'])
+                 if c['enabled']}
+        fragment = render_template('health_snapshot.html', health=health, pings=pings)
+        return fragment, 200, {'Cache-Control': 'no-store'}
+
+    @app.post('/settings/checks/turn')
+    @app.admin_required
+    def setup_turn_test():
+        nonlocal last_turn_probe
+        if not diagnostics.available():
+            abort(409)
+        if not turn_lock.acquire(blocking=False):
+            return check_page(status=429, turn_busy=True)
+        try:
+            now = time.monotonic()
+            if now - last_turn_probe < 15:
+                return check_page(status=429, turn_busy=True)
+            revision = diagnostics.begin_probe()
+            if revision is None:
+                abort(409)
+            last_turn_probe = now
+            results = turn_probe(state['turn'])
+            if not diagnostics.finish_probe(revision, results):
+                return check_page(status=409)
+            flash('turn_check_completed', 'success')
+            return redirect(url_for('setup_checks', _anchor='remote-access'), code=303)
+        finally:
+            turn_lock.release()
+
+    @app.post('/settings/checks/turn/external')
+    @app.admin_required
+    def setup_turn_external():
+        outcome = request.form.get('outcome')
+        if outcome not in ('ok', 'failed', 'reset'):
+            abort(400)
+        media = []
+        if outcome == 'ok':
+            media = [name for name in MEDIA if request.form.get(name) == 'yes']
+            if request.form.get('external') != 'yes' or not any(name in media for name in ('hd', 'sd')):
+                abort(400)
+        if not diagnostics.attest(request.form.get('revision'), outcome, app.current_user(), media):
+            abort(409)
+        return redirect(url_for('setup_checks', _anchor='remote-access'), code=303)
+
+    @app.route('/cameras/<int:camera_id>/info', methods=['GET', 'POST'])
+    @app.admin_required
+    def camera_info(camera_id):
+        camera = db.camera_for_user(app.current_user()['id'], camera_id)
+        if not camera or db.camera_deletion(camera_id):
+            abort(404)
+        secret = db.talk_secret(camera_id)
+        setup = setup_for(camera)
+        mode = setup['mode'] or 'camera'
+        data = {}
+        status = 200
+        if request.method == 'POST':
+            from_checks = request.form.get('setup') == '1'
+            mode = request.form.get('auth', mode)
+            action = request.form.get('action')
+            if mode not in ('camera', 'tapo') or action not in ('read', *DETECTORS, *CONTROLS):
+                abort(400)
+            candidate = request.form.get('password', '')
+            if from_checks and mode == 'tapo' and candidate == PASSWORD_MASK:
+                candidate = ''
+            if candidate and (not from_checks or mode != 'tapo' or action != 'read' or len(candidate) > 512):
+                abort(400)
+            if from_checks and action != 'read':
+                abort(400)
+            if mode == 'tapo' and not (secret or candidate):
+                abort(400)
+            change = {}
+            if action in CONTROLS:
+                value = request.form.get('value')
+                if value not in CONTROLS[action].options or request.form.get('confirm') != 'yes':
+                    abort(400)
+                change = {'kind': action, 'value': value}
+            elif action in DETECTORS:
+                enabled = request.form.get('enabled')
+                raw = request.form.get('sensitivity', '')
+                if enabled not in ('on', 'off') or request.form.get('confirm') != 'yes':
+                    abort(400)
+                # Experimental ten-level mapping; blank preserves the live value.
+                if raw not in ('', *DETECTORS[action].options):
+                    abort(400)
+                change = {'kind': action, 'enabled': enabled == 'on', 'sensitivity': (raw if action == 'baby' else int(raw)) if raw else None}
+            if action != 'read' and mode != setup['mode']:
+                abort(409)
+            if not CONTROL_LOCK.acquire(blocking=False):
+                data, status = {'error': 'camera_info_busy'}, 409
+            else:
+                try:
+                    attempted = False
+                    try:
+                        data, status, attempted = query_camera(camera, mode, secret, candidate, change, manual=action == 'read')
+                    except UnsafeHost:
+                        data, status = {'error':'camera_info_local_only'}, 400
+                    except Exception:
+                        data, status = {'error':'camera_info_failed'}, 502
+                    ok = status == 200
+                    # A failed candidate must never replace a previously verified credential.
+                    if attempted and (not candidate or ok or not secret):
+                        snapshot = {key: data[key] for key in ('info', 'night_modes', 'error', *CONTROLS, *DETECTORS) if key in data}
+                        saved = db.save_camera_check(camera, secret, mode, ok, snapshot,
+                                                     vault.encrypt(candidate) if candidate and ok else None)
+                        if not saved:
+                            data, status = {'error':'setup_changed'}, 409
+                        elif candidate and ok and state.get('gateway'):
+                            state['gateway'].forget(camera_id)
+                finally:
+                    CONTROL_LOCK.release()
+            if from_checks:
+                if data.get('error'):
+                    return check_page(data['error'], status, camera_id, data.get('retry_after'), auth_mode=mode,
+                                      app_retry_after=data.get('app_retry_after'))
+                return redirect(url_for('setup_checks', _anchor=f'camera-{camera_id}'), code=303)
+        response = make_response(render_template('camera_view.html', camera=camera, data=data or None,
+                                                auth_mode=mode, configured=bool(secret), controls=CONTROLS), status)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response

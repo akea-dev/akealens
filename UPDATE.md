@@ -1,0 +1,119 @@
+# Updating the local image
+
+The independent image uses the existing Compose build context, service, ports, proxy, keys and storage. The current application migrates to schema 20, preserving the existing camera namespace and media. The rebuildable recording index retains existing duration entries and adds stream signatures lazily. Background indexing and the first export of older recordings may perform extra validation. A rebuilt index never changes the original media. Built-in backup/restore is not part of this version; the following is the manual maintenance procedure.
+
+## Settings and storage when upgrading older installations
+
+Keep your own Compose configuration and keys. When adopting the new example set AKEALENS_BIND_IP in the Compose project .env and configure GO2RTC_LAN_IP separately as described in [Installation](docs/INSTALLATION.md). No host IP is bundled.
+
+New installations keep 30 days and reserve 2 GiB. Upgrading an earlier database preserves implicit unlimited local retention and the old 1 GiB reserve as saved overrides where no explicit value exists. Review both before resetting settings. Explicit saved settings and environment overrides are retained. An older clip interval that only works with the old implicit 10-second segment keeps that segment. Existing SMB destinations continue to require encryption until explicitly changed.
+
+With no saved or environment preference the new baseline applies, including HD HLS and a shared RAM ceiling of 250 MiB. Recording Integrity and recorder diagnostics are opt-in. Check Diagnostics after upgrading if you relied on previously implicit monitoring. Basic health and camera ping monitoring remain available.
+
+## Camera monitoring on upgrade
+
+Check the old sample entry in `akealens.env` before updating. Remove `PING_HISTORY=0` if it came from the old default and you want automatic monitoring. Leave it in place for an intentional opt-out. With no override, monitoring starts enabled. Saved changes in **Diagnostics → Diagnostic settings → Camera ping monitoring** take precedence and apply live. Resetting Diagnostic settings restores all settings on that page to their defaults, including switching Recording Integrity off.
+
+See [recorder diagnostics](docs/RECORDER-DIAGNOSTICS.md) for incident retention, extended measurements and optional RTP timing. The image update itself keeps the previous recording clock unless explicitly configured.
+
+## Browser migration
+
+The server computes one content hash at application startup for bundled static files, templates, translations and application modules. Recreate the image normally and serve its HTML and assets together. The browser can privately cache files under `/static/<hash>/` for a year. Old static URLs remain available with `no-store`. Retired hashed URLs return 404. No service worker or cache deletion is involved.
+
+Pass through the application cache headers. Do not cache HTML, redirects, API responses, access mode, TURN credentials or signalling at a shared proxy. Preserve the entire hashed path. Remove any old proxy rules that override these headers and invalidate previously cached HTML on upgrade. Do the same after rollback.
+
+The first versioned page loads a new set of URLs even if old JavaScript remains cached. Old code already running in a tab cannot detect its first upgrade. If an old page remains open or a proxy served stale HTML, save edits and reload the page once. Future tabs check the build on page show, on returning to a visible tab and every five minutes while visible, at most once per 30 seconds. The update link lets you choose when to navigate. Save edits first. Navigation ends browser playback and talkback. Server recording continues independently.
+
+## Controlled stop and recovery
+
+Before recreating the service, add `stop_grace_period: 60s` under `services.akealens` in your active Compose file, as in [compose.yaml](compose.yaml). Check the effective configuration including overrides. Give external update scripts and service managers at least 60 seconds too. The old container keeps its previous defaults until recreation. The explicit stop timeout below gives it extra time, but only the updated application can drain active recordings for 30 seconds within a shared 55-second budget.
+
+Keep the data and archive mounts, ownership, credentials and camera paths unchanged. Allow any pending archives to finish recovery on their original storage before moving a mount. On restart, check **Diagnostics → System Health** and **Recording Integrity** for new frames, segments, subscription recovery, interrupted periods and pending work. Schema 18 adds camera interruption and checkpoint fields plus a partial index. Retain the stopped snapshot for rollback, including journals and media. A hard kill can lose volatile footage.
+
+## Recording buffer in this update
+
+The shipped Compose example uses `/run/akealens-recording:mode=0700` and the production buffer has a shared 250 MiB default. Existing explicit tmpfs sizes remain supported. To adopt the adaptive mount, inspect `docker compose config` and `docker compose exec akealens df -h /run/akealens-recording`. Remove only the recording mount's `size=` option in your deployment, then run `docker compose up -d --no-deps --force-recreate akealens`. This optional recreation briefly interrupts recording and clears volatile pre-roll. A restart alone leaves the mount unchanged. Deployments without the mount continue using persistent disk buffering.
+
+Wait for an active motion event to finish before a planned update when possible. Completed protected segments are synced to the data mount. Container recreation clears volatile pre-roll. Existing camera settings and recordings require no migration for the buffer or capacity test. A legacy camera-count setting is ignored.
+
+## Before changing the running service
+
+Use a shell with access to Docker and the data files. Start in the **active deployment’s Compose directory**. Set `SOURCE` to the reviewed checkout containing the new Dockerfile and `BACKUP_ROOT` to an existing, protected backup filesystem outside the deployment and all data mounts. Keep this shell open. Adapt the config filenames for custom Compose files, overrides, .env, external secrets and key files. Include every external archive mount (including a custom STORAGE_LOCAL_ROOT) in the space check and snapshot.
+
+```bash
+set -eu
+: "${SOURCE:?set SOURCE to the reviewed checkout}" "${BACKUP_ROOT:?set BACKUP_ROOT first}"
+umask 077
+id=$(docker compose ps -q akealens)
+test -n "$id"
+docker inspect -f '{{range .Mounts}}{{println .Source "->" .Destination}}{{end}}' "$id"
+data=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$id")
+test -n "$data" && test -f "$data/tapo.db"
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+backup=$(mktemp -d "$BACKUP_ROOT/akealens-$stamp-XXXXXX")
+rollback="akealens:rollback-$stamp"
+docker tag "$(docker inspect -f '{{.Image}}' "$id")" "$rollback"
+printf '%s\n' "$rollback" > "$backup/rollback-tag"
+du -sh "$data"
+df -h "$data" "$backup" "$(docker info -f '{{.DockerRootDir}}')"
+cp -a compose.yaml akealens.env "$backup/"
+for file in .env compose.override.yaml turn-private; do
+    if [ -e "$file" ]; then cp -a "$file" "$backup/"; fi
+done
+```
+
+Confirm sufficient space for the full stopped data snapshot, a standalone database copy, the build and subsequent recordings. If the review checkout and deployment are separate, build from the checkout and continue running Compose from the deployment. Build while the original instance still records.
+
+```bash
+docker build -t akealens:local -f "$SOURCE/Dockerfile" "$SOURCE/source"
+docker compose config --quiet
+docker compose stop --timeout 60 akealens
+cp -a "$data" "$backup/data"
+python3 - "$backup/data/tapo.db" "$backup/tapo-consistent.db" <<'PY'
+import sqlite3, sys
+from pathlib import Path
+with sqlite3.connect(Path(sys.argv[1]).resolve().as_uri() + '?mode=ro', uri=True) as src:
+    with sqlite3.connect(sys.argv[2]) as dst:
+        src.backup(dst)
+        assert dst.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+PY
+```
+
+Finish copying separately mounted archives while stopped. Once all copies are complete, start the new container:
+
+```bash
+docker compose up -d --no-build --force-recreate --no-deps akealens
+docker compose ps
+docker compose logs --tail 50 akealens
+```
+
+The stopped copy includes SQLite sidecars, settings, archive, buffer, pending clips and quarantine. Verify login, archive and pending entries before enabling normal use. Complete the [camera acceptance checks](docs/VALIDATION.md).
+
+## Rollback
+
+Stop the candidate. Retain its image under a fresh tag and copy the **complete post-upgrade** data, external archives and configuration to a new protected location before changing anything. Preserve recordings made since the snapshot. Retain both snapshots and image tags.
+
+```bash
+docker compose stop --timeout 60 akealens
+docker tag akealens:local "akealens:after-$stamp"
+post=$(mktemp -d "$BACKUP_ROOT/akealens-after-$stamp-XXXXXX")
+cp -a "$data" "$post/data"
+docker tag "$(cat "$backup/rollback-tag")" akealens:local
+```
+
+If the old and new code support the same schema and file formats and there are no incompatible pending jobs, recreate once using the existing data and the saved production configuration:
+
+```bash
+docker compose up -d --no-build --force-recreate --no-deps akealens
+docker compose ps
+```
+
+If compatibility is uncertain, copy the pre-upgrade snapshot into a **new** working directory. Point the production Compose mount(s) at those working copies, restore matching ENV/keys and recreate the single service with the tagged old image. Keep the original post-upgrade tree intact. Reconcile newer recordings separately before retiring either copy. Version 2026.12.06.3 cannot consume newer UTC buffers or epoch-suffixed pending clips. Recover them with compatible software on an isolated copy. Check pending camera deletions before rollback.
+
+**Privacy on rollback:** versions before schema 10 do not enforce soft-deleted recordings, even if the new table is retained. Do not reopen an old version to normal users or restore an older database without reviewing hidden clips; keep access restricted until the archive is reconciled. Shared-host configuration also needs the matching version, proxy files and secrets. Close WAN forwards before reverting the application or proxies.
+
+Database migrations run at startup. Existing timeline indexes are reused. No manual reindexing is required. Recording Integrity keeps an explicit database choice and otherwise starts disabled. Check **Diagnostics → Diagnostic settings** before relying on verification after an update.
+
+## Managed TURN upgrades
+
+If you want to adopt the current allocation limits on a managed TURN installation, first save the active configuration. Use the updated `prepare-turn.py` and matching `source/` in the active deployment directory. Run `python3 prepare-turn.py --upgrade-limits` there. The script finds `turn-private/` relative to its own file, so running a separate checkout's script would target that checkout. Skip this step for deliberately chosen old limits. If the file changed, recreate the TURN container during maintenance. See [TURN maintenance](TURN-SETUP.md#updating-the-allocation-limit) for custom settings and rollback.

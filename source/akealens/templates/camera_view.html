@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% from 'camera_picker.html' import picker, add_camera with context %}
+{% block title %}{{ camera.name }} · Akealens{% endblock %}
+{% block page_title %}{{ t('Kameras') }}{% endblock %}
+{% block page_actions %}{{ add_camera() }}{% endblock %}
+{% block content %}
+{% from 'setting_help.html' import info with context %}
+{% from 'manage_widgets.html' import permission_check, permission_submit with context %}
+{% set manage_cameras = management_cameras() %}
+<section class="nvr-page">
+{{ picker(manage_cameras, camera) }}
+<div class="manage-detail" id="manage-detail">
+{% if error %}<div class="alert alert-danger" role="alert">{{ t(error) }}</div>{% endif %}
+{% if result %}
+<div class="alert alert-{{ 'success' if result.ok else ('warning' if result.rtsp_diagnostic == 'setup_rtsp_unverified_busy' and result.tcp and result.onvif else 'danger') }}" role="alert">
+  <strong>{{ t('setup_rtsp_unverified_busy') if result.rtsp_diagnostic == 'setup_rtsp_unverified_busy' and result.tcp and result.onvif else t('Connection OK. Recording is enabled.' if result.ok else 'The connection test failed.') }}</strong><br>
+  {{ t("Video port:") }} {{ t('open' if result.tcp else 'no answer') }} · {{ t("Video stream:") }} {{ t('setup_untested') if result.rtsp_diagnostic == 'setup_rtsp_unverified_busy' else t('readable' if result.rtsp else 'not readable') }} · {{ t("ONVIF capability:") }} {{ t('reachable' if result.onvif else 'not reachable') }}<br>
+  {% if tested_at is defined and tested_at is not none %}<small>{{ t('setup_last_test', time=tested_at|session_date) }}</small>{% endif %}
+  <details><summary>{{ t("technical_details") }}</summary>{{ t(result.detail) }}{% if result.rtsp_diagnostic and result.rtsp_diagnostic != result.detail %}<p>{{ t(result.rtsp_diagnostic) }}</p>{% endif %}</details>
+</div>
+{% endif %}
+<div class="card app-card camera-summary">
+  {% set selected_card = manage_cameras|selectattr('id', 'equalto', camera.id)|first|default(none) %}
+  <div class="nvr-panel-heading">
+    <div><h2>{{ camera.name }}</h2>
+      <div class="camera-state"><span class="nvr-status{{ ' online' if selected_card and selected_card.online else '' }}">{{ t('online' if selected_card and selected_card.online else camera.status if camera.enabled else 'Nicht aktiv') }}</span>
+        <span class="badge {{ 'badge-ok' if camera.enabled else 'badge-idle' }}">{{ t('recording enabled' if camera.enabled else 'not recording') }}</span>
+      </div>
+    </div>
+    <form method="post" action="/cameras/{{ camera.id }}/test" class="nvr-button-group">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-primary btn-sm" type="submit">{{ t("Test connection") }}</button>{{ info('camera_test',t("Test connection")) }}
+    </form>
+  </div>
+  {% if camera.last_error %}<p class="text-muted">{{ t("Last problem:") }} {{ t(camera.last_error) }}</p>{% endif %}
+  <dl class="compact-facts">
+    {% if selected_card %}
+      <div><dt>{{ t('Letzte Bewegung') }}</dt><dd>{{ selected_card.last_motion }}</dd></div>
+      <div><dt>{{ t('Letzte Speicherung') }}</dt><dd>{{ selected_card.last_upload }}</dd></div>
+      <div><dt>{{ t('Offene Aufnahmen') }}</dt><dd>{{ selected_card.pending_clips }}</dd></div>
+    {% endif %}
+    <div><dt>{{ t("Address") }}</dt><dd><code>{{ camera.host }}</code></dd></div>
+  </dl>
+  <details class="check-details"><summary>{{ t('technical_details') }}</summary>
+    <p>{{ t("video port") }} <code>{{ camera.port }}</code> · {{ t("events port") }} <code>{{ camera.onvif_port }}</code></p>
+  </details>
+</div>
+
+<div class="card app-card">
+  <h2 class="h5">{{ t("Settings") }}</h2>
+  <form method="post" action="/cameras/{{ camera.id }}" class="control-form" data-connection-review>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="control-grid">
+    <div class="form-group"><div class="setting-help-row"><label for="name">{{ t("Name") }}</label>{{ info('camera_name', t("Name")) }}</div><input class="form-control" id="name" name="name" maxlength="60" required value="{{ camera.name }}"></div>
+    <div class="form-group"><div class="setting-help-row"><label for="host">{{ t("Address") }}</label>{{ info('camera_host', t("Address")) }}</div><input class="form-control" id="host" name="host" required value="{{ camera.host }}"></div>
+    </div>
+    {% if has_credential_default('local') %}
+    <label>{{ t('credential_local') }}<select class="form-control" name="local_mode" data-credential-target="local-fields">
+      <option value="individual"{% if not camera.inherit_local %} selected{% endif %}>{{ t('credential_individual') }}</option>
+      <option value="default"{% if camera.inherit_local %} selected{% endif %}>{{ t('credential_inherit') }}</option>
+    </select></label>
+    {% endif %}
+    <fieldset class="credential-fields control-grid" id="local-fields">
+      <div class="form-group"><div class="setting-help-row"><label for="camera_user">{{ t("Camera account username") }}</label>{{ info('camera_user', t("Camera account username")) }}</div><input class="form-control" id="camera_user" name="camera_user" maxlength="512" autocomplete="off" value="{{ camera_account_username(camera) if not camera.inherit_local else '' }}"></div>
+      <div class="form-group"><div class="setting-help-row"><label for="camera_password">{{ t("New password") }}</label>{{ info('camera_password', t("New password")) }}</div><input class="form-control" id="camera_password" name="camera_password" type="password" maxlength="512" autocomplete="new-password" {% if camera.password_enc and not camera.inherit_local %}placeholder="••••••••"{% endif %}>{% if not camera.inherit_local %}<small class="text-muted">{{ t('Leave empty to keep the current one') }}</small>{% endif %}</div>
+    </fieldset>
+    <div class="form-group"><div class="setting-help-row"><label for="stream">{{ t("Video quality") }}</label>{{ info('camera_stream', t("Video quality")) }}</div>
+      <select class="form-control" id="stream" name="stream">
+        <option value="stream1" {% if camera.stream == 'stream1' %}selected{% endif %}>{{ t("High (stream1)") }}</option>
+        <option value="stream2" {% if camera.stream == 'stream2' %}selected{% endif %}>{{ t("Low (stream2)") }}</option>
+      </select></div>
+    <button class="btn btn-primary btn-round" type="submit">{{ t("Save") }}</button>
+  </form>
+</div>
+
+{% include 'camera_info.html' %}
+
+<div class="card app-card"><h2 class="h5">{{ t('ptz_orientation') }}</h2>
+<form method="post" action="{{ url_for('camera_orientation',camera_id=camera.id) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if camera.ptz_inverted %}checked{% endif %}> {{ t('ptz_inverted') }}</label>
+<p class="text-muted">{{ t('ptz_inverted_help') }}</p><button class="btn btn-primary" type="submit">{{ t('Save') }}</button></form></div>
+<div class="card app-card" id="talk"><h2 class="h5">{{ t('Gegensprechen') }}</h2>
+<p>{{ t("Für Tapo wird das Passwort des TP-Link-Kontos benötigt, mit dem die Kamera eingerichtet wurde. Nicht das RTSP-Kamerapasswort. Der Audiostream bleibt lokal.") }}</p>
+<p>{{ t("Passwort:") }} {{ t('Hinterlegt' if configured else 'Nicht hinterlegt') }}</p>
+<form method="post" action="{{ url_for('talk_settings_save',camera_id=camera.id) }}" class="control-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if has_credential_default('tapo') %}
+  <label>{{ t('credential_tapo') }}<select class="form-control" name="tapo_mode" data-credential-target="tapo-edit-fields">
+    <option value="individual"{% if not camera.inherit_tapo %} selected{% endif %}>{{ t('credential_individual') }}</option>
+    <option value="default"{% if camera.inherit_tapo %} selected{% endif %}>{{ t('credential_inherit') }}</option>
+  </select></label>
+  {% endif %}
+  <fieldset class="credential-fields" id="tapo-edit-fields">
+    <div class="setting-help-row"><label for="talk-password">{{ t("Tapo-Kontopasswort") }}</label>{{ info('talk_password', t("Tapo-Kontopasswort")) }}</div>
+    <input class="form-control" id="talk-password" name="password" type="password" autocomplete="new-password" maxlength="512">
+    <p class="text-muted">{{ t("Wird verschlüsselt gespeichert. Das Passwort wird nicht angezeigt.") }}</p>
+  </fieldset>
+  <button class="btn btn-primary" type="submit">{{ t("Speichern") }}</button>
+</form>
+{% if configured %}<form method="post" action="{{ url_for('talk_settings_save',camera_id=camera.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="remove" value="1"><button class="btn btn-neutral" type="submit">{{ t("Passwort entfernen") }}</button></form>{% endif %}
+</div>
+<section class="card app-card" id="permissions">
+  <h2 class="h5">{{ t('camera_user_permissions') }}</h2>
+  <p class="text-muted">{{ t('camera_permissions_new') }}</p>
+  {% set users, cameras, excluded, counts = permissions_context() %}
+  {% if not users %}<p>{{ t('camera_permissions_no_users') }}</p>{% endif %}
+  {% if camera.status != 'deletion_pending' %}
+  <form method="post" action="{{ url_for('admin_camera_permissions', camera_id=camera.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% for user in users %}
+      {% set allowed = user.role == 'admin' or (user.id, camera.id) not in excluded %}
+      {% set last = user.role == 'user' and allowed and counts[user.id] == 1 %}
+      {{ permission_check(user.id, user.username, allowed, user.role == 'admin' or last, t('admin' if user.role == 'admin' else 'active' if user.active else 'deactivated')) }}
+    {% endfor %}
+    {% if users_losing_last_camera(camera.id) %}<p class="text-muted">{{ t('camera_permissions_last') }}</p>{% endif %}
+    {% if users|selectattr('role', 'equalto', 'user')|list %}{{ permission_submit() }}{% endif %}
+  </form>
+  {% endif %}
+</section>
+<details class="card app-card" id="network"><summary>{{ t('Netzwerkhinweise') }}</summary><ol><li>{{ t("Der Kamera eine feste IP oder DHCP-Reservation zuweisen.") }}</li><li>{{ t("In der Tapo-App unter erweiterten Einstellungen ein Kamerakonto für RTSP/ONVIF anlegen.") }}</li><li>{{ t("network_ports", rtsp=camera.port, onvif=camera.onvif_port) }}</li><li>{{ t("Bei getrennten VLANs die benötigten lokalen Firewallregeln einrichten. Keine Freigabe ins Internet notwendig.") }}</li><li>{{ t("Den Verbindungstest starten.") }}</li></ol>
+</details>
+<details class="card app-card"><summary>{{ t('Delete this camera') }}</summary><p class="text-muted">{{ t('camera_delete_warning') }}</p>
+{% set affected = users_losing_last_camera(camera.id) %}
+{% if affected %}<p class="alert alert-warning">{{ t('camera_permissions_delete_warning') }} {{ affected|map(attribute='username')|join(', ') }}</p>{% endif %}
+<form method="post" action="/cameras/{{ camera.id }}/delete">
+  {% for user in affected %}<input type="hidden" name="confirm_affected" value="{{ user.id }}">{% endfor %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="setting-help-row"><label class="settings-check"><input type="checkbox" required name="confirm" value="yes"> {{ t("camera_delete_confirm") }}</label>{{ info('camera_delete', t('Delete this camera')) }}</div><button class="btn btn-danger btn-round" type="submit">{{ t("Delete this camera") }}</button>
+</form>
+</details>
+</div></section>
+<script src="{{ url_for('static', filename='manage.js') }}"></script>
+<script src="{{ url_for('static', filename='credential-fields.js') }}"></script>
+{% endblock %}

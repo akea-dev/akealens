@@ -1,0 +1,277 @@
+"""Accelerated deadlines, real worker threads and real fragmented media."""
+from dataclasses import replace
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import queue
+import sys
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
+from akealens.supervisor import Supervisor, _signature
+from akealens.storage import Resolved
+from akealens.runtime_settings import RuntimeSettings
+from akealens_storage.local import LocalStorage
+from camera_context import CameraContext
+from camera_worker import CameraWorker
+from recording_buffer import MemoryBudget, SegmentSpool
+from recording_fixture import recording_segments
+from recording_stop import Drain, StopBudget
+from timeline_metadata import read_metadata
+from akealens_motion import save_pending
+
+
+def wait_for(test, timeout=6):
+    end = time.monotonic()+timeout
+    while not test():
+        if time.monotonic() > end:
+            raise AssertionError("deadline expired")
+        time.sleep(.02)
+
+
+def producer(ctx, folder, segment, stop, *args):
+    stop.wait()
+
+
+class ControlledStop(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.settings = RuntimeSettings(SimpleNamespace(data_dir=self.root,local_root=str(self.root)), {})
+        self.memory = MemoryBudget(self.settings, self.root/'ram', lambda _:True,
+                                   memory=lambda:(2**30,2**30))
+        self.enterContext(patch('akealens_recorder.record_loop',producer))
+        self.supervisor = Supervisor(Mock(), None, self.settings, worker_factory=Mock())
+
+    def start_camera(self, cid):
+        data = self.root/str(cid)
+        ctx = CameraContext(str(cid),'localhost',data_dir=data,segment=2,pre=2,post=0,
+                            storage=LocalStorage(data/'recordings','Tapo'))
+        ctx.ensure_dirs()
+        spool = SegmentSpool(ctx, self.memory)
+        worker = CameraWorker(replace(ctx, segment_spool=spool), lambda *_:None)
+        worker.start(queue.Queue())
+        self.supervisor.running[cid] = dict(worker=worker)
+        return worker
+
+    def test_idle_does_not_wait_for_grace(self):
+        worker = self.start_camera(1)
+        began = time.monotonic()
+        self.assertTrue(self.supervisor.stop_all())
+        self.assertLess(time.monotonic()-began,3)
+        self.assertFalse(worker.alive)
+        self.assertTrue(worker.drain.durable)
+        self.assertTrue(self.supervisor.stop_all())
+
+    def test_shared_deadline_and_recovery(self):
+        _,parts=recording_segments(self.root/'fixture',duration=2,audio=True)
+        workers = [self.start_camera(i) for i in (1,2)]
+        first = int(time.time())-2
+        file = datetime.fromtimestamp(first,timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4')
+        for w in workers:
+            w.ctx.segment_spool.receive(file,[parts[0].read_bytes()])
+            w.events.put((first,'ismotion',True))
+        budget = StopBudget(natural=.6,total=5)
+        self.assertTrue(self.supervisor.stop_all(budget))
+        self.assertLess(time.monotonic()-budget.started,3)
+        self.assertLess(abs(workers[0].drain.cutoff-workers[1].drain.cutoff),.3)
+        for w in workers:
+            self.assertTrue(w.drain.durable)
+            self.assertFalse(w.alive)
+            journal = w.ctx.data_dir/'motion-journal.json'
+            clip = json.loads(journal.read_text())['pending'][0]
+            self.assertEqual(clip['end'],w.drain.cutoff)
+            self.assertTrue(clip['final'])
+            self.assertEqual(clip['stop_reason'],'shutdown')
+            self.assertTrue((w.ctx.buffer_dir/file).is_file())
+            restart = CameraWorker(replace(w.ctx,segment_spool=SegmentSpool(w.ctx,self.memory)),lambda *_:None)
+            restart.start(queue.Queue(),archive_interval=.2)
+            try:
+                wait_for(lambda:list(w.ctx.storage.root.glob('*/*.mp4')),12)
+                self.assertTrue(save_pending(restart.ctx))
+                restored, = w.ctx.storage.root.glob('*/*.mp4')
+                meta = read_metadata(restored)
+                self.assertEqual(meta['episode_id'],clip['episode_id'])
+                self.assertTrue(meta['interrupted'])
+                self.assertEqual(meta['stop_reason'],'shutdown')
+                self.assertTrue(meta['segments'])
+            finally:
+                restart.stop()
+
+    def test_natural_completion_while_draining(self):
+        worker = self.start_camera(1)
+        now = time.time()
+        worker.events.put((now,'ismotion',True))
+        thread = threading.Thread(target=self.supervisor.stop_all,args=(StopBudget(natural=4,total=6),))
+        thread.start()
+        wait_for(lambda:worker.drain.budget is not None)
+        worker.events.put((time.time(),'ismotion',True))
+        worker.events.put((time.time(),'ismotion',False))
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(worker.drain.durable)
+        data=json.loads((worker.ctx.data_dir/'motion-journal.json').read_text())
+        self.assertNotIn('interrupted',data)
+
+    def test_coalesced_change_and_shutdown_preemption(self):
+        sup = self.supervisor
+        camera = dict(id=1, user_id=0, host='localhost',port=554,onvif_port=2020,
+                      stream='stream1',username_enc='u',password_enc='p')
+        sup.db.all_enabled_cameras.return_value=[camera]
+        worker = self.start_camera(1)
+        sup.running[1].update(signature=_signature(camera),storage=Resolved(str(self.root)).signature(),
+                              recording=sup._recording_signature())
+        worker.events.put((time.time(),'ismotion',True))
+        self.settings.save(dict(max_clip_seconds=60))
+        sup.sync()
+        self.assertFalse(sup.stopping)
+        self.settings.save(dict(motion_post_seconds=20,buffer_segment_seconds=5))
+        sup.sync()
+        original = worker.drain.budget
+        self.settings.save(dict(motion_post_seconds=40,buffer_segment_seconds=6))
+        sup.sync()
+        self.assertIs(worker.drain.budget,original)
+        self.assertEqual(sup.configuration_state(),'recorder_pending')
+        worker.drain.idle.set()
+        self.assertTrue(sup.stop_all())
+        sup.sync()
+        self.assertFalse(sup.running)
+        sup.worker_factory.assert_not_called()
+
+    def test_replacement_uses_latest_snapshot_once(self):
+        sup = self.supervisor
+        camera = dict(id=1, user_id=0, host='localhost',port=554,onvif_port=2020,
+                      stream='stream1',username_enc='u',password_enc='p',enabled=1)
+        sup.db.all_enabled_cameras.return_value = [camera]
+        sup.db.camera_by_id.return_value = camera
+        worker = self.start_camera(1)
+        sup.running[1].update(signature=_signature(camera),storage=Resolved(str(self.root)).signature(),
+                              recording=sup._recording_signature())
+        worker.events.put((time.time(),'ismotion',True))
+        for post in (20,40,60):
+            self.settings.save(dict(motion_post_seconds=post, disk_min_free_gb=2))
+            sup.sync()
+            self.assertIs(sup.running[1]['worker'], worker)
+            self.assertFalse(sup.stopping)
+        for seconds in (5,6,10,5):
+            self.settings.save(dict(buffer_segment_seconds=seconds))
+            sup.sync()
+        self.assertFalse(sup.worker_factory.called)
+        worker.events.put((time.time(),'ismotion',False))
+        wait_for(lambda: 1 not in sup.running)
+        self.assertFalse(worker.alive)
+        with patch('akealens.supervisor.safe_context',return_value=replace(worker.ctx,post=60)):
+            sup.sync()
+            sup.sync()
+        self.assertEqual(sup.running[1]['recording'],sup._recording_signature())
+        self.assertIsNone(sup.configuration_state())
+        sup.worker_factory.assert_called_once()
+        sup.worker_factory.return_value.start.assert_called_once()
+
+    def test_disable_preempts_active_drain(self):
+        sup = self.supervisor
+        worker = self.start_camera(1)
+        worker.events.put((time.time(),'ismotion',True))
+        with sup.lock:
+            sup._begin_stop(1, StopBudget(), 'reconfigure')
+        sup.db.all_enabled_cameras.return_value = []
+        sup.sync()
+        wait_for(lambda: not sup.running, 3)
+        self.assertTrue(worker.drain.immediate)
+        self.assertFalse(worker.alive)
+        sup.worker_factory.assert_not_called()
+
+    def test_time_limited_health_and_unrelated_failure(self):
+        from akealens.health import camera_health
+        worker = self.start_camera(1)
+        try:
+            plan = worker.drain
+            plan.request(StopBudget(), 'reconfigure')
+            worker.recorder = ('disk_low',None)
+            worker.subscription = ('offline',None)
+            status = camera_health({'enabled':1},worker,{},time.time(),False)
+            self.assertEqual(status['camera']['state'],'reconfigure')
+            for check in ('subscription','segment'):
+                self.assertEqual(status[check]['state'],'failed')
+            plan.budget = StopBudget(total=0)
+            self.assertEqual(camera_health({'enabled':1},worker,{},time.time(),False)['camera']['state'],'failed')
+        finally:
+            worker.stop()
+
+    def test_recovered_pre_roll_survives_shorter_settings(self):
+        from akealens_motion import Event, prune_buffer
+        ctx = CameraContext('test','localhost',data_dir=self.root,pre=0,segment=2)
+        ctx.ensure_dirs()
+        segment = ctx.buffer_dir/'20261214_100000Z.mp4'
+        segment.write_bytes(b'protected')
+        now = datetime(2026,12,14,10,1,tzinfo=timezone.utc).timestamp()
+        prune_buffer(ctx,Event(now,now+10,pre=60,nominal=10),now+100)
+        self.assertTrue(segment.exists())
+
+    def test_shutdown_during_slow_storage_preparation(self):
+        sup = self.supervisor
+        camera = dict(id=1, user_id=0, host='localhost',port=554,onvif_port=2020,
+                      stream='stream1',username_enc='u',password_enc='p',enabled=1)
+        sup.db.all_enabled_cameras.return_value = [camera]
+        sup.db.camera_by_id.return_value = camera
+        ctx = CameraContext('test','localhost',data_dir=self.root)
+        entered, release = threading.Event(), threading.Event()
+
+        def slow_disk():
+            entered.set()
+            release.wait(5)
+
+        with patch('akealens.supervisor.safe_context',return_value=ctx), patch.object(
+                CameraContext,'ensure_dirs',side_effect=slow_disk):
+            thread = threading.Thread(target=sup.sync)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertEqual(sup.configuration_state(),'recorder_pending')
+                self.assertFalse(sup.stop_all(StopBudget(total=.05)))
+                self.assertTrue(thread.is_alive())
+            finally:
+                release.set()
+                thread.join(3)
+        sup.worker_factory.return_value.start.assert_not_called()
+        self.assertTrue(sup.stop_all())
+
+    def test_credential_change_interrupts_only_affected_camera(self):
+        sup = self.supervisor
+        old = dict(id=1, user_id=0, host='localhost',port=554,onvif_port=2020,
+                   stream='stream1',username_enc='u',password_enc='p',enabled=1)
+        sup.db.camera_by_id.return_value = dict(old,password_enc='new')
+        first = self.start_camera(1)
+        second = self.start_camera(2)
+        try:
+            sup.running[1]['signature'] = _signature(old)
+            first.events.put((time.time(),'ismotion',True))
+            sup.credentials_changed([1])
+            wait_for(lambda: 1 not in sup.running,3)
+            self.assertTrue(first.drain.immediate)
+            self.assertFalse(first.alive)
+            self.assertTrue(second.alive)
+            self.assertIsNone(second.drain.budget)
+        finally:
+            sup.stop_all()
+
+    def test_late_writer_owns_spool(self):
+        release = threading.Event()
+        supervisor = self.supervisor
+        worker = SimpleNamespace(drain=Drain(),alive=True)
+        def finish(callback):
+            release.wait(4)
+            worker.alive = False
+        worker.finish_stop = finish
+        supervisor.running[1] = dict(worker=worker)
+        try:
+            self.assertFalse(supervisor.stop_all(StopBudget(natural=0,total=.1)))
+            self.assertIn(1,supervisor.running)
+            self.assertEqual(supervisor.configuration_state(),'recorder_deferred')
+        finally:
+            release.set()
+        wait_for(lambda:not supervisor.running)
