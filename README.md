@@ -5,7 +5,7 @@
 
 Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras. It records events to local storage and brings live view, camera controls and archive playback together in a browser. Normal recording keeps the camera's H.264 video without re-encoding it.
 
-Version [**1.0.0**](VERSION) · Build [26Q4.1-beta.7](BUILD) · [Changelog](CHANGELOG.md)
+Version [**1.0.0**](VERSION) · Build [26Q4.1-beta.8](BUILD) · [Changelog](CHANGELOG.md)
 
 The product version follows MAJOR.MINOR.PATCH. Beta builds use YYQq.n-beta.b, where the year and quarter identify the series, n counts releases in that quarter and b counts beta builds for that release. The page footer and live diagnostic reports show both values. Frontend refreshes use a separate content hash.
 

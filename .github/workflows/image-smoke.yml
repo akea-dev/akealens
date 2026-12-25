@@ -1,6 +1,14 @@
 name: Independent image
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+    secrets:
+      candidate_key:
+        required: false
   pull_request:
   push:
     branches: [main]
@@ -15,9 +23,19 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Build locally for the native runner
-        run: docker build --pull --no-cache -t akealens:smoke -f Dockerfile ./source
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y skopeo
+          docker buildx create --use --driver docker-container
+          docker buildx build --pull --no-cache --provenance=false --build-arg REVISION="$GITHUB_SHA" \
+            --output type=oci,dest=candidate.tar -f Dockerfile ./source
+          skopeo copy oci-archive:candidate.tar docker-daemon:akealens:smoke
+          mkdir evidence
+          skopeo inspect --raw oci-archive:candidate.tar > evidence/manifest.json
+          docker image inspect akealens:smoke --format '{{json .}}' > /tmp/native.json
+          python3 tests/image/verify_oci.py
       - name: Pinned coturn startup and private UDP security smoke
         run: bash tests/image/turn_smoke.sh
       - name: Shared hostname with isolated Traefik TLS contexts
@@ -26,18 +44,44 @@ jobs:
         run: bash tests/image/active.sh
       - name: Fresh install, media and restart
         run: bash tests/image/smoke.sh
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          ref: c43f0563101aa09b257eceb3c1504e4fc0088410 # v1.0.0-beta.7
           path: before
       - name: Reopen a fixture created with the previous application source
         run: bash tests/image/smoke.sh before/source
+      - name: Inventory and scan the tested image
+        if: ${{ !cancelled() && hashFiles('candidate.tar') != '' }}
+        run: bash tests/image/audit.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: evidence-${{ runner.arch }}
+          path: |
+            evidence/
+            !evidence/trivy.json
+          if-no-files-found: error
+      - name: Seal tested OCI archive for the release job
+        if: inputs.release && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+        env:
+          KEY: ${{ secrets.candidate_key }}
+        run: |
+          test -n "$KEY"
+          gpg --batch --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 --compress-algo none candidate.tar <<< "$KEY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.release && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+        with:
+          name: sealed-${{ runner.arch }}
+          path: candidate.tar.gpg
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
   regression:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
       - name: Install test dependencies and Chromium
