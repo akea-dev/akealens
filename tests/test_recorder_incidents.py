@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from io import StringIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 from akealens.config import Settings
@@ -170,9 +171,9 @@ class EvidenceTests(unittest.TestCase):
         recorder = SimpleNamespace(name='camera-2', rtsp_url=lambda: 'unused',
                                    segment_spool=None, segment_url=None, disk_min_free_gb=1, reserve_bytes=lambda _: 1024**3,
                                    recovery=None)
-        first = Mock(stderr=['non-monotonous DTS'], returncode=1)
+        first = Mock(stderr=StringIO('non-monotonous DTS'), returncode=1)
         first.poll.return_value = 1
-        second = Mock(stderr=[], returncode=0)
+        second = Mock(stderr=StringIO(), returncode=0)
         second.poll.return_value = 0
         waits = []
 
@@ -184,7 +185,7 @@ class EvidenceTests(unittest.TestCase):
         with patch.dict('os.environ', RECORDER_SOURCE_CLOCK='camera-2'), \
                 patch.object(stop, 'wait', side_effect=wait), \
                 patch('shutil.disk_usage', return_value=SimpleNamespace(free=2**40)), \
-                patch('akealens_recorder.subprocess.Popen', side_effect=[first, second]) as launch:
+                patch('subprocess.Popen', side_effect=[first, second]) as launch:
             record_loop(recorder, self.settings.data_dir, 5, stop)
         commands = [call.args[0] for call in launch.call_args_list]
         self.assertEqual([cmd[cmd.index('-use_wallclock_as_timestamps')+1] for cmd in commands], ['0','1'])

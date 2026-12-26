@@ -5,6 +5,7 @@ on:
   pull_request:
     paths: &vfr_paths
       - 'source/*.py'
+      - 'source/recorder/**'
       - 'source/akealens_storage/**'
       - 'source/akealens/integrity*.py'
       - 'source/akealens/live_source.py'

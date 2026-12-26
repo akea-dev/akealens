@@ -5,7 +5,7 @@ from akealens.application_log import history
 import logging
 import os
 import shutil
-import subprocess
+from recorder.process import running
 import threading
 import time
 
@@ -179,56 +179,36 @@ def record_loop(ctx, out_dir, segment_seconds, stop, report=lambda state, modifi
         emit('clock', 'rtp' if native_clock else 'receive')
         attempt += 1
         emit('launch', 'initial' if attempt == 1 else 'reconnect' if previous_frames else 'retry', attempt)
-        try:
-            proc = subprocess.Popen(
-                command, stdin=subprocess.DEVNULL,
-                **({'stdout': subprocess.PIPE} if video_report else {}),
-                env={**os.environ, "TZ": "UTC", "no_proxy": "127.0.0.1"},
-                stderr=subprocess.PIPE, text=True, errors="replace")
-
-        except OSError as exc:
-            if feed:
-                feed.retire(ctx)
-            emit('launch_failed', exc.errno)
-            raise
-
-        if feed:
-            feed.publish(ctx)
-        observe = getattr(spool, 'observe', None)
-        if observe:
-            observe('start')
-        progress_thread = None
-        native = threading.Event()
-        checked = None
-        verified_video = False
-
-        def progress(kind, frame):
+        with running(ctx, command, feed, video_report, emit) as (proc, readers):
+            observe = getattr(spool, 'observe', None)
             if observe:
-                observe(kind, frame)
-            incidents = getattr(diagnostics, 'incidents', None)
-            enabled = getattr(incidents, 'enabled', True)
-            if frame == progress.last and enabled:
-                emit('counter_idle', frame)
-            if frame > progress.last:
-                if enabled:
-                    emit('progress', frame, frame-progress.last)
-                progress.last = frame
+                observe('start')
+            native = threading.Event()
+            checked = None
+            verified_video = False
 
-        progress.last = 0
+            def progress(kind, frame):
+                if observe:
+                    observe(kind, frame)
+                incidents = getattr(diagnostics, 'incidents', None)
+                enabled = getattr(incidents, 'enabled', True)
+                if frame == progress.last and enabled:
+                    emit('counter_idle', frame)
+                if frame > progress.last:
+                    if enabled:
+                        emit('progress', frame, frame-progress.last)
+                    progress.last = frame
 
-        def native_frame(at):
-            native.set()
-            video_report(at)
+            progress.last = 0
 
-        try:
+            def native_frame(at):
+                native.set()
+                video_report(at)
+
             if video_report:
-                progress_thread = threading.Thread(target=pump_video_progress,
-                                                   args=(proc, native_frame, progress, clock), daemon=True)
-                progress_thread.start()
+                readers.start(pump_video_progress, proc, native_frame, progress, clock, timeout=2)
             warnings = native_clock or bool(diagnostics and diagnostics.extended())
-            stderr_thread = threading.Thread(target=pump_stderr,
-                                             args=(ctx, proc, errors, diagnostics, clock, warnings, feed), daemon=True)
-            stderr_thread.start()
+            readers.start(pump_stderr, ctx, proc, errors, diagnostics, clock, warnings, feed, timeout=.2)
 
             last_signature = None
             last_progress = time.monotonic()
@@ -293,23 +273,6 @@ def record_loop(ctx, out_dir, segment_seconds, stop, report=lambda state, modifi
 
                 stop.wait(2)
 
-        finally:
-            if feed:
-                feed.retire(ctx)
-            if proc.poll() is None:
-                proc.terminate()
-
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-            if progress_thread:
-                progress_thread.join(timeout=2)
-            if video_report:
-                video_report(None)
-
-        stderr_thread.join(timeout=.2)
         previous_frames = native.is_set() or verified_video
         # Some builds warn once for the initial RTP packet even with stable
         # subsequent timing. Treat missing startup PTS as a failure only if
