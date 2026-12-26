@@ -2,7 +2,7 @@
 
 ## Recorder lifecycle
 
-[The camera loop](../source/akealens_recorder.py) checks the free-space reserve before each launch. It pauses for 30 seconds below or at the reserve. While FFmpeg runs, [the monitor](../source/recorder/monitor.py) checks storage and write progress every two seconds. A 90-second write stall triggers a restart. A growing file alone cannot confirm video. Video evidence comes from increasing frame counts or a recent completed segment with video samples.
+[The camera loop](../source/akealens_recorder.py) checks the free-space reserve before each launch. It pauses for 30 seconds below or at the reserve. While FFmpeg runs, [the monitor](../source/recorder/monitor.py) checks storage and write progress every two seconds. FFmpeg has 60 seconds to start writing. Once writing starts, a 90-second stall triggers a restart. A growing file alone cannot confirm video. Video evidence comes from increasing frame counts or a recent completed segment with video samples.
 
 [Process management](../source/recorder/process.py) owns the child and the optional live registration. It retires the feed, requests termination if necessary, allows ten seconds for exit, then kills and reaps an unresponsive child. The readers drain with bounded waits. Failures in optional incident reporting count as skipped observations.
 
@@ -34,7 +34,7 @@ Times in the UI are local. Each JSON row gives monotonic seconds, UTC epoch seco
 | worker, clock, launch | Worker identity, requested timing source, and initial attempt, reconnect after video, or retry without confirmed video |
 | progress, first_frame | Cumulative FFmpeg output frame count and delta, or verified_segment plus completion time when the build lacks native frame telemetry. Neither proves when a packet first reached the network interface. |
 | sample | Last spool write and completed segment, latest ping status and observation time, subscription status and free bytes. Extended mode adds Linux CPU and available RAM, pressure and temperature where available, backlog and existing HLS playlist modification time if available. A playlist update is not proof of client decoding. |
-| frame_stall, segment_stall | Age since observed progress or launch in seconds. These are diagnostic thresholds. The recorder watchdog uses 90 seconds without new spool writes. |
+| frame_stall, segment_stall | Age since observed progress or launch in seconds. These are diagnostic thresholds. The recorder allows 60 seconds for the first write and 90 seconds between writes thereafter. |
 | exit | Process exit, return code, lifetime, classified error counts, last native frame count. Code zero can also mean end of input. |
 | watchdog, disk_low, launch_failed, stop | Recorder-initiated stop, reserve reached, process launch error, or planned stop. The exit code after intentional termination does not identify the original fault. |
 | backoff, port_probe, waited | Maximum delay, TCP probe result and actual wait. A reachable port does not establish that a camera accepts RTSP sessions. |

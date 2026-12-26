@@ -4,6 +4,13 @@ See the [December 16, 2026 reliability audit](AUDIT-2026-12-16.md) for the WSL r
 
 [Installation](INSTALLATION.md) · [Remote access and security tests](../TURN-SETUP.md) · [Update/rollback](../UPDATE.md)
 
+## Beta 11 checks
+
+- Use two signed-in devices to test single-session and other-session revocation, logout, password change and expiry. Check live media and talkback as well as open archive and export responses. Confirm that another account cannot revoke the viewer. Verify a fresh connection from a permitted account and continuous recording during the gateway restart.
+- Test fragmented ONVIF responses without Content-Length. The complete reply including headers must fit in 2 MiB. The socket timeout covers the whole exchange. Check that malformed declarations, an oversized reply and a delayed final read fail cleanly.
+- Simulate a stalled FFmpeg startup with old segments present, a subsequent stall, low disk space and an interrupted retry. Check both HD and SD profiles, audio and emergency HLS after the gateway update.
+- Run native fresh installs and upgrades from Betas 7 through 10. Check the component report and both platform inventories before promotion. Keep physical camera, NAS and mobile field results separate from synthetic checks.
+
 ## Reading the evidence
 
 The installation guides describe the shipped defaults. Measurements in this document describe the stated test setup and revision. Earlier issue numbers, branch names and short commit IDs refer to development before the source-only import. Keep comparisons tied to their original hardware, workload and build.

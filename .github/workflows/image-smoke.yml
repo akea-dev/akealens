@@ -64,9 +64,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 95aab3c247ef741bf1c1813a7ec1f9eb7bb97dcf # v1.0.0-beta.9
-          path: previous
+          path: beta9
           persist-credentials: false
       - name: Upgrade from Beta 9
+        run: bash tests/image/smoke.sh beta9/source
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7e8524bbd5c9858ba0e90a16337908c35305df61 # v1.0.0-beta.10
+          path: previous
+          persist-credentials: false
+      - name: Upgrade from Beta 10
         run: bash tests/image/smoke.sh previous/source
       - name: Inventory and scan the tested image
         if: ${{ !cancelled() && hashFiles('candidate.tar') != '' }}

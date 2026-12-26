@@ -1,5 +1,9 @@
 # Live streaming
 
+## Ending a session
+
+Signing out, revoking a device session, changing a password or reaching a session expiry cuts off WebRTC access, including talkback. The supervisor checks expiry every second. Akealens tracks sessions that successfully negotiated a camera stream since go2rtc started. Closing a tab does not clear that entry. When a tracked session loses access, the shared gateway restarts to close its peers. Other viewers may briefly reconnect. The recorder runs independently.
+
 ## Streaming and recording
 
 [![Recording, shared live sources, direct emergency HLS and browser delivery over LAN or WAN](diagrams/streaming-recording.svg)](diagrams/streaming-recording.svg)
