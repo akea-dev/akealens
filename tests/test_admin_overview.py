@@ -231,7 +231,7 @@ class AdminOverview(unittest.TestCase):
         db = self.db
         db.add_camera(self.admin_id,'Second','192.168.1.98',554,2020,'stream1','u','p')
         url = f'/cameras/{self.cid}/live/' + 'a'*32 + '/seg-00000001.ts'
-        with patch.object(db, '_camera_session_expiry', wraps=db._camera_session_expiry) as lookup, \
+        with patch.object(db, 'camera_session_expiry', wraps=db.camera_session_expiry) as lookup, \
                 patch.object(self.state['live_manager'], 'get', return_value=(b'video',200)) as read:
             for _ in range(4):
                 self.assertEqual(self.viewer.get(url).data,b'video')

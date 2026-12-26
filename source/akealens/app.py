@@ -194,10 +194,17 @@ def create_app(settings: Settings, db: Database = None):
             ('Windows','Windows'),('Macintosh','macOS'),('Linux','Linux')] if marker in agent), '')
         return ' · '.join(part for part in (browser,platform) if part)
 
+    def revoke_session(uid, sid):
+        with state['camera_access_lock']:
+            db.revoke_login_session(uid, sid)
+            state['revoke_webrtc'](uid, session_id=sid)
+
+    app.revoke_session = revoke_session
+
     def sign_in(user, remember=False):
         old = current_user()
         if old and session.get('sid'):
-            db.revoke_login_session(old['id'], session['sid'])
+            revoke_session(old['id'], session['sid'])
         session.clear()
         persistent = bool(remember and remember_available())
         sid, token = secrets.token_hex(16), secrets.token_urlsafe(32)
@@ -274,7 +281,7 @@ def create_app(settings: Settings, db: Database = None):
     def logout():
         user = current_user()
         if user and session.get('sid'):
-            db.revoke_login_session(user['id'], session['sid'])
+            revoke_session(user['id'], session['sid'])
         session.clear()
         g.user = None
         return redirect(url_for("login"))

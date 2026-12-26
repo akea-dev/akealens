@@ -92,7 +92,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_gateway_revocation_disconnects_an_affected_viewer(self):
         gateway = Gateway()
-        gateway.viewers.update({(1, 3), (2, 4)})
+        gateway.viewers.update({(1, 3, 'a'): 500, (2, 4, 'b'): 400})
         gateway.registered['camera_3_hd'] = ['fixture']
         with patch.object(gateway, '_terminate') as terminate:
             gateway.revoke(1, 4)
@@ -101,6 +101,18 @@ class GatewayTests(unittest.TestCase):
             terminate.assert_called_once()
         self.assertFalse(gateway.viewers)
         self.assertFalse(gateway.registered)
+
+    def test_gateway_session_expiry_and_scope(self):
+        gateway = Gateway()
+        gateway.viewers.update({(1, 3, 'a'): 500, (2, 4, 'b'): 400})
+        with patch.object(gateway, '_terminate') as terminate:
+            gateway.revoke(1, session_id='b')
+            gateway.revoke(2, except_id='b')
+            gateway.expire(399)
+            terminate.assert_not_called()
+            gateway.expire(400)
+            terminate.assert_called_once()
+            self.assertFalse(gateway.viewers)
 
     def test_database_restart_and_encryption(self):
         with tempfile.TemporaryDirectory() as d:
