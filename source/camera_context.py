@@ -2,7 +2,11 @@
 from akealens.runtime_settings import FACTORY
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from camera_recovery import Recovery
+    from recording_buffer import SegmentSpool
 from urllib.parse import quote
 
 from durable_files import ensure_dir
@@ -47,7 +51,7 @@ class CameraContext:
     storage: Optional[object] = None
     archive_lock: Optional[object] = None
     index_recording: Optional[object] = None
-    segment_spool: Optional[object] = None
+    segment_spool: Optional["SegmentSpool"] = None
     segment_url: Optional[str] = None
     audit_detection: Optional[object] = None
     recording_activity: Optional[object] = None
@@ -55,7 +59,7 @@ class CameraContext:
 
     rotation_settings: Optional[object] = None
     rotation_default: int | None = None
-    recovery: Optional[object] = None
+    recovery: Optional["Recovery"] = None
     drain: Optional[object] = None
 
     # Shared with the evidence callback. Publish one immutable policy at idle.

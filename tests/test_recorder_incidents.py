@@ -14,7 +14,8 @@ from akealens.config import Settings
 from akealens.runtime_settings import RuntimeSettings
 from akealens.ping_history import PingHistory
 from akealens.recorder_incidents import Incidents, Trace
-from akealens_recorder import classify_error, ffmpeg_cmd, pump_stderr, record_loop
+from akealens_recorder import ffmpeg_cmd, record_loop
+from recorder.errors import classify_error, pump_stderr
 from camera_recovery import Recovery
 
 
@@ -168,9 +169,8 @@ class EvidenceTests(unittest.TestCase):
 
     def test_timestamp_fallback_at_natural_retry(self):
         stop = threading.Event()
-        recorder = SimpleNamespace(name='camera-2', rtsp_url=lambda: 'unused',
-                                   segment_spool=None, segment_url=None, disk_min_free_gb=1, reserve_bytes=lambda _: 1024**3,
-                                   recovery=None)
+        from camera_context import CameraContext
+        recorder = CameraContext("camera-2", "unused", disk_min_free_gb=1)
         first = Mock(stderr=StringIO('non-monotonous DTS'), returncode=1)
         first.poll.return_value = 1
         second = Mock(stderr=StringIO(), returncode=0)

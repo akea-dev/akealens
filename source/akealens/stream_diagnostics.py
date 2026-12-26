@@ -54,10 +54,18 @@ class Stream:
 
     def evidence(self, kind, *values):
         if self.incidents:
-            self.incidents.emit(self.camera, kind, *values)
+            try:
+                self.incidents.emit(self.camera, kind, *values)
+            except Exception:
+                # Optional evidence must not abort startup or stop draining FFmpeg.
+                self.skipped += 1
 
-    def extended(self):
-        return self.incidents and self.incidents.extended(self.camera)
+    def extended(self) -> bool:
+        try:
+            return bool(self.incidents and self.incidents.extended(self.camera))
+        except Exception:
+            self.skipped += 1
+            return False
 
     def reset(self):
         self.media_request = None

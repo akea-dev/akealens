@@ -143,7 +143,7 @@ class RecorderReliability(unittest.TestCase):
         proc = Mock(stderr=StringIO())
         proc.poll.return_value = None
         with patch.object(stop, 'wait', side_effect=poll), \
-                patch('akealens_recorder.shutil.disk_usage', return_value=SimpleNamespace(free=2**40)), \
+                patch('shutil.disk_usage', return_value=SimpleNamespace(free=2**40)), \
                 patch('akealens_recorder.time.time', return_value=200), \
                 patch('subprocess.Popen', return_value=proc) as launch:
             record_loop(self.ctx, self.ctx.buffer_dir, 5, stop, worker._recording_status)
@@ -189,7 +189,7 @@ print(sys.stdin.read())
             check_capture('normal', 1, plan)
 
     def test_video_progress_only_reports_increasing_frames(self):
-        from akealens_recorder import pump_video_progress
+        from recorder.monitor import pump_video_progress
         report = Mock()
         proc = SimpleNamespace(stdout=['frame=0', 'frame=bad', 'frame=3',
                                        'total_size=500', 'frame=3', 'frame=4'])
@@ -201,7 +201,7 @@ print(sys.stdin.read())
         worker = CameraWorker(self.ctx, Mock())
         stop = threading.Event()
         with patch.object(stop, 'wait', side_effect=lambda delay: stop.set()), \
-                patch('akealens_recorder.shutil.disk_usage', return_value=Mock(free=0)):
+                patch('shutil.disk_usage', return_value=Mock(free=0)):
             record_loop(self.ctx, self.ctx.buffer_dir, 5, stop, worker._recording_status)
         self.assertEqual(worker.recorder, ('disk_low', None))
 

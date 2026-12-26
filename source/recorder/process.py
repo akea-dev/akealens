@@ -4,10 +4,11 @@ from contextlib import contextmanager, ExitStack
 import os
 import subprocess
 from threading import Thread
-from typing import TextIO
+from typing import IO
 
 from akealens.live_source import RecorderFeed
 from camera_context import CameraContext
+from .contracts import Evidence, VideoReport
 
 
 def _reap(proc: subprocess.Popen[str]) -> None:
@@ -21,10 +22,10 @@ def _reap(proc: subprocess.Popen[str]) -> None:
 
 
 class Readers:
-    def __init__(self):
+    def __init__(self) -> None:
         self.threads: list[tuple[Thread, float]] = []
 
-    def finish(self, *pipes: TextIO | None) -> None:
+    def finish(self, *pipes: IO[str] | None) -> None:
         for thread, timeout in self.threads:
             thread.join(timeout=timeout)
         # Never block shutdown on the lock of a reader still draining a pipe.
@@ -42,8 +43,8 @@ class Readers:
 
 @contextmanager
 def running(ctx: CameraContext, command: list[str], feed: RecorderFeed | None,
-            video_report: Callable[[float | None], None] | None,
-            emit: Callable[..., None]) -> Iterator[tuple[subprocess.Popen[str], Readers]]:
+            video_report: VideoReport | None,
+            emit: Evidence) -> Iterator[tuple[subprocess.Popen[str], Readers]]:
     with ExitStack() as cleanup:
         # Unwind in reverse order. Even a failed publish/retire must reap the
         # child before draining the pipes and clearing the video indicator.
