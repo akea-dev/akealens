@@ -45,6 +45,7 @@ def certificates(work):
     for name in ('ca', 'wrong-ca'):
         openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
                 '-subj', f'/CN=Fixture {name}', '-addext', 'basicConstraints=critical,CA:TRUE',
+                '-addext', 'keyUsage=critical,keyCertSign,cRLSign',
                 '-keyout', f'{name}.key', '-out', f'{name}.crt')
     for name, ca, extensions in (
         ('server', 'ca', f'subjectAltName=DNS:{HOST},DNS:{OTHER}\nextendedKeyUsage=serverAuth\n'),

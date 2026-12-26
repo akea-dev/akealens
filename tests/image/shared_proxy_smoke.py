@@ -35,15 +35,23 @@ def rejected(ctx,headers=None):
     assert status in (400,401,403,421,404),status
 
 
-for i in range(40):
-    try:
-        if request(443,CA,'GET','/login')[0]==200 and request(8443,GOOD,'GET','/login')[0]==200:
-            break
-    except (OSError,http.client.HTTPException):
-        pass
+for _ in range(40):
+    failures = {}
+    for port, context in ((443, CA), (8443, GOOD)):
+        try:
+            status = request(port, context, 'GET', '/login')[0]
+            if status != 200:
+                failures[port] = f'HTTP {status}'
+        except ssl.SSLCertVerificationError as exc:
+            raise AssertionError(f'TLS certificate rejected on port {port} ({exc.verify_message})') from exc
+        except (OSError, http.client.HTTPException) as exc:
+            failures[port] = type(exc).__name__
+    if not failures:
+        break
     time.sleep(1)
 else:
-    raise AssertionError('Both TLS listeners failed readiness')
+    raise AssertionError(f'TLS readiness failed {failures}')
+
 
 # Even a leaked or injected marker cannot bypass certificate validation.
 rejected(CA,{'X-Akealens-Local-Authorization':LOCAL})

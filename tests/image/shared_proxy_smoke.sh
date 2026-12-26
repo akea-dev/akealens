@@ -12,7 +12,7 @@ cleanup() {
 trap cleanup EXIT
 umask 077
 # Disposable test CA, server certificate and two client identities.
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Fixture CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj '/CN=shared.example.test' -keyout "$work/server.key" -out "$work/server.csr" 2>/dev/null
 printf 'subjectAltName=DNS:shared.example.test\nextendedKeyUsage=serverAuth\n' > "$work/server.ext"
 openssl x509 -req -in "$work/server.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial -days 1 -extfile "$work/server.ext" -out "$work/server.crt" 2>/dev/null
