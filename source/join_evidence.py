@@ -61,6 +61,12 @@ def ambiguous(left, right, end, start):
     # A short final or initial sample may compensate for a late boundary.
     # A whole missing frame on a stable grid has no such compensation.
     credit = max(0., left[3]-left[4], right[3]-right[4])
+    # Some muxers report the next segment start as the previous CSV end.
+    # That alone cannot explain a whole missing frame on an unchanged grid.
+    # Keep jitter and compensating short samples eligible for uncertainty.
+    if (abs(gap-cadence) <= TICK and abs(left[3]-right[3]) <= TICK
+            and abs(left[4]-left[3]) <= TICK and abs(right[4]-right[3]) <= TICK):
+        return False
     mux_gap = start-left[2]
     return (gap <= cadence+credit and
             (abs(mux_gap) <= TICK or
