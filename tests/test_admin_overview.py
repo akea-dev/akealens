@@ -36,6 +36,7 @@ class AdminOverview(unittest.TestCase):
         key = Vault.generate_key()
         vault = Vault(key)
         self.db = db = Database(self.root / 'tapo.db')
+        self.addCleanup(self.db.close)
         db.migrate()
         self.admin_id = db.add_user('local', 'admin', 'Admin', 'admin', hash_password('admin-fixture'))
         self.viewer_id = db.add_user('local', 'viewer', 'Viewer', 'user', hash_password('viewer-fixture'))

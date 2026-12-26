@@ -93,6 +93,59 @@ class Rotation(unittest.TestCase):
             self.assertEqual(owned, parts)
             self.assertEqual(recorded, frames(source))
 
+    def test_24h_no_notifications_and_recovery(self):
+        import queue
+        import threading
+        from camera_context import CameraContext
+        from akealens_motion import controller
+        from akealens.integrity_rules import snapshot
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            ctx = CameraContext('camera', 'localhost', segment=5, post=600, pre=120, data_dir=root,
+                                motion_events=frozenset({'continuous'}), rotation_default=120)
+            self.assertEqual((snapshot(ctx)['pre'], snapshot(ctx)['post']), (0, 0))
+            start = 86400 - 60
+            now = start - 5
+            stop = threading.Event()
+            clips = []
+            reports = []
+            journal = root / 'motion-journal.json'
+
+            class Quiet:
+                def get(self, timeout):
+                    nonlocal now
+                    now += 5
+                    if now == start + 86410:
+                        stop.set()
+                        return now, 'ispeople', True
+                    raise queue.Empty
+
+            with patch('akealens_motion.time.time', lambda: now), \
+                 patch('akealens_motion.prune_buffer'), \
+                 patch('akealens_motion.save_clip', lambda c, e: clips.append(e)):
+                with patch('akealens_motion.write_json') as writes:
+                    controller(ctx, Quiet(), stop, lambda k, d: reports.append((k, d)))
+                    saved = writes.call_args.args[1]
+                self.assertEqual(len(clips), 720)
+                self.assertEqual([(e.start, e.end) for e in clips],
+                                 [(t, t+120) for t in range(start, start+86400, 120)])
+                self.assertFalse(any(k=='motion' for k, _ in reports))
+                self.assertTrue(all(e.pre==0 and e.final and e.detections==[] for e in clips))
+                self.assertEqual(len({e.episode_id for e in clips}), len(clips))
+                journal.write_text(json.dumps(saved))
+                stop.clear()
+                now += 5
+                class Restart:
+                    def get(self, timeout):
+                        stop.set()
+                        raise queue.Empty
+                controller(ctx, Restart(), stop)
+                self.assertTrue(clips[-1].interrupted)
+                self.assertEqual(clips[-1].end, now)
+                self.assertEqual(clips[-1].detections[0][2], 'person')
+                self.assertEqual(json.loads(journal.read_text())['active']['start'], now)
+
     def test_accelerated_continuous_motion(self):
         import queue
         import threading

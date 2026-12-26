@@ -58,6 +58,13 @@ def metadata_path(path):
     return Path(path).with_suffix('.timeline.json')
 
 
+def valid_detections(rows):
+    return isinstance(rows, list) and all(
+        isinstance(row, list) and len(row) == 3 and row[2] in ('motion', 'person')
+        and all(type(t) in (int, float) and math.isfinite(t) for t in row[:2])
+        and row[0] < row[1] for row in rows)
+
+
 def read_metadata(path):
     try:
         p = metadata_path(path)
@@ -79,6 +86,10 @@ def read_metadata(path):
                 and type(raw.get('part')) is int and 0 <= raw['part'] < 2**63
                 and type(raw.get('final')) is bool):
             result.update({k: raw[k] for k in ('episode_version', 'episode_id', 'episode_start', 'part', 'final')})
+        if raw.get('continuous') is True:
+            result['continuous'] = True
+            if valid_detections(raw.get('detections')):
+                result['detections'] = raw['detections']
         if raw.get('stop_reason') in ('shutdown', 'reconfigure'):
             result['stop_reason'] = raw['stop_reason']
         if raw.get('interrupted') is True:

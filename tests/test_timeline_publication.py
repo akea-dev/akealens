@@ -44,6 +44,7 @@ class TimelinePublication(unittest.TestCase):
         self.settings = Settings(data_dir=self.root, secret_key='test',
                                  encryption_key=Vault.generate_key(), disk_min_free_gb=0)
         self.db = Database(self.root / 'tapo.db')
+        self.addCleanup(self.db.close)
         self.db.migrate()
         self.admin = self.db.add_user('local', 'admin', 'Admin', 'admin', 'hash')
         self.viewer = self.db.add_user('local', 'viewer', 'Viewer', 'user', 'hash')
@@ -112,6 +113,58 @@ class TimelinePublication(unittest.TestCase):
 
     def timeline(self, uid, cid):
         return self.client(uid).get(f'/api/timeline/{cid}?day={self.day}').json
+
+    def test_continuous_video_without_motion_and_cross_file_detections(self):
+        import queue
+        from akealens_motion import controller
+        from recording_fixture import recording_segments
+        from mp4_coverage import segment_intervals
+        start = datetime.fromisoformat(self.day + 'T10:00:00').timestamp()
+        ctx = dataclasses.replace(self.contexts[0], segment=2, rotation_default=10, pre=120, post=600,
+                                  motion_events=frozenset({'continuous'}))
+        _, parts = recording_segments(self.root / 'input', duration=30)
+        self.assertEqual(len(parts), 15)
+        for i, part in enumerate(parts):
+            part.rename(ctx.buffer_dir / datetime.fromtimestamp(start + 2*i).strftime('%Y%m%d_%H%M%S.mp4'))
+        stop = threading.Event()
+        clock = [start - 1]
+        reports = []
+
+        class Notifications:
+            def get(self, timeout):
+                clock[0] += 1
+                tick = clock[0] - start
+                if tick == 38:
+                    stop.set()
+                item = {8: ('ismotion', True), 9: ('ispeople', True),
+                        11: ('ispeople', False), 12: ('ismotion', False),
+                        14: ('ispeople', True), 15: ('__reset__', False)}.get(tick)
+                if item:
+                    return clock[0], *item
+                raise queue.Empty
+
+        with patch('akealens_motion.time.time', lambda: clock[0]):
+            controller(ctx, Notifications(), stop, lambda kind, detail: reports.append((kind, detail)))
+        self.assertEqual([d.wall for k, d in reports if k == 'motion'], [start+8])
+        saved = sorted(ctx.events_dir.glob('*/*.mp4'))
+        self.assertEqual(len(saved), 3)
+        self.assertEqual([round(sum(n for _, n in segment_intervals(p))) for p in saved], [10]*3)
+        self.assertTrue(all(read_metadata(p)['final'] for p in saved))
+        self.assertEqual(read_metadata(saved[-1])['detections'], [])
+        self.assertTrue(save_pending(ctx))
+        result = self.timeline(self.viewer, self.cameras[0])
+        self.assertEqual(len(result['events']), 3)
+        self.assertTrue(all(e['continuous'] for e in result['events']))
+        self.assertEqual(result['detections'], [[start+8, start+12, 'motion'],
+                                               [start+9, start+11, 'person'],
+                                               [start+14, start+15, 'person']])
+        self.assertFalse(self.timeline(self.viewer, self.cameras[1]).get('detections'))
+
+    def test_detections_cannot_fill_a_gap_or_reveal_deleted_video(self):
+        from akealens.timeline import visible_detections
+        parts = [dict(start=a, end=a+5, continuous=True, deleted=a==5) for a in (0,5,12)]
+        self.assertEqual(visible_detections(parts, [[-1, 20, 'motion'], [6, 9, 'person']]),
+                         [[0, 5, 'motion'], [12, 17, 'motion']])
 
     def test_publish_and_first_read_reuse_validation_for_multiple_cameras(self):
         with patch('akealens.timeline.validated_media', wraps=validated_media) as probe:

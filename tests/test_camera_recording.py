@@ -86,6 +86,63 @@ class CameraRecording(unittest.TestCase):
         self.save(1, motion_pre_seconds='')
         self.assertEqual(policies()[0], policies()[2])
 
+    def test_continuous_precedence_and_restore(self):
+        reader = recording_snapshot(self.settings, lambda: self.db.recording_options(1))
+        self.save(1, motion_pre_seconds=3, motion_post_seconds=0, motion_events='IsPeople')
+        self.settings.save(dict(motion_events='Continuous'))
+        self.assertEqual(reader()['motion_events'], 'Continuous')
+        self.assertNotIn('id="motion_events"', self.client.get('/cameras/1').get_data(as_text=True))
+        self.save(1, 409, motion_events='IsMotion')
+        self.settings.save(dict(motion_events='IsMotion'))
+        self.assertEqual(reader()['motion_events'], 'IsPeople')
+        self.save(1, motion_events='Continuous')
+        self.assertEqual(reader()['motion_events'], 'Continuous')
+        self.save(1, motion_events='', inherit_motion_pre_seconds=1)
+        self.assertEqual(self.db.recording_options(1), {'motion_post_seconds': 0})
+
+    def test_global_form_and_diagnostics(self):
+        from playwright.sync_api import sync_playwright
+        from urllib.parse import urlsplit
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.set_default_timeout(4000)
+
+            def serve(route):
+                url = urlsplit(route.request.url)
+                response = self.client.get(url.path + '?' + url.query)
+                route.fulfill(status=response.status_code, content_type=response.content_type,
+                              body=response.get_data())
+                response.close()
+
+            page.route('**/*', serve)
+            page.goto('http://localhost/settings')
+            page.select_option('#motion_events', 'Continuous')
+            for key in ('motion_pre_seconds', 'motion_post_seconds'):
+                self.assertTrue(page.locator('#'+key).is_disabled())
+            values = page.locator('form.settings-form').evaluate('form=>Object.fromEntries(new FormData(form))')
+            self.assertNotIn('motion_post_seconds', values)
+            response = self.client.post('/settings', data={**values, 'action': 'save', 'csrf_token': 'test'})
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(self.settings.motion_events, 'Continuous')
+            self.assertEqual(self.settings.motion_post_seconds, 25)
+            page.evaluate("""() => sessionStorage.setItem('live-path-1', JSON.stringify(
+                Array.from({length:16},()=> '26/12/2026, 19:59:15 · WebRTC · HD · 1177 ms')))""")
+            for width in (320, 1280):
+                page.set_viewport_size(dict(width=width, height=800))
+                page.goto('http://localhost/settings/checks')
+                page.locator('#live-history summary').click()
+                self.assertEqual(page.locator('#live-history li').count(), 16)
+                self.assertTrue(page.locator('#live-history ol').evaluate(
+                    'ol=>parseFloat(getComputedStyle(ol).paddingInlineStart)>=40 && ol.scrollWidth<=ol.clientWidth'))
+                page.goto('http://localhost/settings/checks?tab=logs')
+                self.assertEqual(page.locator('#app-logs summary').count(), 1)
+                page.locator('#app-logs .setting-help-trigger').click()
+                self.assertTrue(page.locator('#setting-help-dialog').is_visible())
+                self.assertTrue(page.locator('#app-logs').evaluate('el=>el.open'))
+                page.keyboard.press('Escape')
+            browser.close()
+
     def test_camera_layout(self):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as playwright:
@@ -105,10 +162,20 @@ class CameraRecording(unittest.TestCase):
             self.settings.save({'motion_pre_seconds': 17})
             for width in (1280, 375, 320):
                 page.set_viewport_size({'width': width, 'height': 800})
-                page.goto('http://localhost/cameras/1#recording')
+                page.goto(f'http://localhost/cameras/1?width={width}#recording')
                 field = page.locator('#motion_pre_seconds')
-                self.assertIn('17 s', field.get_attribute('placeholder'))
+                inherit = page.locator('[name=inherit_motion_pre_seconds]')
+                self.assertTrue(inherit.is_checked() and field.is_disabled(), width)
+                self.assertEqual(field.input_value(), '17')
+                inherit.uncheck()
                 field.fill('0')
+                inherit.check()
+                self.assertEqual(field.input_value(), '17')
+                inherit.uncheck()
+                self.assertEqual(field.input_value(), '0')
+                page.select_option('#motion_events', 'Continuous')
+                self.assertTrue(field.is_disabled() and inherit.is_disabled())
+                self.assertTrue(page.locator('#motion_post_seconds').is_disabled())
                 page.select_option('#motion_events', 'IsPeople')
                 self.assertTrue(page.locator('#recording').evaluate(
                     'e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth + 1'))

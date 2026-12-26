@@ -1,3 +1,13 @@
+# Unreleased · Beta 12 development
+
+- Record continuously on selected cameras or enforce 24/7 recording for all enabled cameras. Save ONVIF motion and person markers with the video and jump to filtered detections on the timeline.
+- Select system defaults independently for camera pre-roll and post-roll. Keep per-camera settings while global 24/7 recording is active.
+- Keep live connection numbers inside the diagnostics card and open log help from the question mark in its heading.
+- Move the Docker and CI Python runtime to 3.15. Update disposable TLS certificates and find package notices through the active interpreter.
+- Recognize a missing frame at a stable segment boundary with both FFmpeg CSV end-time conventions. Compare the joined clip with all decoded input frames in each native image test.
+- Release temporary SQLite databases after the last file view request and close connections in test fixtures and the administrator command.
+- Add the upgrade check from Beta 11. Existing installations keep schema 21 and their keys.
+
 # Akealens 1.0.0 - Build 26Q4.1-beta.11
 
 - Stop WebRTC access when a session expires or is revoked. Logout and password changes also disconnect affected peers. Other viewers may briefly reconnect through the shared gateway. See [live streaming](docs/LIVE-STREAMING.md#ending-a-session).

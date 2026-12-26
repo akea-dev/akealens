@@ -5,7 +5,7 @@ COPY --from=streaming /usr/local/bin/go2rtc /go2rtc
 COPY go-notices.sh /go-notices.sh
 RUN sh /go-notices.sh
 
-FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+FROM python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 LABEL org.opencontainers.image.title="Akealens"
 LABEL org.opencontainers.image.description="Lightweight self-hosted video surveillance"
@@ -42,7 +42,7 @@ RUN --mount=type=bind,target=/build sh /build/make_benchmark_fixture.sh /app/ben
     && ffprobe -version \
     && /usr/local/bin/go2rtc -version
 ARG REVISION=local
-LABEL org.opencontainers.image.version="1.0.0-beta.11" \
+LABEL org.opencontainers.image.version="1.0.0-beta.12-dev" \
       org.opencontainers.image.revision="$REVISION" \
       org.opencontainers.image.source="https://github.com/akea-dev/akealens" \
       org.opencontainers.image.licenses="GPL-3.0-only"

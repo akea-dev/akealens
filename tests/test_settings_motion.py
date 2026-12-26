@@ -90,6 +90,34 @@ class MotionTests(unittest.TestCase):
                     controller(ctx, events, stop, report)
                 self.assertEqual(starts, [(old,5,300,{'ismotion'}), (new,8,90,{'ispeople'})])
 
+    def test_continuous_switch_during_silence_without_worker_restart(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = dict(motion_pre_seconds=5, motion_post_seconds=25, motion_events='IsMotion',
+                       motion_state_timeout=30, buffer_segment_seconds=5, max_clip_seconds=120)
+            now = 1000
+            live, stop, clips = [cfg], threading.Event(), []
+            ctx = CameraContext(name='test', host='camera', data_dir=Path(d), segment=5,
+                                motion_ingress=threading.Lock(), policy_slot=[None],
+                                rotation_settings=lambda:live[0])
+
+            class Silence(queue.Queue):
+                def get(self, block=True, timeout=None):
+                    nonlocal now
+                    if block:
+                        now += 1
+                        if now == 1003:
+                            live[0] = dict(cfg, motion_events='Continuous')
+                        if now == 1023:
+                            live[0] = cfg
+                        if now == 1040:
+                            stop.set()
+                    raise queue.Empty
+
+            with patch('akealens_motion.time.time', lambda:now), patch('akealens_motion.prune_buffer'), \
+                 patch('akealens_motion.save_clip', lambda c,e:clips.append(e)):
+                controller(ctx, Silence(), stop)
+            self.assertEqual([(c.start,c.end,c.pre,c.detections) for c in clips], [(1003,1023,0,[])])
+
     def test_authoritative_timeout_and_refresh(self):
         policy = MotionPolicy(300, 25)
         policy.observe(0, 'ismotion', True)

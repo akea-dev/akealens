@@ -4,6 +4,12 @@ See the [December 16, 2026 reliability audit](AUDIT-2026-12-16.md) for the WSL r
 
 [Installation](INSTALLATION.md) · [Remote access and security tests](../TURN-SETUP.md) · [Update/rollback](../UPDATE.md)
 
+## Beta 12 development
+
+Run the regression and RTSP jobs with Python 3.15. The native image tests also compare decoded video frames and archive metadata using the FFmpeg executable shipped on each platform. Keep both CSV end-time conventions covered. Test a dropped frame on a stable grid separately from timing jitter with a short sample at a join. The one-second loss alarm threshold stays unchanged.
+
+The temporary CA certificates for the TLS tests must have critical key usage for certificate and CRL signing. Keep strict client verification enabled.
+
 ## Beta 11 checks
 
 - Use two signed-in devices to test single-session and other-session revocation, logout, password change and expiry. Check live media and talkback as well as open archive and export responses. Confirm that another account cannot revoke the viewer. Verify a fresh connection from a permitted account and continuous recording during the gateway restart.
@@ -45,7 +51,7 @@ The HTTP cache test seeds legacy HTML and JavaScript, reloads normally and advan
 
 ## Automated tests
 
-Use Python 3.12, FFmpeg/ffprobe, and Chromium/Playwright:
+Use Python 3.15, FFmpeg/ffprobe, and Chromium/Playwright:
 
 ```sh
 python -m pip install -c source/constraints.txt -r source/requirements.txt -r source/requirements-camera.txt playwright

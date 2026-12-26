@@ -77,9 +77,12 @@
   <h2 class="h5">{{ t('settings_category_recording') }}</h2>
   {% set fields, defaults, pending = recording_form(camera) %}
   {% if pending %}<p class="alert alert-warning" role="status">{{ t('camera_recording_pending') }}</p>{% endif %}
+  {% if defaults.motion_events == 'Continuous' %}
+  <p class="mb-0">{{ t('continuous_global') }}</p>
+  {% else %}
   <form method="post" action="{{ url_for('camera_recording', camera_id=camera.id) }}" class="control-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    {% set policies = {'IsMotion': t('recording_policy_all_motion'), 'IsPeople': t('recording_policy_people_only')} %}
+    {% set policies = {'IsMotion': t('recording_policy_all_motion'), 'IsPeople': t('recording_policy_people_only'), 'Continuous': t('recording_policy_continuous')} %}
     {% for field in fields %}
       {% set key = field.key %}
       {% set default = t('camera_system_default') ~ ' (' ~ (policies[defaults[key]] if field.kind == 'events' else defaults[key] ~ ' s') ~ ')' %}
@@ -92,13 +95,20 @@
           {% endfor %}
         </select>
       {% else %}
-        <input class="form-control" type="number" id="{{ key }}" name="{{ key }}" min="{{ field.low }}" max="{{ field.high }}" step="1" placeholder="{{ default }}" value="{{ camera.recording.get(key, '') }}">
-        <small>{{ field.low }}–{{ field.high }} s · {{ default }}</small>
+        {% set inherit = key not in camera.recording %}
+        <div class="duration-control">
+          <input class="form-control" type="number" id="{{ key }}" name="{{ key }}" min="{{ field.low }}" max="{{ field.high }}" step="1" required
+                 data-default="{{ defaults[key] }}" value="{{ camera.recording.get(key, defaults[key]) }}"{% if inherit or camera.recording.motion_events == 'Continuous' %} disabled{% endif %}>
+          <label class="settings-check"><input type="checkbox" name="inherit_{{ key }}" value="1" aria-controls="{{ key }}"{% if inherit %} checked{% endif %}{% if camera.recording.motion_events == 'Continuous' %} disabled{% endif %}> {{ t('camera_system_default') }} ({{ defaults[key] }} s)</label>
+        </div>
       {% endif %}
     {% endfor %}
-    <p>{{ t('camera_recording_hint') }} {{ t('impact_event') }}</p>
+    <p data-motion-hint>{{ t('camera_recording_hint') }} {{ t('impact_event') }}</p>
+    <p data-continuous-hint hidden>{{ t('continuous_hint') }}</p>
     <button class="btn btn-primary" type="submit">{{ t('Save') }}</button>
   </form>
+  <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>
+  {% endif %}
 </section>
 
 {% include 'camera_info.html' %}

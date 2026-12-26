@@ -159,6 +159,7 @@ class RouteTests(unittest.TestCase):
         settings = Settings(data_dir=root, secret_key='test-key', encryption_key=key,
                             allow_private_hosts=True)
         db = Database(root / 'tapo.db')
+        self.addCleanup(db.close)
         db.migrate()
         admin = db.add_user('local', 'admin', 'Admin', 'admin', hash_password('admin-test-pw'))
         viewer = db.add_user('local', 'viewer', 'Viewer', 'user', hash_password('viewer-test-pw'))
@@ -273,6 +274,7 @@ class RouteTests(unittest.TestCase):
         from akealens.camera_info import AuthGuard
         from akealens.db import Database
         reopened = Database(db.path)
+        self.addCleanup(reopened.close)
         after_expiry = lambda: guard.clock() + 40
         self.assertEqual(AuthGuard(reopened).status('192.168.1.2')['error'], 'camera_info_lockout')
         self.assertEqual(AuthGuard(reopened, after_expiry).status('192.168.1.2')['error'], 'camera_info_manual_retry')

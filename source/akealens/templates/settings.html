@@ -26,9 +26,11 @@
         {% if field.kind == 'events' %}
         <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ t('setting_'+field.key) }}</label>{{ info(field.key, t('setting_'+field.key)) }}</div>
         <select class="form-control" id="{{ field.key }}" name="{{ field.key }}">
-          <option value="IsMotion" {% if values[field.key] != 'IsPeople' %}selected{% endif %}>{{ t('recording_policy_all_motion') }}</option>
+          <option value="IsMotion" {% if values[field.key] == 'IsMotion' %}selected{% endif %}>{{ t('recording_policy_all_motion') }}</option>
           <option value="IsPeople" {% if values[field.key] == 'IsPeople' %}selected{% endif %}>{{ t('recording_policy_people_only') }}</option>
+          <option value="Continuous" {% if values[field.key] == 'Continuous' %}selected{% endif %}>{{ t('recording_policy_continuous') }}</option>
         </select>
+        <small class="settings-hint" data-continuous-hint hidden>{{ t('continuous_global') }} {{ t('continuous_hint') }}</small>
         {% elif field.kind == 'profile' %}
         <div class="setting-help-row"><label class="settings-label" for="hls_profile">{{ t('setting_hls_profile') }}</label>{{ info(field.key, t('setting_hls_profile')) }}</div>
         <select class="form-control" id="hls_profile" name="hls_profile">
@@ -50,7 +52,7 @@
         <small class="settings-hint" id="clip-count" role="status"></small>
         <button type="button" id="clip-suggest" class="btn btn-neutral btn-sm" hidden></button>
         {% endif %}
-        <small class="text-muted settings-hint">{{ t('default') }}{% if field.key in explicit_env %} (ENV){% endif %}: {% if field.kind=='bool' %}{{ t('Aktiv' if defaults[field.key] else 'Deaktiviert') }}{% elif field.kind=='events' %}{{ t('recording_policy_people_only' if defaults[field.key] == 'IsPeople' else 'recording_policy_all_motion') }}{% else %}{{ defaults[field.key] if defaults[field.key] != '' else '–' }}{% endif %}
+        <small class="text-muted settings-hint">{{ t('default') }}{% if field.key in explicit_env %} (ENV){% endif %}: {% if field.kind=='bool' %}{{ t('Aktiv' if defaults[field.key] else 'Deaktiviert') }}{% elif field.kind=='events' %}{{ t('recording_policy_continuous' if defaults[field.key] == 'Continuous' else 'recording_policy_people_only' if defaults[field.key] == 'IsPeople' else 'recording_policy_all_motion') }}{% else %}{{ defaults[field.key] if defaults[field.key] != '' else '–' }}{% endif %}
           {% if field.kind in ('int','float') %}
             · {{ t('setting_range') }} <span id="range-{{ field.key }}">{{ field.low }}–{{ field.high }} · {{ t('setting_step') }} {{ '0.001' if field.kind=='float' else 1 }}</span>
           {% elif field.kind=='ip' %} · {{ t('private_ip_format') }}
@@ -67,5 +69,5 @@
   <script defer src="{{ url_for('static',filename='impacts.js') }}" data-tools="{{ url_for('setup_checks',tab='tools') }}"></script>
 </section>
 {% if group == 'normal' %}{% include 'camera_credential_defaults.html' %}{% endif %}
-{% if group == 'advanced' %}<script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>{% endif %}
+<script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>
 {% endblock %}
