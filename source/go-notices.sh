@@ -4,7 +4,7 @@ set -eu
 export GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org
 mkdir -p /notices
 go version -m /go2rtc > /notices/build.txt
-grep -q 'vcs.revision=e220416fd477324be6d4e85491b1b2903a8bf4ee' /notices/build.txt
+grep -q 'vcs.revision=085d6ab6dbccc86b41f6416ff6dd072ed557ca72' /notices/build.txt
 grep -q 'vcs.modified=false' /notices/build.txt
 ! grep -q '=>' /notices/build.txt || exit 1
 cp /usr/local/go/LICENSE /notices/Go-LICENSE

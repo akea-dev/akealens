@@ -76,7 +76,7 @@ The single-proxy test uses Traefik 3.8.3 with disposable certificates and loopba
 
 No check needs production data or public ports. Review the PR's actual CI
 results; presence of a test is not proof that it ran successfully. Image builds
-install HLS.js 1.7.5 with integrity checking, go2rtc 1.10.0 from the pinned
+install HLS.js 1.7.5 with integrity checking, go2rtc 1.11.0 from the pinned
 stage and the separate local camera client environment (requests, PyCryptodome,
 python-kasa; no pytapo distribution). Keep constraints and both native platform
 checks together when updating dependencies. See
@@ -143,7 +143,7 @@ The earlier field setup demonstrated mobile mTLS, login and WebRTC. The single-D
 ## Camera permissions and credentials
 
 - With two cameras and a regular user, remove access to one camera while it is playing. Check the camera list and profile, then reuse the timeline, preview, archive, export, live, PTZ and talkback links. A download in progress stops serving when access is lost. Bytes already delivered or buffered by the HTTP transport remain in the client or transport buffer.
-- Check deactivation with active browser sessions. For WebRTC, go2rtc 1.10.0's HTTP signalling interface has no per-peer disconnect. Akealens restarts the gateway when an affected viewer has negotiated a session. Other WebRTC viewers may need to reconnect. HLS playlists and segments recheck access with each request.
+- Check deactivation with active browser sessions. Akealens uses gateway-wide WebRTC revocation for HTTP SDP peers. Akealens restarts the gateway when an affected viewer has negotiated a session. Other WebRTC viewers may need to reconnect. HLS playlists and segments recheck access with each request.
 - Check that new cameras appear for restricted users, and that camera deletion warns if a user would lose their last accessible camera. Promotion clears exclusions. The browser and database prevent manual exclusion of the last available camera.
 - Test credential defaults with both inherited and independent local/Tapo credentials. Rotate each default and check that only inheriting cameras receive the effective credentials. Camera IP, archive paths and IDs should remain the same. Check Tapo API and talkback separately from the RTSP/ONVIF connection.
 - Tapo API calls happen on demand. Explicit login failures (including `-40411`, `-1501` and `1111`) stop the operation. Device lockout responses such as `-40404` use `sec_left` when provided. Akealens uses a 15-minute hold when the camera reports a lockout without a duration, and a 30-second hold after an explicit authentication failure. These are application intervals. The device can stay locked longer. Check its state before choosing to test again. Legacy, TPAP and KLAP differ across firmware. The TPAP compatibility path can use alternate encodings of the same supplied password, and KLAP version detection compares challenge responses before sending proof for the configured credentials. Akealens does not try other cameras' passwords.
