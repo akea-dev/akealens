@@ -6,7 +6,7 @@ Use the existing deployment directory and check the [release notes](https://gith
 
 1. Save the current Compose file, overrides, any environment files and the running image ID in a protected backup location. Keep a local copy of the old image. Confirm the actual host path mounted at `/data` and any external archive paths.
 2. Run `docker compose stop --timeout 60 akealens`. Back up the **entire stopped data directory**, including SQLite sidecars, recordings, pending files and `installation.key` if present. Include separate archive mounts. Verify that the backup can be restored before continuing.
-3. For a single-file LAN installation, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. Only select `v1.0.0-beta.9` once it is listed on the release page.
+3. For the LAN or Traefik template, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. Only select `v1.0.0-beta.9` once it is listed on the release page.
 4. Run the following commands and verify login, camera status, an older recording and a new event.
 
 ```sh

@@ -1,0 +1,73 @@
+# Akealens behind an existing Traefik proxy
+
+Use [compose.traefik.yaml](../compose.traefik.yaml) for a **new Beta 9 installation** on the same Docker host as Traefik. You need Docker Compose v2, a shared Docker network, an HTTPS entry point, a certificate and a DNS name that points to Traefik. The example uses the Traefik file provider. No Docker socket is required in Akealens.
+
+For direct HTTP on a trusted LAN use [compose.lan.yaml](../compose.lan.yaml). For existing installations [back up the stopped service](../UPDATE.md) and keep your keys, data mount, network aliases and project name. Do not run a second instance on the same data directory.
+
+## Which address goes where?
+
+Imagine that your server is `192.168.1.50` and you already open other services through Traefik.
+
+- A browser opens `https://camera.example.com`. This is the value for `PUBLIC_URL`.
+- Traefik sends the request to `http://akealens:8080` over Docker's shared network. The proxy's own address on that network, for example `172.30.80.10`, goes in `TRUSTED_PROXY_IP`.
+- Cameras send motion notifications to the server at `192.168.1.50`. Put that address in `x-lan-ip`.
+
+This setup assumes an existing Traefik file provider. If you only use Docker labels, enable the file provider first or adapt your existing router. Joining the network alone does not create an HTTPS route.
+
+## 1. Check the network
+
+Run `docker network ls` and `docker network inspect traefik` on the Docker host. Substitute your existing network name. Both containers must be attached to that network. Reserve a stable address for Traefik on it, for example `172.30.80.10`. See [reserving the proxy address](../TURN-SETUP.md#reserve-the-proxy-ip-required-for-both-topologies). Only attach trusted containers to the network.
+
+## 2. Configure Akealens
+
+Download the [Beta 9](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.9) template in a new directory.
+
+```sh
+umask 077
+curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.9/compose.traefik.yaml -o compose.yaml
+```
+
+| Field | Enter |
+| --- | --- |
+| `x-lan-ip` | The Docker host's LAN address for ONVIF and WebRTC |
+| `ADMIN_PASSWORD` | A unique initial password. Replace `CHANGE_ME`. Write `$$` for a literal dollar sign. |
+| `PUBLIC_URL` | The browser origin, for example `https://camera.example.com` |
+| `TRUSTED_PROXY_IP` | The reserved IP of Traefik on the shared network. The default is one trusted hop. |
+| `networks.proxy.name` | The exact existing network name if different from `traefik`. Keep `external: true`. |
+
+If your existing network is named `webproxy`, change the last line of the template to `name: webproxy`. Leave the project name at the top and the internal network key `proxy` unchanged.
+
+Check the host storage path (default `/srv/akealens`). See [optional settings](IMAGES.md#optional-settings) for timezone and key handling. The network name enables connectivity. Only the configured proxy IP is trusted to supply forwarded headers.
+
+## 3. Route HTTPS to the service
+
+Use your existing route or load this dynamic configuration through Traefik's file provider. Replace the hostname and entry point as needed. This example uses an existing certificate. If Traefik issues certificates, configure your resolver under `tls`. The template sets `traefik.enable: "false"` to prevent a second, automatic Docker-provider route. The file provider still routes traffic.
+
+```yaml
+http:
+  routers:
+    akealens:
+      rule: "Host(`camera.example.com`)"
+      entryPoints: [websecure]
+      service: akealens
+      tls: {}
+  services:
+    akealens:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: http://akealens:8080
+```
+
+Do not publish backend port 8080 on the host. Restrict the router to your LAN. Keep camera callbacks on TCP 8081 and WebRTC on TCP/UDP 8555 private. For remote access follow the [separate HTTPS and TURN guide](../TURN-SETUP.md).
+
+## 4. Start and verify
+
+```sh
+docker compose config --quiet && docker compose up -d
+docker compose ps
+```
+
+Sign in through your HTTPS hostname as `admin` or your chosen username. Remove both ADMIN entries, then run `docker compose up -d` again. Verify login, live video and motion recording. Protect the entire data directory including `installation.key` in backups.
+
+If Traefik reports 502, check the shared network and service name. If login fails, confirm the URL and Traefik's actual source IP. Keep forwarded header trust restricted to the proxy.

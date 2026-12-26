@@ -1,5 +1,6 @@
-# Akealens 1.0.0 - Build 26Q4.1-beta.9 (unreleased)
+# Akealens 1.0.0 - Build 26Q4.1-beta.9
 
+- Connect to an [existing Traefik network](docs/TRAEFIK.md) using a dedicated Compose file and HTTPS route without publishing the backend HTTP port.
 - Add a [single-file LAN installation](docs/IMAGES.md#single-file-lan-setup-beta-9) with a default admin name, persistent generated keys and host timezone detection. Keep external keys on existing installations.
 - Use one LAN address for ONVIF and WebRTC by default. Trust only a configured individual proxy IP with one hop by default. Omit the address or use `0` to ignore forwarded headers.
 
