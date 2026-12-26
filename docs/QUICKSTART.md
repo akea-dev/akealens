@@ -54,7 +54,9 @@ docker compose up -d
 docker compose ps
 ```
 
-The first start downloads Akealens and may take a few minutes. Once the status shows `healthy`, open **http://192.168.1.50:8080** in a browser on your home network. Substitute your address from step 1. Keep `http://` and `:8080`.
+The first start downloads Akealens and may take a few minutes. Once the status shows `healthy`, open a browser on your home network. In the address bar, type `http://`, followed by **the computer's address from step 1**, then `:8080`.
+
+For example, if you entered `192.168.1.50` for `x-lan-ip`, type `http://192.168.1.50:8080`. Use the same address you put in your own file.
 
 Sign in with **admin** and the password you just chose.
 
