@@ -17,7 +17,7 @@ The product version follows MAJOR.MINOR.PATCH. Beta builds use YYQq.n-beta.b, wh
 - Share cameras with local administrator and user accounts. Administrators can restore hidden clips or confirm permanent deletion.
 - Use the interface in English, German, French, Italian, Spanish, Russian, Thai or Simplified Chinese.
 
-[Image installation and migration](docs/IMAGES.md) · [Beta 8 release notes](docs/RELEASE-beta.8.md) · [Distribution review](docs/DISTRIBUTION.md)
+[Image installation and migration](docs/IMAGES.md) · [Release notes](https://github.com/akea-dev/akealens/releases) · [Distribution review](docs/DISTRIBUTION.md)
 
 ## Recording by camera
 
@@ -42,7 +42,9 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 
 ## Quick start
 
-**Published Beta 8** - [Install the official AMD64 or ARM64 image](docs/IMAGES.md) with Docker Compose and an HTTPS proxy. No Git checkout or local build is needed. See the [release and source downloads](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.8).
+**Using Traefik?** [Install with the Traefik template](docs/TRAEFIK.md) for an existing Docker network. It keeps HTTP port 8080 off the host and uses a file-provider route. For direct access on a trusted LAN choose the single-file setup below.
+
+**Published images** - [Install the official AMD64 or ARM64 image](docs/IMAGES.md) with Docker Compose and an HTTPS proxy. No Git checkout or local build is needed. See the [release and source downloads](https://github.com/akea-dev/akealens/releases).
 
 **Beta 9** - The [single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-beta-9) needs only the Docker host's private IPv4 address and an initial password. No separate environment file is required. Use this option only on a trusted network because HTTP is unencrypted. Check [image availability](https://github.com/akea-dev/akealens/releases) before using the template.
 

@@ -42,6 +42,8 @@ jobs:
         run: bash tests/image/shared_proxy_smoke.sh
       - name: Active recording SIGTERM and recovery
         run: bash tests/image/active.sh
+      - name: Traefik template with existing network and HTTPS login
+        run: bash tests/image/traefik_setup.sh
       - name: Single-file LAN installation and recreation
         run: bash tests/image/lan_setup.sh
       - name: Fresh install, media and restart

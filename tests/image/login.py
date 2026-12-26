@@ -1,5 +1,6 @@
 """Exercise the running HTTP server and the bootstrap/existing administrator."""
 import http.cookiejar
+import os
 import json
 import time
 import re
@@ -8,7 +9,7 @@ import urllib.parse
 import urllib.request
 
 client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-base = "http://127.0.0.1:8080"
+base = os.environ.get("TEST_LOGIN_ORIGIN", "http://127.0.0.1:8080")
 login = client.open(base + "/login", timeout=5).read().decode()
 token = re.search(r'name="csrf_token" value="([^"]+)"', login)[1]
 form = urllib.parse.urlencode(dict(username=sys.argv[1], password=sys.argv[2], csrf_token=token))

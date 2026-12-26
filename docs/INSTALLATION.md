@@ -7,6 +7,7 @@
 | Deployment | Start here |
 | --- | --- |
 | Trusted LAN, direct HTTP (Beta 9) | [Single Compose file](IMAGES.md#single-file-lan-setup-beta-9) with a private host IP and an initial password |
+| Existing Traefik network (Beta 9) | [Traefik template and HTTPS route](TRAEFIK.md) |
 | Published image with HTTPS proxy | [Docker Compose without Git](IMAGES.md#new-installation-without-git) |
 | Existing installation | [Update and restore](../UPDATE.md) |
 | Build from source with an HTTPS proxy | Follow the steps below |

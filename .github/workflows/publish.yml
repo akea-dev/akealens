@@ -71,6 +71,7 @@ jobs:
           docker pull "$IMAGE"
           docker image inspect "$IMAGE" --format '{{json .}}' > /tmp/native.json
           python3 tests/image/verify_oci.py
+          bash tests/image/traefik_setup.sh
           bash tests/image/lan_setup.sh
           bash tests/image/smoke.sh
           bash tests/image/smoke.sh before/source
