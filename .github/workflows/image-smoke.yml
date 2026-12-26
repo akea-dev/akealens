@@ -42,14 +42,23 @@ jobs:
         run: bash tests/image/shared_proxy_smoke.sh
       - name: Active recording SIGTERM and recovery
         run: bash tests/image/active.sh
+      - name: Single-file LAN installation and recreation
+        run: bash tests/image/lan_setup.sh
       - name: Fresh install, media and restart
         run: bash tests/image/smoke.sh
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: c43f0563101aa09b257eceb3c1504e4fc0088410 # v1.0.0-beta.7
           path: before
-      - name: Reopen a fixture created with the previous application source
+      - name: Upgrade from the Beta 7 compatibility baseline
         run: bash tests/image/smoke.sh before/source
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: da5990b5f5d83aa7ecb51b6e8a0d92481204e5a4 # v1.0.0-beta.8
+          path: previous
+          persist-credentials: false
+      - name: Upgrade from Beta 8
+        run: bash tests/image/smoke.sh previous/source
       - name: Inventory and scan the tested image
         if: ${{ !cancelled() && hashFiles('candidate.tar') != '' }}
         run: bash tests/image/audit.sh

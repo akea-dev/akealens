@@ -1,0 +1,52 @@
+# Akealens LAN setup for a trusted private network only (HTTP).
+# Replace the example address and password before starting.
+x-lan-ip: &lan-ip "192.168.1.100"
+
+name: akealens
+services:
+  akealens:
+    image: ghcr.io/akea-dev/akealens:v1.0.0-beta.9
+    environment:
+      # Remove these two entries and recreate after the first successful login.
+      ADMIN_USERNAME: "admin"
+      ADMIN_PASSWORD: 'CHANGE_ME'
+      # Optional overrides
+      # TZ: Europe/Zurich
+      # PUBLIC_URL: https://cameras.example.com
+      # TRUSTED_PROXY_IP: "172.30.80.10"
+      LAN_IP: *lan-ip
+      ALLOW_PRIVATE_HOSTS: "1"
+
+    volumes:
+      - /srv/akealens:/data
+      - /etc/localtime:/run/host-localtime:ro
+
+    # Advanced settings
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 60s
+    ports:
+      - {target: 8080, published: "8080", host_ip: *lan-ip, protocol: tcp}
+      - {target: 8081, published: "8081", host_ip: *lan-ip, protocol: tcp}
+      - {target: 8555, published: "8555", host_ip: *lan-ip, protocol: tcp}
+      - {target: 8555, published: "8555", host_ip: *lan-ip, protocol: udp}
+
+    # Checks the HTTP service and SQLite, not the camera or its recording status.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('PORT', '8080') + '/healthz', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+      - /run/akealens-live:size=64m,mode=1777
+      - /run/akealens-recording:mode=0700
+      - /run/akealens-go2rtc:size=4m,mode=1777

@@ -1,4 +1,22 @@
-# Updating the local image
+# Updating Akealens
+
+## Updating a published image
+
+Use the existing deployment directory and check the [release notes](https://github.com/akea-dev/akealens/releases) for the target version. Never replace an existing HTTPS setup with the LAN template. Keep both original environment keys, timezone, camera data and proxy settings. For a [local build migrating to GHCR](docs/IMAGES.md#updates-and-local-build-migration), preserve the service and project names.
+
+1. Save the current Compose file, overrides, any environment files and the running image ID in a protected backup location. Keep a local copy of the old image. Confirm the actual host path mounted at `/data` and any external archive paths.
+2. Run `docker compose stop --timeout 60 akealens`. Back up the **entire stopped data directory**, including SQLite sidecars, recordings, pending files and `installation.key` if present. Include separate archive mounts. Verify that the backup can be restored before continuing.
+3. For a single-file LAN installation, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. Only select `v1.0.0-beta.9` once it is listed on the release page.
+4. Run the following commands and verify login, camera status, an older recording and a new event.
+
+```sh
+docker compose config --quiet && docker compose pull && docker compose up -d
+docker compose ps
+```
+
+Beta 9 keeps schema 21. Beta 7 upgrades migrate from schema 20. Never regenerate keys to recover credentials. To roll back, stop the new service and save any newer footage separately. Restore the previous Compose files, keys, complete stopped data snapshot and matching image together. Beta 8 requires external keys and cannot read the generated key file directly.
+
+## Updating the local image
 
 The independent image uses the existing Compose build context, service, ports, proxy, keys and storage. The [first public beta](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.7) already uses schema 20. Fresh installs and upgrades apply migration 21 atomically. It adds a separate camera recording table. Restore the stopped pre-update snapshot before starting beta.7 again. Existing schema 20 installations keep their camera namespaces, metadata, credentials and media. No manual database conversion is required. The rebuildable recording index retains existing duration entries and adds stream signatures lazily. Background indexing and the first export of older recordings may perform extra validation. A rebuilt index never changes the original media. Built-in backup/restore is not part of this version; the following is the manual maintenance procedure.
 

@@ -19,7 +19,7 @@ def waitress_proxy_options(environ, hops):
     proxy = (environ.get("TRUSTED_PROXY_IP") or "").strip()
     if hops < 0:
         raise SettingsError("TRUSTED_PROXY_HOPS cannot be negative")
-    if not proxy:
+    if proxy in ("", "0"):
         return {"clear_untrusted_proxy_headers": True}
     if hops < 1:
         raise SettingsError("TRUSTED_PROXY_IP requires TRUSTED_PROXY_HOPS >= 1")

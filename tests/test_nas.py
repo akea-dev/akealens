@@ -134,7 +134,8 @@ class NetworkStorage(unittest.TestCase):
 
     def test_primary_range_offline_and_export(self):
         self.enable()
-        path = self.clip()
+        # The fixture records at noon. Today's noon can still be in the future.
+        path = self.clip(age=1)
         self.assertTrue(self.nas.step())
         self.assertFalse(path.exists())
         self.assertEqual(self.admin.head(self.url).content_length, 10)

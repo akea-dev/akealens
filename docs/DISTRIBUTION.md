@@ -1,6 +1,6 @@
 # Image distribution review
 
-Beta 8 remains a candidate. The ordinary PR workflow builds and tests native OCI archives and publishes reports only. It cannot push to GHCR. No runtime downloads were added.
+[Beta 8](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.8) is public. Beta 9 is in development. The ordinary PR workflow builds and tests native OCI archives and publishes reports only. It cannot push to GHCR. No runtime downloads were added.
 
 ## Read the two native reports
 
@@ -42,9 +42,9 @@ Review changed or unknown terms and separately downloaded components against the
 
 ## Promotion after maintainer authorization
 
-1. Require passing regression, browser, native, upgrade and RTSP checks on main. Review the candidates with the maintainer before tagging or publishing. Keep beta.7 as the upgrade fixture for beta.8.
+1. Require passing regression, browser, native, upgrade and RTSP checks on main. Review the candidates with the maintainer before tagging or publishing. Test the Beta 7 baseline and the previous release. Use Beta 8 for the public Beta 9 upgrade check.
 2. Before enabling publication configure a random repository CANDIDATE_KEY for archive encryption and a protected ghcr-production environment with a required reviewer. Keep DISTRIBUTION_REVIEW environment-scoped. Without these credentials the workflow cannot promote an image.
 3. After explicit authorization, tag the approved main commit with RELEASE_TAG and manually dispatch Publish reviewed images on main. Inspect the exact native artifacts before allowing the protected job to proceed. A new build requires a new review.
-4. Set DISTRIBUTION_REVIEW as JSON with commit and run strings, X64 and ARM64 manifest digests including sha256 prefixes, risk.X64 and risk.ARM64 equal to the respective risk.json SHA-256 hex hashes, source equal to the public bundle HTTPS URL and sha256 equal to its hex digest. Set approved, security_reviewed and distribution_reviewed to true only after those checks pass. Refuse promotion if evidence is missing.
+4. After release authorization, make the verified source archive and checksums publicly downloadable before approving the protected job. Mark image verification as pending on the prerelease page. Set DISTRIBUTION_REVIEW as JSON with commit and run strings, X64 and ARM64 manifest digests including sha256 prefixes, risk.X64 and risk.ARM64 equal to the respective risk.json SHA-256 hex hashes, source equal to the public bundle HTTPS URL and sha256 equal to its hex digest. Set approved, security_reviewed and distribution_reviewed to true only after those checks pass. Refuse promotion if evidence is missing.
 5. The job checks the receipt, tag, archive digests and source download, then promotes those archives without rebuilding. Reserve the version namespace for this workflow. An existing version or ambiguous registry response stops promotion. Beta builds update beta only. Stable builds update latest only.
-6. Check package visibility and both anonymous install and upgrade jobs before publishing the GitHub release. Include the exact digests, SBOMs, source link and [installation guide](IMAGES.md). Retain reports outside temporary Actions storage. A failed post-push check requires intervention.
+6. Check package visibility and both anonymous install and upgrade jobs before finalizing the GitHub release notes. Include the exact digests, SBOMs, source link and [installation guide](IMAGES.md). Retain reports outside temporary Actions storage. A failed post-push check requires intervention.
