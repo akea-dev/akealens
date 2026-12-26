@@ -130,6 +130,48 @@ class RecorderFaults(unittest.TestCase):
         proc.terminate.assert_called_once()
         proc.wait.assert_called_once_with(timeout=10)
 
+    def test_incident_failure_does_not_interrupt_progress_or_retry(self):
+        from akealens.stream_diagnostics import Stream
+        from recording_buffer import SegmentSpool
+
+        incidents = Mock(enabled=True)
+        incidents.extended.side_effect = RuntimeError("telemetry unavailable")
+        incidents.emit.side_effect = RuntimeError("telemetry unavailable")
+        stream = Stream(SimpleNamespace(state={"incidents": incidents}), 1, 5)
+        spool = Mock(spec=SegmentSpool, diagnostics=stream, clocks={}, latest_segment=None)
+        self.ctx = replace(self.ctx, segment_spool=spool)
+        video = Mock()
+        self.record(exited("[error] Connection reset", frames=("frame=1",)), video=video)
+        self.assertEqual(self.waits, [10])
+        self.assertGreater(stream.skipped, 0)
+        self.assertEqual(len([c for c in video.call_args_list if c.args[0] is not None]), 1)
+
+    def test_verified_segment_prevents_startup_fallback_when_frames_are_missing(self):
+        from recording_buffer import SegmentSpool
+
+        spool = Mock(spec=SegmentSpool, diagnostics=None, clocks={}, last_write=None,
+                     latest_segment=(self.root / "video.mp4", 100., 100.))
+        self.ctx = replace(self.ctx, segment_spool=spool)
+        first = exited("[warning] timestamps are unset", "[error] Connection reset")
+        first.poll.side_effect = [None, None, 1, 1]
+        video = Mock()
+        with patch("recorder.monitor.completed_video", return_value=100.) as verify:
+            self.record(first, exited(), video=video, limit=4)
+        verify.assert_called_once()
+        video.assert_any_call(100.)
+        command = self.launch.call_args.args[0]
+        self.assertEqual(command[command.index("-use_wallclock_as_timestamps") + 1], "0")
+
+    def test_disk_pressure_while_running_reaps_before_pause(self):
+        self.disk.side_effect = [SimpleNamespace(free=gb * 1024**3) for gb in (2, 0, 0, 0)]
+        proc = exited()
+        proc.poll.return_value = None
+        self.record(proc, limit=2)
+        self.assertEqual(self.waits, [10, 30])
+        proc.terminate.assert_called_once()
+        self.launch.assert_called_once()
+        self.report.assert_called_with("disk_low")
+
     def test_stop_kills_and_reaps_unresponsive_process(self):
         proc = exited()
         proc.poll.return_value = None

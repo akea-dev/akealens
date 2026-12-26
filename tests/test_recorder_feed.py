@@ -44,7 +44,7 @@ class FeedTests(unittest.TestCase):
         self.assertNotIn('sensitive',resolve(ctx,'HD'))
         self.assertIn('/stream2',resolve(ctx,'SD'))
         self.assertNotEqual(resolve(replace(ctx,password='changed'),'HD'),newer.source())
-        from akealens_recorder import pump_stderr
+        from recorder.errors import pump_stderr
         errors = {}
         pump_stderr(ctx,SimpleNamespace(stderr=['[tcp @ x] Connection to tcp://127.0.0.1:8554?timeout=0 failed: Connection refused']),errors,feed=newer)
         self.assertFalse(errors)
@@ -60,7 +60,7 @@ class FeedTests(unittest.TestCase):
         self.assertIn('/stream1',resolve(ctx,'HD'))
 
     def test_publish_only_encoded_input(self):
-        from akealens_recorder import can_publish_copy
+        from recorder.command import can_publish_copy
         ctx=SimpleNamespace(rtsp_url=lambda:'rtsp://127.0.0.1/camera')
         command=ffmpeg_cmd(ctx,Path('/tmp'),3)
         self.assertTrue(can_publish_copy(command))

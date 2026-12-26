@@ -46,10 +46,10 @@ def fragment(decode, *, composition=False):
 
 class FragmentTimingTests(unittest.TestCase):
     def test_copy_progress_requires_recent_complete_video(self):
-        from akealens_recorder import completed_video
+        from recorder.monitor import completed_video
         from mp4_coverage import segment_profile
-        with TemporaryDirectory() as folder, patch('akealens_recorder.time.time', return_value=100), \
-                patch('akealens_recorder.time.monotonic', return_value=30):
+        with TemporaryDirectory() as folder, patch('recorder.monitor.time.time', return_value=100), \
+                patch('recorder.monitor.time.monotonic', return_value=30):
             root = Path(folder)
             path = root / 'segment.mp4'
             path.write_bytes(headers() + fragment(0) + fragment(2000, composition=True))

@@ -15,6 +15,10 @@ import shutil
 import tempfile
 import threading
 import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from akealens.stream_diagnostics import Stream
 
 from durable_files import publish, sync_dir, sync_file, write_json
 
@@ -270,7 +274,7 @@ def recover_transfers(folder):
 class SegmentSpool:
     def __init__(self, ctx, budget):
         self.ctx = ctx
-        self.diagnostics = None
+        self.diagnostics: Stream | None = None
         self.budget = budget
         self.token = secrets.token_hex(24)
         key = hashlib.sha256(os.fsencode(ctx.buffer_dir.resolve())).hexdigest()
@@ -285,10 +289,10 @@ class SegmentSpool:
         self.completed = self.failures = self.accepted_bytes = 0
         self.persisted = self.sync_seconds = 0
         self.pending = 0
-        self.last_write = None
+        self.last_write: float | None = None
         self.last_completed = None
         self.clocks = {}
-        self.latest_segment = None
+        self.latest_segment: tuple[Path, float, float] | None = None
         self.wake = lambda: None
         self.budget.register(self.owner)
         if budget.mounted(budget.path):
