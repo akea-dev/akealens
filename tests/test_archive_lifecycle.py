@@ -23,6 +23,7 @@ class ArchiveLifecycle(unittest.TestCase):
         self.root = Path(temp.name)
         self.settings = Settings(data_dir=self.root, secret_key='test', encryption_key=Vault.generate_key())
         self.db = Database(self.root / 'tapo.db')
+        self.addCleanup(self.db.close)
         self.db.migrate()
         self.uid = self.db.add_user('local', 'admin', 'Admin', 'admin', 'hash')
         self.cid = self.db.add_camera(0, 'Cam', 'localhost', 554, 2020, 'stream1', 'u', 'p')
@@ -160,6 +161,7 @@ class ArchiveLifecycle(unittest.TestCase):
         with patch('akealens.cameras.shutil.rmtree', side_effect=PermissionError('read only')):
             self.assertEqual(client.post(url, data=form).status_code, 409)
         self.db = Database(self.root / 'tapo.db')
+        self.addCleanup(self.db.close)
         self.db.migrate()
         response = admin_client(self.db).post(url, data=form)
         self.assertEqual(response.status_code, 302)

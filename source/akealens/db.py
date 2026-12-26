@@ -234,6 +234,11 @@ class Database:
         self._hls_grants = {}
         self._recording = {}
 
+    def close(self):
+        """Release the connection after its owner has stopped using the database."""
+        with self._lock:
+            self._conn.close()
+
     # ----- plumbing -----
 
     def _run(self, sql, params=()):

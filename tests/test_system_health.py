@@ -40,6 +40,7 @@ class HealthTest(unittest.TestCase):
 
     def test_transition_persistence_and_restart_safe_migration(self):
         db = Database(':memory:')
+        self.addCleanup(db.close)
         db.migrate()
         changes = []
         failed = {'state':'failed'}

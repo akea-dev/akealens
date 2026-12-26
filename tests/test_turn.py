@@ -163,7 +163,9 @@ class TurnHTTP(unittest.TestCase):
         from akealens.crypto import Vault
         with tempfile.TemporaryDirectory() as d, patch('akealens.turn.TurnConfig.from_env',return_value=CFG):
             settings=RuntimeSettings(Settings(data_dir=Path(d),secret_key='test-only',encryption_key=Vault.generate_key(),public_url='https://internal.example.test'),{})
-            db=Database(Path(d)/'tapo.db');db.migrate()
+            db=Database(Path(d)/'tapo.db')
+            self.addCleanup(db.close)
+            db.migrate()
             uid=db.add_user('local','viewer','Viewer','user','hash')
             app=create_app(settings,db);app.testing=True
             cl=app.test_client();remote='https://remote.example.test';internal='https://internal.example.test'
@@ -209,6 +211,7 @@ class TurnHTTP(unittest.TestCase):
             settings.save({'turn_enabled':True})
             path = Path(d) / 'tapo.db'
             db = Database(path)
+            self.addCleanup(db.close)
             db.migrate()
             # The existing application_meta schema accepts these new keys.
             self.assertEqual(db.read_turn_checks(), {})
@@ -282,6 +285,7 @@ class TurnHTTP(unittest.TestCase):
 
             # Reopen SQLite and reconstruct the app with the same saved settings.
             db = Database(path)
+            self.addCleanup(db.close)
             db.migrate()
             settings = RuntimeSettings(base, {})
             client, state = client_for(db, settings, uid)
@@ -300,7 +304,9 @@ class TurnHTTP(unittest.TestCase):
                 client.post(local, data=form)
             probe.side_effect = None
             check(client.get(page), {'listener':'stale','external':'ok'})
-            client, state = client_for(Database(path), settings, uid)
+            reopened = Database(path)
+            self.addCleanup(reopened.close)
+            client, state = client_for(reopened, settings, uid)
             check(client.get(page), {'listener':'stale','external':'ok'})
             check(client.post(local, data=form, follow_redirects=True), expected)
             self.assertEqual(client.post(external, data={**form,'outcome':'failed'}).status_code, 303)

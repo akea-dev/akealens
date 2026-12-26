@@ -28,7 +28,9 @@ class RecordingDeletion(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name)
         self.settings=Settings(data_dir=self.root,secret_key='test',encryption_key=Vault.generate_key())
-        self.db=Database(self.root/'tapo.db');self.db.migrate()
+        self.db=Database(self.root/'tapo.db')
+        self.addCleanup(self.db.close)
+        self.db.migrate()
         self.admin=self.db.add_user('local','admin','Admin','admin','hash')
         self.user=self.db.add_user('local','viewer','Viewer','user','hash')
         self.cid=self.db.add_camera(0,'Cam','localhost',554,2020,'stream1','u','p')
@@ -255,7 +257,9 @@ class RecordingDeletion(unittest.TestCase):
             self.assertEqual(response.status_code,200)
         self.assertEqual(self.action(self.u_client,deleted,'restore').status_code,403)
         from akealens.app import create_app
-        self.db=Database(self.root/'tapo.db');self.db.migrate()
+        self.db=Database(self.root/'tapo.db')
+        self.addCleanup(self.db.close)
+        self.db.migrate()
         self.app=create_app(self.settings,self.db);self.app.testing=True
         self.a_client=self.client(self.admin);self.u_client=self.client(self.user)
         self.assertEqual(len(self.get(self.u_client)['events']),1)

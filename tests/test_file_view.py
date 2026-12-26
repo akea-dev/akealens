@@ -29,6 +29,21 @@ class FileView(unittest.TestCase):
             self.key, self.version = res.json['key'], res.json['version']
         return res.json
 
+    def test_snapshot_connection_outlives_eviction_only_while_in_use(self):
+        import gc
+        import sqlite3
+        from akealens.file_view import Snapshot
+
+        active = Snapshot('viewer', False)
+        cache = {'key': active}
+        connection = active.sql
+        cache.clear()
+        self.assertEqual(connection.execute('SELECT 1').fetchone()[0], 1)
+        del active
+        gc.collect()
+        with self.assertRaises(sqlite3.ProgrammingError):
+            connection.execute('SELECT 1')
+
     def test_boundaries(self):
         zone=ZoneInfo('Europe/Zurich')
         for day,hours in [('2026-03-29',23),('2026-10-25',25),('2026-10-25T02:10',1)]:

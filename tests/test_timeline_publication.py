@@ -44,6 +44,7 @@ class TimelinePublication(unittest.TestCase):
         self.settings = Settings(data_dir=self.root, secret_key='test',
                                  encryption_key=Vault.generate_key(), disk_min_free_gb=0)
         self.db = Database(self.root / 'tapo.db')
+        self.addCleanup(self.db.close)
         self.db.migrate()
         self.admin = self.db.add_user('local', 'admin', 'Admin', 'admin', 'hash')
         self.viewer = self.db.add_user('local', 'viewer', 'Viewer', 'user', 'hash')

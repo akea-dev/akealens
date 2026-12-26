@@ -18,6 +18,7 @@ class SharedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'tapo.db'
             db=Database(p)
+            self.addCleanup(db.close)
             db.migrate()
             with db._conn as c:
                 c.execute("INSERT INTO users(id,origin,username,display_name,role,password_hash,created_at) VALUES (1,'local','admin','Admin','admin','hash',0),(2,'local','owner','Owner','user','hash2',0)")
@@ -49,7 +50,9 @@ class SharedTests(unittest.TestCase):
             new=db.add_camera(0,'New','192.168.88.75',554,2020,'stream1','u','p');self.assertGreater(new,4)
             self.assertEqual(len(db.cameras_for_user(1)),2)
     def test_admin_and_preferences(self):
-        db=Database(':memory:');db.migrate();a=db.add_user('local','admin','Admin','admin','hash');b=db.add_user('local','user','User','user','hash2')
+        db=Database(':memory:')
+        self.addCleanup(db.close)
+        db.migrate();a=db.add_user('local','admin','Admin','admin','hash');b=db.add_user('local','user','User','user','hash2')
         for kw in ({'delete':True},{'active':False},{'role':'user'}):
             with self.assertRaises(ValueError):db.manage_user(a,**kw)
         db.save_preferences(a,language='de',theme='light');db.save_preferences(b,language='th',quality='sd');db.save_preferences(b,zoom='6')
@@ -58,6 +61,7 @@ class SharedTests(unittest.TestCase):
         db.manage_user(b,role='admin');db.manage_user(a,role='user');self.assertEqual(db.user_by_id(a)['role'],'user')
     def test_camera_exclusions_survive_rename_and_prevent_concurrent_last_revocation(self):
         db = Database(':memory:')
+        self.addCleanup(db.close)
         db.migrate()
         admin = db.add_user('local', 'admin', 'Admin', 'admin')
         owner = db.add_user('local', 'owner', 'Owner', 'user')

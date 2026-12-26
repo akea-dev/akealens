@@ -27,7 +27,11 @@ def create_admin(db, username, password):
 def _open(environ):
     settings = installation_keys(Settings.from_env(environ))
     db = Database(settings.data_dir / "tapo.db")
-    db.migrate()
+    try:
+        db.migrate()
+    except BaseException:
+        db.close()
+        raise
     return settings, db
 
 
@@ -63,15 +67,18 @@ def main(argv=None, environ=None):
         sys.exit(f"Configuration error: {err}")
 
     if args.command == "create-admin":
-        username = args.username or input("Username: ").strip()
-        password = args.password or getpass.getpass("Password: ")
         try:
-            created = create_admin(db, username, password)
-        except ValueError as err:
-            sys.exit(str(err))
-        if created is None:
-            sys.exit("That username already exists.")
-        print(f"Administrator {username} created.")
+            username = args.username or input("Username: ").strip()
+            password = args.password or getpass.getpass("Password: ")
+            try:
+                created = create_admin(db, username, password)
+            except ValueError as err:
+                sys.exit(str(err))
+            if created is None:
+                sys.exit("That username already exists.")
+            print(f"Administrator {username} created.")
+        finally:
+            db.close()
         return
 
     # run: the first start can create the administrator from the environment
