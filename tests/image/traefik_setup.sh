@@ -6,7 +6,7 @@ work=$(mktemp -d)
 project="akealens-https-$$-$RANDOM"
 image=${IMAGE:-akealens:smoke}
 compose() { docker compose -p "$project" -f "$work/compose.yaml" "$@"; }
-docker network create --internal "$project" >/dev/null
+docker network create --internal --subnet 172.29.251.0/29 "$project" >/dev/null
 cleanup() {
     compose down -v --timeout 20 >/dev/null 2>&1 || true
     docker network rm "$project" >/dev/null
