@@ -23,6 +23,7 @@ RUN --mount=type=bind,target=/build \
     && /opt/akealens-camera/bin/python -m pip check
 COPY --from=streaming /usr/local/bin/go2rtc /usr/local/bin/go2rtc
 COPY akealens/ /app/akealens/
+COPY recorder/ /app/recorder/
 COPY akealens_storage/ /app/akealens_storage/
 COPY tapo_web/ /app/tapo_web/
 COPY licenses/ /app/licenses/

@@ -1,5 +1,7 @@
 """Deterministic recorder transitions without a real camera or elapsed retries."""
+from dataclasses import replace
 import os
+from io import StringIO
 from pathlib import Path
 import subprocess
 import sys
@@ -16,7 +18,7 @@ from camera_recovery import Recovery
 
 
 def exited(*errors, frames=()):
-    proc = Mock(stderr=errors, stdout=frames, returncode=1)
+    proc = Mock(stderr=StringIO("\n".join(errors)), stdout=StringIO("\n".join(frames)), returncode=1)
     proc.poll.return_value = 1
     return proc
 
@@ -27,6 +29,7 @@ class RecorderFaults(unittest.TestCase):
         self.ctx = CameraContext("camera-1", "unreachable.invalid", disk_min_free_gb=1)
         self.stop = threading.Event()
         self.report = Mock()
+        self.popen = subprocess.Popen
         self.launch = self.enterContext(patch("subprocess.Popen"))
         self.disk = self.enterContext(patch("shutil.disk_usage", return_value=SimpleNamespace(free=2**40)))
         self.enterContext(patch.dict(os.environ, RECORDER_SOURCE_CLOCK=self.ctx.name))
@@ -55,7 +58,6 @@ class RecorderFaults(unittest.TestCase):
                          call("disk_low"), call("disk_low"), call("waiting"), call("waiting")])
 
     def test_stop_interrupts_endpoint_retry_before_probe(self):
-        from dataclasses import replace
         self.ctx = replace(self.ctx, recovery=Recovery())
         with patch("camera_recovery.probe") as probe:
             self.record(exited("Connection reset"))
@@ -77,6 +79,56 @@ class RecorderFaults(unittest.TestCase):
                 command = self.launch.call_args.args[0]
                 self.assertEqual(command[command.index("-use_wallclock_as_timestamps") + 1], expected)
                 first.terminate.assert_not_called()
+
+    def test_feed_publication_failure_reaps_child(self):
+        self.ctx = replace(self.ctx, recorder_copy=True)
+        proc = exited()
+        proc.poll.return_value = None
+        with patch("akealens.live_source.RecorderFeed.reserve") as reserve:
+            feed = reserve.return_value
+            feed.output.return_value = []
+            feed.publish.side_effect = RuntimeError("publish failed")
+            with self.assertRaisesRegex(RuntimeError, "publish failed"):
+                self.record(proc)
+            feed.retire.assert_called_once_with(self.ctx)
+        proc.terminate.assert_called_once()
+        proc.wait.assert_called_once_with(timeout=10)
+
+    def test_real_pipes_closed_after_startup_exception(self):
+        self.ctx = replace(self.ctx, recorder_copy=True)
+        child = self.popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        with patch("akealens.live_source.RecorderFeed.reserve") as reserve:
+            reserve.return_value.output.return_value = []
+            reserve.return_value.publish.side_effect = RuntimeError("failed")
+            with self.assertRaisesRegex(RuntimeError, "failed"):
+                self.record(child, video=Mock())
+        self.assertIsNotNone(child.returncode)
+        self.assertTrue(child.stdout.closed and child.stderr.closed)
+
+    def test_reader_start_failure_preserves_exception_and_reaps_child(self):
+        proc = exited()
+        proc.poll.return_value = None
+        with patch("threading.Thread.start", side_effect=RuntimeError("cannot start")):
+            with self.assertRaisesRegex(RuntimeError, "cannot start"):
+                self.record(proc, video=Mock())
+        proc.terminate.assert_called_once()
+        proc.wait.assert_called_once_with(timeout=10)
+
+    def test_feed_retire_failure_cannot_skip_process_cleanup(self):
+        self.ctx = replace(self.ctx, recorder_copy=True)
+        proc = exited()
+        proc.poll.return_value = None
+        with patch("akealens.live_source.RecorderFeed.reserve") as reserve:
+            feed = reserve.return_value
+            feed.output.return_value = []
+            feed.retire.side_effect = RuntimeError("retire failed")
+            with self.assertRaisesRegex(RuntimeError, "retire failed"):
+                self.record(proc)
+        proc.terminate.assert_called_once()
+        proc.wait.assert_called_once_with(timeout=10)
 
     def test_stop_kills_and_reaps_unresponsive_process(self):
         proc = exited()

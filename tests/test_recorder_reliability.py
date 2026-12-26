@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from io import StringIO
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -139,12 +140,12 @@ class RecorderReliability(unittest.TestCase):
                 os.utime(current, (201, 201))
             else:
                 stop.set()
-        proc = Mock(stderr=[])
+        proc = Mock(stderr=StringIO())
         proc.poll.return_value = None
         with patch.object(stop, 'wait', side_effect=poll), \
                 patch('akealens_recorder.shutil.disk_usage', return_value=SimpleNamespace(free=2**40)), \
                 patch('akealens_recorder.time.time', return_value=200), \
-                patch('akealens_recorder.subprocess.Popen', return_value=proc) as launch:
+                patch('subprocess.Popen', return_value=proc) as launch:
             record_loop(self.ctx, self.ctx.buffer_dir, 5, stop, worker._recording_status)
         self.assertEqual(states, [('waiting', None), ('recording', 201)])
         self.assertEqual(launch.call_args.kwargs['env']['TZ'], 'UTC')
