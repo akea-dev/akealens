@@ -112,6 +112,32 @@ class NetworkStorage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.enable(**values)
 
+    def test_segment_finishes_while_archive_upload_fails(self):
+        from camera_context import CameraContext
+        from recording_buffer import MemoryBudget, SegmentSpool
+
+        self.enable()
+        clip = self.clip()
+        ctx = CameraContext("camera-1", "offline", data_dir=self.settings.data_dir / "spool",
+                            disk_min_free_gb=1)
+        ctx.ensure_dirs()
+        budget = MemoryBudget(self.settings, ctx.data_dir / "ram", lambda _: False)
+        spool = SegmentSpool(ctx, budget)
+        self.addCleanup(spool.close)
+        name = "20260101_000000Z.mp4"
+
+        def chunks():
+            yield b"first"
+            self.op.side_effect = OSError("nas_offline")
+            self.assertFalse(self.nas.step())
+            yield b"last"
+
+        spool.receive(name, chunks())
+        self.assertEqual(self.nas.row(clip)["attempts"], 1)
+        self.assertEqual(clip.read_bytes(), self.data)
+        self.assertEqual(spool.completed, 1)
+        self.assertEqual((ctx.buffer_dir / name).read_bytes(), b"firstlast")
+
     def test_outage_restart_guard_and_verification(self):
         self.enable()
         path = self.clip(40)
