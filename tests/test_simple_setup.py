@@ -54,6 +54,14 @@ class SimpleSetup(unittest.TestCase):
         self.assertFalse(self.key.exists())
         self.assertEqual(before, (self.root / "tapo.db").read_bytes())
 
+    def test_key_file_symlink_rejected(self):
+        original = self.root / "backup.key"
+        installation_keys(Settings(data_dir=self.root))
+        self.key.rename(original)
+        self.key.symlink_to(original)
+        with self.assertRaisesRegex(SettingsError, "regular installation.key"):
+            installation_keys(Settings(data_dir=self.root))
+
     def test_external_pair_and_partial_config(self):
         settings = Settings(data_dir=self.root, secret_key="external", encryption_key=Vault.generate_key())
         self.assertIs(installation_keys(settings), settings)

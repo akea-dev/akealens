@@ -40,7 +40,7 @@ def installation_keys(settings):
                         pass
                 finally:
                     os.unlink(name)
-        if path.is_symlink() or path.is_symlink() or not path.is_file():
+        if path.is_symlink() or not path.is_file():
             raise SettingsError("Expected a regular installation.key file")
         secret, encryption = path.read_text(encoding="ascii").splitlines()
         if len(secret) != 64 or len(bytes.fromhex(secret)) != 32:
