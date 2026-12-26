@@ -113,9 +113,11 @@ def run(stack, scenario, port, diagnostics=False, extended=False, recorder_copy=
                         storage=storage, recorder_copy=recorder_copy)
     if scenario == 'hot':
         from akealens.runtime_settings import RuntimeSettings
-        live = RuntimeSettings(SimpleNamespace(data_dir=root), {})
+        # Exercise a real change and reset even when the factory reserve is 2 GiB.
+        live = RuntimeSettings(SimpleNamespace(data_dir=root), {"DISK_MIN_FREE_GB": "1"})
         live.save(dict(buffer_segment_seconds=2,motion_pre_seconds=3,motion_post_seconds=2))
         ctx = replace(ctx, rotation_settings=live.snapshot, policy_slot=[ctx])
+        assert ctx.reserve_bytes() == 1024**3
     ctx.ensure_dirs()
     spool = SegmentSpool(ctx, budget)
     stack.callback(spool.close)
