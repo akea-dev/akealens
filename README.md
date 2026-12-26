@@ -33,7 +33,7 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 
 | Task | Guide |
 | --- | --- |
-| Set up the recorder | [LAN installation](docs/INSTALLATION.md#new-lan-installation) · [First recording](docs/INSTALLATION.md#3-start-and-record-an-event) · [Factory settings](docs/INSTALLATION.md#factory-settings) |
+| Set up the recorder | [Single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-beta-9) / [HTTPS setup](docs/INSTALLATION.md#new-lan-installation) · [First recording](docs/INSTALLATION.md#3-start-and-record-an-event) · [Factory settings](docs/INSTALLATION.md#factory-settings) |
 | Understand the architecture | [Camera connections and ports](docs/INSTALLATION.md#camera-connectivity) · [Streaming and recording](docs/LIVE-STREAMING.md#streaming-and-recording) |
 | Find, save or delete footage | [File view](docs/INSTALLATION.md#file-view) · [Time-range export](docs/INSTALLATION.md#recording-duration-and-export) · [SMB storage](docs/SMB.md) |
 | Manage access | [Camera permissions](docs/INSTALLATION.md#camera-permissions-and-default-credentials) · [Optional remote access](TURN-SETUP.md) |
@@ -44,7 +44,13 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 
 **Published Beta 8** - [Install the official AMD64 or ARM64 image](docs/IMAGES.md) with Docker Compose and an HTTPS proxy. No Git checkout or local build is needed. See the [release and source downloads](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.8).
 
-**Beta 9 in development** - [Single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-beta-9-development) uses a host IP and an initial administrator password. It is for a trusted private network with unencrypted HTTP. The new template requires a Beta 9 build.
+**Beta 9** - The [single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-beta-9) needs only the Docker host's private IPv4 address and an initial password. No separate environment file is required. Use this option only on a trusted network because HTTP is unencrypted. Check [image availability](https://github.com/akea-dev/akealens/releases) before using the template.
+
+1. Save [compose.lan.yaml](compose.lan.yaml) as `compose.yaml` in a private directory and edit `x-lan-ip` and `ADMIN_PASSWORD`.
+2. Run `docker compose up -d` and sign in as `admin` at `http://<host-ip>:8080`.
+3. Remove both ADMIN entries and run `docker compose up -d` again. Back up the entire data directory, including `installation.key`.
+
+See [optional settings](docs/IMAGES.md#optional-settings) for timezone, storage, camera networking and trusted proxy options.
 
 After signing in, choose **Cameras > Add camera**, enter the local camera account and select **Continue**. Run **Test connection** to enable recording. Trigger motion, wait for post-roll and play the finished recording.
 

@@ -2,13 +2,20 @@
 
 [Project overview](../README.md) · [Updates and rollback](../UPDATE.md) · [Remote access](../TURN-SETUP.md) · [Validation](VALIDATION.md)
 
-For the [published image](IMAGES.md) or [single-file LAN setup](IMAGES.md#single-file-lan-setup-beta-9-development), start with the image guide. The steps below build from source and use an HTTPS proxy.
+## Choose your installation
+
+| Deployment | Start here |
+| --- | --- |
+| Trusted LAN, direct HTTP (Beta 9) | [Single Compose file](IMAGES.md#single-file-lan-setup-beta-9) with a private host IP and an initial password |
+| Published image with HTTPS proxy | [Docker Compose without Git](IMAGES.md#new-installation-without-git) |
+| Existing installation | [Update and restore](../UPDATE.md) |
+| Build from source with an HTTPS proxy | Follow the steps below |
 
 ## New LAN installation
 
 The project has been tested with Tapo C200 and C210 cameras. Confirm RTSP and ONVIF support on the specific hardware and firmware, and enable camera motion detection. See the [model and hardware checks](VALIDATION.md#physical-raspberry-pi-and-camera-acceptance).
 
-You need Git, Python 3 for the key examples, Docker Engine and Compose v2 on 64-bit Linux, an HTTPS reverse proxy and a Tapo camera with a local camera account. Have a DNS name and a valid TLS server certificate ready for the proxy. Modern browsers require HTTPS for the microphone and for Akealens' persistent login.
+For this source build you need Git, Python 3 for the key examples, Docker Engine and Compose v2 on 64-bit Linux, an HTTPS reverse proxy and a Tapo camera with a local camera account. Have a DNS name and a valid TLS server certificate ready for the proxy. Modern browsers require HTTPS for the microphone and for Akealens' persistent login.
 
 **Upgrading?** Work from the active deployment directory. Keep the existing ENV, keys, Compose overrides, proxy aliases and persistent paths. Follow the [update and rollback guide](../UPDATE.md) before starting the new image.
 

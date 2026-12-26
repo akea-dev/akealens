@@ -1,8 +1,20 @@
 # Updating Akealens
 
-For published images, follow [Compose updates and migration](docs/IMAGES.md#updates-and-local-build-migration). Keep the existing deployment and snapshot the stopped data before any update. Do not replace a working proxy configuration with the LAN template.
+## Updating a published image
 
-**Beta 9 development** - Preserve both existing environment keys and your explicit timezone. If Akealens generated keys, include `installation.key` in the protected backup of the data directory. Restore the key and database together. Losing the encryption key makes stored credentials unreadable. Beta 8 requires explicit keys and does not read that file. Roll back with the complete previous snapshot.
+Use the existing deployment directory and check the [release notes](https://github.com/akea-dev/akealens/releases) for the target version. Never replace an existing HTTPS setup with the LAN template. Keep both original environment keys, timezone, camera data and proxy settings. For a [local build migrating to GHCR](docs/IMAGES.md#updates-and-local-build-migration), preserve the service and project names.
+
+1. Save the current Compose file, overrides, any environment files and the running image ID in a protected backup location. Keep a local copy of the old image. Confirm the actual host path mounted at `/data` and any external archive paths.
+2. Run `docker compose stop --timeout 60 akealens`. Back up the **entire stopped data directory**, including SQLite sidecars, recordings, pending files and `installation.key` if present. Include separate archive mounts. Verify that the backup can be restored before continuing.
+3. For a single-file LAN installation, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. Only select `v1.0.0-beta.9` once it is listed on the release page.
+4. Run the following commands and verify login, camera status, an older recording and a new event.
+
+```sh
+docker compose config --quiet && docker compose pull && docker compose up -d
+docker compose ps
+```
+
+Beta 9 keeps schema 21. Beta 7 upgrades migrate from schema 20. Never regenerate keys to recover credentials. To roll back, stop the new service and save any newer footage separately. Restore the previous Compose files, keys, complete stopped data snapshot and matching image together. Beta 8 requires external keys and cannot read the generated key file directly.
 
 ## Updating the local image
 
