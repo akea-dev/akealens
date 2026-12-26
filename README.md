@@ -7,6 +7,8 @@ Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras
 
 Version [**1.0.0**](VERSION) · Build [26Q4.1-beta.9](BUILD) · [Changelog](CHANGELOG.md)
 
+**New to Akealens?** [Make your first recording at home](docs/QUICKSTART.md) with one file and two settings. Already running a reverse proxy? [Use the Traefik guide](docs/TRAEFIK.md).
+
 The product version follows MAJOR.MINOR.PATCH. Beta builds use YYQq.n-beta.b, where the year and quarter identify the series, n counts releases in that quarter and b counts beta builds for that release. The page footer and live diagnostic reports show both values. Frontend refreshes use a separate content hash.
 
 - Keep recordings local or configure [SMB storage](docs/SMB.md) for primary storage, backup or age-based archiving. Read the retention and recovery notes before enabling it.
@@ -42,9 +44,15 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 
 ## Quick start
 
-**Using Traefik?** [Install with the Traefik template](docs/TRAEFIK.md) for an existing Docker network. It keeps HTTP port 8080 off the host and uses a file-provider route. For direct access on a trusted LAN choose the single-file setup below.
+Use Docker Compose on 64-bit Linux (AMD64 or ARM64). Pick **one** setup. Save the chosen template as `compose.yaml` in an empty private folder.
 
-**Published images** - [Install the official AMD64 or ARM64 image](docs/IMAGES.md) with Docker Compose and an HTTPS proxy. No Git checkout or local build is needed. See the [release and source downloads](https://github.com/akea-dev/akealens/releases).
+| If you want to... | Template | Instructions |
+| --- | --- | --- |
+| Record at home without a proxy | [compose.lan.yaml](compose.lan.yaml) | [First recording](docs/QUICKSTART.md) |
+| Use your existing Traefik network and HTTPS | [compose.traefik.yaml](compose.traefik.yaml) | [Connect Traefik](docs/TRAEFIK.md) |
+| Keep separate configuration files behind a proxy | [compose.ghcr.yaml](compose.ghcr.yaml) | [Proxy and environment files](docs/IMAGES.md#new-installation-without-git) |
+
+Already installed? Follow the [update guide](UPDATE.md) to keep your settings, camera passwords and recordings.
 
 **Beta 9** - The [single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-beta-9) needs only the Docker host's private IPv4 address and an initial password. No separate environment file is required. Use this option only on a trusted network because HTTP is unencrypted. Check [image availability](https://github.com/akea-dev/akealens/releases) before using the template.
 

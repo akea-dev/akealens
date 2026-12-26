@@ -4,6 +4,8 @@
 
 ## Choose your installation
 
+**First time?** Follow the [home setup guide](QUICKSTART.md) from download to playback.
+
 | Deployment | Start here |
 | --- | --- |
 | Trusted LAN, direct HTTP (Beta 9) | [Single Compose file](IMAGES.md#single-file-lan-setup-beta-9) with a private host IP and an initial password |

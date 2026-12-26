@@ -1,5 +1,7 @@
 # Install Akealens with Docker Compose
 
+For a first installation at home, start with [Your first Akealens recording](QUICKSTART.md).
+
 Choose a template for 64-bit Linux (AMD64 or ARM64). Confirm the version is listed on the [release page](https://github.com/akea-dev/akealens/releases) first.
 
 - [Direct LAN access](#single-file-lan-setup-beta-9) with one Compose file.

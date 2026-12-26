@@ -4,13 +4,23 @@ Use [compose.traefik.yaml](../compose.traefik.yaml) for a **new Beta 9 installat
 
 For direct HTTP on a trusted LAN use [compose.lan.yaml](../compose.lan.yaml). For existing installations [back up the stopped service](../UPDATE.md) and keep your keys, data mount, network aliases and project name. Do not run a second instance on the same data directory.
 
+## Which address goes where?
+
+Imagine that your server is `192.168.1.50` and you already open other services through Traefik.
+
+- A browser opens `https://camera.example.com`. This is the value for `PUBLIC_URL`.
+- Traefik sends the request to `http://akealens:8080` over Docker's shared network. The proxy's own address on that network, for example `172.30.80.10`, goes in `TRUSTED_PROXY_IP`.
+- Cameras send motion notifications to the server at `192.168.1.50`. Put that address in `x-lan-ip`.
+
+This setup assumes an existing Traefik file provider. If you only use Docker labels, enable the file provider first or adapt your existing router. Joining the network alone does not create an HTTPS route.
+
 ## 1. Check the network
 
 Run `docker network ls` and `docker network inspect traefik` on the Docker host. Substitute your existing network name. Both containers must be attached to that network. Reserve a stable address for Traefik on it, for example `172.30.80.10`. See [reserving the proxy address](../TURN-SETUP.md#reserve-the-proxy-ip-required-for-both-topologies). Only attach trusted containers to the network.
 
 ## 2. Configure Akealens
 
-After [Beta 9 is published](https://github.com/akea-dev/akealens/releases), run the following in a new directory.
+Download the [Beta 9](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.9) template in a new directory.
 
 ```sh
 umask 077
@@ -24,6 +34,8 @@ curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.9/com
 | `PUBLIC_URL` | The browser origin, for example `https://camera.example.com` |
 | `TRUSTED_PROXY_IP` | The reserved IP of Traefik on the shared network. The default is one trusted hop. |
 | `networks.proxy.name` | The exact existing network name if different from `traefik`. Keep `external: true`. |
+
+If your existing network is named `webproxy`, change the last line of the template to `name: webproxy`. Leave the project name at the top and the internal network key `proxy` unchanged.
 
 Check the host storage path (default `/srv/akealens`). See [optional settings](IMAGES.md#optional-settings) for timezone and key handling. The network name enables connectivity. Only the configured proxy IP is trusted to supply forwarded headers.
 
