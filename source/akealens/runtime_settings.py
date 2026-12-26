@@ -86,6 +86,8 @@ def validate(field, value):
         return value
     if field.kind == 'events':
         names = {v.strip().lower() for v in str(value).split(',') if v.strip()}
+        if names == {'continuous'}:
+            return 'Continuous'
         if not names or not names <= {'ismotion','ispeople'}: raise ValueError(field.key)
         return 'IsPeople' if names == {'ispeople'} else 'IsMotion'
     if field.kind == 'ip':

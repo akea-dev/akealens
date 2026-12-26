@@ -274,6 +274,16 @@ Checks run about once per minute and allow a bounded time for archiving and inde
 
 New recorder segments use fragmented MP4. During clip assembly, Akealens reads the video track’s sample timing from segment metadata and skips the media payload. It preserves discontinuities present in the segment clocks and uses the existing archive validation and index. A Healthy monitor can still show Unknown coverage if a clip lacks reliable source timing. An older archive or recovered partial assembly may remain Unknown even when the video is playable. An update keeps existing recordings and audit history and requires no reindexing.
 
+## Continuous recording
+
+Available on the Beta 12 development branch. Under **Settings → Recording → Recording policy**, select **Continuous recording (24/7)** to record every enabled camera. The deployment default is configurable with `MOTION_EVENTS=Continuous`. The factory setting remains **All motion**.
+
+- A global 24/7 policy hides per-camera recording controls. Returning to a global motion policy restores the individual settings. To mix policies, use a motion policy globally and choose 24/7 under **Cameras → select a camera → Recording** for each continuous camera.
+- Pre-roll and post-roll are inactive during 24/7 recording. In motion modes each duration follows **System default** independently until you clear its checkbox. Changes apply between motion episodes, after any post-roll.
+- The recorder saves the same stream without waiting for ONVIF notifications. The clip duration and closed video segment boundaries determine file rotation. The default target is two minutes. Finalized files use normal retention and SMB rules. Check available storage before enabling this mode. A 3 Mbit/s stream produces about 32.4 GB of video per day, plus audio, temporary working space and container overhead.
+- The timeline shows continuous footage in blue, motion in orange and people in red. Click a marker or a **Detections** entry to play from its start. Filter either type in the list. A person takes visual priority when detections overlap. Markers appear after the file is archived and indexed. They are stored in the existing timeline sidecar and follow the recording through retention.
+- An ONVIF interruption can leave footage without markers. A stream outage, shutdown or storage shortage can leave gaps. Existing reconnect and restart recovery resume recording when possible. The optional Recording Integrity monitor checks reported motion windows and does not certify uninterrupted coverage of an entire day.
+
 ## Motion recording
 
 **All motion** keeps every motion episode. **People only** captures the same

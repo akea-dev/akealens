@@ -81,10 +81,15 @@
             <button class="btn btn-neutral btn-sm nvr-zoom active" data-hours="24" type="button" aria-pressed="true">{{ t("Tag") }}</button><button class="btn btn-neutral btn-sm nvr-zoom" data-hours="6" type="button" aria-pressed="false">{{ t("6 h") }}</button><button class="btn btn-neutral btn-sm nvr-zoom" data-hours="1" type="button" aria-pressed="false">{{ t("1 h") }}</button><button class="btn btn-neutral btn-sm nvr-zoom" data-hours="0.25" type="button" aria-pressed="false">{{ t("15 min") }}</button>
           </div></div>
         </div>
-        <div class="nvr-timeline-wrap"><canvas id="nvr-canvas" height="92" aria-label="{{ t('Zeitachse: rote Bereiche sind Aufnahmen') }}"></canvas><div id="nvr-hover" class="nvr-hover" hidden><img id="nvr-preview" alt="{{ t('Vorschau der Aufnahme') }}" hidden><strong id="nvr-hover-time"></strong><span id="nvr-hover-note"></span></div></div>
+        <div class="nvr-timeline-wrap"><canvas id="nvr-canvas" height="92" aria-label="{{ t('Zeitachse') }}"></canvas><div id="nvr-hover" class="nvr-hover" hidden><img id="nvr-preview" alt="{{ t('Vorschau der Aufnahme') }}" hidden><strong id="nvr-hover-time"></strong><span id="nvr-hover-note"></span></div></div>
         <label class="sr-only" for="nvr-seek">{{ t("Zeitpunkt auswählen") }}</label><input id="nvr-seek" type="range" min="0" max="86400" step="1" value="0" aria-label="{{ t('Zeitpunkt auswählen') }}">
         <div class="nvr-timeline-footer">
-          <div class="nvr-legend"><span><i class="legend-recording"></i>{{ t("Aufzeichnung") }}</span><span><i class="legend-provisional"></i>{{ t("timeline_provisional") }}</span><span><i class="legend-empty"></i>{{ t("Keine Aufnahme") }}</span><span><i class="legend-approx"></i>{{ t("Zeit geschätzt") }}</span>{% if current_user().role=="admin" %}<span><i class="legend-deleted"></i>{{ t("recording_deleted") }}</span>{% endif %}</div>
+          <div class="nvr-legend">
+            <span data-continuous-legend hidden><i class="legend-continuous"></i>{{ t('recording_policy_continuous') }}</span>
+            {% for kind in ('motion', 'person') %}
+            <span data-continuous-legend hidden><i class="legend-{{ kind }}"></i>{{ t('timeline_' ~ kind) }}</span>
+            {% endfor %}
+            <span id="nvr-standard-legend"><i class="legend-recording"></i>{{ t("Aufzeichnung") }}</span><span><i class="legend-provisional"></i>{{ t("timeline_provisional") }}</span><span><i class="legend-empty"></i>{{ t("Keine Aufnahme") }}</span><span><i class="legend-approx"></i>{{ t("Zeit geschätzt") }}</span>{% if current_user().role=="admin" %}<span><i class="legend-deleted"></i>{{ t("recording_deleted") }}</span>{% endif %}</div>
           <div class="nvr-button-group"><button type="button" class="btn btn-neutral btn-sm" id="nvr-pan-left" aria-label="{{ t('Zeitfenster nach links') }}">←</button><button type="button" class="btn btn-neutral btn-sm" id="nvr-pan-right" aria-label="{{ t('Zeitfenster nach rechts') }}">→</button></div>
         </div>
         {% if settings.daily_export_enabled %}<div class="nvr-export" data-hours="{{ settings.max_export_hours }}">
@@ -104,6 +109,19 @@
     <aside class="nvr-sidebar">
       <details class="card nvr-side-card nvr-collapsible" id="nvr-calendar-panel" open><summary>{{ t("Kalender") }}</summary><div class="nvr-panel-heading"><button id="nvr-today" type="button" class="btn btn-neutral btn-sm">{{ t("Heute") }}</button></div><div class="nvr-month"><button id="nvr-month-prev" class="btn btn-neutral btn-sm" type="button" aria-label="{{ t('Vorheriger Monat') }}">‹</button><strong id="nvr-month-title"></strong><button id="nvr-month-next" class="btn btn-neutral btn-sm" type="button" aria-label="{{ t('Nächster Monat') }}">›</button></div><div class="nvr-calendar" id="nvr-calendar"></div><p class="nvr-hint">{{ t("Türkise Markierung: Tag mit gespeicherten Videos.") }}</p></details>
       <details class="card nvr-side-card nvr-collapsible" id="nvr-events-panel" open><summary>{{ t("Ereignisse") }} <span id="nvr-count" class="nvr-count">0</span></summary><a id="nvr-files" hidden>{{ t('files_open') }}</a><div class="nvr-day-summary"  id="nvr-summary">{{ t("Wird geladen …") }}</div><div id="nvr-provisional-events" class="nvr-provisional-events" role="status" hidden></div><div class="nvr-events" id="nvr-events"></div><p id="nvr-index-status" class="nvr-hint" role="status"></p><div class="nvr-sync"><span id="nvr-sync" role="status">{{ t("Automatische Aktualisierung") }}</span><button type="button" class="btn btn-neutral btn-sm" id="nvr-refresh" aria-label="{{ t('Jetzt aktualisieren') }}">↻</button></div></details>
+      <details class="card nvr-side-card nvr-collapsible" id="nvr-detections" open hidden>
+        <summary>{{ t('timeline_detections') }} <span id="nvr-detection-count" class="nvr-count"></span></summary>
+        <div class="nvr-button-group">
+          {% for kind in ('motion', 'person') %}
+          <label class="settings-check"><input type="checkbox" id="nvr-show-{{ kind }}" checked> {{ t('timeline_' ~ kind) }}</label>
+          {% endfor %}
+        </div>
+        <div class="nvr-events" id="nvr-detection-list"></div>
+        <div class="nvr-sync" id="nvr-detection-pages">
+          <button type="button" class="btn btn-neutral btn-sm" id="nvr-earlier">{{ t('integrity_previous') }}</button>
+          <button type="button" class="btn btn-neutral btn-sm" id="nvr-later">{{ t('integrity_next') }}</button>
+        </div>
+      </details>
       <details class="card nvr-side-card" id="nvr-legacy" hidden><summary>{{ t("Weitere Archivdateien") }}</summary><p class="nvr-hint">{{ t("Diese Dateien lassen sich nicht zuverlässig auf der Zeitachse platzieren.") }}</p><div id="nvr-unplaced"></div></details>
     </aside>
   </div>

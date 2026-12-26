@@ -1,4 +1,34 @@
 (() => {
+  const policy = document.getElementById('motion_events');
+  if (!policy) return;
+  const form = policy.form;
+  function showPolicy() {
+    const continuous = policy.value === 'Continuous';
+    form.querySelector('[data-continuous-hint]').hidden = !continuous;
+    const hint = form.querySelector('[data-motion-hint]');
+    if (hint) hint.hidden = continuous;
+  }
+  policy.addEventListener('change', showPolicy);
+  showPolicy();
+  for (const key of ['motion_pre_seconds', 'motion_post_seconds']) {
+    const input = form.elements[key], inherit = form.elements['inherit_' + key];
+    let custom = input.value;
+    function update() {
+      const continuous = policy.value === 'Continuous';
+      input.disabled = continuous || !!inherit?.checked;
+      if (inherit) inherit.disabled = continuous;
+    }
+    inherit?.addEventListener('change', () => {
+      if (inherit.checked) custom = input.value;
+      input.value = inherit.checked ? input.dataset.default : custom;
+      update();
+    });
+    policy.addEventListener('change', update);
+    update();
+  }
+})();
+
+(() => {
   const enabled = document.getElementById('ram_buffer_enabled');
   const size = document.getElementById('ram_buffer_mib');
   if (!enabled || !size) return;

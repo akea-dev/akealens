@@ -3,7 +3,7 @@
 [![Image and regression tests](https://github.com/akea-dev/akealens/actions/workflows/image-smoke.yml/badge.svg?branch=main)](https://github.com/akea-dev/akealens/actions/workflows/image-smoke.yml)
 [![RTSP variable frame rate lab](https://github.com/akea-dev/akealens/actions/workflows/vfr-lab.yml/badge.svg?branch=main)](https://github.com/akea-dev/akealens/actions/workflows/vfr-lab.yml)
 
-Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras. It records events to local storage and brings live view, camera controls and archive playback together in a browser. Normal recording keeps the camera's H.264 video without re-encoding it.
+Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras. It saves event-triggered or continuous video to local storage and brings live view, camera controls and archive playback together in a browser. Normal recording keeps the camera's H.264 video without re-encoding it.
 
 **[Akealens 1.0.0 Beta 11](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.11)** (public beta) · Build [26Q4.1-beta.11](BUILD) · [Changelog](CHANGELOG.md)
 
@@ -23,7 +23,9 @@ The [product version](VERSION) follows MAJOR.MINOR.PATCH. The beta number identi
 
 ## Recording by camera
 
-Administrators can open **Cameras → select a camera → Recording**. Blank durations and **System default** follow the effective system settings, including deployment defaults. Enter 0–120 seconds before motion and 0–600 seconds after it. Zero and explicit values equal to the current default remain fixed. Clear either duration or reset the policy independently and save. Existing cameras inherit everything on upgrade.
+In the Beta 12 development branch, select **Continuous recording (24/7)** under **Settings → Recording** to record all enabled cameras. This hides the per-camera recording controls and preserves their saved values. Choose a motion policy in Settings to restore those controls and enable 24/7 on selected cameras only. [Storage and timeline details](docs/INSTALLATION.md#continuous-recording).
+
+Under **Cameras → select a camera → Recording**, each duration has its own **System default** checkbox. Clear it to set 0–120 seconds before motion or 0–600 seconds after it. Zero and explicit values equal to the current default remain fixed. Check it again to follow future changes. Existing configurations remain in place on upgrade.
 
 **All motion** keeps every motion episode. **People only** requires both motion and person notifications from the camera and keeps the complete associated episode. The recorder and Recording Integrity retain the starting rules across clip rotation and post-roll. Reload the camera page to check pending changes. A longer pre-roll needs time to fill. Archived clips remain unchanged.
 

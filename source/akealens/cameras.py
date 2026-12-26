@@ -96,7 +96,7 @@ def recording_snapshot(settings, overrides):
     def snapshot():
         nonlocal cached
         system, local = settings.snapshot(), overrides()
-        if not local:
+        if not local or system.get('motion_events') == 'Continuous':
             return system
         previous = cached
         if previous and previous[0] is system and previous[1] is local:
@@ -381,7 +381,7 @@ def register(app):
     @app.template_global()
     def recording_form(camera):
         defaults = settings.snapshot()
-        desired = {**defaults, **camera.get('recording', {})}
+        desired = recording_snapshot(settings, lambda: camera.get('recording'))()
         supervisor = state.get('supervisor')
         worker = getattr(supervisor, 'running', {}).get(camera['id'], {}).get('worker')
         slot = getattr(getattr(worker, 'ctx', None), 'policy_slot', None)
@@ -395,13 +395,18 @@ def register(app):
     @app.admin_required
     def camera_recording(camera_id):
         owned(camera_id)
+        if settings.snapshot()['motion_events'] == 'Continuous':
+            abort(409)
         changes = {}
         for key in RECORDING_KEYS:
+            if key != 'motion_events' and request.form.get('inherit_' + key) == '1':
+                changes[key] = None
+                continue
             if key not in request.form:
                 continue
             raw = request.form[key]
             if len(request.form.getlist(key)) != 1 or (
-                    key == 'motion_events' and raw not in ('', 'IsMotion', 'IsPeople')):
+                    key == 'motion_events' and raw not in ('', 'IsMotion', 'IsPeople', 'Continuous')):
                 abort(400)
             try:
                 changes[key] = validate(BY_KEY[key], raw) if raw else None

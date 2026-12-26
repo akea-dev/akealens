@@ -97,6 +97,38 @@ def _intervals(path, day, seconds, pre, meta):
     return []
 
 
+def visible_detections(events, detections):
+    """Intersect local receipts with playable video, even across GOP/file edges."""
+    coverage = []
+    for event in events:
+        if not event.get('continuous') or event.get('deleted'):
+            continue
+        left, right = event['start'], event['end']
+        if coverage and left <= coverage[-1][1]:
+            coverage[-1][1] = max(right, coverage[-1][1])
+        else:
+            coverage.append([left, right])
+
+    result = []
+    for kind in ('motion', 'person'):
+        cursor = 0
+        previous = None
+        for start, end in sorted((a, b) for a, b, k in detections if k == kind):
+            while cursor < len(coverage) and coverage[cursor][1] <= start:
+                cursor += 1
+            for index in range(cursor, len(coverage)):
+                left, right = coverage[index]
+                if left >= end:
+                    break
+                a, b = max(start, left), min(end, right)
+                if previous and a <= previous[1]:
+                    previous[1] = max(previous[1], b)
+                else:
+                    previous = [a, b, kind]
+                    result.append(previous)
+    return sorted(result)
+
+
 class Indexer:
     """One bounded media worker. New publication retries outrank lazy/recovery work."""
     def __init__(self, lifecycle_lock, on_validation=None):
@@ -419,6 +451,8 @@ def register(app):
                             if e.get('mapping') else now-e['start'])
                 return dict(e, end=now, duration=duration)
             archive = dict(archive, events=[current(e) for e in archive['events'] if e['start'] < now])
+            if archive.get('detections'):
+                archive['detections'] = visible_detections(archive['events'], archive['detections'])
             revision = uuid.uuid4().hex
         provisional = []
         worker = getattr(supervisor, 'running', {}).get(camera_id, {}).get('worker')
@@ -453,7 +487,7 @@ def register(app):
             marked_days = {Path(p).parent.name for p in markers}
             days = [ds for ds in days if storage._folder(ds).name not in marked_days
                     or any(not is_deleted(markers, p) for p in safe_day_files(storage, ds))]
-        events, unplaced = [], []
+        events, unplaced, detections = [], [], []
         completion = {}
         waiting = errors = 0
         transient_error = False
@@ -542,6 +576,10 @@ def register(app):
                             continue
                         if not ranges and folder_day == day:
                             unplaced.append({'title': path.name, 'url': ref, 'reason': 'Keine eindeutigen Kapitelzeiten', **action})
+                        if metadata and metadata.get('continuous'):
+                            action['continuous'] = True
+                            if not deleted:
+                                detections.extend(metadata.get('detections', ()))
                         for group_index, (ts, length, offset, approx, motion) in enumerate(ranges):
                             if length <= 0 or ts >= end or ts + length <= start:
                                 continue
@@ -575,6 +613,8 @@ def register(app):
             item.pop('_segments', None)
             item.pop('_head', None)
         archive = dict(days=days, events=events, unplaced=unplaced, indexing=waiting, errors=errors)
+        if detections:
+            archive['detections'] = visible_detections(events, detections)
         if waiting:
             # Index completion invalidates this snapshot directly. Keep a
             # shorter fallback for queues that could not accept all the work.

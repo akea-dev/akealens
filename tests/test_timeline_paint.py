@@ -47,7 +47,7 @@ class TimelinePaint(unittest.TestCase):
             for scale in (1,2):
                 page = browser.new_page(device_scale_factor=scale)
                 page.set_content('<style>:root{--nvr-track:black;--nvr-record:red;--nvr-deleted:blue;'
-                                 '--nvr-tick:black}</style><canvas></canvas>')
+                                 '--nvr-tick:black;--nvr-continuous:blue;--nvr-motion:#ff9900;--nvr-person:#d00000}</style><canvas></canvas>')
                 page.evaluate("""() => {
                   const canvas=document.querySelector('canvas'),seek=document.createElement('input');
                   const data={now:100,day:'archive',today:'today',start:0,end:100},cursor=-5;
@@ -58,6 +58,7 @@ class TimelinePaint(unittest.TestCase):
                   window.render=(width,start,seconds,events)=>{
                     canvas.style.width=width+'px'; viewStart=start;customSpan=seconds;
                     data.events=events.map(e=>Object.freeze(e));
+                    data.visibleDetections=events[0].detections;
                     draw();
                     const d=devicePixelRatio, row=canvas.getContext('2d').getImageData(0,45*d,canvas.width,1);
                     return [Array.from(row.data).filter((_,i)=>i%4===0),snapTime(10.055)];
@@ -80,5 +81,7 @@ class TimelinePaint(unittest.TestCase):
                                dict(approx=True),dict(outage=True)]:
                     pair=[pieces[1],clip(10.095,15.023,**status)]
                     self.assertNotEqual(render(pair)[0],render([clip(5.023,15.023)])[0])
+                pixels,_=render([clip(1,30,continuous=True,detections=[[3,15,'motion'],[5,8,'person']])])
+                self.assertEqual([pixels[(8+t*10)*scale] for t in [2,4,6,12,20]], [0,255,208,255,0])
                 page.close()
             browser.close()

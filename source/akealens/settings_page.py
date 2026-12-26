@@ -259,6 +259,9 @@ def register(app):
                 raw = ','.join(request.form.getlist(f.key)) if f.kind=='events' else request.form.get(f.key, '')
                 if f.kind == 'bool' and not raw:
                     raw = '0'
+                if (f.key in ('motion_pre_seconds', 'motion_post_seconds') and f.key not in request.form
+                        and request.form.get('motion_events') == 'Continuous'):
+                    continue
                 if f.key == 'ram_buffer_mib' and not raw:
                     raw = current[f.key]
                 value = validate(f, raw)

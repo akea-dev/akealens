@@ -47,10 +47,10 @@ class ControlledStop(unittest.TestCase):
         self.enterContext(patch('akealens_recorder.record_loop',producer))
         self.supervisor = Supervisor(Mock(), None, self.settings, worker_factory=Mock())
 
-    def start_camera(self, cid):
+    def start_camera(self, cid, **options):
         data = self.root/str(cid)
         ctx = CameraContext(str(cid),'localhost',data_dir=data,segment=2,pre=2,post=0,
-                            storage=LocalStorage(data/'recordings','Tapo'))
+                            storage=LocalStorage(data/'recordings','Tapo'), **options)
         ctx.ensure_dirs()
         spool = SegmentSpool(ctx, self.memory)
         worker = CameraWorker(replace(ctx, segment_spool=spool), lambda *_:None)
@@ -66,6 +66,25 @@ class ControlledStop(unittest.TestCase):
         self.assertFalse(worker.alive)
         self.assertTrue(worker.drain.durable)
         self.assertTrue(self.supervisor.stop_all())
+
+    def test_quiet_continuous_camera_persists_video_and_drains_promptly(self):
+        _, parts = recording_segments(self.root/'fixture', duration=2)
+        worker = self.start_camera(1, motion_events=frozenset({'continuous'}))
+        self.addCleanup(worker.stop)
+        name = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4')
+        worker.ctx.segment_spool.receive(name, [parts[0].read_bytes()])
+        wait_for(lambda: name in worker.ctx.segment_spool.durable)
+        budget = StopBudget(natural=5, total=9)
+        self.assertTrue(self.supervisor.stop_all(budget))
+        self.assertLess(time.monotonic()-budget.started, 4)
+        self.assertTrue(worker.drain.durable)
+        saved = json.loads((worker.ctx.data_dir/'motion-journal.json').read_text())
+        clip, = saved['pending']
+        self.assertEqual(clip['detections'], [])
+        self.assertEqual(clip['pre'], 0)
+        self.assertEqual(clip['end'], worker.drain.cutoff)
+        self.assertTrue(clip['final'])
+        self.assertTrue((worker.ctx.buffer_dir/name).is_file())
 
     def test_shared_deadline_and_recovery(self):
         _,parts=recording_segments(self.root/'fixture',duration=2,audio=True)
