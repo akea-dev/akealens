@@ -1,5 +1,13 @@
 # Recorder diagnostics
 
+## Recorder lifecycle
+
+[The camera loop](../source/akealens_recorder.py) checks the free-space reserve before each launch. It pauses for 30 seconds below or at the reserve. While FFmpeg runs, [the monitor](../source/recorder/monitor.py) checks storage and write progress every two seconds. A 90-second write stall triggers a restart. A growing file alone cannot confirm video. Video evidence comes from increasing frame counts or a recent completed segment with video samples.
+
+[Process management](../source/recorder/process.py) owns the child and the optional live registration. It retires the feed, requests termination if necessary, allows ten seconds for exit, then kills and reaps an unresponsive child. The readers drain with bounded waits. Failures in optional incident reporting count as skipped observations.
+
+[Retry policy](../source/recorder/recovery.py) applies to one camera worker. Short attempts double the delay from five seconds up to five minutes. Runs longer than five minutes reset it to five seconds. Endpoint checks can shorten the wait. A stop interrupts the wait. RTP timestamp fallback applies at the next launch. An isolated unset timestamp during a run with confirmed video does not trigger that fallback.
+
 ## Independent monitoring
 
 Diagnostics → Diagnostic settings controls ping, Recording Integrity, recorder incidents and application logs. Ping defaults to enabled. Integrity and recorder diagnostics default to disabled. Basic health checks remain active. Integrity retains its existing database preference. Other saved overrides in application-settings.json take precedence over startup environment values. Save applies both categories together. Reset restores all Diagnostic settings to ENV defaults and turns Integrity off (its database default). Reducing log capacity immediately removes the oldest entries. Advanced reset leaves these choices alone.

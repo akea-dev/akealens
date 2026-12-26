@@ -1,7 +1,14 @@
+# Akealens 1.0.0 - Build 26Q4.1-beta.10
+
+- Clean up FFmpeg even if live registration fails or a pipe reader cannot start. Preserve the original thread startup error.
+- Keep recording when optional incident reporting fails. Separate process management, write and video monitoring, and reconnect decisions. See [Recorder diagnostics](docs/RECORDER-DIAGNOSTICS.md#recorder-lifecycle).
+- Cover simultaneous storage and connection faults, interrupted retries, timestamp fallback, and local segment completion during NAS failure.
+- Keep schema 21, existing settings, keys and the recording format. Follow the [upgrade guide](UPDATE.md).
+
 # Akealens 1.0.0 - Build 26Q4.1-beta.9
 
 - Connect to an [existing Traefik network](docs/TRAEFIK.md) using a dedicated Compose file and HTTPS route without publishing the backend HTTP port.
-- Add a [single-file LAN installation](docs/IMAGES.md#single-file-lan-setup-beta-9) with a default admin name, persistent generated keys and host timezone detection. Keep external keys on existing installations.
+- Add a [single-file LAN installation](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.9/docs/IMAGES.md#single-file-lan-setup-beta-9) with a default admin name, persistent generated keys and host timezone detection. Keep external keys on existing installations.
 - Use one LAN address for ONVIF and WebRTC by default. Trust only a configured individual proxy IP with one hop by default. Omit the address or use `0` to ignore forwarded headers.
 
 # Akealens 1.0.0 · Build 26Q4.1-beta.8

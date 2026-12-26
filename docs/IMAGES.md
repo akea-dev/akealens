@@ -2,37 +2,37 @@
 
 For a first installation at home, start with [Your first Akealens recording](QUICKSTART.md).
 
-For [Akealens 1.0.0 Beta 9](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.9), the templates below use the public Docker image `ghcr.io/akea-dev/akealens:v1.0.0-beta.9` by default. Docker Compose selects the image for your Linux host (AMD64 or ARM64). No registry login or local build is required.
+For [Akealens 1.0.0 Beta 10](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.10), the templates below use the public Docker image `ghcr.io/akea-dev/akealens:v1.0.0-beta.10` by default. Docker Compose selects the image for your Linux host (AMD64 or ARM64). No registry login or local build is required.
 
-- [Direct LAN access](#single-file-lan-setup-beta-9) with one Compose file.
+- [Direct LAN access](#single-file-lan-setup-beta-10) with one Compose file.
 - [HTTPS through an existing Traefik network](TRAEFIK.md) with the file-provider route.
 - [External proxy with separate environment files](#new-installation-without-git) for the original deployment layout.
 - [Update an existing deployment](#updates-and-local-build-migration) without replacing keys or data.
 
-## Single-file LAN setup (Beta 9)
+## Single-file LAN setup (Beta 10)
 
 Use this template for a **new installation on a trusted LAN**. The browser connects over HTTP. Anyone able to intercept that traffic could read passwords and video. Do not forward these ports to the internet. Use the [HTTPS setup](INSTALLATION.md#new-lan-installation) for remote access or browser microphone support.
 
 ### Get the file
 
-Use 64-bit Linux, Docker Engine and Compose v2. The command below downloads the Beta 9 template. For Beta 8, use its [tagged proxy instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.8/docs/IMAGES.md#new-installation-without-git).
+Use 64-bit Linux, Docker Engine and Compose v2. The command below downloads the Beta 10 template. For Beta 8, use its [tagged proxy instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.8/docs/IMAGES.md#new-installation-without-git).
 
 ```sh
 umask 077
 mkdir akealens && cd akealens || exit 1
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.9/compose.lan.yaml -o compose.yaml
+curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.10/compose.lan.yaml -o compose.yaml
 ```
 
 <details>
-<summary>Testing Beta 9 before publication</summary>
+<summary>Testing Beta 10 before publication</summary>
 
-Instead of the download above, run these commands from a Beta 9 checkout on a separate test host with a fresh data directory.
+Instead of the download above, run these commands from a Beta 10 checkout on a separate test host with a fresh data directory.
 
 ```sh
 umask 077
-docker build -t akealens:beta9-dev -f Dockerfile source
+docker build -t akealens:beta10-dev -f Dockerfile source
 mkdir akealens-lan && cd akealens-lan || exit 1
-sed 's|image: ghcr.io/akea-dev/akealens:v1.0.0-beta.9|image: akealens:beta9-dev|' ../compose.lan.yaml > compose.yaml
+sed 's|image: ghcr.io/akea-dev/akealens:v1.0.0-beta.10|image: akealens:beta10-dev|' ../compose.lan.yaml > compose.yaml
 ```
 
 </details>
@@ -78,7 +78,7 @@ On a 64-bit Linux Docker host with Compose v2, Python 3, curl and an HTTPS rever
 ```sh
 umask 077
 mkdir akealens && cd akealens || exit 1
-release=v1.0.0-beta.9
+release=v1.0.0-beta.10
 base="https://raw.githubusercontent.com/akea-dev/akealens/$release"
 curl -fsSL "$base/compose.ghcr.yaml" -o compose.yaml
 curl -fsSL "$base/akealens.env.example" -o akealens.env
@@ -103,9 +103,9 @@ Skip create-admin for an existing account or a successful unattended bootstrap. 
 
 Before every change, [back up the stopped installation](../UPDATE.md#updating-a-published-image), including the complete data directory, archives, keys, .env, akealens.env, Compose files, overrides and prior image ID. Record the exact prior version and keep a usable copy. Confirm the previous snapshot is recoverable. Never run two instances against one data directory.
 
-For an existing local build, work in its deployment directory. Keep the Compose project, service and container names. Replace only the service image with `ghcr.io/akea-dev/akealens:${AKEALENS_TAG:-v1.0.0-beta.9}`, remove the service's build block and pull_policy: never. Compare with [compose.ghcr.yaml](../compose.ghcr.yaml). Preserve any custom ports, environment, authentication, proxy networks, tmpfs, storage paths and TURN override. Keep the same /data bind mount for tapo.db, camera IDs, credentials and queued media. Do not regenerate keys or bootstrap users.
+For an existing local build, work in its deployment directory. Keep the Compose project, service and container names. Replace only the service image with `ghcr.io/akea-dev/akealens:${AKEALENS_TAG:-v1.0.0-beta.10}`, remove the service's build block and pull_policy: never. Compare with [compose.ghcr.yaml](../compose.ghcr.yaml). Preserve any custom ports, environment, authentication, proxy networks, tmpfs, storage paths and TURN override. Keep the same /data bind mount for tapo.db, camera IDs, credentials and queued media. Do not regenerate keys or bootstrap users.
 
-For subsequent updates edit AKEALENS_TAG in .env for compose.ghcr.yaml or change the image tag directly in the LAN or Traefik template. Pin a published version such as v1.0.0-beta.9 for controlled upgrades. Use beta for the most recently promoted beta or latest only after a stable release exists. Check release notes and database compatibility before pulling.
+For subsequent updates edit AKEALENS_TAG in .env for compose.ghcr.yaml or change the image tag directly in the LAN or Traefik template. Pin a published version such as v1.0.0-beta.10 for controlled upgrades. Use beta for the most recently promoted beta or latest only after a stable release exists. Check release notes and database compatibility before pulling.
 
 ```sh
 docker compose config --quiet
