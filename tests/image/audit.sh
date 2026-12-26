@@ -18,6 +18,7 @@ run bash -ec '
 ' > "$out/assets.txt"
 run bash -ec 'test -s /usr/local/lib/python3.12/LICENSE.txt
 for license in GPL-2 GPL-3 LGPL-2.1 LGPL-3 Apache-2.0 MPL-2.0; do test -s "/usr/share/common-licenses/$license"; done'
+run python -c 'import pyexpat, sqlite3; print(pyexpat.EXPAT_VERSION, sqlite3.sqlite_version)' > "$out/parsers.txt"
 run python -V > "$out/python-version.txt"
 run cat /app/licenses/go/build.txt > "$out/go.txt"
 grep -q 'github.com/AlexxIT/go2rtc' "$out/go.txt"

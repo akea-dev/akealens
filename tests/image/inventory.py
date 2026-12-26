@@ -9,7 +9,7 @@ doc = json.loads(path.read_text())
 assert len(doc['packages']) > 1
 assets = [
     ('Akealens', Path('RELEASE_TAG').read_text().strip(), 'GPL-3.0-only', 'https://github.com/akea-dev/akealens'),
-    ('hls.js', '1.6.19', 'Apache-2.0', 'https://registry.npmjs.org/hls.js/-/hls.js-1.6.19.tgz'),
+    ('hls.js', '1.7.5', 'Apache-2.0', 'https://registry.npmjs.org/hls.js/-/hls.js-1.7.5.tgz'),
     ('Material-Icons-Outlined', 'NOASSERTION', 'Apache-2.0', 'NOASSERTION'),
     ('pytapo-adapted', '3.4.43', 'MIT', 'https://github.com/JurajNyiri/pytapo/tree/3.4.43'),
     ('Tapo-Uploader-adapted', 'NOASSERTION', 'MIT', 'https://github.com/LuigiElleBalotta/tapo-uploader'),

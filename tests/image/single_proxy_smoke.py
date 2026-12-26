@@ -35,7 +35,7 @@ from akealens.turn import HEADER, LOCAL_HEADER, TurnConfig
 
 HOST = 'shared.example.test'
 OTHER = 'unrelated.example.test'
-IMAGE = 'traefik:v3.7.17'
+IMAGE = 'traefik:v3.8.3'
 
 
 def certificates(work):

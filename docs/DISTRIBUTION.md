@@ -2,6 +2,10 @@
 
 The public [Beta 10 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.10) lists the GHCR image digests for Linux AMD64 and ARM64 and links to the corresponding source archive. See the [installation guide](IMAGES.md) for Docker Compose templates.
 
+## Weekly maintenance
+
+The **Weekly component review** workflow lists differences for Python, HLS.js, go2rtc, coturn and the Traefik test image. Review its summary before releases. Dependabot checks the Dockerfile and action pins. These checks never run on the recorder. Review compatibility and update integrity hashes, notices and image inventories together. Native image reports include Python, Expat, SQLite and Go versions. Compare the full risk reports as well as the high and critical ID changes since Beta 10. Refresh Debian packages by rebuilding and testing both architectures.
+
 ## Publication workflow
 
 The pull request workflow builds and tests native OCI archives and publishes reports only. It cannot push to GHCR.
@@ -23,10 +27,10 @@ Keep the [project license](../LICENSE) and [third-party notices](../THIRD_PARTY_
 | Component | Candidate evidence and review |
 |---|---|
 | Akealens | GPL-3.0-only. Supply the exact repository archive including build and installation scripts. Keep the adapted MIT camera and UI notices. |
-| Debian and Python | Retain /usr/share/doc, /usr/share/common-licenses, the CPython license and wheel metadata. Match source versions including Debian revisions and patches. Review wheel-bundled libraries and unknown license expressions. Python-kasa 0.10.2 is GPL-3.0-or-later, certifi is MPL-2.0. |
+| Debian and Python | Retain /usr/share/doc, /usr/share/common-licenses, the CPython license and wheel metadata. Match source versions including Debian revisions and patches. Review wheel-bundled libraries and unknown license expressions. Python-kasa 0.13.0 is GPL-3.0-or-later, certifi is MPL-2.0. |
 | FFmpeg and codecs | Debian FFmpeg 7.1.6-0+deb13u1 reports GPL-2.0-or-later, --enable-gpl, libx264 and libx265. Retain the exact sources, packaging, enabled library sources where required and LGPL relinking rights. The programs run separately. Check [FFmpeg licensing](https://ffmpeg.org/legal.html) and assess codec patents separately for the intended distribution. No patent clearance is claimed. |
 | go2rtc | Copy only the upstream executable from the pinned image. Retain its MIT notice. The build verifies the revision and module sums and collects notices for embedded modules. Review Paho's EPL/EDL options, Apache NOTICE files and Go runtime terms. |
-| Web assets | Keep the HLS.js 1.6.19 Apache 2.0 license, embedded credits, Material Icons license and browser notices. |
+| Web assets | Keep the HLS.js 1.7.5 Apache 2.0 license, embedded credits, Material Icons license and browser notices. |
 | Optional services | coturn and the reverse proxy use separate images. They are outside the Akealens image. |
 
 ## Prepare the source archive locally

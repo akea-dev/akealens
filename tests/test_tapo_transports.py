@@ -220,13 +220,15 @@ class KlapTests(unittest.IsolatedAsyncioTestCase):
         underlying = transport.session
         underlying._handshake_done = True
         underlying._session_expire_at = 0
-        underlying._encryption_session = Mock(encrypt=Mock(return_value=(b'fixture', 1)),
+        underlying._encryption_session = Mock(is_signed=Mock(return_value=True),
+                                             encrypt=Mock(return_value=(b'fixture', 1)),
                                              decrypt=Mock(return_value=json.dumps(INFO_REPLY)))
         with patch.object(underlying, 'perform_handshake', new_callable=AsyncMock) as handshake, \
-             patch.object(underlying._http_client, 'post', new_callable=AsyncMock, return_value=(200, b'fixture')) as post:
+             patch.object(underlying._http_client, 'post', new_callable=AsyncMock, return_value=(200, bytes(48))) as post:
             self.assertEqual(await transport.send({'method':'get'}), INFO_REPLY)
             handshake.assert_awaited_once()
             post.assert_awaited_once()
+            underlying._encryption_session.is_signed.assert_called_once_with(bytes(48), 1)
 
     async def test_klap_connection_timeout_and_unknown_failure_do_not_try_v2(self):
         for cause, expected in (

@@ -11,7 +11,7 @@ from .errors import (AuthenticationFailure, ConnectionFailure, ProtocolError,
 
 
 async def _reject_redirect(session, context, params):
-    # python-kasa 0.10 accepts a custom aiohttp session but does not expose
+    # python-kasa 0.13 accepts a custom aiohttp session but does not expose
     # allow_redirects on its HttpClient.post. Reject before aiohttp follows,
     # including same-host redirects; also reject 3xx without a Location.
     status = params.response.status

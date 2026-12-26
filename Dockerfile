@@ -5,7 +5,7 @@ COPY --from=streaming /usr/local/bin/go2rtc /go2rtc
 COPY go-notices.sh /go-notices.sh
 RUN sh /go-notices.sh
 
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 LABEL org.opencontainers.image.title="Akealens"
 LABEL org.opencontainers.image.description="Lightweight self-hosted video surveillance"
@@ -16,9 +16,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates ffmpeg tzdata \
     && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,target=/build \
-    python -m pip install --no-cache-dir --no-compile -c /build/constraints.txt -r /build/requirements.txt \
+    python -m pip install --no-cache-dir --no-compile --require-hashes -r /build/bootstrap-pip.txt \
+    && python -m pip install --no-cache-dir --no-compile -c /build/constraints.txt -r /build/requirements.txt \
     && python -m pip check \
     && python -m venv /opt/akealens-camera \
+    && /opt/akealens-camera/bin/python -m pip install --no-cache-dir --no-compile --require-hashes -r /build/bootstrap-pip.txt \
     && /opt/akealens-camera/bin/python -m pip install --no-cache-dir --no-compile -c /build/constraints.txt -r /build/requirements-camera.txt \
     && /opt/akealens-camera/bin/python -m pip check
 COPY --from=streaming /usr/local/bin/go2rtc /usr/local/bin/go2rtc

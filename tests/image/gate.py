@@ -54,6 +54,10 @@ def main(root, kev):
     print('Package findings', dict(Counter(v['severity'] for v in findings)))
     print('Distinct high/critical IDs', len({v['id'] for v in findings
                                             if v['severity'] in ('HIGH', 'CRITICAL')}))
+    previous = set(Path(__file__).with_name('beta10-review.txt').read_text().splitlines())
+    current = {v['id'] for v in findings if v['severity'] in ('HIGH', 'CRITICAL')}
+    print('New high/critical IDs since Beta 10', sorted(current - previous))
+    print('No longer high/critical since Beta 10', sorted(previous - current))
     print('Automatic blockers', dict(blocked))
     if blocked:
         sys.exit('Release blocked')

@@ -6,9 +6,9 @@ import tarfile
 from pathlib import Path
 from urllib.request import urlopen
 
-VERSION = '1.6.19'
+VERSION = '1.7.5'
 URL = 'https://registry.npmjs.org/hls.js'
-INTEGRITY = 'sha512-A//aZeaAgM5rgUCbTURD4gkfyw5Uag2/4Jky7CfDOukL/DN+P5DjbgK2BYteyP3/KnCkPfkGVkbLxQG2T0AbUQ=='
+INTEGRITY = 'sha512-QeE7+eC4fQ5LoeUbfg86tf6M5Nr9LMPMtRCRN42SsKM7AAKGjNULFFlWfKlNZDtBbFBmwQ8VM/pKIcx7TvNE5g=='
 with urlopen(f'{URL}/-/hls.js-{VERSION}.tgz', timeout=60) as response:
     content = response.read(32 * 1024 * 1024 + 1)
 assert len(content) <= 32 * 1024 * 1024

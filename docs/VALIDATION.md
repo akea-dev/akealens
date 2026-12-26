@@ -72,11 +72,11 @@ python tests/image/single_proxy_smoke.py  # Linux, Docker, OpenSSL and HTTP/2-en
 sh tests/image/media.sh
 ```
 
-The single-proxy test uses Traefik 3.7.17 with disposable certificates and loopback listeners. It checks TLS 1.2/1.3, HTTP/1.1 and HTTP/2, certificate rejection, SNI/Host mismatches, both marker headers, app login, remote-only credentials, TLS-option conflicts, missing options and the UDP port conflict with HTTP/3. You can run it without Docker using `--traefik-binary /path/to/traefik`.
+The single-proxy test uses Traefik 3.8.3 with disposable certificates and loopback listeners. It checks TLS 1.2/1.3, HTTP/1.1 and HTTP/2, certificate rejection, SNI/Host mismatches, both marker headers, app login, remote-only credentials, TLS-option conflicts, missing options and the UDP port conflict with HTTP/3. You can run it without Docker using `--traefik-binary /path/to/traefik`.
 
 No check needs production data or public ports. Review the PR's actual CI
 results; presence of a test is not proof that it ran successfully. Image builds
-install HLS.js 1.6.19 with integrity checking, go2rtc 1.10.0 from the pinned
+install HLS.js 1.7.5 with integrity checking, go2rtc 1.10.0 from the pinned
 stage and the separate local camera client environment (requests, PyCryptodome,
 python-kasa; no pytapo distribution). Keep constraints and both native platform
 checks together when updating dependencies. See
