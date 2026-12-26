@@ -1,6 +1,6 @@
 # Independent local NVR image; no inherited cloud-upload packages.
 FROM alexxit/go2rtc:1.11.0@sha256:9d36e11da12b098efae2342c50f11e4531874762f4b275151ddb23fe8f3e2a81 AS streaming
-FROM golang@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS notices
+FROM golang@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS notices
 COPY --from=streaming /usr/local/bin/go2rtc /go2rtc
 COPY go-notices.sh /go-notices.sh
 RUN sh /go-notices.sh
@@ -42,7 +42,7 @@ RUN --mount=type=bind,target=/build sh /build/make_benchmark_fixture.sh /app/ben
     && ffprobe -version \
     && /usr/local/bin/go2rtc -version
 ARG REVISION=local
-LABEL org.opencontainers.image.version="1.0.0-beta.10" \
+LABEL org.opencontainers.image.version="1.0.0-beta.11" \
       org.opencontainers.image.revision="$REVISION" \
       org.opencontainers.image.source="https://github.com/akea-dev/akealens" \
       org.opencontainers.image.licenses="GPL-3.0-only"

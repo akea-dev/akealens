@@ -1,6 +1,6 @@
 # Image distribution review
 
-The public [Beta 10 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.10) lists the GHCR image digests for Linux AMD64 and ARM64 and links to the corresponding source archive. See the [installation guide](IMAGES.md) for Docker Compose templates.
+The public [Beta 11 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.11) lists the GHCR image digests for Linux AMD64 and ARM64 and links to the corresponding source archive. See the [installation guide](IMAGES.md) for Docker Compose templates.
 
 ## Weekly maintenance
 
@@ -50,7 +50,7 @@ Review changed or unknown terms and separately downloaded components against the
 
 ## Promotion after maintainer authorization
 
-1. Require passing regression, browser, native, upgrade and RTSP checks on main. Review the candidates with the maintainer before tagging or publishing. Test the Beta 7 baseline and the previous release. Use Beta 9 for the public Beta 10 upgrade check.
+1. Require passing regression, browser, native, upgrade and RTSP checks on main. Review the candidates with the maintainer before tagging or publishing. Test the Beta 7 baseline and the previous release. Use Beta 10 for the public Beta 11 upgrade check.
 2. Before enabling publication configure a random repository CANDIDATE_KEY for archive encryption and a protected ghcr-production environment with a required reviewer. Keep DISTRIBUTION_REVIEW environment-scoped. Without these credentials the workflow cannot promote an image.
 3. After explicit authorization, tag the approved main commit with RELEASE_TAG and manually dispatch Publish reviewed images on main. Inspect the exact native artifacts before allowing the protected job to proceed. A new build requires a new review.
 4. After release authorization, make the verified source archive and checksums publicly downloadable before approving the protected job. Mark image verification as pending on the prerelease page. Set DISTRIBUTION_REVIEW as JSON with commit and run strings, X64 and ARM64 manifest digests including sha256 prefixes, risk.X64 and risk.ARM64 equal to the respective risk.json SHA-256 hex hashes, source equal to the public bundle HTTPS URL and sha256 equal to its hex digest. Set approved, security_reviewed and distribution_reviewed to true only after those checks pass. Refuse promotion if evidence is missing.

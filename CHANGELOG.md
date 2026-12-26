@@ -1,3 +1,11 @@
+# Akealens 1.0.0 - Build 26Q4.1-beta.11
+
+- Stop WebRTC access when a session expires or is revoked. Logout and password changes also disconnect affected peers. Other viewers may briefly reconnect through the shared gateway. See [live streaming](docs/LIVE-STREAMING.md#ending-a-session).
+- Update go2rtc to 1.11.0, HLS.js to 1.7.5, python-kasa to 0.13.0 and pip to 26.3.1. Refresh the Python base image and package pins. Check for updates weekly on GitHub without installing software on the recorder.
+- Limit ONVIF replies to 2 MiB and enforce a total socket timeout. Reject XML document type and entity declarations.
+- Restart FFmpeg after 60 seconds without an initial write. Keep the 90-second threshold for later stalls.
+- Keep schema 21, keys, settings and the recording format. Follow the [upgrade guide](UPDATE.md).
+
 # Akealens 1.0.0 - Build 26Q4.1-beta.10
 
 - Clean up FFmpeg even if live registration fails or a pipe reader cannot start. Preserve the original thread startup error.

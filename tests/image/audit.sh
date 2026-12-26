@@ -31,6 +31,14 @@ run bash -ec 'for file in /usr/share/doc/*/copyright; do echo "=== $file"; cat "
 for env in /usr/local /opt/akealens-camera; do
   run "$env/bin/python" -m pip inspect > "$out/${env##*/}.json"
   run "$env/bin/python" -m pip check
+  # A pip vendor manifest can list setuptools even when only pkg_resources ships.
+  run "$env/bin/python" -c '
+import importlib.util, pathlib, pip
+vendor = pathlib.Path(pip.__file__).parent / "_vendor"
+print("setuptools importable", importlib.util.find_spec("setuptools") is not None)
+print("pip vendor entries", [s for s in (vendor / "vendor.txt").read_text().splitlines() if "setuptools" in s])
+print("package_index files", list(vendor.parent.parent.rglob("package_index.py")))
+' > "$out/${env##*/}-packaging.txt"
 done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
