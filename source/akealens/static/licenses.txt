@@ -9,7 +9,7 @@ Third-party works retain their own terms as reproduced below.
 Material Icons Outlined | Apache License 2.0
 Copyright 2019 Google LLC. All Rights Reserved.
 
-HLS.js 1.6.19 | https://registry.npmjs.org/hls.js/-/hls.js-1.6.19.tgz
+HLS.js 1.7.5 | https://registry.npmjs.org/hls.js/-/hls.js-1.7.5.tgz
 Unmodified upstream browser bundle. The full Apache License follows below.
 Additional credits from the upstream sources are included here.
 string-hash (darkskyapp) | CC0-1.0 | https://github.com/darkskyapp/string-hash

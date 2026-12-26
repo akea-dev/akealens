@@ -14,13 +14,13 @@ Akealens as a whole is licensed under [GNU GPL version 3 only](LICENSE). This ap
 
 ## Browser distribution
 
-The footer links to [browser notices and license texts](source/akealens/static/licenses.txt). Keep this file with the scripts, styles and icon font. The local build adds the unmodified browser bundle and upstream license from [HLS.js 1.6.19](https://registry.npmjs.org/hls.js/-/hls.js-1.6.19.tgz) under Apache 2.0. Browser notices also cover video.js, dash.js, vtt.js, utf.js, node-m3u8parse and string-hash. Review both the upstream license and embedded credits when updating the bundle. Keep the editable source available when redistributing modified or minified GPL scripts.
+The footer links to [browser notices and license texts](source/akealens/static/licenses.txt). Keep this file with the scripts, styles and icon font. The local build adds the unmodified browser bundle and upstream license from [HLS.js 1.7.5](https://registry.npmjs.org/hls.js/-/hls.js-1.7.5.tgz) under Apache 2.0. Browser notices also cover video.js, dash.js, vtt.js, utf.js, node-m3u8parse and string-hash. Review both the upstream license and embedded credits when updating the bundle. Keep the editable source available when redistributing modified or minified GPL scripts.
 
 ## Installed separately or during local build
 
-* The Python environment and camera worker use the [main requirements](source/requirements.txt), [camera requirements](source/requirements-camera.txt) and [version constraints](source/constraints.txt). The worker imports [python-kasa](https://pypi.org/project/python-kasa/0.10.2/) under GPL-3.0-or-later. Dependencies retain their own licenses.
+* The Python environment and camera worker use the [main requirements](source/requirements.txt), [camera requirements](source/requirements-camera.txt) and [version constraints](source/constraints.txt). The worker imports [python-kasa](https://pypi.org/project/python-kasa/0.13.0/) under GPL-3.0-or-later. Dependencies retain their own licenses.
 * The [Dockerfile](Dockerfile) uses the Python slim-trixie image, copies [go2rtc 1.10.0](source/licenses/go2rtc-MIT.txt) and installs Debian packages including FFmpeg. FFmpeg, ffprobe and go2rtc run as separate programs. FFmpeg licensing depends on its build and linked codecs.
-* Optional [coturn](https://github.com/coturn/coturn/blob/4.19.2/LICENSE) and [Traefik](https://github.com/traefik/traefik/blob/v3.7.17/LICENSE.md) run separately. Tests may use additional images and browser tooling.
+* Optional [coturn](https://github.com/coturn/coturn/blob/4.19.2/LICENSE) and [Traefik](https://github.com/traefik/traefik/blob/v3.8.3/LICENSE.md) run separately. Tests may use additional images and browser tooling.
 
 The source archive includes no container images or executables of those programs. For the image distribution review, see docs/DISTRIBUTION.md in the source tree. The image contains these notices and the project license in /app/licenses, Debian copyright files in /usr/share/doc and Python distribution metadata in both site-packages directories. Anyone distributing builds must review the exact artifacts, preserve all required notices and supply corresponding source as applicable. This includes linked libraries and build scripts. Patent licensing is a separate question.
 

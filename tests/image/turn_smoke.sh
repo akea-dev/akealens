@@ -75,7 +75,7 @@ overlay = json.loads((work/'compose.json').read_text())
 turn = overlay['services']['turn']
 m.write_private(work/'routes.yaml', json.dumps({'tcp':proxy['tcp']}), 0o444)
 overlay['services']['proxy'] = {
-    'image':'traefik:v3.7.17',
+    'image':'traefik:v3.8.3',
     'command':['--entryPoints.websecure-external.address=:443/tcp','--providers.file.filename=/routes.yaml'],
     'volumes':[str(work/'routes.yaml')+':/routes.yaml:ro'],
     'networks':{'akealens_media':{'ipv4_address':'172.29.253.4'}}}
