@@ -23,7 +23,7 @@ from recording_buffer import MemoryBudget, SegmentSpool
 from recording_fixture import recording_segments
 from recording_stop import Drain, StopBudget
 from timeline_metadata import read_metadata
-from akealens_motion import save_pending
+from akealens_motion import pending_recordings
 
 
 def wait_for(test, timeout=6):
@@ -88,11 +88,19 @@ class ControlledStop(unittest.TestCase):
             self.assertTrue(clip['final'])
             self.assertEqual(clip['stop_reason'],'shutdown')
             self.assertTrue((w.ctx.buffer_dir/file).is_file())
-            restart = CameraWorker(replace(w.ctx,segment_spool=SegmentSpool(w.ctx,self.memory)),lambda *_:None)
+            published = threading.Event()
+
+            def observe(kind, detail):
+                if kind == 'uploaded':
+                    published.set()
+
+            restart = CameraWorker(replace(w.ctx, segment_spool=SegmentSpool(w.ctx, self.memory)), observe)
             restart.start(queue.Queue(),archive_interval=.2)
             try:
-                wait_for(lambda:list(w.ctx.storage.root.glob('*/*.mp4')),12)
-                self.assertTrue(save_pending(restart.ctx))
+                # The MP4 is visible before indexing and pending-source cleanup.
+                # Wait for the worker instead of starting a second publisher.
+                self.assertTrue(published.wait(12), "archive did not finish recovery")
+                self.assertEqual(list(pending_recordings(restart.ctx)), [])
                 restored, = w.ctx.storage.root.glob('*/*.mp4')
                 meta = read_metadata(restored)
                 self.assertEqual(meta['episode_id'],clip['episode_id'])
