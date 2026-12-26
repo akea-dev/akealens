@@ -148,7 +148,7 @@ class Gateway:
                 pass
 
     def revoke(self, user_id=None, camera_id=None):
-        # go2rtc 1.10 removes a stream name without closing existing HTTP SDP
+        # Removing a stream name alone does not guarantee closure of HTTP SDP
         # peers. Stop the process group when one of its peers loses access.
         with self.lock:
             if any((user_id is None or uid == user_id) and (camera_id is None or cid == camera_id)
