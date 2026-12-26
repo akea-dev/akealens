@@ -130,7 +130,8 @@ class VideoProgress:
 def monitor(proc: Popen[str], storage: Storage, video: VideoProgress, stop: Event,
             report: Report, launched: float, started: float) -> StopReason:
     last_signature = None
-    last_progress = time.monotonic()
+    last_progress = started
+    timeout = 60
     while proc.poll() is None and not stop.is_set():
         if not storage.available():
             report("disk_low")
@@ -144,9 +145,13 @@ def monitor(proc: Popen[str], storage: Storage, video: VideoProgress, stop: Even
             modified = signature[0] / 1_000_000_000
             if modified >= launched:
                 report("recording", modified)
+            # Old output can survive a restart. A subsequent change still counts
+            # as progress if the wall clock moved backwards during recording.
+            if modified >= launched or last_signature is not None:
+                last_progress = now
+                timeout = 90
             last_signature = signature
-            last_progress = now
-        elif now - last_progress >= 90:
+        if now - last_progress >= timeout:
             history.event("recorder", "Stream stalled, restarting", storage.ctx, 30)
             log.warning("ffmpeg stream stalled; restarting")
             return StopReason.WATCHDOG
