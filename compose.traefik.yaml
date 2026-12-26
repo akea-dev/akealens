@@ -1,4 +1,4 @@
-# Beta 9 example for an existing external Docker network named traefik.
+# Beta 10 example for an existing external Docker network named traefik.
 # Configure a separate HTTPS route to http://akealens:8080 in Traefik.
 # Set PUBLIC_URL and the reserved Traefik IP on this network.
 # Replace the example address and password before starting.
@@ -7,7 +7,7 @@ x-lan-ip: &lan-ip "192.168.1.100"
 name: akealens
 services:
   akealens:
-    image: ghcr.io/akea-dev/akealens:v1.0.0-beta.9
+    image: ghcr.io/akea-dev/akealens:v1.0.0-beta.10
     environment:
       # Remove these two entries and recreate after the first successful login.
       ADMIN_USERNAME: "admin"
