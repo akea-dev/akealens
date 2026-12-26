@@ -11,6 +11,7 @@ from recording_stop import StopBudget
 from .auth_local import hash_password
 from .config import Settings, SettingsError
 from .db import Database
+from .startup import configure_lan, configure_timezone, installation_keys
 
 
 from .http_config import WAITRESS_OUTPUT, waitress_proxy_options
@@ -24,11 +25,24 @@ def create_admin(db, username, password):
 
 
 def _open(environ):
-    settings = Settings.from_env(environ)
-    settings.validate_for_web()
+    settings = installation_keys(Settings.from_env(environ))
     db = Database(settings.data_dir / "tapo.db")
     db.migrate()
     return settings, db
+
+
+def bootstrap_admin(db, environ):
+    if db.list_users():
+        return
+    password = environ.get("ADMIN_PASSWORD")
+    if not password:
+        return
+    if password.strip().lower() in ("change_me", "changeme", "password", "meinpasswort", ""):
+        raise SettingsError("Replace the example ADMIN_PASSWORD with a unique password")
+    username = (environ.get("ADMIN_USERNAME") or "admin").strip()
+    if not username:
+        raise SettingsError("ADMIN_USERNAME must not be blank")
+    create_admin(db, username, password)
 
 
 def main(argv=None, environ=None):
@@ -42,6 +56,8 @@ def main(argv=None, environ=None):
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
+        configure_lan(environ)
+        configure_timezone(environ)
         settings, db = _open(environ)
     except SettingsError as err:
         sys.exit(f"Configuration error: {err}")
@@ -59,11 +75,10 @@ def main(argv=None, environ=None):
         return
 
     # run: the first start can create the administrator from the environment
-    if not db.list_users() and environ.get("ADMIN_USERNAME") and environ.get("ADMIN_PASSWORD"):
-        create_admin(db, environ["ADMIN_USERNAME"], environ["ADMIN_PASSWORD"])
     try:
         proxy_options = waitress_proxy_options(environ, settings.trusted_proxy_hops)
-    except SettingsError as err:
+        bootstrap_admin(db, environ)
+    except ValueError as err:
         sys.exit(f"Configuration error: {err}")
     if "trusted_proxy" in proxy_options:
         logging.info("HTTP: trusted reverse proxy %s (%s hop(s))",

@@ -5,7 +5,7 @@
 
 Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras. It records events to local storage and brings live view, camera controls and archive playback together in a browser. Normal recording keeps the camera's H.264 video without re-encoding it.
 
-Version [**1.0.0**](VERSION) · Build [26Q4.1-beta.8](BUILD) · [Changelog](CHANGELOG.md)
+Version [**1.0.0**](VERSION) · Build [26Q4.1-beta.9](BUILD) · [Changelog](CHANGELOG.md)
 
 The product version follows MAJOR.MINOR.PATCH. Beta builds use YYQq.n-beta.b, where the year and quarter identify the series, n counts releases in that quarter and b counts beta builds for that release. The page footer and live diagnostic reports show both values. Frontend refreshes use a separate content hash.
 
@@ -17,7 +17,7 @@ The product version follows MAJOR.MINOR.PATCH. Beta builds use YYQq.n-beta.b, wh
 - Share cameras with local administrator and user accounts. Administrators can restore hidden clips or confirm permanent deletion.
 - Use the interface in English, German, French, Italian, Spanish, Russian, Thai or Simplified Chinese.
 
-[Image installation and migration](docs/IMAGES.md) · [Candidate release notes](docs/RELEASE-beta.8.md) · [Distribution review](docs/DISTRIBUTION.md)
+[Image installation and migration](docs/IMAGES.md) · [Beta 8 release notes](docs/RELEASE-beta.8.md) · [Distribution review](docs/DISTRIBUTION.md)
 
 ## Recording by camera
 
@@ -42,21 +42,13 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 
 ## Quick start
 
-Use a 64-bit Linux host (AMD64 or ARM64), Docker Engine with Compose v2, local archive storage, a Tapo camera account and an HTTPS reverse proxy on your LAN.
+**Published Beta 8** - [Install the official AMD64 or ARM64 image](docs/IMAGES.md) with Docker Compose and an HTTPS proxy. No Git checkout or local build is needed. See the [release and source downloads](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.8).
 
-1. Follow the [installation guide](docs/INSTALLATION.md) through step 2. Set `AKEALENS_BIND_IP` in the Compose project’s `.env` and application settings in `akealens.env`. Prepare the persistent storage directory and external proxy network before starting.
-2. Build and start Akealens.
+**Beta 9 in development** - [Single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-beta-9-development) uses a host IP and an initial administrator password. It is for a trusted private network with unencrypted HTTP. The new template requires a Beta 9 build.
 
-   ```sh
-   docker compose build akealens
-   docker compose up -d --no-build
-   docker compose ps
-   docker compose exec akealens python -m akealens create-admin
-   ```
+After signing in, choose **Cameras > Add camera**, enter the local camera account and select **Continue**. Run **Test connection** to enable recording. Trigger motion, wait for post-roll and play the finished recording.
 
-3. Once `create-admin` confirms account creation, sign in over HTTPS. Choose **Cameras → Add camera**, enter the local camera account and select **Continue**. Run **Test connection** on the camera page to enable recording. Trigger motion, allow time for post-roll and play the finished recording.
-
-Keep backend HTTP and camera ports private. For an existing installation, preserve the data, keys and deployment settings and follow the [update and rollback guide](UPDATE.md). For optional access over the Internet, follow the [HTTPS client-certificate and TURN guide](TURN-SETUP.md).
+[Local build and HTTPS setup](docs/INSTALLATION.md) / [Update and rollback](UPDATE.md) / [Remote access with HTTPS and TURN](TURN-SETUP.md)
 
 ## Interface
 

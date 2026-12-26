@@ -61,6 +61,7 @@ class Settings:
     def from_env(cls, environ: Mapping[str, str]):
         encryption_key = environ.get("ENCRYPTION_KEY", "")
         secret_key = environ.get("SECRET_KEY", "")
+        proxy = (environ.get("TRUSTED_PROXY_IP") or "").strip()
         return cls(
             public_url=(environ.get("PUBLIC_URL") or "").rstrip("/"),
             secret_key=secret_key,
@@ -68,7 +69,7 @@ class Settings:
             data_dir=Path(environ.get("DATA_DIR") or "."),
             ping_history=_flag(environ, "PING_HISTORY", FACTORY['ping_history']),
             allow_private_hosts=_flag(environ, "ALLOW_PRIVATE_HOSTS"),
-            trusted_proxy_hops=_int(environ, "TRUSTED_PROXY_HOPS", 0),
+            trusted_proxy_hops=_int(environ, "TRUSTED_PROXY_HOPS", int(proxy not in ("", "0"))),
             storage_local_root=environ.get("STORAGE_LOCAL_ROOT", ""),
             local_keep_days=_non_negative(environ, "LOCAL_KEEP_DAYS", FACTORY['local_keep_days'], int),
             local_quota_gb=_non_negative(environ, "LOCAL_QUOTA_GB", FACTORY['local_quota_gb'], float),

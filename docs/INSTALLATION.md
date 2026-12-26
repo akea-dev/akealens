@@ -2,6 +2,8 @@
 
 [Project overview](../README.md) · [Updates and rollback](../UPDATE.md) · [Remote access](../TURN-SETUP.md) · [Validation](VALIDATION.md)
 
+For the [published image](IMAGES.md) or [single-file LAN setup](IMAGES.md#single-file-lan-setup-beta-9-development), start with the image guide. The steps below build from source and use an HTTPS proxy.
+
 ## New LAN installation
 
 The project has been tested with Tapo C200 and C210 cameras. Confirm RTSP and ONVIF support on the specific hardware and firmware, and enable camera motion detection. See the [model and hardware checks](VALIDATION.md#physical-raspberry-pi-and-camera-acceptance).
@@ -73,7 +75,7 @@ http:
           - url: http://akealens:8080
 ```
 
-Set `TRUSTED_PROXY_HOPS=1` and `TRUSTED_PROXY_IP=172.30.80.10` in `akealens.env`, substituting the actual immediate proxy IP. Waitress ignores forwarded headers from other peers. Restrict access to the Docker network. Keep the backend TCP 8080 unpublished.
+Set `TRUSTED_PROXY_IP=172.30.80.10` (for Beta 8 also set `TRUSTED_PROXY_HOPS=1`) in `akealens.env`, substituting the actual immediate proxy IP. Waitress ignores forwarded headers from other peers. Restrict access to the Docker network. Keep the backend TCP 8080 unpublished.
 
 ### 3. Start and record an event
 

@@ -7,7 +7,7 @@ class VaultError(Exception):
 
 
 class Vault:
-    """Fernet encryption with a key from the environment. A wrong key or a damaged token raises VaultError."""
+    """Fernet encryption with an installation key. A wrong key or a damaged token raises VaultError."""
 
     def __init__(self, key):
         try:

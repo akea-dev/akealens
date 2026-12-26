@@ -1,6 +1,6 @@
 # Image distribution review
 
-Beta 8 remains a candidate. The ordinary PR workflow builds and tests native OCI archives and publishes reports only. It cannot push to GHCR. No runtime downloads were added.
+[Beta 8](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.8) is public. Beta 9 is in development. The ordinary PR workflow builds and tests native OCI archives and publishes reports only. It cannot push to GHCR. No runtime downloads were added.
 
 ## Read the two native reports
 

@@ -1,4 +1,10 @@
-# Updating the local image
+# Updating Akealens
+
+For published images, follow [Compose updates and migration](docs/IMAGES.md#updates-and-local-build-migration). Keep the existing deployment and snapshot the stopped data before any update. Do not replace a working proxy configuration with the LAN template.
+
+**Beta 9 development** - Preserve both existing environment keys and your explicit timezone. If Akealens generated keys, include `installation.key` in the protected backup of the data directory. Restore the key and database together. Losing the encryption key makes stored credentials unreadable. Beta 8 requires explicit keys and does not read that file. Roll back with the complete previous snapshot.
+
+## Updating the local image
 
 The independent image uses the existing Compose build context, service, ports, proxy, keys and storage. The [first public beta](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.7) already uses schema 20. Fresh installs and upgrades apply migration 21 atomically. It adds a separate camera recording table. Restore the stopped pre-update snapshot before starting beta.7 again. Existing schema 20 installations keep their camera namespaces, metadata, credentials and media. No manual database conversion is required. The rebuildable recording index retains existing duration entries and adds stream signatures lazily. Background indexing and the first export of older recordings may perform extra validation. A rebuilt index never changes the original media. Built-in backup/restore is not part of this version; the following is the manual maintenance procedure.
 
