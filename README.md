@@ -5,11 +5,11 @@
 
 Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras. It records events to local storage and brings live view, camera controls and archive playback together in a browser. Normal recording keeps the camera's H.264 video without re-encoding it.
 
-Version [**1.0.0**](VERSION) · Build [26Q4.1-beta.9](BUILD) · [Changelog](CHANGELOG.md)
+**[Akealens 1.0.0 Beta 9](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.9)** (public beta) · Build [26Q4.1-beta.9](BUILD) · [Changelog](CHANGELOG.md)
 
 **New to Akealens?** [Make your first recording at home](docs/QUICKSTART.md) with one file and two settings. Already running a reverse proxy? [Use the Traefik guide](docs/TRAEFIK.md).
 
-The product version follows MAJOR.MINOR.PATCH. Beta builds use YYQq.n-beta.b, where the year and quarter identify the series, n counts releases in that quarter and b counts beta builds for that release. The page footer and live diagnostic reports show both values. Frontend refreshes use a separate content hash.
+The [product version](VERSION) follows MAJOR.MINOR.PATCH. The beta number identifies a pre-release of that version. Beta builds use YYQq.n-beta.b, where the year and quarter identify the series, n counts releases in that quarter and b counts beta builds for that release. The page footer and live diagnostic reports show both values. Frontend refreshes use a separate content hash.
 
 - Keep recordings local or configure [SMB storage](docs/SMB.md) for primary storage, backup or age-based archiving. Read the retention and recovery notes before enabling it.
 - Review a motion event as its parts become available. Download a finished event or [export a camera and time range](docs/INSTALLATION.md#recording-duration-and-export).
@@ -44,7 +44,11 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 
 ## Quick start
 
-Use Docker Compose on 64-bit Linux (AMD64 or ARM64). Pick **one** setup. Save the chosen template as `compose.yaml` in an empty private folder.
+Docker Compose pulls the official Akealens image from the GitHub Container Registry (GHCR) for 64-bit Linux (AMD64 or ARM64). You can install it without a GitHub account, a Git checkout or a local build.
+
+The templates pin `ghcr.io/akea-dev/akealens:v1.0.0-beta.9` by default so you control when to upgrade. The `beta` tag tracks the most recently promoted beta.
+
+Pick **one** setup. Save the chosen template as `compose.yaml` in an empty private folder.
 
 | If you want to... | Template | Instructions |
 | --- | --- | --- |
@@ -54,7 +58,7 @@ Use Docker Compose on 64-bit Linux (AMD64 or ARM64). Pick **one** setup. Save th
 
 Already installed? Follow the [update guide](UPDATE.md) to keep your settings, camera passwords and recordings.
 
-**Beta 9** - The [single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-beta-9) needs only the Docker host's private IPv4 address and an initial password. No separate environment file is required. Use this option only on a trusted network because HTTP is unencrypted. Check [image availability](https://github.com/akea-dev/akealens/releases) before using the template.
+The [single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-beta-9) needs only the Docker host's private IPv4 address and an initial password. No separate environment file is required. Use this option only on a trusted network because HTTP is unencrypted.
 
 1. Save [compose.lan.yaml](compose.lan.yaml) as `compose.yaml` in a private directory and edit `x-lan-ip` and `ADMIN_PASSWORD`.
 2. Run `docker compose up -d` and sign in as `admin` at `http://<host-ip>:8080`.
@@ -105,6 +109,6 @@ For suspected vulnerabilities, follow the [private reporting instructions](SECUR
 
 Copyright © 2026 Akealens contributors. Akealens is free software under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). You may use, modify and redistribute it under those terms. It is provided without warranty to the extent permitted by law.
 
-Akealens is a modified version of [Tapo Uploader by Luigi Elle Balotta](https://github.com/LuigiElleBalotta/tapo-uploader). Changes in 2026 include local recording, camera control, storage and the web interface. The [original MIT notice](source/licenses/tapo-uploader-MIT.txt) and [third-party terms](THIRD_PARTY_NOTICES.md) remain in effect. This release supplies source and bundled assets. Users build the image locally. No codec patent clearance is implied.
+Akealens is a modified version of [Tapo Uploader by Luigi Elle Balotta](https://github.com/LuigiElleBalotta/tapo-uploader). Changes in 2026 include local recording, camera control, storage and the web interface. The [original MIT notice](source/licenses/tapo-uploader-MIT.txt) and [third-party terms](THIRD_PARTY_NOTICES.md) remain in effect. The [Beta 9 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.9) includes the image digests and a corresponding source archive with its SHA-256 checksum. No codec patent clearance is implied.
 
 TP-Link and Tapo are third-party trademarks. Akealens is an independent project with no affiliation or endorsement.

@@ -1,6 +1,10 @@
 # Image distribution review
 
-[Beta 8](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.8) is public. See the [release list](https://github.com/akea-dev/akealens/releases) for Beta 9 availability. The ordinary PR workflow builds and tests native OCI archives and publishes reports only. It cannot push to GHCR. No runtime downloads were added.
+The public [Beta 9 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.9) lists the GHCR image digests for Linux AMD64 and ARM64 and links to the corresponding source archive. See the [installation guide](IMAGES.md) for Docker Compose templates.
+
+## Publication workflow
+
+The pull request workflow builds and tests native OCI archives and publishes reports only. It cannot push to GHCR.
 
 ## Read the two native reports
 

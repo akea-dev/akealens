@@ -2,7 +2,7 @@
 
 For a first installation at home, start with [Your first Akealens recording](QUICKSTART.md).
 
-Choose a template for 64-bit Linux (AMD64 or ARM64). Confirm the version is listed on the [release page](https://github.com/akea-dev/akealens/releases) first.
+For [Akealens 1.0.0 Beta 9](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.9), the templates below use the public Docker image `ghcr.io/akea-dev/akealens:v1.0.0-beta.9` by default. Docker Compose selects the image for your Linux host (AMD64 or ARM64). No registry login or local build is required.
 
 - [Direct LAN access](#single-file-lan-setup-beta-9) with one Compose file.
 - [HTTPS through an existing Traefik network](TRAEFIK.md) with the file-provider route.
@@ -15,7 +15,7 @@ Use this template for a **new installation on a trusted LAN**. The browser conne
 
 ### Get the file
 
-Use 64-bit Linux, Docker Engine and Compose v2. Check the [releases](https://github.com/akea-dev/akealens/releases) first. **The following download requires a published Beta 9.** For Beta 8 use its [tagged proxy instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.8/docs/IMAGES.md#new-installation-without-git).
+Use 64-bit Linux, Docker Engine and Compose v2. The command below downloads the Beta 9 template. For Beta 8, use its [tagged proxy instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.8/docs/IMAGES.md#new-installation-without-git).
 
 ```sh
 umask 077
