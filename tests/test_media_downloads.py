@@ -47,6 +47,7 @@ class MediaTests(unittest.TestCase):
         cid = db.add_camera(a, 'Test Camera', '192.168.1.10', 554, 2020, 'stream1', 'u', 'p')
         cam = db.camera_by_id(cid)
         self.db, self.uid, self.cid = db, u, cid
+        self.settings = settings
         self.app = create_app(settings, db); self.app.testing = True
         self.client = self.app.test_client()
         with self.client.session_transaction() as sess:
@@ -81,6 +82,51 @@ class MediaTests(unittest.TestCase):
         prune_patch.start()
         self.addCleanup(prune_patch.stop)
 
+    def test_webrtc_session_revocation(self):
+        from akealens.gateway import Gateway
+        from session_fixture import authenticate_fixture
+        from test_gateway import sdp
+        from akealens.app import create_app
+
+        with patch('akealens.cameras.safe_context'):
+            self.app = create_app(self.settings, self.db)
+        self.app.testing = True
+
+        for action in ('single', 'others', 'logout', 'password'):
+            with self.subTest(action=action):
+                gateway = self.app.extensions['akealens']['gateway'] = Gateway()
+                gateway.enabled = True
+                self.db.set_camera_status(self.cid, enabled=1)
+                viewer, control = self.app.test_client(), self.app.test_client()
+                for client in (control, viewer):
+                    with client.session_transaction() as sess:
+                        authenticate_fixture(self.db, sess, self.uid)
+                        sid = sess['sid']
+                url = f'/cameras/{self.cid}/webrtc'
+                form = dict(sdp=sdp(), csrf_token='test')
+                with patch.object(gateway, 'source'), \
+                        patch('akealens.gateway.api', return_value=b'v=0'), patch.object(gateway, '_terminate') as stop:
+                    self.assertEqual(viewer.post(url, data=form).status_code, 200)
+                    self.assertIn((self.uid, self.cid, sid), gateway.viewers)
+                    # The controller has never requested live media.
+                    viewer.post('/profile/sessions/revoke', data=dict(sid='others', csrf_token='test'))
+                    stop.assert_not_called()
+                    with control.session_transaction() as sess:
+                        authenticate_fixture(self.db, sess, self.uid)
+                    if action == 'logout':
+                        response = viewer.post('/logout', data=dict(csrf_token='test'))
+                    elif action == 'password':
+                        response = control.post('/profile/password', data=dict(csrf_token='test',
+                            current='viewer-test-pw', password='new-password', confirm='new-password'))
+                    else:
+                        response = control.post('/profile/sessions/revoke',
+                            data=dict(sid=sid if action == 'single' else 'others', csrf_token='test'))
+                    self.assertEqual(response.status_code, 302)
+                    stop.assert_called_once()
+                    self.assertFalse(gateway.viewers)
+                    self.assertIn(viewer.post(url, data=form).status_code, (400, 401))
+                    self.assertEqual(control.get('/profile').status_code, 200)
+
     def test_revocation_stops_open_archive_and_export_responses(self):
         self.db.add_camera(0, 'Other', '192.168.88.75', 554, 2020, 'stream1', 'u', 'p')
         for url, path in ((self.media, self.path), (self.export, self.export_path)):
@@ -97,7 +143,7 @@ class MediaTests(unittest.TestCase):
 
     def test_media_authorization_query_count_is_independent_of_range_length(self):
         self.path.write_bytes(b'x' * 1_048_576)
-        with patch.object(self.db, '_camera_session_expiry', wraps=self.db._camera_session_expiry) as access:
+        with patch.object(self.db, 'camera_session_expiry', wraps=self.db.camera_session_expiry) as access:
             for end in (8191, 1_048_575):
                 with self.subTest(end=end):
                     access.reset_mock()
@@ -173,7 +219,7 @@ class MediaTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             sid = session['sid']
         entered, unblock, attempting = threading.Event(), threading.Event(), threading.Event()
-        original = self.db._camera_session_expiry
+        original = self.db.camera_session_expiry
 
         def authorize(*args):
             expiry = original(*args)
@@ -186,7 +232,7 @@ class MediaTests(unittest.TestCase):
             attempting.set()
             return self.db.update_camera_permissions({(self.uid, self.cid): False})
 
-        with ThreadPoolExecutor(max_workers=2) as pool, patch.object(self.db, '_camera_session_expiry', authorize):
+        with ThreadPoolExecutor(max_workers=2) as pool, patch.object(self.db, 'camera_session_expiry', authorize):
             opening = pool.submit(self.db.open_media_access, self.uid, self.cid, sid)
             try:
                 self.assertTrue(entered.wait(2))

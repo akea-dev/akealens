@@ -83,7 +83,8 @@ class Gateway:
         self.proc = None
         self.thread = None
         self.registered = {}
-        self.viewers = set()
+        # One expiry per session and camera, independent of profile switches.
+        self.viewers: dict[tuple[int, int, str], float] = {}
         self.enabled = settings.go2rtc_enabled if settings is not None else env_default('go2rtc_enabled')
         self.lan_ip = settings.go2rtc_lan_ip if settings is not None else env_default('go2rtc_lan_ip')
         self.turn = turn
@@ -120,7 +121,7 @@ class Gateway:
                 log.info('go2rtc started (private API, WebRTC port 8555)')
                 proc = self.proc
                 while not self.stop.wait(1) and proc is not None and proc.poll() is None:
-                    pass
+                    self.expire(time.time())
             except Exception as err:
                 log.warning('go2rtc process unavailable: %s', type(err).__name__)
             finally:
@@ -147,12 +148,18 @@ class Gateway:
             except ProcessLookupError:
                 pass
 
-    def revoke(self, user_id=None, camera_id=None):
+    def expire(self, now):
+        with self.lock:
+            if any(deadline <= now for deadline in self.viewers.values()):
+                self.revoke()
+
+    def revoke(self, user_id=None, camera_id=None, *, session_id=None, except_id=None):
         # Removing a stream name alone does not guarantee closure of HTTP SDP
         # peers. Stop the process group when one of its peers loses access.
         with self.lock:
             if any((user_id is None or uid == user_id) and (camera_id is None or cid == camera_id)
-                   for uid, cid in self.viewers):
+                   and (session_id is None or sid == session_id) and sid != except_id
+                   for uid, cid, sid in self.viewers):
                 self._terminate()
                 self.registered.clear()
                 self.viewers.clear()
@@ -218,7 +225,7 @@ def validate_offer(sdp, talk):
 
 
 def register(app):
-    from flask import abort, jsonify, request, redirect, url_for, flash
+    from flask import abort, jsonify, request, redirect, url_for, flash, session
     from .cameras import safe_context
     from .turn import relay_offer, relay_answer
     state = app.extensions['akealens']
@@ -240,14 +247,14 @@ def register(app):
         snapshot.update(diagnostics(f'camera-{camera_id}'))
         return reply(snapshot)
 
-    def revoke(user_id, camera_id=None):
+    def revoke(user_id, camera_id=None, **scope):
         gateway = state.get('gateway')
         if gateway:
-            gateway.revoke(user_id, camera_id)
+            gateway.revoke(user_id, camera_id, **scope)
     state['revoke_webrtc'] = revoke
 
-    def owned(cid):
-        user = app.current_user()
+    def owned(cid, *, refresh=False):
+        user = app.current_user(refresh=refresh)
         if user is None:
             abort(401)
         camera = db.camera_for_user(user['id'], cid)
@@ -330,7 +337,7 @@ def register(app):
             slots.release()
 
     def offer_locked(camera_id):
-        camera = owned(camera_id)
+        camera = owned(camera_id, refresh=True)
         quality = request.form.get('quality', 'hd')
         offer = request.form.get('sdp', '')
         remote = state['turn_remote']()
@@ -354,9 +361,6 @@ def register(app):
         try:
             ctx = safe_context(camera, vault, state['settings'], resolver=state['resolver'])
             name = active.source(ctx, camera_id, quality, vault.decrypt(secret) if secret else None)
-            if isinstance(active, Gateway):
-                with active.lock:
-                    active.viewers.add((app.current_user()['id'], camera_id))
             began = time.monotonic()
             try:
                 answer = api('/api/webrtc', 'POST', [('src', name)], offer.encode(), timeout=8).decode()
@@ -374,6 +378,15 @@ def register(app):
                 except ValueError:
                     log.warning('Remote WebRTC rejected: private go2rtc UDP candidate missing')
                     return reply({'error': 'turn_peer_unavailable'}, 503)
+            if isinstance(active, Gateway):
+                key = app.current_user()['id'], camera_id, session['sid']
+                expires = db.camera_session_expiry(*key)
+                with active.lock:
+                    # A peer may already exist upstream when the login expires.
+                    active.viewers[key] = expires or 0
+                    if expires is None:
+                        active.revoke()
+                        return reply({'error': 'unauthorized'}, 401)
             return reply({'sdp': answer})
         except Exception as err:
             log.warning('WebRTC camera %s (%s) failed: %s', camera_id, quality, type(err).__name__)

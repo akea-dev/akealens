@@ -548,7 +548,7 @@ class Database:
     def cameras_for_user(self, user_id):
         return self._effective_cameras('SELECT c.* ' + self._CAMERA_USER + ' ' + self._CAMERA_ACCESS + ' ORDER BY c.id', (user_id,))
 
-    def _camera_session_expiry(self, user_id, camera_id, session_id):
+    def camera_session_expiry(self, user_id, camera_id, session_id):
         row = self._one('SELECT s.expires ' + self._CAMERA_USER + '''
             JOIN login_sessions s ON s.user_id=u.id AND s.auth_version=u.auth_version
             ''' + self._CAMERA_ACCESS + '''
@@ -558,7 +558,7 @@ class Database:
         return row['expires'] if row else None
 
     def session_can_view_camera(self, user_id, camera_id, session_id):
-        return self._camera_session_expiry(user_id, camera_id, session_id) is not None
+        return self.camera_session_expiry(user_id, camera_id, session_id) is not None
 
     def hls_allowed(self, user_id, camera_id, session_id):
         # Only cache positive camera grants for already authenticated requests.
@@ -570,7 +570,7 @@ class Database:
             if grant and now < grant[0] and time.time() < grant[1]:
                 return True
             self._hls_grants.pop(key, None)
-            expires = self._camera_session_expiry(*key)
+            expires = self.camera_session_expiry(*key)
             if expires is None:
                 return False
             if len(self._hls_grants) >= 128:
@@ -581,7 +581,7 @@ class Database:
     def open_media_access(self, user_id, camera_id, session_id):
         # Register under the same lock used to commit and signal revocations.
         with self._lock:
-            expires = self._camera_session_expiry(user_id, camera_id, session_id)
+            expires = self.camera_session_expiry(user_id, camera_id, session_id)
             if expires is None:
                 return None
             access = MediaAccess(user_id, camera_id, session_id, expires)

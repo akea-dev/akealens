@@ -6,7 +6,8 @@ from .i18n import LANGUAGES, request_preferences, save_preferences
 
 
 def register(app):
-    db = app.extensions['akealens']['db']
+    state = app.extensions['akealens']
+    db = state['db']
 
     @app.get('/profile')
     @app.login_required
@@ -49,9 +50,11 @@ def register(app):
         uid = app.current_user()['id']
         sid = request.form.get('sid','')
         if sid == 'others':
-            db.revoke_login_sessions(uid, except_id=session['sid'])
+            with state['camera_access_lock']:
+                db.revoke_login_sessions(uid, except_id=session['sid'])
+                state['revoke_webrtc'](uid, except_id=session['sid'])
         else:
-            db.revoke_login_session(uid,sid)
+            app.revoke_session(uid, sid)
             if sid == session.get('sid'):
                 session.clear()
                 return redirect(url_for('login'))
@@ -67,7 +70,12 @@ def register(app):
         elif password!=request.form.get('confirm','') or not 8<=len(password)<=512:
             flash('password_invalid','danger')
         else:
-            db.change_password(user['id'],hash_password(password))
-            app.sign_in(db.user_by_id(user['id']))
+            password_hash = hash_password(password)
+            with state['camera_access_lock']:
+                if app.current_user(refresh=True) is None:
+                    abort(401)
+                db.change_password(user['id'], password_hash)
+                state['revoke_webrtc'](user['id'])
+                app.sign_in(db.user_by_id(user['id']))
             flash('password_saved','success')
         return redirect(url_for('profile'))
