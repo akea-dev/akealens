@@ -181,6 +181,16 @@ class RecorderFaults(unittest.TestCase):
         self.assertEqual(proc.method_calls[-4:], [call.terminate(), call.wait(timeout=10),
                                                   call.kill(), call.wait()])
 
+    def test_startup_watchdog_ignores_stale_output(self):
+        first = exited()
+        first.poll.return_value = None
+        with patch("time.monotonic", lambda: 1000 + sum(self.waits)), \
+                patch("recorder.monitor.Storage.signature", return_value=(1, "old.mp4", 999)):
+            self.record(first, limit=31)
+        self.assertEqual(self.waits, [2] * 30 + [10])
+        first.terminate.assert_called_once()
+        self.assertNotIn("recording", [event.args[0] for event in self.report.call_args_list])
+
     def test_watchdog_then_long_run_resets_retry_delay(self):
         now = 1000
         waits = []
@@ -203,7 +213,8 @@ class RecorderFaults(unittest.TestCase):
 
         second.poll.side_effect = after_long_run
         self.stop.wait = wait
-        with patch("time.monotonic", lambda: now):
+        with patch("time.monotonic", lambda: now), patch("time.time", lambda: now), \
+                patch("recorder.monitor.Storage.signature", return_value=(1000_000_000_000, "new.mp4", 999)):
             self.record(first, second)
         self.assertEqual(waits, [2] * 45 + [10, 5])
         first.terminate.assert_called_once()

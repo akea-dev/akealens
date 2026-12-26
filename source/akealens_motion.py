@@ -70,6 +70,14 @@ def soap_envelope(ctx, body):
     ).encode()
 
 
+SOAP_LIMIT = 2 * 1024 * 1024
+
+
+def check_declarations(reply):
+    if re.search(r'<!\s*(DOCTYPE|ENTITY)', reply, re.I):
+        raise ValueError('ONVIF document type is not supported')
+
+
 def soap(ctx, url, body, timeout=30):
     """POST a SOAP message over a plain socket.
 
@@ -85,18 +93,36 @@ def soap(ctx, url, body, timeout=30):
     payload = soap_envelope(ctx, body)
     head = (f"POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/soap+xml; charset=utf-8\r\n"
             f"Content-Length: {len(payload)}\r\n\r\n").encode()
-    data = b""
+    deadline = time.monotonic() + timeout
+
+    def remaining():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError("ONVIF response timed out")
+        return seconds
+
+    data = bytearray()
     with socket.create_connection((name, int(port or 80)), timeout=timeout) as sock:
+        sock.settimeout(remaining())
         sock.sendall(head + payload)
-        while not data.rstrip().endswith(b"Envelope>"):
-            chunk = sock.recv(65536)
+        while True:
+            sock.settimeout(remaining())
+            chunk = sock.recv(min(65536, SOAP_LIMIT + 1 - len(data)))
+            remaining()
             if not chunk:
                 break
-            data += chunk
+            data.extend(chunk)
+            if len(data) > SOAP_LIMIT:
+                raise ValueError("ONVIF response too large")
+            # Only inspect the suffix across the latest packet boundary.
+            end = len(data) - len(chunk) + len(chunk.rstrip())
+            if data.endswith(b"Envelope>", 0, end):
+                break
     reply = data.decode(errors="replace")
+    check_declarations(reply)
     status = reply.split("\r\n", 1)[0]
     if " 200 " not in status or "Fault>" in reply:
-        raise RuntimeError(f"ONVIF error: {status} {ctx.scrub(reply[-300:])}")
+        raise RuntimeError(f"ONVIF error: {ctx.scrub(status[:120])} {ctx.scrub(reply[-300:])}")
     return reply
 
 
@@ -107,8 +133,7 @@ def reach(ctx, url):
 
 def notification_items(reply):
     """Decode bounded wire facts without applying recording configuration."""
-    if re.search(r'<!\s*(DOCTYPE|ENTITY)', reply, re.I):
-        raise ValueError('ONVIF document type is not supported')
+    check_declarations(reply)
     try:
         root = ElementTree.fromstring(reply)
     except ElementTree.ParseError as err:
