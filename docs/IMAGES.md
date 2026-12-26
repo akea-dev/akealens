@@ -4,7 +4,7 @@
 
 ## Single-file LAN setup (Beta 9 development)
 
-**For new installations only.** Beta 9 is not published yet. To test this branch, build locally from the repository root and copy [compose.lan.yaml](../compose.lan.yaml) into a new deployment directory. Use a fresh data directory on a separate test host. Never point two services at one database.
+**For new installations only.** Check the [release list](https://github.com/akea-dev/akealens/releases) first. Once Beta 9 is published, download [compose.lan.yaml](../compose.lan.yaml) from that tag as `compose.yaml` in an empty private directory and skip the build below. Until then, test a local build from the repository root. Use a fresh data directory on a separate test host for development builds. Never point two services at one database.
 
 ```sh
 umask 077
