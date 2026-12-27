@@ -44,6 +44,15 @@ class FileView(unittest.TestCase):
         with self.assertRaises(sqlite3.ProgrammingError):
             connection.execute('SELECT 1')
 
+    def test_regular_action_copy_in_file_view(self):
+        from akealens.i18n import CATALOGS
+        self.db.save_preferences(self.user, language='en')
+        html = self.u_client.get('/?view=list').text.split('<body', 1)[1]
+        self.assertIn(CATALOGS['en']['recording_user_delete'], html)
+        self.assertIn(CATALOGS['en']['recording_user_confirm'], html)
+        self.assertNotIn(CATALOGS['en']['files_scope'], html)
+        self.assertNotIn(CATALOGS['en']['recording_confirm_delete'], html)
+
     def test_boundaries(self):
         zone=ZoneInfo('Europe/Zurich')
         for day,hours in [('2026-03-29',23),('2026-10-25',25),('2026-10-25T02:10',1)]:
