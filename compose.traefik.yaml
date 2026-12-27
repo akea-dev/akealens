@@ -39,7 +39,23 @@ services:
 
     # Checks the HTTP service and SQLite, not the camera or its recording status.
     healthcheck:
-      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('PORT', '8080') + '/healthz', timeout=3).close()"]
+      test:
+        - CMD
+        - timeout
+        - "3"
+        - bash
+        - -ec
+        - |
+          port=$${PORT-8080}
+          [[ $$port =~ ^[0-9]{1,5}$$ && 10#$$port -ge 1 && 10#$$port -le 65535 ]]
+          exec 3<>"/dev/tcp/127.0.0.1/$$port"
+          printf 'GET /healthz HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nConnection: close\r\n\r\n' "$$port" >&3
+          read -r proto status rest <&3
+          [[ $$proto == HTTP/1.[01] && $$status == 200 ]]
+          while IFS= read -r line <&3; do
+            if [[ $$line == $$'\r' ]]; then exit 0; fi
+          done
+          exit 1
       interval: 30s
       timeout: 5s
       retries: 3
