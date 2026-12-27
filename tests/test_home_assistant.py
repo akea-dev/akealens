@@ -18,6 +18,7 @@ from akealens.app import create_app
 from akealens.config import Settings
 from akealens.crypto import Vault
 from akealens.db import Database
+from akealens.gateway import Gateway
 from akealens.home_assistant import KEY, ROOT
 from akealens.supervisor import _signature
 from akealens_motion import EXTERNAL_TRIGGER
@@ -28,6 +29,17 @@ from timeline_metadata import write_metadata
 
 SETTINGS = "/settings/home-assistant"
 CAM = ROOT + "/cameras/1"
+OFFER = (
+    "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 10.8.0.11\r\na=recvonly\r\n"
+    "a=candidate:1 1 udp 1 10.8.0.11 20000 typ host\r\n"
+    "m=audio 9 UDP/TLS/RTP/SAVPF 8\r\na=recvonly\r\n"
+)
+ANSWER = (
+    b"v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n"
+    b"a=candidate:1 1 udp 1 10.8.0.10 8555 typ host\r\n"
+    b"a=candidate:2 1 udp 1 10.8.0.12 8555 typ host\r\n"
+    b"m=audio 9 UDP/TLS/RTP/SAVPF 8\r\na=sendonly\r\n"
+)
 
 
 class HomeAssistantTest(unittest.TestCase):
@@ -81,6 +93,139 @@ class HomeAssistantTest(unittest.TestCase):
 
     def command(self, name, **data):
         return self.api.post(CAM + "/" + name, json=data, headers=self.headers)
+
+    def mock_gateway(self, *, recorder=True):
+        gateway = self.state["gateway"] = Gateway()
+        gateway.enabled = True
+        gateway.lan_ip = "10.8.0.10"
+        gateway.proc = SimpleNamespace(poll=lambda: None)
+        self.enterContext(patch.object(gateway, "_terminate"))
+        self.enterContext(
+            patch("akealens.home_assistant.safe_context", return_value=SimpleNamespace(name="camera-1"))
+        )
+        self.enterContext(
+            patch(
+                "akealens.home_assistant.diagnostics",
+                return_value={"copy_generation": 17, "writer_errors": 0},
+            )
+        )
+        self.enterContext(patch("akealens.gateway.wait_for_publisher"))
+        self.enterContext(patch("akealens.gateway.api"))
+        source = "rtsp://127.0.0.1:8554/recorder_3" if recorder else "rtsp://camera.invalid:554/stream1"
+        self.enterContext(patch("akealens.gateway.resolve", return_value=source + "#backchannel=0"))
+        return gateway
+
+    def test_monitor_diagnostics_and_independent_ptz(self):
+        self.mock_gateway()
+        self.configure("monitor-1", "control-1", "monitor-2", "media-2")
+        with patch(
+            "akealens.home_assistant.diagnostics",
+            return_value={"copy_generation": 197, "writer_errors": 0, "internal": "private-diagnostics"},
+        ) as diagnostics:
+            response = self.get()
+            diagnostics.assert_called_once_with("camera-2")
+            a, b = response.json["cameras"]
+            self.assertFalse(a["webrtc"])
+            self.assertNotIn("latest", a)
+            self.assertTrue(b["webrtc"])
+            for field in (b"copy_generation", b"writer_errors", b"private-diagnostics", b"10.8.0.10"):
+                self.assertNotIn(field, response.data)
+            diagnostics.return_value["writer_errors"] = 1
+            self.assertFalse(self.get().json["cameras"][1]["webrtc"])
+        self.assertEqual(self.command("ptz", direction="left").status_code, 403)
+        self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 403)
+        self.configure("monitor-1", "ptz-1")
+        self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 403)
+        self.assertEqual(self.command("mode", mode="motion").status_code, 403)
+        self.assertEqual(self.command("ptz", direction="invalid").status_code, 400)
+        with patch("akealens.live.safe_context"), patch("akealens.live.move_camera") as move:
+            self.assertEqual(self.command("ptz", direction="left").status_code, 200)
+            move.assert_called_once()
+            self.assertEqual(self.command("ptz", direction="right").status_code, 429)
+            self.db.set_camera_status(1, enabled=0)
+            self.assertEqual(self.command("ptz", direction="left").status_code, 409)
+            move.assert_called_once()
+
+    def test_webrtc_media_scope_and_revocation(self):
+        gateway = self.mock_gateway()
+        self.configure("monitor-1", "media-1")
+        self.assertEqual(self.command("ptz", direction="up").status_code, 403)
+        self.assertEqual(self.client.post(CAM + "/webrtc", json={"sdp": OFFER}).status_code, 401)
+        self.assertEqual(
+            self.api.post(
+                ROOT + "/cameras/2/webrtc", headers=self.headers, json={"sdp": OFFER}
+            ).status_code,
+            403,
+        )
+        self.assertEqual(self.command("webrtc", sdp=OFFER, quality="talk").status_code, 400)
+        self.assertEqual(
+            self.command("webrtc", sdp=OFFER.replace("recvonly", "sendonly")).status_code, 400
+        )
+        with patch.dict(self.state, turn_remote=lambda: True):
+            self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 403)
+        with patch("akealens.federation_live.api", return_value=ANSWER) as signal:
+            result = self.command("webrtc", sdp=OFFER)
+            self.assertEqual(result.status_code, 200)
+            self.assertNotIn(b"10.8.0.11", signal.call_args.args[3])
+            self.assertIn("10.8.0.10 8555 typ host", result.json["sdp"])
+            self.assertNotIn("10.8.0.12", result.json["sdp"])
+            self.assertNotIn("camera-secret", result.json["sdp"])
+            self.assertEqual(len(gateway.site_checks), 1)
+        self.configure("monitor-1", operation="rotate")
+        gateway.expire(time.time())
+        gateway._terminate.assert_called_once()
+        self.assertFalse(gateway.site_checks)
+        self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 403)
+
+    def test_webrtc_rechecks_owner_after_signaling(self):
+        gateway = self.mock_gateway()
+        self.configure("monitor-1", "media-1")
+
+        def revoke(*_args, **_kwargs):
+            self.db.revoke_login_sessions(self.admin)
+            return ANSWER
+
+        with patch("akealens.federation_live.api", side_effect=revoke):
+            response = self.command("webrtc", sdp=OFFER)
+            self.assertEqual(response.status_code, 403)
+            self.assertNotIn(b"candidate:", response.data)
+        gateway._terminate.assert_called_once()
+
+    def test_recorder_only_never_opens_second_camera_connection(self):
+        gateway = self.mock_gateway(recorder=False)
+        self.configure("monitor-1", "media-1")
+        with patch("akealens.gateway.api") as register, patch("akealens.federation_live.api") as signal:
+            with self.assertRaises(RuntimeError):
+                gateway.source(SimpleNamespace(), 1, "hd", recorder_only=True)
+            self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 503)
+            self.assertEqual(self.get(CAM + "/snapshot").status_code, 503)
+            register.assert_not_called()
+            signal.assert_not_called()
+            self.assertFalse(gateway.registered)
+
+    def test_recorder_restart_expires_stream_and_rejects_inflight_image(self):
+        gateway = self.mock_gateway()
+        self.configure("monitor-1", "media-1")
+        feed = {"copy_generation": 3, "writer_errors": 0}
+
+        def restart(*_args):
+            feed["copy_generation"] += 1
+            return b"old frame"
+
+        with (
+            patch("akealens.home_assistant.diagnostics", return_value=feed),
+            patch("akealens.home_assistant.snapshot", side_effect=restart),
+            patch("akealens.federation_live.api", return_value=ANSWER),
+        ):
+            self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 200)
+            response = self.get(CAM + "/snapshot")
+            self.assertEqual(response.status_code, 409)
+            self.assertNotIn(b"old frame", response.data)
+            gateway.expire(time.time())
+            gateway._terminate.assert_called_once()
+            self.assertFalse(gateway.site_checks)
+            feed["writer_errors"] = 1
+            self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 503)
 
     def test_scoped_token_and_rotation(self):
         regular = self.app.test_client()
