@@ -17,10 +17,10 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
-from akealens_motion import controller, save_pending
+from akealens_motion import controller, save_pending, segments
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
-from recording_buffer import MIB, MemoryBudget, SegmentReceiver, SegmentSpool, read_chunks, recover_transfers
+from recording_buffer import disk_segments, MIB, MemoryBudget, SegmentReceiver, SegmentSpool, read_chunks, recover_transfers
 from timeline_metadata import read_metadata
 
 
@@ -165,6 +165,59 @@ class RecordingBufferTest(unittest.TestCase):
         self.assertLessEqual(self.budget.snapshot()['peak'], 2*MIB)
         self.assertGreaterEqual(self.budget.snapshot()['fallbacks'], 1)
         self.assertIn('fallback', [r[1] for stream in streams for r in stream.events])
+
+    def test_quiet_ticks_late_arrival_replacement_and_recovery(self):
+        ctx, spool = self.setup_camera('discovery')
+        first = ctx.buffer_dir / '20261212_110000Z.mp4'
+        late = ctx.buffer_dir / '20261212_105959Z.mp4'
+        first.write_bytes(b'first')
+        partial = late.with_suffix('.transfer')
+        partial.write_bytes(b'late')
+        with patch('recording_buffer.disk_segments', wraps=disk_segments) as scan:
+            for _ in range(30):
+                self.assertEqual([p for _, p in segments(ctx)], [first])
+                spool.persist([first])
+            self.assertEqual(scan.call_count, 1)
+            partial.replace(late)
+            self.assertEqual([p for _, p in segments(ctx)], [late, first])
+            self.assertEqual(scan.call_count, 2)
+            partial.write_bytes(b'other')
+            partial.replace(first)
+            spool.persist([first])
+            self.assertEqual(spool.persisted, 2)
+            first.unlink()
+            first.symlink_to(late)
+            self.assertEqual([p for _, p in segments(ctx)], [late])
+            first.unlink()
+            spool.receive(first.name, [b'ram'])
+            self.assertEqual(segments(ctx)[-1][1], spool.ram_dir / first.name)
+            spool.persist([spool.ram_dir / first.name])
+            self.assertEqual(segments(ctx)[-1][1], first)
+            spool.discard(late)
+            self.assertEqual([p for _, p in segments(ctx)], [first])
+            spool.close()
+            recovered, _ = self.setup_camera('discovery')
+            self.assertEqual([p for _, p in segments(recovered)], [first])
+
+    def test_scan_fallback_resync_and_disk_spill(self):
+        ctx, spool = self.setup_camera('spill')
+        with patch('recorder.changes.ctypes.CDLL', side_effect=OSError), patch(
+                'recording_buffer.disk_segments', wraps=disk_segments) as scan:
+            self.assertFalse(segments(ctx))
+            spool.receive('20261212_110000Z.mp4', [b'X' * (3*MIB)])
+            self.assertEqual(segments(ctx)[0][1].parent, ctx.buffer_dir)
+            self.assertEqual(len(segments(ctx)), 1)
+            self.assertEqual(scan.call_count, 3)
+        with patch('recording_buffer.disk_segments', wraps=disk_segments) as scan:
+            segments(ctx)
+            spool.directory.scanned -= 11
+            segments(ctx)
+            spool.directory.scanned += 20
+            segments(ctx)
+            self.assertEqual(scan.call_count, 3)
+            with patch.object(spool.directory.watch, 'matches', return_value=False):
+                segments(ctx)
+            self.assertEqual(scan.call_count, 4)
 
     def test_transfer_sync_failure_preserves_both_recovery_paths(self):
         ctx, spool = self.setup_camera('a')

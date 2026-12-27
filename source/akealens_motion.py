@@ -27,7 +27,7 @@ from durable_files import ensure_dir, publish, sync_dir, sync_file, write_json
 from akealens.quarantine import LOCK as quarantine_lock
 from timeline_metadata import metadata_path, read_metadata, valid_detections, write_metadata
 from akealens_recorder import log
-from recording_buffer import FILE_RE
+from recording_buffer import disk_segments, segment_start
 from event_receipt import Receipt, local_receipt
 from motion_policy import Episode, PERSON, MotionPolicy, MotionReceipt, MOTION_SOURCES, people_only, property_name
 from coverage_map import tolerance
@@ -617,17 +617,16 @@ class DetectionTrack:
 
 def segments(ctx):
     """Ring buffer files as (epoch second the segment starts at, path), oldest first."""
-    paths = {p.name: p for p in ctx.buffer_dir.glob("*.mp4")}
-    if ctx.segment_spool:
-        spool = ctx.segment_spool
+    spool = ctx.segment_spool
+    disk = spool.directory.read() if spool else disk_segments(ctx.buffer_dir)
+    ram = {}
+    if spool:
         with spool.lock:
-            paths.update({name: path for name, (path, _) in spool.ram_files.items()})
-    found = []
-    for path in paths.values():
-        match = FILE_RE.match(path.name)
-        if match and not path.is_symlink():
-            stamp = datetime.strptime(match[1] + match[2], "%Y%m%d%H%M%S")
-            start = stamp.replace(tzinfo=timezone.utc).timestamp()
+            ram = spool.ram_files.copy()
+    found = [(start, path) for name, (start, path, _) in disk.items() if name not in ram]
+    for name, (path, _) in ram.items():
+        start = segment_start(name)
+        if start is not None and not path.is_symlink():
             found.append((start, path))
     return sorted(found)
 

@@ -3,6 +3,9 @@
 FFmpeg's chunked HTTP output provides a completion marker. Switching the spool's
 backing file mid-segment needs no change to the encoder or RTSP connection.
 """
+from datetime import datetime, timezone
+from functools import lru_cache
+import stat
 import errno
 import hashlib
 import json
@@ -20,6 +23,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from akealens.stream_diagnostics import Stream
 
+from recorder.changes import DIRECTORY, Watch
 from durable_files import publish, sync_dir, sync_file, write_json
 
 
@@ -271,6 +275,77 @@ def recover_transfers(folder):
                 marker.unlink(missing_ok=True)
 
 
+@lru_cache(maxsize=4096)
+def segment_start(name):
+    match = FILE_RE.fullmatch(name)
+    if match:
+        stamp = datetime.strptime(match[1] + match[2], "%Y%m%d%H%M%S")
+        return stamp.replace(tzinfo=timezone.utc).timestamp()
+
+
+def _identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def disk_segments(folder):
+    found = {}
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            start = segment_start(entry.name)
+            if start is None:
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                found[entry.name] = (start, folder / entry.name, _identity(info))
+    return found
+
+
+class SegmentDirectory:
+    """Cache closed disk names between publications, never segment contents."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.lock = threading.Lock()
+        self.watch = self.snapshot = None
+        self.closed = False
+
+    def read(self):
+        # Serialize controller and assembly scans without taking the writer lock.
+        with self.lock:
+            now = time.monotonic()
+            key = _identity(self.folder.lstat())
+            if self.watch is not None:
+                if (key == self.key and 0 <= now - self.scanned < 10
+                        and self.watch.matches()):
+                    return self.snapshot
+                self.watch.close()
+                self.watch = self.snapshot = None
+            if self.closed or self.folder.is_symlink():
+                return disk_segments(self.folder)
+            watch = Watch(self.folder, DIRECTORY)
+            try:
+                result = disk_segments(self.folder)
+                # Watch before enumeration. A racing change, queue overflow or
+                # missing watch must leave the next call on the full scan path.
+                if len(result) <= 4096 and watch.matches() and key == _identity(self.folder.lstat()):
+                    self.key, self.scanned = key, now
+                    self.watch, self.snapshot = watch, result
+                return result
+            finally:
+                if self.watch is None:
+                    watch.close()
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            if self.watch is not None:
+                self.watch.close()
+                self.watch = self.snapshot = None
+
+
 class SegmentSpool:
     def __init__(self, ctx, budget):
         self.ctx = ctx
@@ -283,7 +358,9 @@ class SegmentSpool:
         self.lock = threading.RLock()
         self.writer = threading.Lock()
         self.ram_files = {}
+        self.directory = SegmentDirectory(ctx.buffer_dir)
         self.durable = set()
+        self.persisted_keys = {}
         self.reason = None
         self.mode = "waiting"
         self.completed = self.failures = self.accepted_bytes = 0
@@ -435,6 +512,13 @@ class SegmentSpool:
 
     def persist(self, candidates):
         """Operate only on closed segments selected by a durable event journal."""
+        # Replaced or rewritten segments need a fresh sync, even at the same name.
+        disk = self.directory.read() if self.persisted_keys else {}
+        for path in candidates:
+            key = self.persisted_keys.get(path.name)
+            if key is not None and (path.name not in disk or disk[path.name][2] != key):
+                self.durable.discard(path.name)
+                self.persisted_keys.pop(path.name)
         self.pending = sum(path.name not in self.durable for path in candidates)
         for path in candidates:
             if path.name in self.durable:
@@ -450,6 +534,7 @@ class SegmentSpool:
                 else:
                     sync_file(path)
                     sync_dir(path.parent)
+                self.persisted_keys[path.name] = _identity(target.lstat())
                 self.durable.add(path.name)
                 self.pending -= 1
                 self.persisted += 1
@@ -470,8 +555,10 @@ class SegmentSpool:
                 self.budget.release(self.owner, reserved)
             else:
                 self.durable.discard(path.name)
+                self.persisted_keys.pop(path.name, None)
 
     def close(self):
+        self.directory.close()
         with self.writer, self.lock:
             if self.diagnostics is not None:
                 monitor = self.diagnostics.monitor
