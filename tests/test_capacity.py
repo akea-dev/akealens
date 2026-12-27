@@ -300,7 +300,7 @@ class CapacityTest(unittest.TestCase):
             before = Benchmark(state)
             fingerprint, _ = before.camera_signature()
             old_2k = finish(dict(run(), quality='2k', build=1, signature=fingerprint), 'completed')
-            write_json(before.legacy_path, old_2k)
+            write_json(before.result_path('2k'), old_2k)
             report = finish(dict(run(), signature=fingerprint), 'completed')
             before.persist_final(report)
             after = Benchmark(state)

@@ -626,7 +626,7 @@ def segments(ctx):
         match = FILE_RE.match(path.name)
         if match and not path.is_symlink():
             stamp = datetime.strptime(match[1] + match[2], "%Y%m%d%H%M%S")
-            start = (stamp.replace(tzinfo=timezone.utc) if match[3] else stamp).timestamp()
+            start = stamp.replace(tzinfo=timezone.utc).timestamp()
             found.append((start, path))
     return sorted(found)
 
@@ -844,10 +844,6 @@ def save_clip(ctx, event):
     when = datetime.fromtimestamp(event.start)
     target = clip_target(ctx, event)
     day_dir = target.parent
-    legacy = day_dir / f"{when:%H%M%S}.mp4"
-    # An older controller may have published the clip just before the upgrade.
-    if legacy.is_file() and (read_metadata(legacy) or {}).get("motion") == event.start:
-        return True
     if target.is_file():
         # An earlier clock epoch can have exactly the same wall timestamp.
         if event.detections is not None and (read_metadata(target) or {}).get('episode_id') != event.episode_id:
@@ -1504,7 +1500,7 @@ def controller(ctx, events, stop, report=_ignore):
             if executor:
                 executor.shutdown(wait=True, cancel_futures=True)
 
-# ---------- one video per day ----------
+# ---------- archive publication ----------
 
 def journal_references(ctx, clip):
     """Wait until clip assembly is acknowledged before moving its only published name."""

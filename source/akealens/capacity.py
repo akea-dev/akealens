@@ -148,7 +148,6 @@ class Benchmark:
         self.state = state
         self.settings = state['settings']
         self.path = self.settings.data_dir / 'capacity-active.json'
-        self.legacy_path = self.settings.data_dir / 'capacity-result.json'
         self.lock = threading.RLock()
         self.thread = None
         self.stop = threading.Event()
@@ -187,15 +186,7 @@ class Benchmark:
         return self.settings.data_dir / f'capacity-result-{quality}.json'
 
     def saved_result(self, quality):
-        report = results(self.result_path(quality))
-        if report is not None:
-            return report
-        legacy = results(self.legacy_path)
-        if legacy and (legacy.get('quality') or '1080p') == quality:
-            if legacy.get('status') == 'running':
-                return finish(legacy, 'failed', ['interrupted'])
-            return legacy
-        return None
+        return results(self.result_path(quality))
 
     def status(self, quality=None):
         with self.lock:
@@ -298,24 +289,19 @@ class Benchmark:
 
     def _recover_locked(self):
         run = results(self.path)
-        legacy = results(self.legacy_path)
-        if run is None and (not legacy or legacy.get('status') != 'running'):
+        if run is None:
             return
         try:
             clean_work((self.settings.data_dir / WORK, Path(self.settings.local_root) / WORK, RAM_PATH / WORK))
         except OSError:
             log.warning('Could not clean up an interrupted benchmark', exc_info=True)
-            if run:
-                self.persist_final(finish(run, 'failed', ['interrupted', 'cleanup']))
+            self.persist_final(finish(run, 'failed', ['interrupted', 'cleanup']))
             return
-        if run:
-            saved = self.saved_result(run['quality'])
-            if saved is None or saved.get('started') != run.get('started'):
-                self.persist_final(finish(run, 'failed', ['interrupted']))
-            else:
-                self.path.unlink(missing_ok=True)
-        elif legacy:
-            write_json(self.legacy_path, finish(legacy, 'failed', ['interrupted']))
+        saved = self.saved_result(run['quality'])
+        if saved is None or saved.get('started') != run.get('started'):
+            self.persist_final(finish(run, 'failed', ['interrupted']))
+        else:
+            self.path.unlink(missing_ok=True)
 
     def recover_interrupted(self):
         try:

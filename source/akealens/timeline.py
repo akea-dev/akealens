@@ -19,7 +19,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from flask import abort, jsonify, request, Response, url_for
-from akealens_storage.base import sidecar_name
 from .sequences import annotate, playback_groups, adjacent
 from coverage_map import align_rotation_edges, groups, media_position
 from timeline_metadata import metadata_path, archive_stat, archive_exists, file_key, read_metadata
@@ -34,8 +33,6 @@ from .recordings import deletion_rows, is_deleted, recording_identity
 
 log = logging.getLogger('akealens.timeline')
 EVENT = re.compile(r'\bevent (\d{2})-(\d{2})-(\d{2})(?:_(\d{1,18}))?\.mp4$')
-OLD = re.compile(r'\beventi (\d{2})-(\d{2})-\d{2}-\d{2} \((\d+)\)\.mp4$')
-CHAPTER = re.compile(r'^([\d:]+)\s+Movimento alle (\d{2}):(\d{2}):(\d{2})$')
 
 
 def archive_zone():
@@ -67,33 +64,7 @@ def _intervals(path, day, seconds, pre, meta):
     if m:
         motion = int(m[4]) / 1_000_000 if m[4] else clock_epoch(day, *m.groups()[:3])
         return [(motion - pre, seconds, 0, True, motion)]
-    m = OLD.search(path.name)
-    if not m:
-        return []
-    chapter_file = path.with_name(sidecar_name(path.name))
-    chapters = []
-    try:
-        if not chapter_file.is_symlink() and chapter_file.stat().st_size < 100000:
-            for line in chapter_file.read_text(encoding='utf-8').splitlines():
-                c = CHAPTER.fullmatch(line.strip())
-                if not c:
-                    continue
-                offset = 0
-                for part in c[1].split(':'):
-                    offset = 60 * offset + int(part)
-                motion = clock_epoch(day, *c.groups()[1:])
-                if 0 <= offset < seconds and (not chapters or offset > chapters[-1][0]):
-                    chapters.append((offset, motion))
-    except (OSError, ValueError):
-        pass
-    count = int(m[3])
-    if len(chapters) == count and chapters and chapters[0][0] == 0:
-        return [(motion - pre, (chapters[i+1][0] if i+1 < len(chapters) else seconds) - offset,
-                 offset, True, motion) for i, (offset, motion) in enumerate(chapters)]
-    if count == 1:
-        motion = clock_epoch(day, m[1], m[2])
-        return [(motion - pre, seconds, 0, True, motion)]
-    # Do not paint gaps as recordings when chapter timing cannot be recovered.
+    # Keep unrecognized files available without inventing a time range.
     return []
 
 

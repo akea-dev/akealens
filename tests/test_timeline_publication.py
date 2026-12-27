@@ -10,7 +10,7 @@ import time
 import unittest
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -196,7 +196,7 @@ class TimelinePublication(unittest.TestCase):
         _, parts = recording_segments(self.root / 'input', duration=30)
         self.assertEqual(len(parts), 15)
         for i, part in enumerate(parts):
-            part.rename(ctx.buffer_dir / datetime.fromtimestamp(start + 2*i).strftime('%Y%m%d_%H%M%S.mp4'))
+            part.rename(ctx.buffer_dir / datetime.fromtimestamp(start + 2*i, timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4'))
         stop = threading.Event()
         clock = [start - 1]
         reports = []

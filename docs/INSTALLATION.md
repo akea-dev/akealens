@@ -264,7 +264,7 @@ For a Tapo API authentication error, check the password and the camera's lockout
 
 ## Persistent paths
 
-Keep `tapo.db`, `application-settings.json`, `capacity-result-*.json` and any legacy `capacity-result.json`, camera directories under `users/<namespace>/camera-<id>/` and the archive under `videos/<namespace>/camera-<id>/` or your configured archive mount. The camera ID and historical namespace remain stable. The current database schema is 21. Akealens automatically upgrades supported schema 20 databases. Back up the stopped installation before updating. Back up the entire data volume, the separate archive if present, both environment files, Compose overrides and any remote-access secrets together. Follow the [stopped snapshot procedure](../UPDATE.md#before-changing-the-running-service). Keep current and older deployment keys available for rollback.
+Keep `tapo.db`, `application-settings.json`, `capacity-result-*.json`, camera directories under `users/<namespace>/camera-<id>/` and the archive under `videos/<namespace>/camera-<id>/` or your configured archive mount. The camera ID and historical namespace remain stable. The current database schema is 21. Akealens automatically upgrades supported schema 20 databases. Back up the stopped installation before updating. Back up the entire data volume, the separate archive if present, both environment files, Compose overrides and any remote-access secrets together. Follow the [stopped snapshot procedure](../UPDATE.md#before-changing-the-running-service). Keep current and older deployment keys available for rollback.
 
 Use [validation](VALIDATION.md) for development commands and the [third-party notices](../THIRD_PARTY_NOTICES.md) before distributing source or images.
 
