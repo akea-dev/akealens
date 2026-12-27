@@ -132,6 +132,7 @@ jobs:
         run: python tests/image/single_proxy_smoke.py
       - name: Run full discovery and mobile browser scenario
         run: |
+          PYTHONPATH=source:tests python tests/measure_integrity.py
           python -m unittest discover -s tests
           TEST_LANG=th TEST_ROLE=user TEST_MOBILE=1 python tests/test_browser_mock.py
           TEST_TURN=1 TEST_LANG=en TEST_ROLE=user TEST_MOBILE=1 python tests/test_browser_mock.py

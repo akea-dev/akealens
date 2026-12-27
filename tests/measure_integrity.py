@@ -100,9 +100,11 @@ def run(root, sample, enabled):
 
     monitor = MeteredIntegrity({'db': db, 'settings': settings}, lambda: clock[0])
     db._conn.set_trace_callback(monitor.trace)
+    monitor.set_enabled(enabled)
     monitor.start()
-    if not enabled:
-        monitor.set_enabled(False)
+    assert monitor.enabled == monitor.ready == enabled
+    assert (monitor.epoch is not None) == enabled
+    assert not db._one('SELECT 1 FROM detection_events')
 
     def idle():
         for _ in range(10):
@@ -129,7 +131,11 @@ def run(root, sample, enabled):
     assert before == [hashlib.sha256(path.read_bytes()).digest() for path in archived]
     stats.update(archived_clips=len(archived), covered_episodes=report['episodes']['covered'],
                  stored_notifications=db._one('SELECT count(*) AS n FROM detection_events')['n'])
-    db._conn.close()
+    stats['covered_points'] = report['points']['covered']
+    assert stats['stored_notifications'] == (72 if enabled else 0)
+    if not enabled:
+        assert not any(stats[phase]['write_statements'] for phase in ('idle', 'repeated_motion'))
+    db.close()
     return stats
 
 

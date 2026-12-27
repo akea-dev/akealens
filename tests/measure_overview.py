@@ -7,7 +7,6 @@ import tempfile
 import threading
 import time
 
-from playwright.sync_api import sync_playwright
 from akealens.app import create_app
 from akealens.config import Settings
 from akealens.crypto import Vault
@@ -15,11 +14,11 @@ from akealens.db import Database
 from session_fixture import authenticate_fixture
 
 
-def seed(db, uid, vault):
+def seed(db, uid, vault, epoch, windows):
     for label in ('C210', 'C200'):
         cid = db.add_camera(uid, label, '192.168.1.2', 554, 2020, 'stream1',
                             vault.encrypt('fixture'), vault.encrypt('fixture'))
-        for i in range(30 * 120):
+        for i in range(windows):
             at = 1800000000 - i * 720 - 400
             gap = i % 6 == 0
             evidence = json.dumps(dict(covered=[[at, at+285 if gap else at+300]],
@@ -27,11 +26,11 @@ def seed(db, uid, vault):
                                        recordings=[['2026-12-01','fixture.mp4']]))
             w = db._conn.execute("""INSERT INTO detection_windows(camera,start,end,active,last_at,
                 segment,status,availability,epoch,episode,evidence)
-                VALUES(?,?,?,'[]',?,10,?,'present',1,?,?)""",
-                (cid, at, at+300, at+240, 'partial' if gap else 'covered', i, evidence)).lastrowid
+                VALUES(?,?,?,'[]',?,10,?,'present',?,?,?)""",
+                (cid, at, at+300, at+240, 'partial' if gap else 'covered', epoch, i, evidence)).lastrowid
             db._conn.executemany("""INSERT INTO detection_events(camera,received,topic,event_type,state,
-                kind,policy,window,epoch,derived,point) VALUES(?,?,'','IsMotion',1,'motion','{}',?,1,1,1)""",
-                [(cid, at+n*48, w) for n in range(6)])
+                kind,policy,window,epoch,derived,point) VALUES(?,?,'','IsMotion',1,'motion','{}',?,?,1,1)""",
+                [(cid, at+n*48, w, epoch) for n in range(6)])
         db._conn.commit()
 
 
@@ -39,19 +38,37 @@ def stats(samples):
     return tuple(round(v*1000, 2) for v in (median(samples), sorted(samples)[int(.95*len(samples))]))
 
 
-def run(root):
+def prepare(root, windows=3600):
     key = Vault.generate_key()
     db = Database(root/'fixture.db')
     db.migrate()
     uid = db.add_user('local', 'admin', 'Admin', 'admin')
-    seed(db, uid, Vault(key))
     app = create_app(Settings(data_dir=root, secret_key='fixture', encryption_key=key), db)
     app.testing = True
     client = app.test_client()
     with client.session_transaction() as session:
         authenticate_fixture(db, session, uid)
     monitor = app.extensions['akealens']['integrity']
+    monitor.clock = lambda: 1800000000 - 30 * 86400
+    monitor.set_enabled(True)
+    monitor.start()
+    assert monitor.enabled and monitor.ready and monitor.epoch
+    seed(db, uid, Vault(key), monitor.epoch, windows)
     monitor.clock = lambda: 1800000000
+    for table, count in [('detection_windows', windows*2), ('detection_events', windows*12)]:
+        assert db._one(f'SELECT count(*) AS n FROM {table} WHERE epoch=?', (monitor.epoch,))['n'] == count
+    return client, db, monitor
+
+
+def overview(client, days, camera):
+    response = client.get(f'/diagnostics?tab=recording&days={days}&camera={camera}')
+    assert response.status_code == 200 and b'id="incident-' in response.data
+    return response
+
+
+def run(root):
+    from playwright.sync_api import sync_playwright
+    client, db, monitor = prepare(root)
     timings = []
 
     def meter(fn):
@@ -86,8 +103,12 @@ def run(root):
         script = Path('source/akealens/static/app.js').read_text()
         local = script[script.index('window.akealensLocalTimes ='):].split("document.addEventListener")[0]
         for days, camera, busy in [(1,0,False),(7,0,False),(30,0,False),(1,1,False),(1,0,True)]:
+            page.set_content(overview(client, days, camera).text)
+            assert page.locator('#incidents').is_visible()
+            for name, value in [('camera', camera), ('days', days)]:
+                assert page.locator(f'select[name="{name}"]').input_value() == str(value)
             if busy:
-                thread = threading.Thread(target=writer)
+                thread = threading.Thread(target=writer, daemon=True)
                 thread.start()
             runs = []
             for n in range(12):
@@ -106,7 +127,9 @@ def run(root):
         stop.set()
         thread.join()
         print('writes',len(writes),stats(writes),'failed',len(failures),failures[:1])
+        assert not failures and writes
         browser.close()
+    db.close()
 
 
 if __name__ == '__main__':
