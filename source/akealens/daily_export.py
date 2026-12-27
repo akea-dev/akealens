@@ -458,6 +458,11 @@ def register(app):
                     except OSError:
                         return reply({'error':'recording_export_changed'},409)
                     if clip.key != key:
+                        # Restoring a copied archive can leave two cached keys for
+                        # the same path. Only the current entry can enter the range.
+                        if (not members and not episode and cache.execute(
+                                'SELECT 1 FROM durations WHERE key=? AND value>0', (clip.key,)).fetchone()):
+                            continue
                         return reply({'error':'recording_export_changed'},409)
                     ranges = source_ranges(path, seconds, settings.legacy_pre_seconds, clip.metadata)
                     if not ranges or not any(ts < end and ts+n > start for ts,n,*_ in ranges):

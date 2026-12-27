@@ -100,6 +100,22 @@ class RecordingDeletion(unittest.TestCase):
         self.assertEqual(self.action(self.a_client, initial['events'][0], 'delete').status_code, 200)
         self.assertIn('events', self.a_client.get(url).json)
 
+    def test_range_export_after_restoring_an_archive(self):
+        from timeline_index import connect_index
+        restored = self.a.with_suffix('.copy')
+        shutil.copy2(self.a, restored)
+        restored.replace(self.a)
+        def request_export():
+            return self.a_client.post(f'/api/export/{self.cid}', headers={'X-CSRF-Token':'test'},
+                                      json={'start':self.day+'T09:00','end':self.day+'T11:00'})
+        with patch.object(self.app.extensions['akealens']['exports'], 'start', return_value='fixture') as start:
+            self.assertEqual(request_export().status_code, 409)
+            start.assert_not_called()
+            with closing(connect_index(self.index)) as cache, cache:
+                cache.execute('INSERT INTO durations VALUES (?,?,?)', (file_key(self.a),3,time.time()))
+            self.assertEqual(request_export().status_code, 202)
+            self.assertEqual([clip.path for clip in start.call_args.args[3]], [self.a, self.b])
+
     def test_sequence_export(self):
         self.check_sequence_export(False)
 
