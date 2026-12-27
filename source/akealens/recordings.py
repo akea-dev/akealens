@@ -85,6 +85,34 @@ def episode_files(index, storage, episode, limit=None):
             raise ValueError('episode still open')
 
 
+def action_scope(camera, index, files, settings):
+    """Resolve the entire episode even when playback only shows part of a day."""
+    from datetime import datetime
+    from .timeline import _intervals
+    from .runtime_settings import env_default
+
+    pre = max(0, int(getattr(settings, 'legacy_pre_seconds', env_default('motion_pre_seconds'))))
+    bounds = []
+    with closing(connect_index(index)) as cache:
+        for day, path, key in files:
+            row = cache.execute('SELECT value FROM durations WHERE key=?', (key,)).fetchone()
+            meta = read_metadata(path)
+            ranges = _intervals(path, day, row[0], pre, meta) if row and row[0] else []
+            if not ranges:
+                bounds.append(None)
+                continue
+            bounds.append((min(r[0] for r in ranges), max(r[0]+r[1] for r in ranges),
+                           any(r[3] for r in ranges)))
+    token = hashlib.sha256(repr(([key for _, _, key in files], bounds)).encode()).hexdigest()
+    result = dict(camera=camera['name'], count=len(files), token=token, title=files[0][1].name)
+    if all(bounds):
+        def stamp(t):
+            return datetime.fromtimestamp(t).astimezone().isoformat(sep=' ', timespec='seconds')
+        result.update(start=stamp(min(r[0] for r in bounds)), end=stamp(max(r[1] for r in bounds)),
+                      approximate=any(r[2] for r in bounds))
+    return result
+
+
 def register(app):
     from .media import NAME_RE
     state = app.extensions['akealens']
@@ -101,7 +129,7 @@ def register(app):
         if not isinstance(raw, dict):
             abort(400)
         action = raw.get('action')
-        if action not in ('delete', 'restore', 'purge') or raw.get('confirm') is not True:
+        if action != 'scope' and (action not in ('delete', 'restore', 'purge') or raw.get('confirm') is not True):
             abort(400)
         if action in ('restore', 'purge') and user['role'] != 'admin':
             abort(403)
@@ -140,6 +168,14 @@ def register(app):
                 else:
                     files = [(day, path, key)]
                 markers = deletion_rows(db, camera_id)
+                if action == 'scope' or 'scope_token' in raw:
+                    if user['role'] != 'admin' and any(is_deleted(markers, p, k) for _, p, k in files):
+                        abort(404)
+                    scope = action_scope(camera, index, files, settings)
+                    if action == 'scope':
+                        return jsonify(scope)
+                    if raw['scope_token'] != scope['token']:
+                        abort(409)
                 if expected is not None:
                     if any(side.is_symlink() for _, target, _ in files for side in
                            (metadata_path(target), target.with_name(sidecar_name(target.name)))):

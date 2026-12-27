@@ -55,6 +55,7 @@ window.fetch=async(url,opts={})=>{
  if(u.includes('/webrtc_offer/')){const p=new URLSearchParams(opts.body);window.testOffers.push({quality:p.get('quality'),offer:p.get('sdp')});return ((window.rejectRTC&&p.get('quality')!=='talk')||(window.rejectTalk&&p.get('quality')==='talk'))?new Response(JSON.stringify({error:'test fallback'}),{status:503}):ok({sdp:'v=0\r\n'});}
  if(u.startsWith('/api/recordings/')){
    const id=u.split('/').pop(), request=JSON.parse(opts.body);
+   if(request.action==='scope')return ok({token:'scope-'+id,camera:'Test Camera',count:1,start:'2026-12-05 02:00',end:'2026-12-05 02:01'});
    window.recordingRequests.push({id,...request,csrf:opts.headers['X-CSRF-Token']});
    if(request.action==='delete')window.recordingStates[id]='hidden';
    if(request.action==='restore')delete window.recordingStates[id];
@@ -422,6 +423,7 @@ with sync_playwright() as p:
  def open_trash():
   trash.tap() if mobile else trash.click()
   assert dialog.is_visible()
+  page.wait_for_function("document.querySelector('#nvr-recording-scope').textContent.includes('Test Camera')")
   assert page.evaluate("document.activeElement.id==='nvr-recording-cancel'")
   assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
  def select_b():

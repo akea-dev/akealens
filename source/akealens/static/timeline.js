@@ -815,7 +815,14 @@ document.addEventListener('DOMContentLoaded', () => {
   const time = t => clockFormat ? clockFormat.format(new Date(t * 1000)) : '--:--:--';
   const message = s => { $('message').textContent = s; };
   const clip = (x, a, b) => Math.max(a, Math.min(b, x));
-  const durationText = t => {const n = Math.max(0, Math.round(t)); return n >= 60 ? window.akealensT("duration_ms", {minutes:Math.floor(n / 60),seconds:n % 60}) : window.akealensT("duration_s", {seconds:n});};
+  const durationUnits=['hour','minute','second'].map(unit=>
+    new Intl.NumberFormat(window.akealensLocale,{style:'unit',unit,unitDisplay:'short'}));
+  function durationText(value) {
+    const n=Math.max(0,Math.round(value));
+    return [Math.floor(n/3600),Math.floor(n/60)%60,n%60]
+      .map((amount,i)=>amount || (!n && i===2) ? durationUnits[i].format(amount) : '')
+      .filter(Boolean).join(' ');
+  }
   let customSpan=null, manualWindow=false, frameRequest=0;
   const span = () => !data ? 86400 : customSpan!==null ? customSpan : hours === 24 ? data.end - data.start : Math.min(hours * 3600, data.end - data.start);
   const setWindow = t => { if (data) viewStart = clip(t, data.start, data.end - span()); };
@@ -892,7 +899,7 @@ document.addEventListener('DOMContentLoaded', () => {
        (!item || item.identity!==actionItem.recording.identity || item.url!==actionItem.recording.url ||
         !!item.deleted!==!!actionItem.recording.deleted)) actionDialog.close();
   }
-  function openRecordingActions(item, player=false) {
+  async function openRecordingActions(item, player=false) {
     if(actionBusy||!actionable(item)||actionDialog.open)return;
     actionItem={recording:item,player};
     if(player)video.pause();
@@ -904,9 +911,29 @@ document.addEventListener('DOMContentLoaded', () => {
       $('recording-purge').hidden=false;
       $('recording-purge-confirm').hidden=true;
     }
-    if(item.episode)$('recording-dialog-note').textContent+=' '+window.akealensT('episode_action');
+    const selection=actionItem;
+    const buttons=['delete','restore','purge'].map(key=>$('recording-'+key)).filter(Boolean);
+    buttons.forEach(button=>button.disabled=true);
+    const scope=$('recording-scope');
+    scope.textContent='…';
     actionDialog.showModal();
     $('recording-cancel').focus();
+    try {
+      const response=await fetch(item.action_url,{method:'POST',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf},
+        body:JSON.stringify({action:'scope',identity:item.identity,episode:item.episode})});
+      if(!response.ok || response.redirected)throw Error();
+      const details=await response.json();
+      if(!details.token)throw Error();
+      if(actionItem!==selection || !actionDialog.open)return;
+      selection.token=details.token;
+      const range=details.start?(details.approximate?'≈ ':'')+details.start+' – '+details.end:
+        details.title+' · '+window.akealensT('integrity_unknown');
+      scope.textContent=details.camera+' · '+range+(admin?' · '+details.count+' × MP4':'');
+      buttons.forEach(button=>button.disabled=false);
+    } catch {
+      if(actionItem===selection)scope.textContent=window.akealensT('recording_action_failed');
+    }
   }
   function confirmPurge() {
     if(!admin||!actionItem)return;
@@ -920,7 +947,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   async function mutateRecording(action) {
     const item=actionItem?.recording;
-    if(actionBusy||!actionable(item)||!actionDialog.open)return;
+    if(actionBusy||!actionItem?.token||!actionable(item)||!actionDialog.open)return;
+    const token=actionItem.token;
     if(action==='purge'&&(!admin||$('recording-purge-confirm').hidden))return;
     if(action==='restore'&&(!admin||!item.deleted))return;
     if(action==='delete'&&item.deleted)return;
@@ -929,7 +957,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const r=await fetch(item.action_url,{method:'POST',credentials:'same-origin',cache:'no-store',
         headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf},
-        body:JSON.stringify({action,identity:item.identity,episode:item.episode,confirm:true})});
+        body:JSON.stringify({action,identity:item.identity,episode:item.episode,scope_token:token,confirm:true})});
       if(!r.ok||r.redirected)throw Error('recording_action_failed');
       if(selected?.url===item.url||video.getAttribute('src')===item.url)stopPlayer();
       document.dispatchEvent(new Event('akealens-recording-changed'));
@@ -1063,6 +1091,10 @@ document.addEventListener('DOMContentLoaded', () => {
     link.title=window.akealensT('Download');
     link.setAttribute('aria-label',link.title);
     const parts=members(e);
+    if(parts.length>1 && parts.some(p=>p.episode!==e.episode)){
+      link.title+=' · '+time(parts[0].start)+' – '+time(parts.at(-1).end);
+      link.setAttribute('aria-label',link.title);
+    }
     if(!e.deleted && openSequence(e)){
       link.removeAttribute('href');
       link.setAttribute('aria-disabled','true');
@@ -1212,7 +1244,9 @@ document.addEventListener('DOMContentLoaded', () => {
     $('count').textContent=groups.size;
     // Union of recorded intervals, rather than summing overlapping pre-roll.
     let sum=0,last=data.start;for(const e of events){const a=Math.max(data.start,e.start,last),b=Math.min(data.end,e.end);if(b>a)sum+=b-a;last=Math.max(last,b);}
-    $('summary').textContent=window.akealensT("summary_events", {duration:durationText(sum),count:groups.size});
+    const plural=new Intl.PluralRules(window.akealensLocale).select(groups.size);
+    const key=plural==='one'?'period_one':plural==='few'?'period_few':'summary_events';
+    $('summary').textContent=window.akealensT(key,{duration:durationText(sum),count:groups.size});
     if(signature!==lastEventSignature){
       lastEventSignature=signature;
       const list=$('events'), focused=list.contains(document.activeElement) ? document.activeElement.dataset.eventId : null;

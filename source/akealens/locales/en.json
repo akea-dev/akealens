@@ -1,4 +1,6 @@
 {
+  "period_few": "{duration} recorded · {count} continuous periods",
+  "period_one": "{duration} recorded · {count} continuous period",
   "forecast_sample": "Based on recent clips. Cameras estimated at 3 Mbit/s without samples – {count}.",
   "forecast_space": "After reserving {reserve} GiB, archive space is {archive} GiB and workspace is {work} GiB",
   "forecast_growth": "Estimated 24/7 archive growth {daily} GiB/day. Up to {days} days at current free space, excluding other recordings and temporary writes.",
@@ -768,7 +770,7 @@
   "shared_retention": "Global retention and storage limit",
   "shared_storage_note": "Statistics include all cameras. Retention applies system-wide.",
   "stopped": "Stopped",
-  "summary_events": "{duration} recorded · {count} segments",
+  "summary_events": "{duration} recorded · {count} continuous periods",
   "technical_details": "Technical details",
   "theme_auto": "System default",
   "theme_dark": "Dark",

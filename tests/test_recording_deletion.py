@@ -60,6 +60,31 @@ class RecordingDeletion(unittest.TestCase):
         return cl.post(event['action_url'],json={'action':action,'identity':event['identity'],'confirm':True},
                        headers={'X-CSRF-Token':'test'} if csrf else {})
 
+    def test_action_scope_is_episode_wide_and_rechecked(self):
+        from timeline_index import connect_index
+        midnight = datetime.fromisoformat('2024-10-02').timestamp()
+        episode = 'e'*32
+        with closing(connect_index(self.index)) as cache, cache:
+            for part, path in enumerate((self.a, self.b)):
+                start = midnight-3+part*3
+                write_metadata(path, dict(version=1, episode_version=1, episode_id=episode,
+                    start=start, motion=start, requested_end=start+3, episode_start=midnight-3,
+                    part=part, final=bool(part)))
+                cache.execute('INSERT INTO episode_parts VALUES (?,?,?,?)', (file_key(path), episode, part, part))
+        event = self.get(self.a_client)['events'][0]
+        def send(client, action, **extra):
+            return client.post(event['action_url'], json=dict(action=action, identity=event['identity'],
+                episode=episode, confirm=True, **extra), headers={'X-CSRF-Token':'test'})
+        preview = send(self.a_client, 'scope').json
+        self.assertEqual(preview['count'], 2)
+        self.assertIn('23:59:57', preview['start'])
+        self.assertIn('00:00:03', preview['end'])
+        self.assertEqual(send(self.a_client, 'purge', scope_token='stale').status_code, 409)
+        self.assertEqual(send(self.u_client, 'delete', scope_token=preview['token']).status_code, 200)
+        self.assertTrue(self.a.exists() and self.b.exists())
+        self.assertEqual(send(self.u_client, 'scope').status_code, 404)
+        self.assertEqual(send(self.a_client, 'restore', scope_token=preview['token']).status_code, 200)
+
     def test_sequence_export(self):
         self.check_sequence_export(False)
 

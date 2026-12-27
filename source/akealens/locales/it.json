@@ -1,4 +1,6 @@
 {
+  "period_few": "{duration} di registrazione · {count} periodi continui",
+  "period_one": "{duration} di registrazione · {count} periodo continuo",
   "forecast_sample": "In base ai video recenti. Telecamere senza campioni stimate a 3 Mbit/s – {count}.",
   "forecast_space": "Con {reserve} GiB di riserva restano {archive} GiB per l’archivio e {work} GiB per il lavoro",
   "forecast_growth": "Crescita stimata in continuo di {daily} GiB/giorno. Fino a {days} giorni con lo spazio libero attuale, escluse altre registrazioni e scritture temporanee.",
@@ -768,7 +770,7 @@
   "shared_retention": "Conservazione e limite di archiviazione globali",
   "shared_storage_note": "Le statistiche includono tutte le telecamere. La conservazione è a livello di sistema.",
   "stopped": "Arrestato",
-  "summary_events": "{duration} registrati · {count} segmenti",
+  "summary_events": "{duration} di registrazione · {count} periodi continui",
   "technical_details": "Dettagli tecnici",
   "theme_auto": "Predefinito di sistema",
   "theme_dark": "Scuro",

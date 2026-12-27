@@ -55,6 +55,7 @@
         </div>
         <dialog id="nvr-recording-dialog" class="setting-help-dialog nvr-recording-dialog" aria-labelledby="nvr-recording-dialog-title" aria-describedby="nvr-recording-dialog-note">
           <h2 id="nvr-recording-dialog-title" class="h5">{{ t('recording_actions' if current_user().role=='admin' else 'recording_user_delete') }}</h2>
+          <p id="nvr-recording-scope" role="status"></p>
           <p id="nvr-recording-dialog-note"></p>
           <div class="nvr-recording-dialog-buttons">
             <button id="nvr-recording-delete" type="button" class="btn {{ 'btn-neutral' if current_user().role=='admin' else 'btn-danger' }}" hidden>{{ t('recording_delete' if current_user().role=='admin' else 'recording_user_delete') }}</button>
