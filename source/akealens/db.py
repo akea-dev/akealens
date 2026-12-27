@@ -484,7 +484,7 @@ class Database:
             raise ValueError('invalid credentials kind')
         return self._all(f'SELECT id,name FROM cameras WHERE inherit_{kind}=1 ORDER BY name,id')
 
-    def change_credential_default(self, kind, username_enc, secret, source, expected):
+    def change_credential_default(self, kind, username_enc, secret, source, expected, *, vault=None):
         if kind not in ('local', 'tapo'):
             raise ValueError('invalid credentials kind')
         with self._lock, self._conn:
@@ -505,6 +505,17 @@ class Database:
                 secret = secret or previous.get('password_enc')
             if not secret or (kind == 'local' and not username_enc):
                 raise ValueError('credential_defaults_missing')
+            # Fernet tokens are randomized. Compare the effective pair inside
+            # the same transaction, including credentials copied from a camera.
+            if kind == 'local' and previous and vault is not None:
+                from .crypto import VaultError
+                try:
+                    if (vault.decrypt(username_enc) == vault.decrypt(previous['username_enc'])
+                            and vault.decrypt(secret) == vault.decrypt(previous['password_enc'])):
+                        return False
+                except VaultError:
+                    # Allow replacement of damaged defaults, requiring a fresh test.
+                    pass
             self._conn.execute('INSERT INTO camera_credential_defaults VALUES (?,?,?) '
                                'ON CONFLICT(kind) DO UPDATE SET username_enc=excluded.username_enc, '
                                'password_enc=excluded.password_enc', (kind, username_enc, secret))
@@ -513,6 +524,8 @@ class Database:
                     previous.get('username_enc'), previous.get('password_enc')):
                 self._conn.execute("""UPDATE cameras SET enabled=0, status='changed'
                                       WHERE inherit_local=1 AND id NOT IN (SELECT camera_id FROM camera_deletions)""")
+
+            return True
 
     def recording_options(self, camera_id):
         # Publish a new dictionary only after commit. No SQL on the ONVIF path.

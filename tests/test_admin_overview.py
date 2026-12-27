@@ -337,6 +337,26 @@ class AdminOverview(unittest.TestCase):
                 self.assertNotIn(secret, text)
         self.state['tapo_control'].assert_not_called()
 
+    def test_unchanged_local_defaults_preserve_activation(self):
+        db, cid = self.db, self.cid
+        db.change_credential_default('local', None, None, cid, set())
+        db.set_camera_status(cid, inherit_local=1, enabled=1)
+        stored = db.credential_default('local')
+        other = db.add_camera(0, 'Source', 'localhost', 554, 2020, 'stream1',
+                              self.state['vault'].encrypt('local-user'), self.state['vault'].encrypt('local-secret'))
+        def save(**fields):
+            return self.admin.post('/settings/camera-credentials/local',
+                data=dict(csrf_token='test', confirm='yes', affected=cid, **fields))
+        with patch.object(self.state['live_manager'], 'invalidate') as invalidate:
+            for form in (dict(username='local-user'), dict(password='local-secret'), dict(source=other)):
+                self.assertEqual(save(**form).status_code, 302)
+                self.assertEqual(db.credential_default('local'), stored)
+                self.assertTrue(db.camera_by_id(cid)['enabled'])
+            invalidate.assert_not_called()
+            self.assertEqual(save(password='different').status_code, 302)
+            self.assertFalse(db.camera_by_id(cid)['enabled'])
+            invalidate.assert_called_once_with([cid])
+
     def test_activation_matches_tested_connection(self):
         db, cid = self.db, self.cid
         url = f'/cameras/{cid}/test'
