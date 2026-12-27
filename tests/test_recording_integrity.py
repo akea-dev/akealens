@@ -70,6 +70,7 @@ class IntegrityTest(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         self.db = Database(root / 'tapo.db')
+        self.addCleanup(self.db.close)
         self.db.migrate()
         self.db._run("INSERT INTO application_meta VALUES ('integrity_enabled','1')")
         self.uid = self.db.add_user('local', 'admin', 'Admin', 'admin')
@@ -1107,6 +1108,7 @@ class IntegrityTest(unittest.TestCase):
     def test_restart_preserves_unversioned_verdicts(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         old = Database(root / 'legacy.db')
+        self.addCleanup(old.close)
         old.migrate()
         with old._lock, old._conn:
             old._conn.execute("""INSERT INTO detection_windows (camera,start,end,active,last_at,segment,status,reason)

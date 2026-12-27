@@ -6,6 +6,7 @@
 <div class="nvr-page">
 {% from 'setting_help.html' import info with context %}
 <p class="page-intro text-muted">{{ t("camera_account_help") }}</p>
+<p class="alert alert-info">{{ t('camera_sharing') }}</p>
 {% if error %}<div class="alert alert-danger" role="alert">{{ t(error) }}</div>{% endif %}
 <div class="card app-card">
   <form method="post" action="{{ url_for('camera_create') }}">
@@ -46,7 +47,7 @@
         <option value="stream2" {% if request.form.get('stream') == 'stream2' %}selected{% endif %}>{{ t("Low (stream2)") }}</option>
       </select></div>
     <label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if request.form.get("ptz_inverted")=="1" %}checked{% endif %}> {{ t("ptz_inverted") }}</label><p class="text-muted">{{ t("ptz_inverted_help") }}</p>
-    <button class="btn btn-primary btn-round" type="submit">{{ t("Continue") }}</button>
+    <button class="btn btn-primary btn-round" type="submit">{{ t("camera_save") }}</button>
   </form>
 </div>
 <script src="{{ url_for('static', filename='credential-fields.js') }}"></script>

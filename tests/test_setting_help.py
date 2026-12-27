@@ -52,7 +52,7 @@ with sync_playwright() as playwright:
                             continue
                         assert controls.count()==1
                         if f.kind=='events':
-                            assert controls.locator('option').evaluate_all('options => options.map(e => e.value)') == ['IsMotion','IsPeople']
+                            assert controls.locator('option').evaluate_all('options => options.map(e => e.value)') == ['IsMotion','IsPeople','Continuous']
                         assert controls.evaluate_all('es=>es.every(e=>e.form===e.closest("form.settings-form") && e.closest("[data-settings-category]").dataset.settingsCategory==='+repr(f.category)+')')
                     assert form.locator('button[name="action"][value="save"]').count()==1
                     assert form.locator('button[name="action"][value="reset"]').count()==1

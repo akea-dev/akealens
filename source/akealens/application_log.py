@@ -47,7 +47,7 @@ EVENTS = {
 PROPERTIES = {'ismotion':'IsMotion','motionalarm':'MotionAlarm','ispeople':'IsPeople'}
 DETAIL = re.compile(
     r'(?:(?:IsMotion|IsPeople|MotionAlarm|Unknown)=(?:true|false|unknown)'
-    r'|trigger=(?:IsMotion|IsPeople|MotionAlarm|Unknown)'
+    r'|trigger=(?:IsMotion|IsPeople|MotionAlarm|Continuous|Unknown)'
     r'|(?:clip|segments|part)=[0-9]{1,19}'
     r'|(?:pre|post|duration|elapsed)=[0-9]{1,10}(?:[.][0-9]{1,3})?s'
     r'|size=[0-9]{1,12}(?:[.][0-9]{1,3})?MB|target=(?:local|SMB)'

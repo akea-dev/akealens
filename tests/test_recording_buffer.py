@@ -43,6 +43,49 @@ class RecordingBufferTest(unittest.TestCase):
         self.addCleanup(spool.close)
         return dataclasses.replace(ctx, segment_spool=spool), spool
 
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg required')
+    def test_continuous_clock_step_preserves_both_sides(self):
+        from concurrent.futures import Future
+        from event_receipt import Receipt
+        from recording_fixture import recording_segments
+        from mp4_coverage import segment_intervals
+
+        _, parts = recording_segments(self.root/'input', duration=4, segment=2)
+        payload = parts[0].read_bytes()
+        for step in (-300, 300):
+            with self.subTest(step=step):
+                ctx, spool = self.setup_camera(str(step))
+                ctx = dataclasses.replace(ctx, motion_events=frozenset({'continuous'}), rotation_default=10)
+                stop = threading.Event()
+                now = Receipt(1700000000, 0)
+                base = now.wall
+
+                def tick(timeout):
+                    nonlocal now
+                    t = now.monotonic + 2
+                    now = Receipt(base + t + (step if t >= 10 else 0), t)
+                    if t in (4, 6, 8) or 12 <= t <= 24:
+                        name = datetime.fromtimestamp(now.wall-2, timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4')
+                        spool.receive(name, [payload])
+                    if t >= 30:
+                        stop.set()
+                    raise queue.Empty
+
+                def submit(fn, *args):
+                    result = Future()
+                    result.set_result(fn(*args))
+                    return result
+
+                with patch('akealens_motion.ThreadPoolExecutor') as pool, patch(
+                        'akealens_motion.Receipt.now', lambda: now), patch('akealens_motion.time.time', lambda: now.wall):
+                    pool.return_value.submit.side_effect = submit
+                    controller(ctx, SimpleNamespace(get=tick), stop)
+                clips = {read_metadata(p)['motion']: p for p in ctx.events_dir.rglob('*.mp4')}
+                self.assertEqual(set(clips), {base+2, base+10+step})
+                self.assertTrue(read_metadata(clips[base+2])['interrupted'])
+                for start, length in ((base+2, 6), (base+10+step, 10)):
+                    self.assertAlmostEqual(sum(d for _, d in segment_intervals(clips[start])), length, delta=.1)
+
     def test_late_final_segment(self):
         from concurrent.futures import Future
         from mp4_coverage import segment_intervals

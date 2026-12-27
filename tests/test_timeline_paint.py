@@ -17,9 +17,9 @@ class TimelinePaint(unittest.TestCase):
             page = browser.new_page()
             page.set_content('<a id="download"></a><button id="export"></button><div id="export-status"></div>')
             page.evaluate("""() => {
-              const $=id=>document.getElementById(id),data={day:'2026-12-20'};
+              const time=String,$=id=>document.getElementById(id),data={day:'2026-12-20'};
               window.akealensT=k=>k;
-              const currentEvents=()=>['a','b','c'].map(episode=>({episode,sequence:'a',
+              const currentEvents=()=>['a','b','c'].map((episode,i)=>({episode,start:2*i,end:2*i+2,sequence:'a',
                 part:0,final:true,closed:true,sequence_closed:true,sequence_token:'token',duration:2}));
             """+grouping+download+"""
               window.requests=[];
@@ -34,6 +34,7 @@ class TimelinePaint(unittest.TestCase):
             }""")
             self.assertEqual(page.evaluate('requests'),[dict(sequence='token',day='2026-12-20')]*3)
             self.assertEqual(page.evaluate('pending'),['true','sequence_pending',False,False])
+            self.assertIn('0 – 6',page.locator('#download').get_attribute('title'))
             self.assertIsNone(page.locator('#download').get_attribute('aria-disabled'))
             browser.close()
 
@@ -47,7 +48,7 @@ class TimelinePaint(unittest.TestCase):
             for scale in (1,2):
                 page = browser.new_page(device_scale_factor=scale)
                 page.set_content('<style>:root{--nvr-track:black;--nvr-record:red;--nvr-deleted:blue;'
-                                 '--nvr-tick:black}</style><canvas></canvas>')
+                                 '--nvr-tick:black;--nvr-continuous:blue;--nvr-motion:#ff9900;--nvr-person:#d00000}</style><canvas></canvas>')
                 page.evaluate("""() => {
                   const canvas=document.querySelector('canvas'),seek=document.createElement('input');
                   const data={now:100,day:'archive',today:'today',start:0,end:100},cursor=-5;
@@ -55,16 +56,17 @@ class TimelinePaint(unittest.TestCase):
                   const provisionalEvents=()=>[],currentEvents=()=>data.events,span=()=>customSpan;
                   let viewStart,customSpan;
                 """+draw+snap+"""
-                  window.render=(width,start,seconds,events)=>{
+                  window.render=(width,start,seconds,events,y)=>{
                     canvas.style.width=width+'px'; viewStart=start;customSpan=seconds;
                     data.events=events.map(e=>Object.freeze(e));
+                    data.visibleDetections=events[0].detections;
                     draw();
-                    const d=devicePixelRatio, row=canvas.getContext('2d').getImageData(0,45*d,canvas.width,1);
+                    const d=devicePixelRatio, row=canvas.getContext('2d').getImageData(0,y*d,canvas.width,1);
                     return [Array.from(row.data).filter((_,i)=>i%4===0),snapTime(10.055)];
                   };
                 }""")
-                def render(events, width=616, start=0, seconds=60):
-                    return page.evaluate('a=>render(...a)',[width,start,seconds,events])
+                def render(events, width=616, start=0, seconds=60, y=45):
+                    return page.evaluate('a=>render(...a)',[width,start,seconds,events,y])
                 def clip(a,b,url='A',**more):
                     return dict(start=a,end=b,url=url,**more)
                 pieces=[clip(1.03,5.023),clip(5.023,10.023),clip(10.095,15.023),
@@ -80,5 +82,13 @@ class TimelinePaint(unittest.TestCase):
                                dict(approx=True),dict(outage=True)]:
                     pair=[pieces[1],clip(10.095,15.023,**status)]
                     self.assertNotEqual(render(pair)[0],render([clip(5.023,15.023)])[0])
+                marked=[clip(1,30,continuous=True,detections=[[3,15,'motion'],[5,8,'person']])]
+                for y, expected in [(35,[0,255,255,255,0]), (45,[0,0,0,0,0]), (57,[0,0,208,0,0])]:
+                    pixels,_=render(marked,y=y)
+                    self.assertEqual([pixels[(8+t*10)*scale] for t in [2,4,6,12,20]], expected)
+                # Dense subpixel ticks must leave most of the accent strip clear.
+                dense=[clip(0,100,continuous=True,detections=[[n/10,n/10+.01,'motion'] for n in range(1000)])]
+                pixels,_=render(dense,width=316,seconds=100,y=35)
+                self.assertTrue(0 < sum(pixels) < 255*150*scale)
                 page.close()
             browser.close()

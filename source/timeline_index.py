@@ -115,6 +115,13 @@ def store_duration(index, path, key, media, metadata, identity):
     with closing(connect_index(index, timeout=.1)) as db, db:
         if not matches():
             return False
+        # A copied archive keeps its paths but receives new inode numbers.
+        # Drop only superseded cache evidence for this validated path. The
+        # primary key bounds avoid scanning an archive on every publication.
+        if media.seconds:
+            prefix = str(path) + '|'
+            db.execute('DELETE FROM durations WHERE key>=? AND key<? AND key!=?',
+                       (prefix, str(path) + '}', key))
         db.execute('INSERT OR REPLACE INTO durations VALUES (?, ?, ?)', (key, media.seconds, time.time()))
         db.execute('INSERT OR REPLACE INTO export_media VALUES (?, ?, ?, ?)',
                    (key, identity[0], metadata_value(metadata), json.dumps(media.signature)))

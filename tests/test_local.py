@@ -59,7 +59,9 @@ class LocalTests(unittest.TestCase):
 
     def test_existing_database_kept(self):
         with tempfile.TemporaryDirectory() as d:
-            db=Database(Path(d)/'tapo.db');db.migrate();uid=db.add_user('local','owner','Owner','admin','original-hash')
+            db=Database(Path(d)/'tapo.db')
+            self.addCleanup(db.close)
+            db.migrate();uid=db.add_user('local','owner','Owner','admin','original-hash')
             vault=Vault(Vault.generate_key());cid=db.add_camera(uid,'C200','192.168.1.10',554,2020,'stream1',vault.encrypt('u'),vault.encrypt('p'))
             db.set_talk_secret(cid,vault.encrypt('talk'))
             db.migrate()

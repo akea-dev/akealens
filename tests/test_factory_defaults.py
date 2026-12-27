@@ -1,4 +1,4 @@
-"""The beta.2 acceptance table is independent of runtime metadata."""
+"""The factory settings acceptance table is independent of runtime metadata."""
 
 import sys
 import tempfile

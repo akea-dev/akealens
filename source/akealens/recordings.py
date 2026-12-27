@@ -29,9 +29,24 @@ def deletion_rows(db, cid):
         'SELECT * FROM recording_deletions WHERE camera_id=?', (cid,))}
 
 
+def deletion_identity(path, key):
+    # Keep the exact selection fingerprint. Size also survives file-level
+    # restores where the inode and modification time can both change.
+    return f"v2:{key.rsplit('|', 3)[2]}:{recording_identity(path, key)}"
+
+
 def is_deleted(rows, path, key=None):
     row = rows.get(str(path))
-    return bool(row and row['identity'] == recording_identity(path, key))
+    if not row:
+        return False
+    # Do not grant access on ambiguous identity changes. Pre-12 markers
+    # contain only an opaque digest. A different length proves replacement
+    # for new markers. This visibility rule never authorizes a mutation.
+    marker = row['identity']
+    if not marker.startswith('v2:'):
+        return True
+    key = key or file_key(path)
+    return marker.split(':', 2)[1] == key.rsplit('|', 3)[2]
 
 
 def prune_markers(db, cid, storage, now):
@@ -67,14 +82,24 @@ def episode_files(index, storage, episode, limit=None):
         cursor = cache.execute(
             'SELECT key,part,final FROM episode_parts WHERE episode=? ORDER BY part', (episode,))
         last = None
-        for count, (key, part, final) in enumerate(cursor, 1):
-            if limit and count > limit:
-                raise ValueError('too many files')
+        count = 0
+        for key, part, final in cursor:
             path = Path(key.rsplit('|', 3)[0])
             day = path.parent.name[-10:]
-            if (not NAME_RE.fullmatch(path.name) or date.fromisoformat(day).isoformat() != day or path.parent != storage._folder(day)
-                    or current_key(path) != key):
+            if (not NAME_RE.fullmatch(path.name) or date.fromisoformat(day).isoformat() != day
+                    or path.parent != storage._folder(day)):
                 raise ValueError('stale path')
+            actual = current_key(path)
+            if actual != key:
+                # A restored archive may still have a second hint for the old inode.
+                # Require the exact same part at this path under its current key.
+                if cache.execute('SELECT 1 FROM episode_parts WHERE key=? AND episode=? AND part=? AND final=?',
+                                 (actual, episode, part, final)).fetchone():
+                    continue
+                raise ValueError('stale path')
+            count += 1
+            if limit and count > limit:
+                raise ValueError('too many files')
             metadata = read_metadata(path)
             if (not metadata or metadata.get('episode_id') != episode or metadata['part'] != part
                     or metadata['final'] != bool(final) or (last and (last[1] or last[0]+1 != part))):
@@ -83,6 +108,34 @@ def episode_files(index, storage, episode, limit=None):
             yield day, path, key
         if not last or not last[1]:
             raise ValueError('episode still open')
+
+
+def action_scope(camera, index, files, settings):
+    """Resolve the entire episode even when playback only shows part of a day."""
+    from datetime import datetime
+    from .timeline import _intervals
+    from .runtime_settings import env_default
+
+    pre = max(0, int(getattr(settings, 'legacy_pre_seconds', env_default('motion_pre_seconds'))))
+    bounds = []
+    with closing(connect_index(index)) as cache:
+        for day, path, key in files:
+            row = cache.execute('SELECT value FROM durations WHERE key=?', (key,)).fetchone()
+            meta = read_metadata(path)
+            ranges = _intervals(path, day, row[0], pre, meta) if row and row[0] else []
+            if not ranges:
+                bounds.append(None)
+                continue
+            bounds.append((min(r[0] for r in ranges), max(r[0]+r[1] for r in ranges),
+                           any(r[3] for r in ranges)))
+    token = hashlib.sha256(repr(([key for _, _, key in files], bounds)).encode()).hexdigest()
+    result = dict(camera=camera['name'], count=len(files), token=token, title=files[0][1].name)
+    if all(bounds):
+        def stamp(t):
+            return datetime.fromtimestamp(t).astimezone().isoformat(sep=' ', timespec='seconds')
+        result.update(start=stamp(min(r[0] for r in bounds)), end=stamp(max(r[1] for r in bounds)),
+                      approximate=any(r[2] for r in bounds))
+    return result
 
 
 def register(app):
@@ -101,7 +154,7 @@ def register(app):
         if not isinstance(raw, dict):
             abort(400)
         action = raw.get('action')
-        if action not in ('delete', 'restore', 'purge') or raw.get('confirm') is not True:
+        if action != 'scope' and (action not in ('delete', 'restore', 'purge') or raw.get('confirm') is not True):
             abort(400)
         if action in ('restore', 'purge') and user['role'] != 'admin':
             abort(403)
@@ -140,6 +193,14 @@ def register(app):
                 else:
                     files = [(day, path, key)]
                 markers = deletion_rows(db, camera_id)
+                if action == 'scope' or 'scope_token' in raw:
+                    if user['role'] != 'admin' and any(is_deleted(markers, p, k) for _, p, k in files):
+                        abort(404)
+                    scope = action_scope(camera, index, files, settings)
+                    if action == 'scope':
+                        return jsonify(scope)
+                    if raw['scope_token'] != scope['token']:
+                        abort(409)
                 if expected is not None:
                     if any(side.is_symlink() for _, target, _ in files for side in
                            (metadata_path(target), target.with_name(sidecar_name(target.name)))):
@@ -161,10 +222,10 @@ def register(app):
                 # Commit visibility for the entire selection before irreversible I/O.
                 with db._lock, db._conn:
                     for _, path, key in files:
-                        identity = recording_identity(path, key)
+                        identity = deletion_identity(path, key)
                         if action == 'restore':
                             db._conn.execute('DELETE FROM recording_deletions WHERE camera_id=? AND path=? AND identity=?',
-                                             (camera_id, str(path), identity))
+                                             (camera_id, str(path), markers[str(path)]['identity']))
                         else:
                             db._conn.execute("""INSERT INTO recording_deletions
                                 (camera_id,path,identity,deleted_at,deleted_by) VALUES (?,?,?,?,?)
@@ -202,7 +263,7 @@ def register(app):
                         except (OSError, sqlite3.Error):
                             log.warning('Could not prune optional recording index for camera %s', camera_id)
                         db._run('DELETE FROM recording_deletions WHERE camera_id=? AND path=? AND identity=?',
-                                (camera_id, str(path), identity))
+                                (camera_id, str(path), deletion_identity(path, key)))
                         try:
                             path.parent.rmdir()
                         except OSError:

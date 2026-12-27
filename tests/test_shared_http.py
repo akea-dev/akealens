@@ -16,7 +16,9 @@ class SharedHTTP(unittest.TestCase):
         from akealens.auth_local import hash_password
         with tempfile.TemporaryDirectory() as d:
             settings=Settings(data_dir=Path(d),secret_key='test-only',encryption_key=Vault.generate_key())
-            db=Database(Path(d)/'tapo.db');db.migrate()
+            db=Database(Path(d)/'tapo.db')
+            self.addCleanup(db.close)
+            db.migrate()
             a=db.add_user('local','admin','Admin','admin',hash_password('admin-test-pw'))
             u=db.add_user('local','user','User','user',hash_password('user-test-pw'))
             c=db.add_camera(a,'Shared camera','192.168.1.10',554,2020,'stream1','u','p')

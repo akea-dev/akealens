@@ -36,6 +36,7 @@ class AdminOverview(unittest.TestCase):
         key = Vault.generate_key()
         vault = Vault(key)
         self.db = db = Database(self.root / 'tapo.db')
+        self.addCleanup(self.db.close)
         db.migrate()
         self.admin_id = db.add_user('local', 'admin', 'Admin', 'admin', hash_password('admin-fixture'))
         self.viewer_id = db.add_user('local', 'viewer', 'Viewer', 'user', hash_password('viewer-fixture'))
@@ -336,6 +337,81 @@ class AdminOverview(unittest.TestCase):
                 self.assertNotIn(secret, text)
         self.state['tapo_control'].assert_not_called()
 
+    def test_unchanged_local_defaults_preserve_activation(self):
+        db, cid = self.db, self.cid
+        db.change_credential_default('local', None, None, cid, set())
+        db.set_camera_status(cid, inherit_local=1, enabled=1)
+        stored = db.credential_default('local')
+        other = db.add_camera(0, 'Source', 'localhost', 554, 2020, 'stream1',
+                              self.state['vault'].encrypt('local-user'), self.state['vault'].encrypt('local-secret'))
+        def save(**fields):
+            return self.admin.post('/settings/camera-credentials/local',
+                data=dict(csrf_token='test', confirm='yes', affected=cid, **fields))
+        with patch.object(self.state['live_manager'], 'invalidate') as invalidate:
+            for form in (dict(username='local-user'), dict(password='local-secret'), dict(source=other)):
+                self.assertEqual(save(**form).status_code, 302)
+                self.assertEqual(db.credential_default('local'), stored)
+                self.assertTrue(db.camera_by_id(cid)['enabled'])
+            invalidate.assert_not_called()
+            self.assertEqual(save(password='different').status_code, 302)
+            self.assertFalse(db.camera_by_id(cid)['enabled'])
+            invalidate.assert_called_once_with([cid])
+
+    def test_activation_matches_tested_connection(self):
+        db, cid = self.db, self.cid
+        url = f'/cameras/{cid}/test'
+        post = lambda **extra: self.admin.post(url, data=dict(csrf_token='test', **extra))
+        success = ProbeResult(True, True, True, 'ok')
+        self.state['probe'] = lambda ctx: success
+        self.assertEqual(post(setup='1').status_code, 303)
+        self.assertFalse(db.camera_by_id(cid)['enabled'])
+        original = db.save_camera_check
+
+        def edit_after(*args, **kwargs):
+            accepted = original(*args, **kwargs)
+            self.assertTrue(db.camera_by_id(cid)['enabled'])
+            db.set_camera_status(cid, stream='stream2', enabled=0, status='changed')
+            return accepted
+
+        with patch.object(db, 'save_camera_check', edit_after):
+            response = post()
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn(b'<strong>Connection OK.', response.data)
+        self.assertFalse(db.camera_by_id(cid)['enabled'])
+        self.assertEqual(post().status_code, 200)
+        self.state['probe'] = lambda ctx: ProbeResult(False, False, False, 'failed')
+        self.assertEqual(post().status_code, 200)
+        self.assertTrue(db.camera_by_id(cid)['enabled'])
+        db.change_credential_default('local', None, None, cid, set())
+        db.set_camera_status(cid, enabled=0, inherit_local=1)
+        for change in (lambda: db.set_camera_status(cid, host='192.168.1.25'),
+                       lambda: db.change_credential_default('local', None, self.state['vault'].encrypt('new'), None, {cid}),
+                       lambda: db.begin_camera_deletion(cid, self.root)):
+            def probe(ctx):
+                change()
+                return success
+            self.state['probe'] = probe
+            self.assertEqual(post().status_code, 409)
+            self.assertFalse(db.camera_by_id(cid)['enabled'])
+
+    def test_new_camera_access_before_activation(self):
+        db = self.db
+        other = db.add_camera(0, 'Other', 'localhost', 554, 2020, 'stream1', 'u', 'p')
+        db.update_camera_permissions({(self.viewer_id, self.cid): False})
+        self.assertIsNone(db.camera_for_user(self.viewer_id, self.cid))
+        for lang in LANGUAGES:
+            self.db.save_preferences(self.admin_id, language=lang)
+            for path in ('/cameras/new', f'/cameras/{other}'):
+                html = self.admin.get(path).text.split('<body', 1)[1]
+                self.assertIn(CATALOGS[lang]['camera_sharing'], html)
+            self.assertIn('href="#permissions"', html)
+        for enabled in (0, 1):
+            db.set_camera_status(other, enabled=enabled)
+            self.assertTrue(db.camera_for_user(self.viewer_id, other))
+            self.assertTrue(db.camera_for_user(self.admin_id, other))
+        db._run('UPDATE users SET active=0 WHERE id=?', (self.viewer_id,))
+        self.assertIsNone(db.camera_for_user(self.viewer_id, other))
+
     def record_statuses(self):
         camera=self.db.camera_by_id(self.cid)
         self.db.save_camera_check(camera,None,'stream',False,{'tcp':True,'rtsp':True,'onvif':False})
@@ -622,8 +698,8 @@ class AdminOverview(unittest.TestCase):
                 self.assertEqual(scan.call_count, 1)
                 self.assertIn(CATALOGS[lang]['quota_full'].format(used='0.97', limit='1.00'), html)
                 self.assertIn(CATALOGS[lang]['archive_extra'], html)
-                self.assertIn('2.0 GB', html)
-                self.assertIn('3.0 GB', html)
+                self.assertIn('2.0 GiB', html)
+                self.assertIn('3.0 GiB', html)
         self.db.save_preferences(self.admin_id, language='en')
         (folder/'c.mp4.part').unlink()
         shared.update(unresolved=0, used=990*mb)
@@ -864,6 +940,7 @@ class AdminOverview(unittest.TestCase):
                     html = self.admin.get('/diagnostics?tab=recording').get_data(as_text=True)
                 self.assertIn(f'data-integrity-result="{headline}"', html)
                 self.assertIn('<details class="check-details" id="integrity-history">', html)
+                self.assertIn(CATALOGS['en']['integrity_scope'], html.split('<body', 1)[1])
                 self.assertNotIn('100%', html)
                 if 'unknown' in episodes:
                     self.assertIn('<dd>34 / 36</dd>', html)

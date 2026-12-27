@@ -28,7 +28,9 @@ class RecordingDeletion(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name)
         self.settings=Settings(data_dir=self.root,secret_key='test',encryption_key=Vault.generate_key())
-        self.db=Database(self.root/'tapo.db');self.db.migrate()
+        self.db=Database(self.root/'tapo.db')
+        self.addCleanup(self.db.close)
+        self.db.migrate()
         self.admin=self.db.add_user('local','admin','Admin','admin','hash')
         self.user=self.db.add_user('local','viewer','Viewer','user','hash')
         self.cid=self.db.add_camera(0,'Cam','localhost',554,2020,'stream1','u','p')
@@ -57,6 +59,119 @@ class RecordingDeletion(unittest.TestCase):
     def action(self,cl,event,action,csrf=True):
         return cl.post(event['action_url'],json={'action':action,'identity':event['identity'],'confirm':True},
                        headers={'X-CSRF-Token':'test'} if csrf else {})
+
+    def test_restored_episode_requires_a_matching_current_index_entry(self):
+        from timeline_index import connect_index, store_duration, current_key
+        from recording_validation import Media, media_identity
+        episode = 'a'*32
+        at = datetime.fromisoformat(self.day+'T10:00:00').timestamp()
+        metadata = dict(version=1, episode_version=1, episode_id=episode, start=at, motion=at,
+                        requested_end=at+3, episode_start=at, part=0, final=True, continuous=True)
+        write_metadata(self.a, metadata)
+        old = current_key(self.a)
+        other = self.a.with_suffix('.copy')
+        shutil.copy2(self.a, other)
+        other.replace(self.a)
+        key = current_key(self.a)
+        self.assertNotEqual(old, key)
+        with closing(connect_index(self.index)) as cache, cache:
+            cache.execute('INSERT INTO episode_parts VALUES (?,?,0,1)', (old, episode))
+            cache.execute('INSERT INTO durations VALUES (?,?,?)', (key, 3, time.time()))
+            cache.execute('INSERT INTO episode_parts VALUES (?,?,0,1)', (key, episode))
+        event = self.get(self.a_client)['events'][0]
+
+        def scope():
+            return self.a_client.post(event['action_url'], json=dict(action='scope',
+                identity=event['identity'], episode=episode), headers={'X-CSRF-Token':'test'})
+
+        self.assertEqual(scope().get_json()['count'], 1)
+        with closing(connect_index(self.index)) as cache, cache:
+            cache.execute('DELETE FROM episode_parts WHERE key=?', (key,))
+        self.assertEqual(scope().status_code, 409)
+        self.assertTrue(store_duration(self.index, self.a, key, Media(3, ()), metadata, media_identity(self.a.stat())))
+        with closing(connect_index(self.index)) as cache:
+            self.assertEqual(cache.execute('SELECT key FROM episode_parts').fetchall(), [(key,)])
+            self.assertTrue(cache.execute('SELECT 1 FROM durations WHERE key=?', (current_key(self.b),)).fetchone())
+        self.assertEqual(scope().get_json()['count'], 1)
+
+    def test_deletion_survives_cold_file_restore(self):
+        from akealens.app import create_app
+        from timeline_index import store_duration
+        from recording_validation import Media, media_identity
+        from akealens.recordings import recording_identity
+        events = self.get(self.u_client)['events']
+        for event in events:
+            self.assertEqual(self.action(self.u_client, event, 'delete').status_code, 200)
+        # Exercise both an existing Beta 7–11 row and a new deletion.
+        self.db._run('UPDATE recording_deletions SET identity=? WHERE path=?',
+                     (recording_identity(self.a), str(self.a)))
+        self.db.close()
+        for path in (self.root/'tapo.db', self.index, self.a, self.b):
+            copy = path.with_suffix('.copy')
+            shutil.copy2(path, copy)
+            self.assertNotEqual(path.stat().st_ino, copy.stat().st_ino)
+            copy.replace(path)
+        self.db = Database(self.root/'tapo.db')
+        self.addCleanup(self.db.close)
+        self.db.migrate()
+        self.app = create_app(self.settings, self.db)
+        self.app.testing = True
+        user, admin = self.client(self.user), self.client(self.admin)
+        for event, path in zip(events, (self.a, self.b)):
+            self.assertEqual(user.get(event['url']).status_code, 404)
+            self.assertTrue(store_duration(self.index, path, file_key(path), Media(3, ()), None,
+                                           media_identity(path.stat())))
+            self.assertEqual(user.get(event['preview']).status_code, 404)
+            self.assertEqual(self.action(admin, event, 'purge').status_code, 409)
+        self.assertFalse(self.get(user)['events'])
+        restored = self.get(admin)['events']
+        self.assertEqual(len(restored), 2)
+        for item in restored:
+            self.assertTrue(item['deleted'])
+            self.assertEqual(self.action(admin, item, 'restore').status_code, 200)
+        self.assertEqual(len(self.get(user)['events']), 2)
+
+    def test_scope_uses_timeline_clock_uncertainty(self):
+        from timeline_index import store_duration
+        from recording_validation import Media, media_identity
+        start = datetime.fromisoformat(self.day+'T10:00:00').timestamp()
+        for clock in ('receive', 'rtp', None):
+            meta = dict(version=1, start=start, motion=start, requested_end=start+3, segments=[[start, 3]])
+            if clock:
+                meta['clock'] = clock
+            write_metadata(self.a, meta)
+            self.assertTrue(store_duration(self.index, self.a, file_key(self.a), Media(3, ()), meta,
+                                           media_identity(self.a.stat())))
+            self.app.extensions['akealens']['invalidate_archive'](self.cid)
+            event = self.get(self.a_client)['events'][0]
+            scope = self.action(self.a_client, event, 'scope').json
+            self.assertEqual(event['approx'], clock != 'receive')
+            self.assertEqual(scope['approximate'], event['approx'])
+
+    def test_action_scope_is_episode_wide_and_rechecked(self):
+        from timeline_index import connect_index
+        midnight = datetime.fromisoformat('2024-10-02').timestamp()
+        episode = 'e'*32
+        with closing(connect_index(self.index)) as cache, cache:
+            for part, path in enumerate((self.a, self.b)):
+                start = midnight-3+part*3
+                write_metadata(path, dict(version=1, episode_version=1, episode_id=episode,
+                    start=start, motion=start, requested_end=start+3, episode_start=midnight-3,
+                    part=part, final=bool(part)))
+                cache.execute('INSERT INTO episode_parts VALUES (?,?,?,?)', (file_key(path), episode, part, part))
+        event = self.get(self.a_client)['events'][0]
+        def send(client, action, **extra):
+            return client.post(event['action_url'], json=dict(action=action, identity=event['identity'],
+                episode=episode, confirm=True, **extra), headers={'X-CSRF-Token':'test'})
+        preview = send(self.a_client, 'scope').json
+        self.assertEqual(preview['count'], 2)
+        self.assertIn('23:59:57', preview['start'])
+        self.assertIn('00:00:03', preview['end'])
+        self.assertEqual(send(self.a_client, 'purge', scope_token='stale').status_code, 409)
+        self.assertEqual(send(self.u_client, 'delete', scope_token=preview['token']).status_code, 200)
+        self.assertTrue(self.a.exists() and self.b.exists())
+        self.assertEqual(send(self.u_client, 'scope').status_code, 404)
+        self.assertEqual(send(self.a_client, 'restore', scope_token=preview['token']).status_code, 200)
 
     def test_sequence_export(self):
         self.check_sequence_export(False)
@@ -255,7 +370,9 @@ class RecordingDeletion(unittest.TestCase):
             self.assertEqual(response.status_code,200)
         self.assertEqual(self.action(self.u_client,deleted,'restore').status_code,403)
         from akealens.app import create_app
-        self.db=Database(self.root/'tapo.db');self.db.migrate()
+        self.db=Database(self.root/'tapo.db')
+        self.addCleanup(self.db.close)
+        self.db.migrate()
         self.app=create_app(self.settings,self.db);self.app.testing=True
         self.a_client=self.client(self.admin);self.u_client=self.client(self.user)
         self.assertEqual(len(self.get(self.u_client)['events']),1)

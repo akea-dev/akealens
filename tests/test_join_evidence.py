@@ -36,9 +36,12 @@ def mux(root, drop=False, rate='15', jitter=True):
     cmd = ['ffmpeg','-v','error','-f','lavfi','-i',f'testsrc2=size=128x96:rate={rate}:duration=24',
            '-vf',filters,'-enc_time_base','1:90000','-fps_mode','passthrough','-c:v','libx264',
            '-threads','1','-g','200','-bf','0','-sc_threshold','0','-force_key_frames',','.join(map(str,cuts))]
-    subprocess.run(cmd+[str(root/'source.mp4')],check=True)
+    # Use the same fragmented container on both sides. A regular MP4 edit
+    # list can hide the final reference frame at 50/3 fps on FFmpeg 7.
+    flags = '+frag_keyframe+empty_moov+default_base_moof'
+    subprocess.run(cmd+['-movflags', flags, str(root/'source.mp4')],check=True)
     csv = subprocess.check_output(cmd+['-f','segment','-segment_time','5','-reset_timestamps','1',
-        '-segment_format_options','movflags=+frag_keyframe+empty_moov+default_base_moof',
+        '-segment_format_options','movflags='+flags,
         '-segment_list_type','csv','-segment_list','pipe:1',str(root/'%02d.mp4')],text=True)
     return [row.split(',') for row in csv.splitlines()]
 
@@ -90,7 +93,8 @@ class Joins(unittest.TestCase):
                     write_metadata(target,meta)
                     join([path for _,path in excerpts],target)
                     actual = frames(target)
-                    self.assertEqual(actual,frames(root/'source.mp4'))
+                    self.assertEqual(actual, [frame for _, path in excerpts for frame in frames(path)])
+                    self.assertEqual(actual, frames(root/'source.mp4'))
                     self.assertEqual(len(actual),(360 if rate=='15' else 400)-drop)
                     saved = read_metadata(target)
                     self.assertEqual(meta,saved)
@@ -125,6 +129,21 @@ class Joins(unittest.TestCase):
             self.assertEqual(significant([[begin,stop]]),[[begin,stop]])
             self.assertEqual(significant([[begin,stop],[stop,stop+4]]),[[begin,stop+4]])
             self.assertFalse(significant([[begin,begin+.8],[stop,stop+.8]]))
+
+    def test_missing_frame_on_a_stable_grid_with_both_csv_end_conventions(self):
+        from join_evidence import ambiguous
+        for fps in (15, 25, 50/3):
+            period = 1 / fps
+            start = 6.0
+            end = start - period
+            right = ['a'*16, 4, start, period, period]
+            for csv_end in (round(end, 6), start):
+                with self.subTest(fps=fps, csv_end=csv_end):
+                    left = ['a'*16, 3, csv_end, period, period]
+                    self.assertFalse(ambiguous(left, right, end, start))
+                    # Catch-up at either edge still makes loss uncertain.
+                    self.assertTrue(ambiguous(left, right[:-1]+[period/2], end, start))
+                    self.assertTrue(ambiguous(left[:-1]+[period/2], right, end, start))
 
     def test_rotation_and_discontinuity(self):
         from join_evidence import ambiguous

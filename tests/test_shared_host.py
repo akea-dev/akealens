@@ -159,7 +159,9 @@ class SharedHostHTTP(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d,patch('akealens.turn.TurnConfig.from_env',return_value=replace(SHARED, turn_host=SHARED.external_host)):
             settings=RuntimeSettings(Settings(data_dir=Path(d),secret_key='test',encryption_key=Vault.generate_key(),public_url='https://'+CFG.external_host),{})
             settings.save({'turn_enabled':True})
-            db=Database(Path(d)/'tapo.db');db.migrate()
+            db=Database(Path(d)/'tapo.db')
+            self.addCleanup(db.close)
+            db.migrate()
             uid=db.add_user('local','test','Test','user','hash')
             app=create_app(settings,db);app.testing=True
             client=app.test_client();host='https://'+CFG.external_host

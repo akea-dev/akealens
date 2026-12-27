@@ -10,7 +10,7 @@ import time
 import unittest
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -44,6 +44,7 @@ class TimelinePublication(unittest.TestCase):
         self.settings = Settings(data_dir=self.root, secret_key='test',
                                  encryption_key=Vault.generate_key(), disk_min_free_gb=0)
         self.db = Database(self.root / 'tapo.db')
+        self.addCleanup(self.db.close)
         self.db.migrate()
         self.admin = self.db.add_user('local', 'admin', 'Admin', 'admin', 'hash')
         self.viewer = self.db.add_user('local', 'viewer', 'Viewer', 'user', 'hash')
@@ -75,6 +76,29 @@ class TimelinePublication(unittest.TestCase):
                                                          self.settings, ctx))
             ctx.ensure_dirs()
             self.contexts.append(ctx)
+
+    def test_conflict_isolated_across_sweeps_and_restart(self):
+        ctx = self.contexts[0]
+        (clip, dest), *later = [self.pending(ctx, n) for n in (1, 2, 3)]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b'unrelated')
+        retries = {}
+        self.assertFalse(save_pending(ctx, retries=retries))
+        self.assertEqual(dest.read_bytes(), b'unrelated')
+        self.assertTrue(clip.exists())
+        for src, target in later:
+            self.assertFalse(src.exists())
+            self.assertEqual(target.read_bytes(), self.sample.read_bytes())
+        with patch('akealens_motion.validated_media') as validate:
+            self.assertFalse(save_pending(ctx, retries=retries))
+            validate.assert_not_called()
+        self.assertFalse(save_pending(ctx))
+        dest.rename(dest.with_suffix('.original'))
+        self.assertTrue(save_pending(ctx))
+        self.assertTrue(save_pending(ctx))
+        self.assertFalse(clip.exists())
+        self.assertEqual(len(list(dest.parent.glob('*.mp4'))), 3)
+        self.assertEqual(dest.with_suffix('.original').read_bytes(), b'unrelated')
 
     def pending(self, ctx, minute, *, bad=False, metadata=True):
         folder = ctx.events_dir / self.day.replace('-', '')
@@ -112,6 +136,106 @@ class TimelinePublication(unittest.TestCase):
 
     def timeline(self, uid, cid):
         return self.client(uid).get(f'/api/timeline/{cid}?day={self.day}').json
+
+    def test_neighbour_ranges_revalidate_midnight_and_missing_sidecars(self):
+        ctx = self.contexts[0]
+        source, target = self.pending(ctx, 1)
+        self.assertTrue(save_pending(ctx))
+        tomorrow = '2024-10-02'
+        url = '/api/timeline/1?day=' + tomorrow
+        client = self.client(self.viewer)
+        def rebuild():
+            self.state['invalidate_archive'](1)
+            return client.get(url).json['events']
+        self.assertFalse(rebuild())
+        with patch('akealens.timeline.read_metadata', side_effect=AssertionError('unnecessary read')):
+            self.assertFalse(rebuild())
+        midnight = datetime.fromisoformat(tomorrow).timestamp()
+        write_metadata(target, dict(version=1, start=midnight-1, motion=midnight, requested_end=midnight+2))
+        self.assertEqual(rebuild()[0]['start'], midnight)
+        self.assertEqual(rebuild()[0]['offset'], 1)
+        from timeline_metadata import metadata_path
+        metadata_path(target).unlink()
+        self.assertFalse(rebuild())
+
+    def test_forecast_read_only_mixed_and_stale_sample(self):
+        from akealens.impact import continuous_forecast, GB
+        self.db._run('UPDATE cameras SET enabled=1')
+        settings = self.state['settings']
+        settings.save(dict(local_quota_gb=50, local_keep_days=7))
+        camera = self.db.camera_by_id(1)
+        ctx = self.contexts[0]
+        _, target = self.pending(ctx, 1)
+        self.assertEqual(continuous_forecast(self.state)['assumed'], 2)
+        self.assertFalse(self.index(ctx).exists())
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_bytes(b'0'*1000)
+        with closing(connect_index(self.index(ctx))) as idx, idx:
+            idx.execute('INSERT INTO durations VALUES (?,?,?)', (file_key(target), 60, time.time()))
+        with patch('akealens.impact._free_bytes', side_effect=[10*GB, GB]):
+            result = continuous_forecast(self.state, camera)
+        self.assertEqual((result['archive'], result['work'], result['assumed']), (9, 0, 0))
+        self.assertAlmostEqual(result['daily'], 1000/60*86400/GB)
+        self.assertEqual((result['quota'], result['age']), (50, 7))
+        self.db.save_recording_options(2, dict(motion_events='Continuous'))
+        target.write_bytes(b'replaced')
+        self.state['nas'].config = dict(mode='primary')
+        result = continuous_forecast(self.state, camera)
+        self.assertTrue(result['network'])
+        self.assertEqual(result['assumed'], 2)
+        self.assertEqual(self.db.camera_by_id(1)['recording'], {})
+
+    def test_continuous_video_without_motion_and_cross_file_detections(self):
+        import queue
+        from akealens_motion import controller
+        from recording_fixture import recording_segments
+        from mp4_coverage import segment_intervals
+        start = datetime.fromisoformat(self.day + 'T10:00:00').timestamp()
+        ctx = dataclasses.replace(self.contexts[0], segment=2, rotation_default=10, pre=120, post=600,
+                                  motion_events=frozenset({'continuous'}))
+        _, parts = recording_segments(self.root / 'input', duration=30)
+        self.assertEqual(len(parts), 15)
+        for i, part in enumerate(parts):
+            part.rename(ctx.buffer_dir / datetime.fromtimestamp(start + 2*i, timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4'))
+        stop = threading.Event()
+        clock = [start - 1]
+        reports = []
+
+        class Notifications:
+            def get(self, timeout):
+                clock[0] += 1
+                tick = clock[0] - start
+                if tick == 38:
+                    stop.set()
+                item = {8: ('ismotion', True), 9: ('ispeople', True),
+                        11: ('ispeople', False), 12: ('ismotion', False),
+                        14: ('ispeople', True), 15: ('__reset__', False)}.get(tick)
+                if item:
+                    return clock[0], *item
+                raise queue.Empty
+
+        with patch('akealens_motion.time.time', lambda: clock[0]):
+            controller(ctx, Notifications(), stop, lambda kind, detail: reports.append((kind, detail)))
+        self.assertEqual([d.wall for k, d in reports if k == 'motion'], [start+8])
+        saved = sorted(ctx.events_dir.glob('*/*.mp4'))
+        self.assertEqual(len(saved), 3)
+        self.assertEqual([round(sum(n for _, n in segment_intervals(p))) for p in saved], [10]*3)
+        self.assertTrue(all(read_metadata(p)['final'] for p in saved))
+        self.assertEqual(read_metadata(saved[-1])['detections'], [])
+        self.assertTrue(save_pending(ctx))
+        result = self.timeline(self.viewer, self.cameras[0])
+        self.assertEqual(len(result['events']), 3)
+        self.assertTrue(all(e['continuous'] for e in result['events']))
+        self.assertEqual(result['detections'], [[start+8, start+12, 'motion'],
+                                               [start+9, start+11, 'person'],
+                                               [start+14, start+15, 'person']])
+        self.assertFalse(self.timeline(self.viewer, self.cameras[1]).get('detections'))
+
+    def test_detections_cannot_fill_a_gap_or_reveal_deleted_video(self):
+        from akealens.timeline import visible_detections
+        parts = [dict(start=a, end=a+5, continuous=True, deleted=a==5) for a in (0,5,12)]
+        self.assertEqual(visible_detections(parts, [[-1, 20, 'motion'], [6, 9, 'person']]),
+                         [[0, 5, 'motion'], [12, 17, 'motion']])
 
     def test_publish_and_first_read_reuse_validation_for_multiple_cameras(self):
         with patch('akealens.timeline.validated_media', wraps=validated_media) as probe:

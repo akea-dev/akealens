@@ -55,6 +55,7 @@ window.fetch=async(url,opts={})=>{
  if(u.includes('/webrtc_offer/')){const p=new URLSearchParams(opts.body);window.testOffers.push({quality:p.get('quality'),offer:p.get('sdp')});return ((window.rejectRTC&&p.get('quality')!=='talk')||(window.rejectTalk&&p.get('quality')==='talk'))?new Response(JSON.stringify({error:'test fallback'}),{status:503}):ok({sdp:'v=0\r\n'});}
  if(u.startsWith('/api/recordings/')){
    const id=u.split('/').pop(), request=JSON.parse(opts.body);
+   if(request.action==='scope')return ok({token:'scope-'+id,camera:'Test Camera',count:1,start:'2026-12-05 02:00',end:'2026-12-05 02:01'});
    window.recordingRequests.push({id,...request,csrf:opts.headers['X-CSRF-Token']});
    if(request.action==='delete')window.recordingStates[id]='hidden';
    if(request.action==='restore')delete window.recordingStates[id];
@@ -64,6 +65,10 @@ window.fetch=async(url,opts={})=>{
  if(u.startsWith('/api/timeline/')){const response={day:'2026-12-05',today:'2026-12-05',days:['2026-12-05'],timezone:'Europe/Zurich',camera:{id:1,name:'Test Camera',status:'online',enabled:true},start:1796425200,end:1796511600,now:1796450000,events:[{id:"a",start:1796428800,end:1796428860,duration:60,offset:0,url:"/media/test-a.mp4",preview:"/media/test-a.jpg",approx:false},{id:"b",start:1796432400,end:1796432460,duration:60,offset:0,url:"/media/test-b.mp4",preview:"/media/test-b.jpg",approx:false}],unplaced:[],indexing:0,errors:0};
    response.camera.offline_ids=window.offlineIds||[];
    response.remote_access=window.testPath;
+   if(window.testContinuous){
+     response.events[0].continuous=true;
+     response.detections=[[1796428803,1796428840,'motion'],[1796428812,1796428816,'person']];
+   }
    const admin=document.getElementById('timeline-app')?.dataset.admin==='1';
    response.events=response.events.map(e=>({...e,identity:'identity-'+e.id,action_url:'/api/recordings/'+e.id,deleted:window.recordingStates[e.id]==='hidden'}))
      .filter(e=>window.recordingStates[e.id]!=='purged'&&(admin||!e.deleted));
@@ -386,6 +391,16 @@ with sync_playwright() as p:
  assert page.locator('#nvr-prev').is_visible() and page.locator('#nvr-next').is_visible()
  assert_live_layout_all_widths()
  set_audio(True);set_audio(False)
+ page.evaluate('window.testContinuous=true;testTimelinePoll()')
+ page.wait_for_function("document.querySelectorAll('#nvr-detection-list button').length===2")
+ page.locator('#nvr-detection-link').click()
+ assert page.evaluate("document.activeElement===document.querySelector('#nvr-detections summary')")
+ page.locator('#nvr-show-motion').uncheck()
+ assert page.locator('#nvr-detection-list button').count()==1
+ page.locator('#nvr-detection-list .person').click()
+ assert page.locator('#nvr-time').text_content()==page.locator('#nvr-detection-list .person strong').text_content()
+ page.evaluate('window.testContinuous=false;testTimelinePoll()')
+ page.wait_for_function("document.querySelector('#nvr-detections').hidden")
  # Choose a gap between the two test recordings and ensure the next clip is selected.
  page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-a.mp4'")
  page.locator('#nvr-seek').evaluate("e=>{e.value='5400';e.dispatchEvent(new Event('change'));}")
@@ -408,6 +423,7 @@ with sync_playwright() as p:
  def open_trash():
   trash.tap() if mobile else trash.click()
   assert dialog.is_visible()
+  page.wait_for_function("document.querySelector('#nvr-recording-scope').textContent.includes('Test Camera')")
   assert page.evaluate("document.activeElement.id==='nvr-recording-cancel'")
   assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
  def select_b():

@@ -1,5 +1,5 @@
 <div id="file-browser" class="card app-card" data-range="{{ t('files_range') }}" data-error="{{ t('recording_action_failed') }}"
-     data-play="{{ t('Abspielen') }}" data-download="{{ t('Download') }}" data-manage="{{ t('recording_actions') }}">
+     data-play="{{ t('Abspielen') }}" data-download="{{ t('Download') }}" data-manage="{{ t('recording_actions' if can_add_camera else 'recording_user_delete') }}">
   <form id="file-filters" class="file-line">
     <label>{{ t('Kamera') }}
       <select name="camera" class="form-control">
@@ -32,16 +32,16 @@
     <button class="btn btn-neutral" id="file-all">{{ t('files_all') }}</button>
     <button class="btn btn-neutral" id="file-none">{{ t('files_clear') }}</button>
     <output id="file-total"></output>
-    <button class="btn btn-primary" id="file-manage">{{ t('recording_actions') }}</button>
+    <button class="btn btn-primary" id="file-manage">{{ t('recording_actions' if can_add_camera else 'recording_user_delete') }}</button>
   </div>
   <p role="status" id="file-result" data-done="{{ t('files_done') }}" data-failed="{{ t('files_failed') }}" data-skipped="{{ t('files_skipped') }}"></p>
   <div id="file-rows" class="archive-file-list"></div>
   <dialog id="file-confirm" class="recording-dialog" aria-labelledby="file-title">
-    <h2 id="file-title">{{ t('recording_actions') }}</h2>
-    <p>{{ t('files_scope') }}</p>
+    <h2 id="file-title">{{ t('recording_actions' if can_add_camera else 'recording_user_delete') }}</h2>
+    {% if can_add_camera %}<p>{{ t('files_scope') }}</p>{% endif %}
     <div id="file-choices" class="file-line">
       {% for act in ['delete','restore','purge'] if can_add_camera or act=='delete' %}
-        <button class="btn btn-neutral" data-choice="{{ act }}" data-warning="{{ t('recording_confirm_'+act) }}">{{ t('recording_'+act) }}</button>
+        <button class="btn btn-neutral" data-choice="{{ act }}" data-warning="{{ t('recording_confirm_'+act if can_add_camera else 'recording_user_confirm') }}">{{ t('recording_'+act if can_add_camera else 'recording_user_delete') }}</button>
       {% endfor %}
     </div>
     <p id="file-warning"></p>

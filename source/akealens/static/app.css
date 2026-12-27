@@ -693,6 +693,13 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .setup-camera-summary{display:inline-flex;align-items:center;flex-wrap:wrap;gap:.35rem .75rem;max-width:calc(100% - 1.2rem);vertical-align:middle}
 .setup-camera-title,.setup-indicators{display:inline-flex;align-items:center;gap:.25rem .6rem;flex-wrap:wrap}
 .setup-camera-title code{font-size:.78rem;color:var(--muted)}
+#live-history ol{padding-inline-start:3.2rem;margin:0;overflow-wrap:anywhere}
+#app-logs>summary{position:relative;padding-right:3.5rem;min-height:46px}
+#app-logs>summary .setting-help-trigger{position:absolute;right:.5rem;top:50%;transform:translateY(-50%)}
+.duration-control{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem 1.2rem}
+.duration-control input[type=number]{flex:0 1 10rem;min-width:0}
+.duration-control label{margin:0;overflow-wrap:anywhere}
+.duration-control input:disabled,.settings-field input[type=number]:disabled{background:var(--nvr-soft);opacity:.6;cursor:not-allowed}
 .setup-disclosure-body{border-top:1px solid var(--line);padding:.7rem .8rem}
 .setup-indicator{display:inline-flex;align-items:center;gap:.2rem;font-size:.76rem}
 .setup-icon{font-size:1rem;vertical-align:middle;color:var(--muted)}
@@ -709,6 +716,13 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .diagnostics-tabs a[aria-current="page"] { border-bottom: 2px solid currentColor; font-weight: 700; }
 [data-health-state="failed"], [data-health-state="degraded"] { font-weight: 700; }
 
+:root{--nvr-continuous:#297ad6;--nvr-motion:#ff9a26;--nvr-person:#ef3546}
+#timeline-app.has-continuous{--nvr-record:#199b84}
+.legend-continuous{background:var(--nvr-continuous)}
+.legend-motion{background:var(--nvr-motion)}
+.legend-person{background:var(--nvr-person)}
+#nvr-detection-list .motion{border-left-color:var(--nvr-motion)}
+#nvr-detection-list .person{border-left-color:var(--nvr-person)}
 .nvr-legend .legend-provisional{border:1px dashed var(--accent)}
 .nvr-provisional-events{display:flex;flex-direction:column;gap:4px;max-height:130px;overflow:auto;margin-bottom:6px}
 .nvr-provisional-event{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;border:1px dashed var(--accent);border-radius:6px;padding:7px 10px;color:var(--text)}
@@ -850,7 +864,7 @@ body:has(#camera-credentials:is(:target,.is-selected)) :is(.shell-title,.shell-a
 #app-logs.expanded #log-text { max-height: 75vh; }
 #app-logs .form-control { width: auto; max-width: 100%; }
 #app-logs .settings-actions, .diagnostics-tabs { flex-wrap: wrap; }
-.settings-field [data-impact][hidden] { display: none; }
+.settings-field [data-impact][hidden], [data-continuous-hint][hidden], [data-motion-hint][hidden] { display: none; }
 
 @media (max-width: 680px) {
   .setup-page > .diagnostics-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); }

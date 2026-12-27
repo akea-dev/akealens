@@ -36,9 +36,8 @@
 {% include 'recorder_panel.html' %}
 {% else %}
 <details open class="card app-card setup-disclosure" id="app-logs" data-url="{{ url_for('application_logs') }}">
-  <summary>{{ t('log_title') }}</summary>
+  <summary>{{ t('log_title') }}{{ info('log_mode', t('log_title'), t('log_note') ~ ' ' ~ t('help_log_mode')) }}</summary>
   <div class="setup-disclosure-body">
-    <details><summary>? {{ t('log_title') }}</summary>{{ t('log_note') }} {{ t('help_log_mode') }}</details>
     <div class="settings-actions">
       <button class="btn btn-neutral" id="log-stop">{{ t('rec_stop') }}</button>
       <button class="btn btn-neutral" id="log-pause">{{ t('log_pause') }}</button>

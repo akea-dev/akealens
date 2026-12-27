@@ -116,7 +116,9 @@ class GatewayTests(unittest.TestCase):
 
     def test_database_restart_and_encryption(self):
         with tempfile.TemporaryDirectory() as d:
-            db=Database(Path(d)/'tapo.db');db.migrate()
+            db=Database(Path(d)/'tapo.db')
+            self.addCleanup(db.close)
+            db.migrate()
             owner=db.add_user('local','owner','Owner','admin','hash')
             other=db.add_user('local','other','Other','user','hash')
             vault=Vault(Vault.generate_key())

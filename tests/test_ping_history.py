@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import sys
 import tempfile
@@ -53,7 +54,7 @@ class HistoryTests(unittest.TestCase):
         m = self.monitor
         m.record(1,120,2)
         m.save(240)
-        with sqlite3.connect(m.path) as db:
+        with closing(sqlite3.connect(m.path)) as db:
             db.execute('BEGIN EXCLUSIVE')
             for at in range(240,2400,120):
                 m.record(1,at,False)

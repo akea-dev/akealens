@@ -45,6 +45,7 @@ class DiagnosticTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.db = Database(self.root / 'app.db')
+        self.addCleanup(self.db.close)
         self.db.migrate()
         self.db._run("INSERT INTO application_meta VALUES ('integrity_enabled','1')")
         self.cid = self.db.add_camera(1, 'Lab', '192.168.1.1', 554, 2020, 'stream1', '', '')

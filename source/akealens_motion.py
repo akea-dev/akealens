@@ -25,11 +25,11 @@ from akealens_storage.base import StorageError
 from akealens.application_log import history, PROPERTIES
 from durable_files import ensure_dir, publish, sync_dir, sync_file, write_json
 from akealens.quarantine import LOCK as quarantine_lock
-from timeline_metadata import metadata_path, read_metadata, write_metadata
+from timeline_metadata import metadata_path, read_metadata, valid_detections, write_metadata
 from akealens_recorder import log
 from recording_buffer import FILE_RE
 from event_receipt import Receipt, local_receipt
-from motion_policy import MotionPolicy, MotionReceipt, MOTION_SOURCES, people_only, property_name
+from motion_policy import Episode, PERSON, MotionPolicy, MotionReceipt, MOTION_SOURCES, people_only, property_name
 from coverage_map import tolerance
 from join_evidence import annotate, correct_tails, JoinEvidence, partition
 from mp4_coverage import GAP_TOLERANCE, MAX_COVERAGE_RANGES, segment_coverage, segment_intervals, segment_profile
@@ -555,9 +555,9 @@ def onvif_loop(ctx, events, stop, report=_ignore):
 
 @dataclass
 class Event:
-    start: float  # epoch seconds of the first motion
-    end: float    # recording stops here, unless late motion pushes it further
-    continuation: bool = False  # no repeated pre-roll on an intentional continuous-motion split
+    start: float  # local epoch seconds of the recording trigger or rotation
+    end: float    # target end, adjusted when motion or segment boundaries change
+    continuation: bool = False  # each segment belongs to one side of a rotation
     interrupted: bool = False
     qualified: bool = True
     episode_id: str | None = None
@@ -567,6 +567,51 @@ class Event:
     pre: int | None = None
     nominal: int | None = None
     stop_reason: str | None = None
+    # None means an event-triggered clip. An empty list is quiet 24/7 video.
+    detections: list | None = None
+
+
+def detection_slice(rows, left, right):
+    return [[max(start, left), min(end, right), kind] for start, end, kind in rows
+            if max(start, left) < min(end, right)]
+
+
+class DetectionTrack:
+    """Bound markers by ONVIF freshness, independent of pre/post-roll and video rotation."""
+
+    def __init__(self):
+        self.open = {}
+
+    def update(self, rows, policy, now):
+        changed = False
+        person, receipt = policy.states.get(PERSON, (False, None))
+        signals = {'motion': policy.active_receipt, 'person': receipt if person else None}
+        for kind, signal in signals.items():
+            active = signal and now.elapsed_since(signal) < policy.timeout
+            current = self.open.get(kind)
+            if current and (not active or current[1] < now.wall):
+                current[1] = min(current[1], now.wall)
+                self.open.pop(kind)
+                if current[1] <= current[0]:
+                    rows.remove(current)
+                current = None
+                changed = True
+            if active:
+                expiry = signal.wall + policy.timeout
+                if current:
+                    current[1] = expiry
+                elif len(rows) < 1024:
+                    self.open[kind] = [now.wall, expiry, kind]
+                    rows.append(self.open[kind])
+                    changed = True
+        return changed
+
+    def split(self, clip, boundary):
+        rows = clip.detections
+        clip.detections = detection_slice(rows, clip.start, boundary)
+        # Keep references to active rows only in the successor. The completed
+        # half is immutable by the time the assembly thread receives it.
+        return [row for row in rows if row[1] > boundary]
 
 
 def segments(ctx):
@@ -581,7 +626,7 @@ def segments(ctx):
         match = FILE_RE.match(path.name)
         if match and not path.is_symlink():
             stamp = datetime.strptime(match[1] + match[2], "%Y%m%d%H%M%S")
-            start = (stamp.replace(tzinfo=timezone.utc) if match[3] else stamp).timestamp()
+            start = stamp.replace(tzinfo=timezone.utc).timestamp()
             found.append((start, path))
     return sorted(found)
 
@@ -589,7 +634,8 @@ def segments(ctx):
 def retention_start(ctx, event):
     # Recovered clips can have a longer pre-roll or nominal segment than
     # the replacement worker. Retain their full source interval.
-    return event.start - max(ctx.pre, event.pre or 0) - 2 * max(ctx.segment, event.nominal or 0)
+    pre = 0 if event.detections is not None and ctx.continuous else max(ctx.pre, event.pre or 0)
+    return event.start - pre - 2 * max(ctx.segment, event.nominal or 0)
 
 
 def prune_buffer(ctx, event, now):
@@ -798,11 +844,10 @@ def save_clip(ctx, event):
     when = datetime.fromtimestamp(event.start)
     target = clip_target(ctx, event)
     day_dir = target.parent
-    legacy = day_dir / f"{when:%H%M%S}.mp4"
-    # An older controller may have published the clip just before the upgrade.
-    if legacy.is_file() and (read_metadata(legacy) or {}).get("motion") == event.start:
-        return True
     if target.is_file():
+        # An earlier clock epoch can have exactly the same wall timestamp.
+        if event.detections is not None and (read_metadata(target) or {}).get('episode_id') != event.episode_id:
+            raise FileExistsError("Different continuous recording already pending at this timestamp")
         # A previous attempt can have renamed the file before a directory sync failed.
         sync_file(target)
         sync_dir(target.parent)
@@ -810,7 +855,7 @@ def save_clip(ctx, event):
     if recover_part(target):
         return True
     if getattr(ctx.segment_spool, 'diagnostics', None):
-        ctx.segment_spool.observe('selection', event, parts, ctx.pre)
+        ctx.segment_spool.observe('selection', event, parts, ctx.pre if event.pre is None else event.pre)
     if not parts:
         log.warning("no buffered video for the event at %s", when)
         return False
@@ -867,6 +912,13 @@ def save_clip(ctx, event):
             if len(json.dumps(metadata, separators=(',', ':'))) > 65536:
                 for key in ('segments', 'skips', 'clock', 'head_clock', 'tail_clock', 'uncertain_joins'):
                     metadata.pop(key, None)
+        if event.detections is not None:
+            metadata['continuous'] = True
+            metadata['detections'] = detection_slice(event.detections, event.start, event.end)
+            # Never sacrifice measured coverage to an unusually noisy camera.
+            while metadata['detections'] and len(json.dumps(metadata, separators=(',', ':'))) > 65536:
+                del metadata['detections'][-32:]
+                log.warning('Timeline marker limit reached for %s', ctx.name)
         write_metadata(target, metadata)
         paths = [path for _, path in excerpts]
         if ctx.drain:
@@ -913,7 +965,7 @@ def idle_policy(ctx, policy, values=None):
     if values['buffer_segment_seconds'] != ctx.segment or values is ctx.policy_slot[-1]:
         return ctx
     ctx = ctx.with_motion_settings(values)
-    policy.post = ctx.post
+    policy.post = 0 if ctx.continuous else ctx.post
     policy.only_people = people_only(ctx.motion_events)
     policy.timeout = ctx.motion_state_timeout
     if ctx.motion_watchdog:
@@ -933,7 +985,8 @@ def controller(ctx, events, stop, report=_ignore):
     stage_limited = False
     stage_sizes = {}
     event = None
-    policy = MotionPolicy(ctx.motion_state_timeout, ctx.post, people_only(ctx.motion_events))
+    policy = MotionPolicy(ctx.motion_state_timeout, 0 if ctx.continuous else ctx.post, people_only(ctx.motion_events))
+    markers = DetectionTrack()
     last_status = None
     retries = {}
     acknowledgements = {}
@@ -959,6 +1012,8 @@ def controller(ctx, events, stop, report=_ignore):
 
             def recover(item):
                 clip = Event(**item)
+                if clip.detections is not None and not valid_detections(clip.detections):
+                    clip.detections = []
                 if clip.episode_id is not None and (
                         not isinstance(clip.episode_id, str) or not re.fullmatch('[a-f0-9]{32}', clip.episode_id)
                         or type(clip.episode_start) not in (int, float) or not math.isfinite(clip.episode_start)
@@ -981,7 +1036,9 @@ def controller(ctx, events, stop, report=_ignore):
                        if item["start"] not in unqualified]
             if saved.get("active") is not None and saved["active"]["start"] not in unqualified:
                 recovered = recover(saved["active"])
-                recovered.end = max(recovered.start, min(recovered.end, time.time()))
+                now = time.time()
+                if recovered.detections is None or now >= recovered.start:
+                    recovered.end = max(recovered.start, min(recovered.end, now))
                 recovered.interrupted = recovered.final = True
                 pending.append(recovered)
             for clip in pending:
@@ -1017,6 +1074,8 @@ def controller(ctx, events, stop, report=_ignore):
                 return {"start": clip.start, "end": clip.end}
             item = {key: getattr(clip, key) for key in
                     ('start', 'end', 'episode_id', 'episode_start', 'part', 'final', 'pre', 'nominal')}
+            if clip.detections is not None:
+                item['detections'] = clip.detections
             if clip.stop_reason:
                 item['stop_reason'] = clip.stop_reason
             return item
@@ -1151,6 +1210,7 @@ def controller(ctx, events, stop, report=_ignore):
                           datetime.fromtimestamp(clip.start).isoformat(timespec="seconds"))
 
     last_prune = retry_storage_at = 0.0
+    last_tick = None
     dirty = True
     job = None
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clip-assembly") if spool else None
@@ -1181,12 +1241,27 @@ def controller(ctx, events, stop, report=_ignore):
             now = current.wall
             receipt = local_receipt(at) if name else current
             logical_now = receipt.wall
+            # A quiet continuous stream has no motion episode to detect a clock
+            # change. Close the old interval before pruning against the new clock.
+            if event and event.detections is not None and last_tick is not None:
+                wall = logical_now - last_tick.wall
+                elapsed = max(0., receipt.elapsed_since(last_tick))
+                if wall < 0 or abs(wall - elapsed) > 2 + .001 * elapsed:
+                    event.end = max(event.start, last_tick.wall + elapsed)
+                    event.interrupted = event.final = True
+                    stage_or_queue(event, now)
+                    event = None
+                    markers = DetectionTrack()
+                    last_prune = retry_storage_at = 0.
+                    dirty = True
+                    log.warning("Recorder clock changed during continuous recording for %s", ctx.name)
+            last_tick = receipt
             previous_end = policy.episode.end if policy.episode else None
             previous_source = policy.source
             previous_active = policy.last_active
             done = policy.advance(receipt)
             changed = done is not None
-            if done is not None:
+            if done is not None and event and event.detections is None:
                 finish_episode(done, now)
             if previous_active is not None and policy.last_active is None:
                 log.warning("motion %s: %s expired after %ds without confirmation",
@@ -1204,19 +1279,39 @@ def controller(ctx, events, stop, report=_ignore):
                 active = policy.active_receipt
                 ctx.motion_watchdog.confirm(policy.source, active.monotonic if active is not None else None)
 
+            # Only real ONVIF observations drive the dashboard and watchdog.
+            # Continuous video uses the same spool, journal and rotation as a
+            # qualified episode, even when the camera sends no notifications.
+            if event and event.detections is not None and not ctx.continuous:
+                event.end = max(event.start, logical_now)
+                event.final = True
+                stage_or_queue(event, now)
+                event = None
+                markers = DetectionTrack()
+                changed = True
             episode = policy.episode
+            if ctx.continuous:
+                if episode and previous_active is None and policy.last_active is not None:
+                    report("motion", MotionReceipt(policy.source, policy.last_active))
+                episode = Episode(event.start if event else logical_now, True)
+                previous_end = None
             if episode is not None:
                 if event is None:
                     max_clip = ctx.clip_duration()
                     event = Event(episode.start, episode.start + max_clip, qualified=episode.qualified,
                                   episode_id=secrets.token_hex(16), episode_start=episode.start,
-                                  pre=ctx.pre, nominal=ctx.segment)
+                                  pre=0 if ctx.continuous else ctx.pre, nominal=ctx.segment,
+                                  detections=[] if ctx.continuous else None)
                     history.event('recorder','Recording started' if episode.qualified else 'Motion detected',
-                                  ctx,clip=event_id(event),trigger=PROPERTIES.get(policy.source,'Unknown'),pre=ctx.pre)
-                    report("motion", MotionReceipt(policy.source, episode.start))
+                                  ctx,clip=event_id(event),pre=event.pre,
+                                  trigger='Continuous' if ctx.continuous else PROPERTIES.get(policy.source,'Unknown'))
+                    if not ctx.continuous:
+                        report("motion", MotionReceipt(policy.source, episode.start))
                     changed = True
                 elif previous_end is not None and episode.end is None:
                     history.event('recorder','Motion resumed',ctx,clip=event_id(event))
+                if ctx.continuous:
+                    changed |= markers.update(event.detections, policy, receipt)
                 if previous_end is None and episode.end is not None:
                     history.event('recorder','Motion ended' if not episode.reason else 'Motion expired',
                                   ctx,clip=event_id(event),post=ctx.post,reason=episode.reason)
@@ -1245,13 +1340,21 @@ def controller(ctx, events, stop, report=_ignore):
                         if boundary is None:
                             break
                     event.end = boundary
+                    # Close each 24/7 file independently for retention, deletion
+                    # and download. Playback already joins adjacent episodes.
+                    remaining = None
+                    if ctx.continuous:
+                        event.final = True
+                        remaining = markers.split(event, boundary)
                     history.event('recorder','Rotation',ctx,clip=event_id(event),part=event.part)
                     stage_or_queue(event, now)
                     max_clip = ctx.clip_duration()
                     target = boundary + max_clip
                     event = Event(boundary, target, continuation=True, qualified=episode.qualified,
-                                  episode_id=event.episode_id, episode_start=event.episode_start,
-                                  part=event.part + 1, pre=0, nominal=ctx.segment)
+                                  episode_id=secrets.token_hex(16) if ctx.continuous else event.episode_id,
+                                  episode_start=boundary if ctx.continuous else event.episode_start,
+                                  part=0 if ctx.continuous else event.part + 1, pre=0, nominal=ctx.segment,
+                                  detections=remaining)
                     changed = True
                 # Keep protecting late GOPs while waiting for the successor.
                 end = episode.end if episode.end is not None else target
@@ -1270,7 +1373,7 @@ def controller(ctx, events, stop, report=_ignore):
 
             dirty |= changed
             if changed and event:
-                track(event, 'recording' if policy.last_active is not None else 'postroll', now)
+                track(event, 'recording' if ctx.continuous or policy.last_active is not None else 'postroll', now)
             if now < retry_storage_at:
                 continue
             try:
@@ -1285,7 +1388,7 @@ def controller(ctx, events, stop, report=_ignore):
                 if retry_storage_at:
                     retry_storage_at = 0
                     if event:
-                        track(event, 'recording' if policy.last_active is not None else 'postroll', now)
+                        track(event, 'recording' if ctx.continuous or policy.last_active is not None else 'postroll', now)
             except OSError as err:
                 if event:
                     track(event, 'persistence_error', now)
@@ -1296,7 +1399,7 @@ def controller(ctx, events, stop, report=_ignore):
                 continue
 
             if ctx.drain and ctx.drain.budget:
-                if event is None and events.empty():
+                if (event is None or ctx.continuous) and events.empty():
                     ctx.drain.idle.set()
                 if ctx.drain.cutoff is not None:
                     # Consume accepted receipts and persist the producer tail.
@@ -1397,7 +1500,7 @@ def controller(ctx, events, stop, report=_ignore):
             if executor:
                 executor.shutdown(wait=True, cancel_futures=True)
 
-# ---------- one video per day ----------
+# ---------- archive publication ----------
 
 def journal_references(ctx, clip):
     """Wait until clip assembly is acknowledged before moving its only published name."""
@@ -1422,12 +1525,22 @@ def pending_recordings(ctx):
             yield from sorted(day.glob("[0-9]*.mp4"))
 
 
-def save_pending(ctx, report=_ignore, *, clips=None):
+class ArchiveConflict(StorageError):
+    """One occupied destination must not stall unrelated publications."""
+
+
+def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
     """Publish completed clips. Return None when the archive lock is busy."""
     if ctx.storage is None:
         raise StorageError("local archive not configured")
     healthy = True
     activity = ctx.recording_activity
+    if retries is None:
+        retries = {}
+    if clips is None:
+        for path in tuple(retries):
+            if not path.is_file():
+                retries.pop(path)
     for clip in pending_recordings(ctx) if clips is None else clips:
         if not re.fullmatch(r"\d{6}(?:_\d{1,18})?\.mp4", clip.name) or clip.is_symlink() or not clip.is_file():
             continue
@@ -1450,6 +1563,12 @@ def save_pending(ctx, report=_ignore, *, clips=None):
             lock.release()
         try:
             source_identity = media_identity(clip.stat())
+            previous, deadline, delay = retries.get(clip, (None, 0, 0))
+            if previous != source_identity:
+                delay = 0
+            elif time.monotonic() < deadline:
+                healthy = False
+                continue
             metadata = read_metadata(clip)
             if activity is not None and id_:
                 now = time.time()
@@ -1481,15 +1600,17 @@ def save_pending(ctx, report=_ignore, *, clips=None):
             publication_started = time.monotonic()
             # Never overwrite a finalized archive with an unrelated clip.
             dest = ctx.storage._folder(f"{when:%Y-%m-%d}") / (title + '.mp4')
+            if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+                raise ArchiveConflict("Invalid archive destination; pending source retained")
             if dest.with_suffix('.mp4.nas').exists() and not dest.exists():
-                raise StorageError("Already archived on NAS; pending source retained")
+                raise ArchiveConflict("Already archived on NAS; pending source retained")
             if dest.exists():
                 if not dest.samefile(clip):
                     if dest.stat().st_size != clip.stat().st_size:
-                        raise StorageError("Existing archive differs; pending source retained")
+                        raise ArchiveConflict("Existing archive differs; pending source retained")
                     import filecmp
                     if not filecmp.cmp(dest, clip, shallow=False):
-                        raise StorageError("Existing archive differs; pending source retained")
+                        raise ArchiveConflict("Existing archive differs; pending source retained")
                 sync_file(dest)
                 sync_dir(dest.parent)
             else:
@@ -1526,24 +1647,37 @@ def save_pending(ctx, report=_ignore, *, clips=None):
             metadata_path(clip).unlink(missing_ok=True)
             history.event('storage','Clip saved',ctx,clip=id_,target='local',duration=media.seconds,
                           size=source_identity[2],elapsed=time.monotonic()-publication_started)
+            retries.pop(clip, None)
             report("uploaded", title)
         except (StorageError, OSError) as err:
             history.event('storage','Publication failed',ctx,30,clip=id_,target='local',
                           reason='storage' if isinstance(err,StorageError) else 'io')
             if activity is not None:
                 activity.phase(id_, 'archive_error', time.time())
-            raise
+            if not isinstance(err, (ArchiveConflict, FileExistsError, IsADirectoryError)):
+                raise
+            # Keep retry state bounded. Disk remains the durable work queue.
+            delay = min(600, max(30, delay * 2))
+            if len(retries) >= 256 and clip not in retries:
+                retries.pop(next(iter(retries)))
+            retries[clip] = source_identity, time.monotonic() + delay, delay
+            reason = ctx.scrub(f"{clip.name}: {err}")
+            log.error("Archive conflict: %s", reason)
+            report("error", reason)
+            healthy = False
         finally:
             if lock is not None:
                 lock.release()
     # The recorder may be writing a new clip here. Never remove its directory.
-    return healthy
+    return healthy and not retries
 
 
 def archive_loop(ctx, stop, report=_ignore, interval=60):
     activity = ctx.recording_activity
     next_sweep = 0
     lock_retry = .5
+    volume_retry = 5
+    retries = {}
     while not stop.is_set():
         # Consume notifications before work. Acknowledgements that arrive during
         # publication remain queued and signalled for the next iteration.
@@ -1553,18 +1687,20 @@ def archive_loop(ctx, stop, report=_ignore, interval=60):
             batch, next_sweep = None, now + interval
         if batch != ():
             try:
-                healthy = save_pending(ctx, report, clips=batch)
+                healthy = save_pending(ctx, report, clips=batch, retries=retries)
                 if healthy is None:
                     next_sweep = min(next_sweep, time.monotonic() + lock_retry)
                     lock_retry = min(5, lock_retry * 2)
                 else:
                     lock_retry = .5
+                    volume_retry = 5
                     report("archive_state", "ok" if healthy else "error")
             except (StorageError, OSError) as err:
                 report("archive_state", "error")
                 log.error("local archive failed: %s", ctx.scrub(str(err)))
                 report("error", ctx.scrub(str(err)))
-                stop.wait(600)
+                stop.wait(volume_retry)
+                volume_retry = min(600, volume_retry * 2)
                 next_sweep = 0
                 continue
             except Exception as err:

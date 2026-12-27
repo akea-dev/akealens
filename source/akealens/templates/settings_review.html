@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% block page_title %}{{ t('impact_review') }}{% endblock %}
-{% macro show(v) %}{{ t('Aktiv' if v else 'Deaktiviert') if v is boolean else t('recording_policy_people_only' if v=='IsPeople' else 'recording_policy_all_motion') if v in ('IsMotion','IsPeople') else v }}{% endmacro %}
+{% macro show(v) %}{{ t('Aktiv' if v else 'Deaktiviert') if v is boolean else t('recording_policy_continuous') if v=='Continuous' else t('recording_policy_people_only' if v=='IsPeople' else 'recording_policy_all_motion') if v in ('IsMotion','IsPeople') else v }}{% endmacro %}
 {% macro size(n) %}{{ '—' if n is none else (n|filesizeformat(true)) }}{% endmacro %}
 {% block content %}
 <section class="nvr-page settings-page">

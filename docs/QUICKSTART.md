@@ -1,6 +1,8 @@
 # Your first Akealens recording at home
 
-This guide is for a **new Beta 11 installation**. You will download one file, change two values and start Akealens. You can use a phone or computer on your home network to watch the camera.
+This guide is for a **new Beta 12 installation** on a trusted LAN. For [HTTPS or remote access](TRAEFIK.md), [updating an installation](../UPDATE.md) or [continuous recording](INSTALLATION.md#continuous-recording), follow the corresponding guide instead.
+
+You will download one file, change two values and start Akealens. You can use a phone or computer on your home network to watch the camera.
 
 You need a computer that stays on, such as a Raspberry Pi running 64-bit Linux, with Docker and Docker Compose v2 installed. You also need a compatible Tapo camera on the same network. No domain name, Traefik or separate settings file is needed.
 
@@ -26,7 +28,7 @@ Run these commands in the same terminal. If the folder already exists, stop and 
 ```sh
 umask 077
 mkdir akealens && cd akealens &&
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.11/compose.lan.yaml -o compose.yaml &&
+curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.12/compose.lan.yaml -o compose.yaml &&
 nano compose.yaml
 ```
 

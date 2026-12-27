@@ -16,13 +16,18 @@ run bash -ec '
  python -c "import importlib.util; assert not importlib.util.find_spec(\"playwright\")"
  sha256sum /usr/local/bin/go2rtc /usr/bin/ffmpeg /usr/bin/ffprobe akealens/static/vendor/hls/hls.min.js
 ' > "$out/assets.txt"
-run bash -ec 'test -s /usr/local/lib/python3.12/LICENSE.txt
+run python -c 'from pathlib import Path
+import sysconfig
+assert (Path(sysconfig.get_path("stdlib")) / "LICENSE.txt").stat().st_size > 0'
+run bash -ec '
 for license in GPL-2 GPL-3 LGPL-2.1 LGPL-3 Apache-2.0 MPL-2.0; do test -s "/usr/share/common-licenses/$license"; done'
 run python -c 'import pyexpat, sqlite3; print(pyexpat.EXPAT_VERSION, sqlite3.sqlite_version)' > "$out/parsers.txt"
 run python -V > "$out/python-version.txt"
 run cat /app/licenses/go/build.txt > "$out/go.txt"
 grep -q 'github.com/AlexxIT/go2rtc' "$out/go.txt"
-run bash -ec 'find /app/licenses /usr/local/lib/python3.12/site-packages /opt/akealens-camera/lib/python3.12/site-packages -type f \( -iname "*license*" -o -iname "copying*" -o -iname "notice*" -o -path "*/licenses/*" \) -print0 | sort -z | xargs -0 sha256sum' > "$out/notices.sha256"
+run bash -euo pipefail -c '
+packages() { "$1/bin/python" -c "import sysconfig; print(sysconfig.get_path(\"purelib\"))"; }
+find /app/licenses "$(packages /usr/local)" "$(packages /opt/akealens-camera)" -type f \( -iname "*license*" -o -iname "copying*" -o -iname "notice*" -o -path "*/licenses/*" \) -print0 | sort -z | xargs -0 sha256sum' > "$out/notices.sha256"
 run dpkg-query -W '-f=${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' > "$out/debian.tsv"
 run bash -ec 'ffmpeg -L; ffmpeg -buildconf; ldd /usr/bin/ffmpeg; ldd /usr/bin/ffprobe; go2rtc -version' > "$out/media.txt" 2>&1
 grep -q -- --enable-libx264 "$out/media.txt"

@@ -26,7 +26,7 @@ from durable_files import publish, sync_dir, sync_file, write_json
 MIB = 1024 ** 2
 CHUNK = 64 * 1024
 RAM_PATH = Path("/run/akealens-recording")
-FILE_RE = re.compile(r"^(\d{8})_(\d{6})(Z?)\.mp4$")
+FILE_RE = re.compile(r"^(\d{8})_(\d{6})Z\.mp4$")
 HTTP_NAME = re.compile(r"^/([a-f0-9]{48})/(\d{8}_\d{6}Z\.mp4)$")
 PAGE = os.sysconf("SC_PAGE_SIZE")
 

@@ -42,17 +42,6 @@ def recording_order(item):
             item.name
         )
 
-    # Original daily video filenames.
-    m = re.search(
-        r"\beventi (\d{2})-(\d{2})",
-        item.name
-    )
-    if m:
-        return (
-            f"{item.day} {'-'.join(m.groups())}-00",
-            item.name
-        )
-
     return item.modified.replace(":", "-"), item.name
 
 

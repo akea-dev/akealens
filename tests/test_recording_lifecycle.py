@@ -53,7 +53,7 @@ class RecordingLifecycle(unittest.TestCase):
         calls = []
         old, new = Path('older.mp4'), Path('newer.mp4')
 
-        def publish(ctx, report, *, clips=None):
+        def publish(ctx, report, *, clips=None, retries=None):
             calls.append(clips)
             if clips == (old,):
                 working.set()
@@ -97,18 +97,20 @@ class RecordingLifecycle(unittest.TestCase):
         ctx = CameraContext('test', 'localhost', recording_activity=activity)
         attempts = []
 
-        def publish(ctx, report, *, clips=None):
+        def publish(ctx, report, *, clips=None, retries=None):
             attempts.append(clips)
-            if len(attempts) == 1:
+            if len(attempts) <= 2:
                 activity.acknowledge('1', Path('pending.mp4'), time.time())
-                raise StorageError('offline')
+                if len(attempts) == 1:
+                    raise FileNotFoundError('missing volume')
+                raise OSError(28, 'no space')
             stop.stopped = True
             return True
 
         with patch('akealens_motion.save_pending', side_effect=publish):
             archive_loop(ctx, stop)
-        self.assertEqual(stop.delays, [600])
-        self.assertEqual(attempts, [None, None])
+        self.assertEqual(stop.delays, [5, 10])
+        self.assertEqual(attempts, [None, None, None])
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg needed')
     def test_durable_ack_wakes_two_archive_workers_after_lock_contention(self):

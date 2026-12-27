@@ -234,13 +234,20 @@ class Database:
         self._hls_grants = {}
         self._recording = {}
 
+    def close(self):
+        """Release the connection after its owner has stopped using the database."""
+        with self._lock:
+            self._conn.close()
+
     # ----- plumbing -----
 
     def _run(self, sql, params=()):
         with self._lock:
-            cursor = self._conn.execute(sql, params)
-            self._conn.commit()
-            return cursor
+            # Only the owner closes a transaction, including on constraint or commit failure.
+            if self._conn.in_transaction:
+                return self._conn.execute(sql, params)
+            with self._conn:
+                return self._conn.execute(sql, params)
 
     def _one(self, sql, params=()):
         with self._lock:
@@ -477,7 +484,7 @@ class Database:
             raise ValueError('invalid credentials kind')
         return self._all(f'SELECT id,name FROM cameras WHERE inherit_{kind}=1 ORDER BY name,id')
 
-    def change_credential_default(self, kind, username_enc, secret, source, expected):
+    def change_credential_default(self, kind, username_enc, secret, source, expected, *, vault=None):
         if kind not in ('local', 'tapo'):
             raise ValueError('invalid credentials kind')
         with self._lock, self._conn:
@@ -498,9 +505,27 @@ class Database:
                 secret = secret or previous.get('password_enc')
             if not secret or (kind == 'local' and not username_enc):
                 raise ValueError('credential_defaults_missing')
+            # Fernet tokens are randomized. Compare the effective pair inside
+            # the same transaction, including credentials copied from a camera.
+            if kind == 'local' and previous and vault is not None:
+                from .crypto import VaultError
+                try:
+                    if (vault.decrypt(username_enc) == vault.decrypt(previous['username_enc'])
+                            and vault.decrypt(secret) == vault.decrypt(previous['password_enc'])):
+                        return False
+                except VaultError:
+                    # Allow replacement of damaged defaults, requiring a fresh test.
+                    pass
             self._conn.execute('INSERT INTO camera_credential_defaults VALUES (?,?,?) '
                                'ON CONFLICT(kind) DO UPDATE SET username_enc=excluded.username_enc, '
                                'password_enc=excluded.password_enc', (kind, username_enc, secret))
+
+            if kind == 'local' and (username_enc, secret) != (
+                    previous.get('username_enc'), previous.get('password_enc')):
+                self._conn.execute("""UPDATE cameras SET enabled=0, status='changed'
+                                      WHERE inherit_local=1 AND id NOT IN (SELECT camera_id FROM camera_deletions)""")
+
+            return True
 
     def recording_options(self, camera_id):
         # Publish a new dictionary only after commit. No SQL on the ONVIF path.
@@ -714,7 +739,7 @@ class Database:
                 stale[kind] = row['tested_at']
         return checks
 
-    def save_camera_check(self, camera, secret, kind, ok, data, replacement=None):
+    def save_camera_check(self, camera, secret, kind, ok, data, replacement=None, *, activation_error=None):
         camera_id = camera['id']
         fingerprint = self.check_fingerprint(camera, secret, kind)
         with self._lock, self._conn:
@@ -731,6 +756,10 @@ class Database:
                 fingerprint = self.check_fingerprint(camera, replacement, kind)
             self._conn.execute('INSERT OR REPLACE INTO camera_checks VALUES (?,?,?,?,?,?)',
                                (camera_id, kind, fingerprint, time.time(), int(ok), json.dumps(data)))
+            # Only the explicit connection test can activate a previously inactive camera.
+            if kind == 'stream' and activation_error is not None and not current['enabled'] and not camera['enabled']:
+                self.set_camera_status(camera_id, enabled=int(ok), status='ready' if ok else 'unreachable',
+                                       last_error=None if ok else activation_error[:300])
             return True
 
     def camera_count(self):

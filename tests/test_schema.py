@@ -1,5 +1,7 @@
 """Public SQLite baseline and atomic update contract."""
 import sqlite3
+import tempfile
+from contextlib import closing
 import sys
 import unittest
 from pathlib import Path
@@ -38,6 +40,33 @@ class SchemaTests(unittest.TestCase):
             'detection_motion_state': {'due'},
         }.items():
             self.assertLessEqual(fields, {r[1] for r in self.conn.execute(f'PRAGMA table_info({table})')})
+
+    def test_failed_write_and_caller_owned_transaction(self):
+        for upgrade in (False, True):
+            with self.subTest(upgrade=upgrade), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'test.db'
+                with closing(db.Database(path)) as store, closing(sqlite3.connect(path)) as reader:
+                    conn = store._conn
+                    if upgrade:
+                        conn.executescript(db.SCHEMA)
+                        conn.execute('INSERT INTO schema_version VALUES (20)')
+                        conn.commit()
+                    store.migrate()
+                    store.add_user('local', 'admin', 'Admin', 'admin')
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        store.add_user('local', 'admin', 'Duplicate', 'user')
+                    self.assertFalse(conn.in_transaction)
+                    store.add_camera(0, 'First', 'localhost', 554, 2020, 'stream1', 'u', 'p')
+                    self.assertEqual(reader.execute('SELECT count(*) FROM cameras').fetchone()[0], 1)
+                    conn.execute('BEGIN IMMEDIATE')
+                    store.add_user('local', 'second', 'Second', 'user')
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        store.add_user('local', 'second', 'Duplicate', 'user')
+                    self.assertTrue(conn.in_transaction)
+                    self.assertEqual(conn.execute('SELECT count(*) FROM users').fetchone()[0], 2)
+                    self.assertEqual(reader.execute('SELECT count(*) FROM users').fetchone()[0], 1)
+                    conn.rollback()
+                    self.assertEqual(conn.execute('SELECT count(*) FROM users').fetchone()[0], 1)
 
     def test_ordered_upgrade_and_rollback(self):
         self.store.migrate()

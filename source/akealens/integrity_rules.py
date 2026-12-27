@@ -18,6 +18,8 @@ def snapshot(ctx, enabled=True):
     types = sorted(name.lower() for name in ctx.motion_events)
     policy = dict(version=3, enabled=bool(enabled), pre=ctx.pre, post=ctx.post, segment=ctx.segment,
                   freshness=ctx.motion_state_timeout, people_only=types == ['ispeople'], types=types)
+    if types == ['continuous']:
+        policy.update(pre=0, post=0)
     if getattr(ctx, 'policy_slot', None):
         policy['episode_settings'] = True
     return policy

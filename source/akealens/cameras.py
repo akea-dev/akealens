@@ -96,7 +96,7 @@ def recording_snapshot(settings, overrides):
     def snapshot():
         nonlocal cached
         system, local = settings.snapshot(), overrides()
-        if not local:
+        if not local or system.get('motion_events') == 'Continuous':
             return system
         previous = cached
         if previous and previous[0] is system and previous[1] is local:
@@ -379,9 +379,14 @@ def register(app):
         return redirect(f"/cameras/{camera_id}")
 
     @app.template_global()
+    def storage_forecast(camera=None):
+        from .impact import continuous_forecast
+        return continuous_forecast(state, camera)
+
+    @app.template_global()
     def recording_form(camera):
         defaults = settings.snapshot()
-        desired = {**defaults, **camera.get('recording', {})}
+        desired = recording_snapshot(settings, lambda: camera.get('recording'))()
         supervisor = state.get('supervisor')
         worker = getattr(supervisor, 'running', {}).get(camera['id'], {}).get('worker')
         slot = getattr(getattr(worker, 'ctx', None), 'policy_slot', None)
@@ -395,13 +400,18 @@ def register(app):
     @app.admin_required
     def camera_recording(camera_id):
         owned(camera_id)
+        if settings.snapshot()['motion_events'] == 'Continuous':
+            abort(409)
         changes = {}
         for key in RECORDING_KEYS:
+            if key != 'motion_events' and request.form.get('inherit_' + key) == '1':
+                changes[key] = None
+                continue
             if key not in request.form:
                 continue
             raw = request.form[key]
             if len(request.form.getlist(key)) != 1 or (
-                    key == 'motion_events' and raw not in ('', 'IsMotion', 'IsPeople')):
+                    key == 'motion_events' and raw not in ('', 'IsMotion', 'IsPeople', 'Continuous')):
                 abort(400)
             try:
                 changes[key] = validate(BY_KEY[key], raw) if raw else None
@@ -438,24 +448,17 @@ def register(app):
             result = ProbeResult(False, False, False, f"That address is not allowed: {err}.")
         saved = db.save_camera_check(camera, None, 'stream', result.ok,
                                      {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
-                                      'rtsp_diagnostic': result.rtsp_diagnostic})
+                                      'rtsp_diagnostic': result.rtsp_diagnostic},
+                                     activation_error=None if request.form.get('setup') == '1' else result.detail or '')
         if request.form.get('setup') == '1':
             if not saved:
                 flash('setup_changed', 'warning')
             return redirect(url_for('setup_checks', _anchor=f'camera-{camera_id}'), code=303)
-        # A diagnostic test must not disable an existing recorder.
-        if saved and not camera["enabled"]:
-            if result.ok:
-                db.set_camera_status(
-                    camera_id, enabled=1, status="ready", last_error=None
-                )
-            else:
-                db.set_camera_status(
-                    camera_id, status="unreachable",
-                    last_error=result.detail[:300]
-                )
         current = owned(camera_id)
         check = db.camera_checks(current, None).get('stream') if saved else None
+        if not check or check['ok'] != result.ok or (result.ok and not current['enabled']):
+            return render_template("camera_view.html", camera=current, result=None, error='setup_changed',
+                                   configured=bool(db.talk_secret(camera_id))), 409
         return render_template("camera_view.html", camera=current, result=result,
                                tested_at=check['at'] if check else None,
                                configured=bool(db.talk_secret(camera_id)))

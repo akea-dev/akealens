@@ -222,16 +222,16 @@ def register(app):
         try:
             if not (source or username or password):
                 raise ValueError('credential_defaults_missing')
-            db.change_credential_default(kind, vault.encrypt(username) if username else None,
-                                         vault.encrypt(password) if password else None,
-                                         int(source) if source else None, set(affected))
+            changed = db.change_credential_default(
+                kind, vault.encrypt(username) if username else None, vault.encrypt(password) if password else None,
+                int(source) if source else None, set(affected), vault=vault)
         except ValueError as exc:
             flash(str(exc), 'danger')
         else:
-            if kind == 'local':
+            if changed and kind == 'local':
                 state['live_manager'].invalidate(affected)
-            if kind == 'local' and (supervisor := state.get('supervisor')):
-                supervisor.credentials_changed(affected)
+                if supervisor := state.get('supervisor'):
+                    supervisor.credentials_changed(affected)
             flash('credential_defaults_saved', 'success')
         return redirect(url_for('settings_page', _anchor='camera-credentials'))
 
@@ -259,6 +259,9 @@ def register(app):
                 raw = ','.join(request.form.getlist(f.key)) if f.kind=='events' else request.form.get(f.key, '')
                 if f.kind == 'bool' and not raw:
                     raw = '0'
+                if (f.key in ('motion_pre_seconds', 'motion_post_seconds') and f.key not in request.form
+                        and request.form.get('motion_events') == 'Continuous'):
+                    continue
                 if f.key == 'ram_buffer_mib' and not raw:
                     raw = current[f.key]
                 value = validate(f, raw)

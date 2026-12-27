@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import weakref
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -76,6 +77,9 @@ class Snapshot:
         self.version = 0
         # Private temporary database, spills to disk and disappears on close.
         self.sql = sqlite3.connect('', check_same_thread=False)
+        # Eviction may overlap another request holding this snapshot. Keep
+        # its temporary database open until the final reference is gone.
+        weakref.finalize(self, self.sql.close)
         self.sql.row_factory = sqlite3.Row
         self.sql.executescript("""
           PRAGMA cache_size=-512;

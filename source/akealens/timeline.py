@@ -19,10 +19,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from flask import abort, jsonify, request, Response, url_for
-from akealens_storage.base import sidecar_name
 from .sequences import annotate, playback_groups, adjacent
-from coverage_map import align_rotation_edges, groups, media_position
-from timeline_metadata import archive_stat, archive_exists, file_key, read_metadata
+from coverage_map import align_rotation_edges, estimated_clock, groups, media_position
+from timeline_metadata import metadata_path, archive_stat, archive_exists, file_key, read_metadata
 from timeline_index import (INVALID_RETRY_SECONDS, connect_index, current_key, indexed_media,
                             store_duration, validation_lock)
 from recording_activity import recording_id
@@ -34,8 +33,6 @@ from .recordings import deletion_rows, is_deleted, recording_identity
 
 log = logging.getLogger('akealens.timeline')
 EVENT = re.compile(r'\bevent (\d{2})-(\d{2})-(\d{2})(?:_(\d{1,18}))?\.mp4$')
-OLD = re.compile(r'\beventi (\d{2})-(\d{2})-\d{2}-\d{2} \((\d+)\)\.mp4$')
-CHAPTER = re.compile(r'^([\d:]+)\s+Movimento alle (\d{2}):(\d{2}):(\d{2})$')
 
 
 def archive_zone():
@@ -59,7 +56,7 @@ def intervals(path, day, seconds, pre):
 
 def _intervals(path, day, seconds, pre, meta):
     if meta and meta.get('segments'):
-        return [[left, right-left, offset, False, meta['motion']]
+        return [[left, right-left, offset, estimated_clock(meta), meta['motion']]
                 for left,right,offset,_,_ in groups(meta, seconds)]
     if meta:
         return [(meta['start'], seconds, 0, False, meta['motion'])]
@@ -67,34 +64,40 @@ def _intervals(path, day, seconds, pre, meta):
     if m:
         motion = int(m[4]) / 1_000_000 if m[4] else clock_epoch(day, *m.groups()[:3])
         return [(motion - pre, seconds, 0, True, motion)]
-    m = OLD.search(path.name)
-    if not m:
-        return []
-    chapter_file = path.with_name(sidecar_name(path.name))
-    chapters = []
-    try:
-        if not chapter_file.is_symlink() and chapter_file.stat().st_size < 100000:
-            for line in chapter_file.read_text(encoding='utf-8').splitlines():
-                c = CHAPTER.fullmatch(line.strip())
-                if not c:
-                    continue
-                offset = 0
-                for part in c[1].split(':'):
-                    offset = 60 * offset + int(part)
-                motion = clock_epoch(day, *c.groups()[1:])
-                if 0 <= offset < seconds and (not chapters or offset > chapters[-1][0]):
-                    chapters.append((offset, motion))
-    except (OSError, ValueError):
-        pass
-    count = int(m[3])
-    if len(chapters) == count and chapters and chapters[0][0] == 0:
-        return [(motion - pre, (chapters[i+1][0] if i+1 < len(chapters) else seconds) - offset,
-                 offset, True, motion) for i, (offset, motion) in enumerate(chapters)]
-    if count == 1:
-        motion = clock_epoch(day, m[1], m[2])
-        return [(motion - pre, seconds, 0, True, motion)]
-    # Do not paint gaps as recordings when chapter timing cannot be recovered.
+    # Keep unrecognized files available without inventing a time range.
     return []
+
+
+def visible_detections(events, detections):
+    """Intersect local receipts with playable video, even across GOP/file edges."""
+    coverage = []
+    for event in events:
+        if not event.get('continuous') or event.get('deleted'):
+            continue
+        left, right = event['start'], event['end']
+        if coverage and left <= coverage[-1][1]:
+            coverage[-1][1] = max(right, coverage[-1][1])
+        else:
+            coverage.append([left, right])
+
+    result = []
+    for kind in ('motion', 'person'):
+        cursor = 0
+        previous = None
+        for start, end in sorted((a, b) for a, b, k in detections if k == kind):
+            while cursor < len(coverage) and coverage[cursor][1] <= start:
+                cursor += 1
+            for index in range(cursor, len(coverage)):
+                left, right = coverage[index]
+                if left >= end:
+                    break
+                a, b = max(start, left), min(end, right)
+                if previous and a <= previous[1]:
+                    previous[1] = max(previous[1], b)
+                else:
+                    previous = [a, b, kind]
+                    result.append(previous)
+    return sorted(result)
 
 
 class Indexer:
@@ -248,6 +251,31 @@ class Indexer:
             self.preview_lock.release()
 
 
+def episode_completion(cache, events):
+    """Resolve only visible episodes, including their parts on other days."""
+    episodes = list(dict.fromkeys(e['episode'] for e in events if 'episode' in e))
+    closed = {}
+    for offset in range(0, len(episodes), 500):
+        batch = episodes[offset:offset+500]
+        marks = ','.join('?' for _ in batch)
+        # The same descending part order as the individual completion lookup.
+        rows = cache.execute(f"""SELECT episode, final FROM (
+            SELECT episode, final, row_number() OVER (PARTITION BY episode ORDER BY part DESC) AS n
+            FROM episode_parts WHERE episode IN ({marks})) WHERE n=1""", batch)
+        closed.update((episode, bool(final)) for episode, final in rows)
+    for event in events:
+        if 'episode' in event:
+            event['closed'] = closed.get(event['episode'], False)
+
+
+def sidecar_stamp(path):
+    try:
+        stat = metadata_path(path).lstat()
+        return media_identity(stat), stat.st_ctime_ns
+    except OSError:
+        return None
+
+
 def safe_day_files(storage, day):
     folder = storage.root / f'{storage.prefix} {day}'
     if storage.root.is_symlink() or folder.is_symlink() or not folder.is_dir():
@@ -276,6 +304,9 @@ def register(app):
     snapshots = OrderedDict()
     snapshot_lock = threading.Lock()
     cache_stats = {'hit': 0, 'miss': 0}
+    # Old indexes lack coverage rows. Validate both media and sidecar before
+    # reusing a derived range. Never cache permissions, URLs or deletion state.
+    neighbour_ranges = OrderedDict()
 
     def invalidate_recording(path):
         if state.get('nas'):
@@ -419,6 +450,8 @@ def register(app):
                             if e.get('mapping') else now-e['start'])
                 return dict(e, end=now, duration=duration)
             archive = dict(archive, events=[current(e) for e in archive['events'] if e['start'] < now])
+            if archive.get('detections'):
+                archive['detections'] = visible_detections(archive['events'], archive['detections'])
             revision = uuid.uuid4().hex
         provisional = []
         worker = getattr(supervisor, 'running', {}).get(camera_id, {}).get('worker')
@@ -453,8 +486,7 @@ def register(app):
             marked_days = {Path(p).parent.name for p in markers}
             days = [ds for ds in days if storage._folder(ds).name not in marked_days
                     or any(not is_deleted(markers, p) for p in safe_day_files(storage, ds))]
-        events, unplaced = [], []
-        completion = {}
+        events, unplaced, detections = [], [], []
         waiting = errors = 0
         transient_error = False
         observed_at = time.time()
@@ -489,11 +521,19 @@ def register(app):
                         hits[key] = (value, checked, signature)
                 for key, path in files.items():
                     try:
+                        hit = hits.get(key)
+                        stamp = None
+                        if folder_day != day and hit and hit[0]:
+                            stamp = sidecar_stamp(path)
+                            prior = neighbour_ranges.get(key)
+                            if stamp and prior and prior[:2] == (stamp, hit[0]):
+                                neighbour_ranges.move_to_end(key)
+                                if prior[3] <= start or prior[2] >= end:
+                                    continue
                         deleted = is_deleted(markers, path, key)
                         action = {'identity': recording_identity(path, key), 'deleted': deleted,
                                   'remote': not path.is_file(),
                                   'action_url': url_for('recording_action', camera_id=camera_id, day=ds, name=path.name)}
-                        hit = hits.get(key)
                         seconds, checked, signature = hit or (None, 0, None)
                         retry_at = checked + INVALID_RETRY_SECONDS if seconds is None else math.inf
                         if hit is None or retry_at <= observed_at:
@@ -514,20 +554,15 @@ def register(app):
                             continue
                         if metadata and metadata.get('episode_id'):
                             episode = metadata['episode_id']
-                            if episode not in completion:
-                                row = cache.execute(
-                                    'SELECT final FROM episode_parts WHERE episode=? ORDER BY part DESC LIMIT 1',
-                                    (episode,)).fetchone()
-                                completion[episode] = bool(row and row[0])
                             action.update(file_day=ds, _signature=signature,
                                           _segments=metadata.get('segments') if not metadata.get('skips') else None,
                                           _head=metadata.get('head_clock'), episode=episode, part=metadata['part'], final=metadata['final'],
-                                          closed=completion[episode], gapped=bool(metadata.get("gaps")), interrupted=metadata.get('interrupted', False))
+                                          gapped=bool(metadata.get("gaps")), interrupted=metadata.get('interrupted', False))
                         mapped = groups(metadata, seconds) if metadata and metadata.get('segments') else []
                         if mapped:
                             if metadata.get('episode_id'):
                                 mapped = playback_groups(mapped)
-                            ranges = [(left, right-left, offset, metadata.get('clock') != 'receive', metadata['motion'])
+                            ranges = [(left, right-left, offset, estimated_clock(metadata), metadata['motion'])
                                       for left,right,offset,_,_ in mapped]
                             action.update(clock=metadata.get('clock', 'estimated'),
                                           gapped=len(mapped) > 1 or any(not adjacent(a, b) for a, b in metadata.get('gaps', ())))
@@ -540,8 +575,21 @@ def register(app):
                                 errors += 1
                                 unplaced.append({'title': path.name, 'url': ref, 'reason': 'recording_invalid', 'invalid': True, **action})
                             continue
+                        if stamp and ranges and metadata and stamp == sidecar_stamp(path):
+                            # Markers can cross a clip boundary. Include them in the
+                            # exclusion bounds even if this clip itself cannot play today.
+                            receipts = metadata.get('detections', ())
+                            left = min([ts for ts, *_ in ranges] + [r[0] for r in receipts])
+                            right = max([newest_end] + [r[1] for r in receipts])
+                            neighbour_ranges[key] = (stamp, seconds, left, right)
+                            if len(neighbour_ranges) > 4096:
+                                neighbour_ranges.popitem(last=False)
                         if not ranges and folder_day == day:
                             unplaced.append({'title': path.name, 'url': ref, 'reason': 'Keine eindeutigen Kapitelzeiten', **action})
+                        if metadata and metadata.get('continuous'):
+                            action['continuous'] = True
+                            if not deleted:
+                                detections.extend(metadata.get('detections', ()))
                         for group_index, (ts, length, offset, approx, motion) in enumerate(ranges):
                             if length <= 0 or ts >= end or ts + length <= start:
                                 continue
@@ -567,6 +615,7 @@ def register(app):
                         transient_error = True
                         if folder_day == day:
                             errors += 1
+            episode_completion(cache, events)
         events.sort(key=lambda e: (e['start'], e['end'], e['id']))
         align_rotation_edges(events)
         annotate(events)
@@ -575,6 +624,8 @@ def register(app):
             item.pop('_segments', None)
             item.pop('_head', None)
         archive = dict(days=days, events=events, unplaced=unplaced, indexing=waiting, errors=errors)
+        if detections:
+            archive['detections'] = visible_detections(events, detections)
         if waiting:
             # Index completion invalidates this snapshot directly. Keep a
             # shorter fallback for queues that could not accept all the work.

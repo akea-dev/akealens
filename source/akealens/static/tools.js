@@ -108,7 +108,12 @@
         clear();
         stopped = true;
         $('log-stop').textContent = t('range_start');
-        throw Error();
+        status.dataset.error = '1';
+        const link = document.createElement('a');
+        link.href = location.href;
+        link.textContent = t('log_login');
+        status.replaceChildren(link);
+        return;
       }
       if (!response.ok) throw Error();
       const data = await response.json();
@@ -123,7 +128,7 @@
       instance = data.instance;
       const before = rows.length;
       rows = rows.filter(r => r[0]>=data.first && data.first);
-      summary = ' / '+data.matching+' · '+data.mode+' · RAM '+data.count+'/'+data.capacity+
+      summary = ' / '+data.matching+' · '+data.mode+' · '+t('log_entries',{used:data.count,limit:data.capacity})+
         ' · '+data.span.map(ts => new Date(ts*1000).toLocaleString()).join(' – ')+
         (data.dropped ? ' · '+t('log_lost')+' '+data.dropped : '');
       for (const name of data.components)
@@ -135,7 +140,7 @@
       if (data.rows.length || before !== rows.length) render();
       else status.textContent = rows.length + summary;
       delete status.dataset.error;
-    } catch { status.dataset.error = '1'; status.textContent = t('integrity_unavailable'); }
+    } catch { status.dataset.error = '1'; if (version === generation) status.textContent = t('log_retry'); }
     finally { busy = false; }
   }
   panel.addEventListener('toggle', update);
