@@ -507,6 +507,7 @@ class NetworkArchive:
         row = self.db._one("""SELECT count(*) AS total,
             count(CASE WHEN status IN ('copy','remote') THEN 1 END) AS stored,
             count(CASE WHEN status IN ('waiting','delete') THEN 1 END) AS pending,
+            min(CASE WHEN status='waiting' THEN day END) AS oldest,
             sum(CASE WHEN status='waiting' THEN size ELSE 0 END) AS bytes,
             count(error) AS failed, max(error) AS error, max(synced) AS synced FROM nas_jobs""")
         result.update(
@@ -515,6 +516,15 @@ class NetworkArchive:
             security=self.details,
             free=size_label(self.details.get('free')) or '–',
         )
+        try:
+            root = Path(self.settings.local_root)
+            available = shutil.disk_usage(root if root.is_dir() else self.settings.data_dir).free
+            available -= max(1, self.settings.disk_min_free_gb) * 1024**3
+            if self.settings.local_quota_gb:
+                available = min(available, self.settings.local_quota_gb * 1024**3 - self.used)
+            result['headroom'] = size_label(max(0, available))
+        except OSError:
+            result['headroom'] = '–'
         result['error'] = self.last_error or row['error']
         result['checked'] = datetime.fromtimestamp(self.checked).strftime('%H:%M') if self.checked else '–'
         result['synced'] = (

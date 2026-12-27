@@ -1,4 +1,8 @@
 {
+  "nas_oldest": "Grabación más antigua pendiente de subir",
+  "nas_headroom": "Espacio local estimado para grabaciones",
+  "export_staging": "Falta espacio local para las copias temporales y el MP4 según la estimación. Exporta un intervalo más corto.",
+  "export_too_many": "Más de 3000 archivos seleccionados. Exporta un intervalo más corto.",
   "period_few": "{duration} de grabación · {count} periodos continuos",
   "period_one": "{duration} de grabación · {count} periodo continuo",
   "forecast_sample": "Los clips recientes pueden reflejar ajustes anteriores o una iluminación distinta. Cámaras sin muestras estimadas a 3 Mbit/s – {count}.",

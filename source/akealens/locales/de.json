@@ -1,4 +1,8 @@
 {
+  "nas_oldest": "Älteste Aufnahme im Upload-Rückstand",
+  "nas_headroom": "Geschätzter lokaler Platz für weitere Aufnahmen",
+  "export_staging": "Der geschätzte Platz für temporäre Kopien und die MP4-Datei reicht lokal nicht aus. Exportiere einen kürzeren Zeitraum.",
+  "export_too_many": "Mehr als 3.000 Dateien ausgewählt. Exportiere einen kürzeren Zeitraum.",
   "period_few": "{duration} aufgenommen · {count} zusammenhängende Zeiträume",
   "period_one": "{duration} aufgenommen · {count} zusammenhängender Zeitraum",
   "forecast_sample": "Aktuelle Clips können frühere Stream-Einstellungen oder anderes Licht widerspiegeln. Kameras ohne Stichprobe mit 3 Mbit/s geschätzt – {count}.",

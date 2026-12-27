@@ -1,4 +1,8 @@
 {
+  "nas_oldest": "Plus ancien enregistrement à transférer",
+  "nas_headroom": "Espace local estimé pour les enregistrements",
+  "export_staging": "Espace local estimé insuffisant pour les copies temporaires et le MP4. Exportez une période plus courte.",
+  "export_too_many": "Plus de 3 000 fichiers sélectionnés. Exportez une période plus courte.",
   "period_few": "{duration} de vidéo · {count} périodes continues",
   "period_one": "{duration} de vidéo · {count} période continue",
   "forecast_sample": "Les clips récents peuvent refléter les anciens réglages du flux ou un autre éclairage. Caméras sans échantillon estimées à 3 Mbit/s – {count}.",

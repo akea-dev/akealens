@@ -1,4 +1,8 @@
 {
+  "nas_oldest": "Registrazione meno recente in attesa di invio",
+  "nas_headroom": "Spazio locale stimato per le registrazioni",
+  "export_staging": "Spazio locale stimato insufficiente per le copie temporanee e il file MP4. Esporta un intervallo più breve.",
+  "export_too_many": "Oltre 3000 file selezionati. Esporta un intervallo più breve.",
   "period_few": "{duration} di registrazione · {count} periodi continui",
   "period_one": "{duration} di registrazione · {count} periodo continuo",
   "forecast_sample": "I filmati recenti possono riflettere impostazioni precedenti o un’illuminazione diversa. Telecamere senza campioni stimate a 3 Mbit/s – {count}.",

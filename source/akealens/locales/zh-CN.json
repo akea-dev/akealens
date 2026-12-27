@@ -1,4 +1,8 @@
 {
+  "nas_oldest": "等待上传的最早录像",
+  "nas_headroom": "预计本地可用录像空间",
+  "export_staging": "预计本地空间不足以存放临时副本和 MP4 文件。请缩短导出时间范围。",
+  "export_too_many": "已选择超过 3000 个文件。请缩短导出时间范围。",
   "period_few": "已录制 {duration} · {count} 个连续时段",
   "period_one": "已录制 {duration} · {count} 个连续时段",
   "forecast_sample": "近期录像可能使用旧码流设置或不同的光照条件。缺少样本并按 3 Mbit/s 估算的摄像机数量为 {count}。",
