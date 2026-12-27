@@ -443,24 +443,17 @@ def register(app):
             result = ProbeResult(False, False, False, f"That address is not allowed: {err}.")
         saved = db.save_camera_check(camera, None, 'stream', result.ok,
                                      {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
-                                      'rtsp_diagnostic': result.rtsp_diagnostic})
+                                      'rtsp_diagnostic': result.rtsp_diagnostic},
+                                     activation_error=None if request.form.get('setup') == '1' else result.detail or '')
         if request.form.get('setup') == '1':
             if not saved:
                 flash('setup_changed', 'warning')
             return redirect(url_for('setup_checks', _anchor=f'camera-{camera_id}'), code=303)
-        # A diagnostic test must not disable an existing recorder.
-        if saved and not camera["enabled"]:
-            if result.ok:
-                db.set_camera_status(
-                    camera_id, enabled=1, status="ready", last_error=None
-                )
-            else:
-                db.set_camera_status(
-                    camera_id, status="unreachable",
-                    last_error=result.detail[:300]
-                )
         current = owned(camera_id)
         check = db.camera_checks(current, None).get('stream') if saved else None
+        if not check or check['ok'] != result.ok or (result.ok and not current['enabled']):
+            return render_template("camera_view.html", camera=current, result=None, error='setup_changed',
+                                   configured=bool(db.talk_secret(camera_id))), 409
         return render_template("camera_view.html", camera=current, result=result,
                                tested_at=check['at'] if check else None,
                                configured=bool(db.talk_secret(camera_id)))

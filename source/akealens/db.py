@@ -509,6 +509,11 @@ class Database:
                                'ON CONFLICT(kind) DO UPDATE SET username_enc=excluded.username_enc, '
                                'password_enc=excluded.password_enc', (kind, username_enc, secret))
 
+            if kind == 'local' and (username_enc, secret) != (
+                    previous.get('username_enc'), previous.get('password_enc')):
+                self._conn.execute("""UPDATE cameras SET enabled=0, status='changed'
+                                      WHERE inherit_local=1 AND id NOT IN (SELECT camera_id FROM camera_deletions)""")
+
     def recording_options(self, camera_id):
         # Publish a new dictionary only after commit. No SQL on the ONVIF path.
         if camera_id not in self._recording:
@@ -721,7 +726,7 @@ class Database:
                 stale[kind] = row['tested_at']
         return checks
 
-    def save_camera_check(self, camera, secret, kind, ok, data, replacement=None):
+    def save_camera_check(self, camera, secret, kind, ok, data, replacement=None, *, activation_error=None):
         camera_id = camera['id']
         fingerprint = self.check_fingerprint(camera, secret, kind)
         with self._lock, self._conn:
@@ -738,6 +743,10 @@ class Database:
                 fingerprint = self.check_fingerprint(camera, replacement, kind)
             self._conn.execute('INSERT OR REPLACE INTO camera_checks VALUES (?,?,?,?,?,?)',
                                (camera_id, kind, fingerprint, time.time(), int(ok), json.dumps(data)))
+            # Only the explicit connection test can activate a previously inactive camera.
+            if kind == 'stream' and activation_error is not None and not current['enabled'] and not camera['enabled']:
+                self.set_camera_status(camera_id, enabled=int(ok), status='ready' if ok else 'unreachable',
+                                       last_error=None if ok else activation_error[:300])
             return True
 
     def camera_count(self):

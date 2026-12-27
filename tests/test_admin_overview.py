@@ -337,6 +337,43 @@ class AdminOverview(unittest.TestCase):
                 self.assertNotIn(secret, text)
         self.state['tapo_control'].assert_not_called()
 
+    def test_activation_matches_tested_connection(self):
+        db, cid = self.db, self.cid
+        url = f'/cameras/{cid}/test'
+        post = lambda **extra: self.admin.post(url, data=dict(csrf_token='test', **extra))
+        success = ProbeResult(True, True, True, 'ok')
+        self.state['probe'] = lambda ctx: success
+        self.assertEqual(post(setup='1').status_code, 303)
+        self.assertFalse(db.camera_by_id(cid)['enabled'])
+        original = db.save_camera_check
+
+        def edit_after(*args, **kwargs):
+            accepted = original(*args, **kwargs)
+            self.assertTrue(db.camera_by_id(cid)['enabled'])
+            db.set_camera_status(cid, stream='stream2', enabled=0, status='changed')
+            return accepted
+
+        with patch.object(db, 'save_camera_check', edit_after):
+            response = post()
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn(b'<strong>Connection OK.', response.data)
+        self.assertFalse(db.camera_by_id(cid)['enabled'])
+        self.assertEqual(post().status_code, 200)
+        self.state['probe'] = lambda ctx: ProbeResult(False, False, False, 'failed')
+        self.assertEqual(post().status_code, 200)
+        self.assertTrue(db.camera_by_id(cid)['enabled'])
+        db.change_credential_default('local', None, None, cid, set())
+        db.set_camera_status(cid, enabled=0, inherit_local=1)
+        for change in (lambda: db.set_camera_status(cid, host='192.168.1.25'),
+                       lambda: db.change_credential_default('local', None, self.state['vault'].encrypt('new'), None, {cid}),
+                       lambda: db.begin_camera_deletion(cid, self.root)):
+            def probe(ctx):
+                change()
+                return success
+            self.state['probe'] = probe
+            self.assertEqual(post().status_code, 409)
+            self.assertFalse(db.camera_by_id(cid)['enabled'])
+
     def record_statuses(self):
         camera=self.db.camera_by_id(self.cid)
         self.db.save_camera_check(camera,None,'stream',False,{'tcp':True,'rtsp':True,'onvif':False})
