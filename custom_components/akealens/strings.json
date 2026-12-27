@@ -1,0 +1,106 @@
+{
+  "title": "Akealens",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Akealens",
+        "description": "Enter the server address and a dedicated Home Assistant token from Akealens.",
+        "data": {
+          "url": "Server URL",
+          "token": "Token"
+        }
+      },
+      "reconfigure": {
+        "title": "Akealens",
+        "description": "Enter the server address and a dedicated Home Assistant token from Akealens.",
+        "data": {
+          "url": "Server URL",
+          "token": "Token"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Akealens",
+        "description": "Enter the server address and a dedicated Home Assistant token from Akealens.",
+        "data": {
+          "url": "Server URL",
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid or revoked token.",
+      "cannot_connect": "Cannot connect. Check the URL, network and TLS certificate."
+    },
+    "abort": {
+      "already_configured": "Server already configured.",
+      "wrong_account": "Different server selected.",
+      "reconfigure_successful": "Configuration updated.",
+      "reauth_successful": "Token updated."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connected": {
+        "name": "Server connection"
+      },
+      "storage_issue": {
+        "name": "Storage issue"
+      },
+      "recording_loss": {
+        "name": "Recording loss"
+      },
+      "online": {
+        "name": "Connection"
+      },
+      "recording": {
+        "name": "Recording"
+      },
+      "recorder_ok": {
+        "name": "Recorder connection"
+      },
+      "motion": {
+        "name": "Motion"
+      },
+      "person": {
+        "name": "Person"
+      }
+    },
+    "button": {
+      "trigger": {
+        "name": "Trigger recording"
+      }
+    },
+    "select": {
+      "mode": {
+        "name": "Recording mode",
+        "state": {
+          "continuous": "Continuous",
+          "motion": "Motion"
+        }
+      }
+    }
+  },
+  "services": {
+    "trigger_recording": {
+      "name": "Trigger recording",
+      "description": "Start or extend recording using the configured pre-roll and post-roll.",
+      "fields": {
+        "label": {
+          "name": "Trigger label"
+        }
+      }
+    },
+    "find_recording": {
+      "name": "Find recording",
+      "description": "Get the latest matching recording and its HA media ID. Defaults to today at the camera site.",
+      "fields": {
+        "label": {
+          "name": "Trigger label"
+        },
+        "day": {
+          "name": "Date"
+        }
+      }
+    }
+  }
+}

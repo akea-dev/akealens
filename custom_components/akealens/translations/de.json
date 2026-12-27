@@ -1,0 +1,106 @@
+{
+  "title": "Akealens",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Akealens",
+        "description": "Serveradresse und eigenes Home-Assistant-Token aus Akealens eingeben.",
+        "data": {
+          "url": "Serveradresse",
+          "token": "Token"
+        }
+      },
+      "reconfigure": {
+        "title": "Akealens",
+        "description": "Serveradresse und eigenes Home-Assistant-Token aus Akealens eingeben.",
+        "data": {
+          "url": "Serveradresse",
+          "token": "Token"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Akealens",
+        "description": "Serveradresse und eigenes Home-Assistant-Token aus Akealens eingeben.",
+        "data": {
+          "url": "Serveradresse",
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Token ungültig oder widerrufen.",
+      "cannot_connect": "Verbindung fehlgeschlagen. Adresse, Netzwerk und TLS-Zertifikat prüfen."
+    },
+    "abort": {
+      "already_configured": "Server bereits eingerichtet.",
+      "wrong_account": "Anderer Server ausgewählt.",
+      "reconfigure_successful": "Konfiguration aktualisiert.",
+      "reauth_successful": "Token aktualisiert."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connected": {
+        "name": "Serververbindung"
+      },
+      "storage_issue": {
+        "name": "Speicherproblem"
+      },
+      "recording_loss": {
+        "name": "Aufnahmeverlust"
+      },
+      "online": {
+        "name": "Verbindung"
+      },
+      "recording": {
+        "name": "Aufnahme"
+      },
+      "recorder_ok": {
+        "name": "Rekorderverbindung"
+      },
+      "motion": {
+        "name": "Bewegung"
+      },
+      "person": {
+        "name": "Person"
+      }
+    },
+    "button": {
+      "trigger": {
+        "name": "Aufnahme auslösen"
+      }
+    },
+    "select": {
+      "mode": {
+        "name": "Aufnahmemodus",
+        "state": {
+          "continuous": "Daueraufnahme",
+          "motion": "Bewegung"
+        }
+      }
+    }
+  },
+  "services": {
+    "trigger_recording": {
+      "name": "Aufnahme auslösen",
+      "description": "Aufnahme mit dem konfigurierten Vor- und Nachlauf starten oder verlängern.",
+      "fields": {
+        "label": {
+          "name": "Auslöser"
+        }
+      }
+    },
+    "find_recording": {
+      "name": "Aufnahme suchen",
+      "description": "Letzte passende Aufnahme und ihre HA-Medien-ID abrufen. Standard ist der heutige Tag am Kamerastandort.",
+      "fields": {
+        "label": {
+          "name": "Auslöser"
+        },
+        "day": {
+          "name": "Datum"
+        }
+      }
+    }
+  }
+}
