@@ -92,13 +92,51 @@ def _checkpoint(root):
     return rollback
 
 
+def _compatible(settings, source, old):
+    """Check both at preview time and against the final stopped database."""
+    def identities(conn):
+        return {cid: (uid, created) for cid, uid, created in
+                conn.execute("SELECT id,user_id,created_at FROM cameras")}
+
+    def location(conn):
+        row = conn.execute("SELECT value FROM application_meta WHERE key='nas'").fetchone()
+        cfg = json.loads(row[0]) if row else {}
+        return tuple(cfg.get(k) for k in ("host", "share", "folder", "namespace"))
+
+    cameras = identities(source)
+    current = identities(old)
+    _require(not old.execute("SELECT 1 FROM camera_deletions LIMIT 1").fetchone(), "backup_busy")
+    for cid, (uid, created) in cameras.items():
+        for base in (Path(settings.local_root), settings.data_dir / "users"):
+            path = base / str(uid) / f"camera-{cid}"
+            _require(not any(p.is_symlink() for p in (base, path.parent, path)), "backup_incompatible")
+            if cid in current and current[cid] != (uid, created):
+                # Independently created cameras may use the same numeric ID.
+                # Never associate an existing archive or pending media with one.
+                _require(current[cid][0] == uid and not path.exists(), "backup_incompatible")
+    for cid, filename in source.execute("SELECT camera_id,path FROM recording_deletions"):
+        path = Path(filename)
+        expected = Path(settings.local_root) / str(cameras[cid][0]) / f"camera-{cid}"
+        _require(path.parent.parent == expected and ".." not in path.parts, "backup_incompatible")
+    has_nas_jobs = bool(current) and any(
+        conn.execute("SELECT 1 FROM nas_jobs LIMIT 1").fetchone() for conn in (source, old))
+    if has_nas_jobs:
+        _require(location(old) == location(source), "backup_incompatible")
+        _require(all(current[cid] == cameras[cid] for cid in current.keys() & cameras.keys()),
+                 "backup_incompatible")
+    return cameras, has_nas_jobs
+
+
+def preview_compatibility(settings, source):
+    current = (settings.data_dir / DB).absolute().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(source)) as out, closing(sqlite3.connect(current, uri=True)) as old:
+        _compatible(settings, out, old)
+
+
 def _protect_archive(settings, staged, rollback):
     """An older snapshot may not remove newer restrictions or recycle camera IDs."""
     with closing(sqlite3.connect(staged / DB)) as out, closing(sqlite3.connect(rollback / DB)) as old:
-        cameras = dict(out.execute("SELECT id,user_id FROM cameras"))
-        current = dict(old.execute("SELECT id,user_id FROM cameras"))
-        _require(not old.execute("SELECT 1 FROM camera_deletions LIMIT 1").fetchone())
-        _require(all(current[cid] == cameras[cid] for cid in cameras.keys() & current.keys()))
+        cameras, has_nas_jobs = _compatible(settings, out, old)
         with out:
             old_seq = old.execute("SELECT seq FROM sqlite_sequence WHERE name='cameras'").fetchone()
             if old_seq:
@@ -116,24 +154,16 @@ def _protect_archive(settings, staged, rollback):
             # Never replay an older remote-delete request or send stale local
             # files to the NAS. The normal indexer rediscovers pending uploads.
             out.execute("DELETE FROM nas_jobs WHERE status IN ('delete','waiting')")
-            if current:
-                def location(c):
-                    row = c.execute("SELECT value FROM application_meta WHERE key='nas'").fetchone()
-                    cfg = json.loads(row[0]) if row else {}
-                    return tuple(cfg.get(k) for k in ("host", "share", "folder", "namespace"))
-
-                if old.execute("SELECT 1 FROM nas_jobs LIMIT 1").fetchone() or out.execute(
-                        "SELECT 1 FROM nas_jobs LIMIT 1").fetchone():
-                    _require(location(old) == location(out), "backup_incompatible")
-                    # For an existing NAS the current catalog owns all newer
-                    # receipts and deletions. Do not revive a missing remote job.
-                    out.execute("DELETE FROM nas_jobs")
-                    for row in old.execute("SELECT * FROM nas_jobs WHERE status NOT IN ('delete','waiting')"):
-                        if row[1] in cameras:
-                            out.execute("INSERT INTO nas_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", row)
-                    out.commit()
-                    (staged / CATALOG).unlink()
-                    write_catalog(settings, staged / DB, staged / CATALOG)
+            if has_nas_jobs:
+                # For an existing NAS the current catalog owns all newer
+                # receipts and deletions. Do not revive a missing remote job.
+                out.execute("DELETE FROM nas_jobs")
+                for row in old.execute("SELECT * FROM nas_jobs WHERE status NOT IN ('delete','waiting')"):
+                    if row[1] in cameras:
+                        out.execute("INSERT INTO nas_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", row)
+                out.commit()
+                (staged / CATALOG).unlink()
+                write_catalog(settings, staged / DB, staged / CATALOG)
 
 
 def _prepare(settings, staged, rollback):
@@ -189,6 +219,10 @@ def begin_startup(settings):
     if not pending.exists():
         return
     try:
+        # A power loss between browser approval and a clean worker drain must
+        # leave the installation unchanged, even if staging already completed.
+        _require(not pending.is_symlink())
+        os.replace(pending / "drained.json", pending / "inventory.json")
         verify(pending)
         _require(not (root / REVIEW).exists())
         _free(settings, 2 * ((root / DB).stat().st_size + (pending / DB).stat().st_size))
@@ -212,6 +246,18 @@ def begin_startup(settings):
         else:
             raise
         log.error("Restore failed, keeping the previous installation")
+
+
+def finish_shutdown(settings, drained):
+    """Arm the restore only if all recorder and SMB jobs stopped in time."""
+    root = settings.data_dir
+    pending = root / PENDING
+    if drained and pending.is_dir() and not pending.is_symlink():
+        os.replace(pending / "inventory.json", pending / "drained.json")
+        _sync(pending)
+        _sync(root)
+    else:
+        log.error("Restore canceled: recorder or SMB transfer still active at shutdown")
 
 
 def finish(settings):
@@ -257,7 +303,8 @@ def restrict_review(app):
             abort(403)
         # No unattended or interactive live/media operations on an archive
         # whose ownership and retention settings have not yet been accepted.
-        if request.endpoint in {"backup_settings", "backup_restore", "admin", "storage_page"}:
+        if request.endpoint in {"backup_settings", "backup_restore", "admin", "storage_page",
+                                "settings_page", "settings_save", "cameras_index", "camera_view"}:
             return
         if request.endpoint and request.endpoint.startswith("admin_"):
             return

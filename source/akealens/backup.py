@@ -192,16 +192,21 @@ def _snapshot(path, target):
 
 def _check_db(path, vault, *, imported=False):
     with closing(sqlite3.connect(path)) as c:
+        deadline = time.monotonic() + 180
+        c.set_progress_handler(lambda: time.monotonic() >= deadline, 50000)
         c.execute("PRAGMA trusted_schema=OFF")
         c.execute("PRAGMA temp_store=FILE")
         c.execute("PRAGMA secure_delete=ON")
         c.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 16 * 1024**2)
-        _require(c.execute("PRAGMA quick_check").fetchone() == ("ok",))
-        version, = c.execute("SELECT version FROM schema_version").fetchall()
-        _require(BASE_VERSION <= version[0] <= SCHEMA_VERSION, "backup_incompatible")
         if imported:
-            # Disallow foreign schema objects before migration or the first write.
-            _check_schema(c, version[0])
+            _require(not c.execute("SELECT 1 FROM sqlite_master WHERE type NOT IN ('index','table') "
+                                   "OR length(sql)>65536 LIMIT 1").fetchone(), "backup_incompatible")
+            _require(c.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] < 512)
+        version, = c.execute("SELECT version FROM schema_version LIMIT 2").fetchall()
+        _require(BASE_VERSION <= version[0] <= SCHEMA_VERSION, "backup_incompatible")
+        # Disallow foreign schema objects before migration or the first write.
+        _check_schema(c, version[0])
+        _require(c.execute("PRAGMA quick_check").fetchone() == ("ok",))
         _require(not c.execute("PRAGMA foreign_key_check").fetchone())
         _require(c.execute("SELECT 1 FROM users WHERE active=1 AND role='admin' AND origin='local' "
                            "AND password_hash IS NOT NULL LIMIT 1").fetchone())
@@ -211,6 +216,12 @@ def _check_db(path, vault, *, imported=False):
         for kind in ("local", "tapo"):
             if c.execute(f"SELECT 1 FROM cameras WHERE inherit_{kind}=1 LIMIT 1").fetchone():
                 _require(c.execute("SELECT 1 FROM camera_credential_defaults WHERE kind=?", (kind,)).fetchone())
+        if version[0] >= 21:
+            fields = ("motion_events", "motion_pre_seconds", "motion_post_seconds")
+            for row in c.execute("SELECT motion_events,motion_pre_seconds,motion_post_seconds FROM camera_recording"):
+                for name, value in zip(fields, row):
+                    if value is not None:
+                        _require(validate(BY_KEY[name], value) == value)
         for sql in ("SELECT username_enc,password_enc FROM cameras WHERE inherit_local=0",
                     "SELECT secret_enc FROM camera_talk",
                     "SELECT username_enc,password_enc FROM camera_credential_defaults"):
@@ -279,7 +290,8 @@ def _check_settings(settings, root, vault):
     if (root / SCHEDULE).exists():
         data = (root / SCHEDULE).read_bytes()
         validate_settings(data)
-        vault.decrypt(json.loads(data)["secret"])
+        credentials = json.loads(vault.decrypt(json.loads(data)["secret"]))
+        _require(all(isinstance(credentials[k], str) and credentials[k] for k in ("user", "password")))
 
 
 def _settings_copy(settings, root):
@@ -381,6 +393,12 @@ def cleanup_stages(settings, *, startup=False):
         if re.fullmatch(r"\.restore-preview-[0-9a-f]{32}", path.name) and not path.is_symlink():
             if startup or time.time() - path.stat().st_mtime > 3600:
                 shutil.rmtree(path, ignore_errors=True)
+    if startup:
+        # A forced restart can interrupt TemporaryDirectory's cleanup.
+        for path in settings.data_dir.glob(".snapshot-*"):
+            if (re.fullmatch(r"\.snapshot-[a-z0-9_]{8}", path.name) and not path.is_symlink()
+                    and (path / KEYS).is_file() and all(item.name in ALLOWED for item in path.iterdir())):
+                shutil.rmtree(path, ignore_errors=True)
 
 
 def _external(settings):
@@ -392,7 +410,7 @@ def _external(settings):
 
 def validate_backup(settings, stream, password, token):
     from .backup_catalog import check_catalog
-    from .backup_restore import inventory
+    from .backup_restore import inventory, preview_compatibility
 
     root = _stage(settings, token)
     _require(not review_required(settings), "backup_busy")
@@ -419,6 +437,7 @@ def validate_backup(settings, stream, password, token):
                 db.migrate()
             finally:
                 db.close()
+            preview_compatibility(settings, root / DB)
             check_catalog(settings, root / DB, root / CATALOG)
             (root / MANIFEST).unlink()
             # Only our own inventory authenticates staged files at the commit point.

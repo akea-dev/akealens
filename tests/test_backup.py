@@ -66,6 +66,7 @@ class BackupTests(TestCase):
 
     def restore(self):
         bk.queue_restore(self.dst, self.token)
+        restore.finish_shutdown(self.dst, True)
         raw = Settings(data_dir=self.dst.data_dir, disk_min_free_gb=0, storage_local_root=self.dst.storage_local_root)
         restore.begin_startup(raw)
         self.assertTrue(bk.review_required(raw))
@@ -161,11 +162,44 @@ class BackupTests(TestCase):
         bk.finish_review(self.dst)
         self.assertEqual(media.read_bytes(), b"newer video")
 
+    def test_restore_requires_clean_drain_and_stops_nas(self):
+        from akealens.nas import NetworkArchive
+
+        self.make_backup()
+        self.validate()
+        bk.queue_restore(self.dst, self.token)
+        restore.finish_shutdown(self.dst, False)
+        raw = Settings(data_dir=self.dst.data_dir, disk_min_free_gb=0)
+        restore.begin_startup(raw)
+        self.assertFalse(bk.review_required(raw))
+        self.assertEqual(installation_keys(raw).secret_key, self.dst.secret_key)
+        with closing(Database(self.dst.data_dir / bk.DB)) as db:
+            nas = NetworkArchive(dict(db=db, settings=self.dst, vault=Vault(self.dst.encryption_key),
+                                      archive_lifecycle_lock=threading.RLock()))
+            nas.config = dict(mode="primary")
+            waiting, release = threading.Event(), threading.Event()
+
+            def in_flight():
+                waiting.set()
+                release.wait(5)
+                return True
+
+            with mock.patch.object(nas, "step", side_effect=in_flight):
+                nas.start()
+                self.assertTrue(waiting.wait(2))
+                worker = nas.stop_for_restore()
+                self.assertTrue(worker.is_alive())
+                release.set()
+                worker.join(2)
+                self.assertFalse(worker.is_alive())
+                self.assertIsNone(nas.worker)
+
     def test_rollback_after_power_loss_before_commit(self):
         self.make_backup()
         self.validate()
         old = self.dst
         bk.queue_restore(self.dst, self.token)
+        restore.finish_shutdown(self.dst, True)
         raw = Settings(data_dir=self.dst.data_dir, disk_min_free_gb=0)
         restore.begin_startup(raw)
         self.assertTrue(bk.review_required(raw))
@@ -181,6 +215,7 @@ class BackupTests(TestCase):
         self.make_backup()
         self.validate()
         bk.queue_restore(self.dst, self.token)
+        restore.finish_shutdown(self.dst, True)
         copy = restore._copy_file
 
         def fail(source, dest):
@@ -232,19 +267,80 @@ class BackupTests(TestCase):
         (bk._stage(self.dst, self.token) / bk.DB).write_bytes(b"damaged")
         self.assertRaises(bk.BackupError, bk.queue_restore, self.dst, self.token)
 
+    def test_reject_existing_different_camera_and_unsafe_paths(self):
+        self.make_backup()
+        db = Database(self.dst.data_dir / bk.DB)
+        db.add_camera(0, "Other", "other.test", 554, 2020, "stream1", "unused", "unused")
+        db.close()
+        path = Path(self.dst.local_root) / "0" / "camera-1"
+        path.mkdir(parents=True)
+        clip = path / "new.mp4"
+        clip.write_bytes(b"newer")
+        self.assertRaisesRegex(bk.BackupError, "backup_incompatible", self.validate)
+        self.assertEqual(clip.read_bytes(), b"newer")
+        self.assertFalse((self.dst.data_dir / restore.PENDING).exists())
+
     def test_bad_archive(self):
         for blob in (b"AKEABK1", b"AKEABK1\x02", b"AKEABK1\0not a zip", b"AKEABK1\1" + bytes(64)):
             with self.assertRaises(bk.BackupError):
                 bk.validate_backup(self.dst, BytesIO(blob), "x", self.token)
 
+    def test_invalid_manifest_settings_and_database_never_applied(self):
+        import hashlib
+
+        self.src.save({"motion_pre_seconds": 25})
+        self.make_backup()
+        with zipfile.ZipFile(self.archive) as z:
+            original = {key: z.read(key) for key in z.namelist()}
+        for change in ("manifest", "settings", "version", "table", "camera", "trigger"):
+            with self.subTest(change=change):
+                files = original.copy()
+                manifest = json.loads(original[bk.MANIFEST])
+                if change == "manifest":
+                    manifest["format"] = 2
+                elif change == "settings":
+                    files[bk.APP] = bk._json(dict(version=1, values={"motion_pre_seconds": -1}))
+                else:
+                    dest = self.base / "altered.db"
+                    dest.write_bytes(files[bk.DB])
+                    sql = {
+                        "version": "UPDATE schema_version SET version=99999",
+                        "table": "CREATE TABLE unexpected (n INTEGER)",
+                        "camera": "INSERT INTO camera_recording(camera_id, motion_post_seconds) VALUES (1,-9)",
+                        "trigger": "CREATE TRIGGER extra AFTER UPDATE ON users BEGIN SELECT 1; END",
+                    }[change]
+                    with closing(sqlite3.connect(dest)) as c, c:
+                        c.execute(sql)
+                    files[bk.DB] = dest.read_bytes()
+                manifest["files"] = {n: hashlib.sha256(data).hexdigest() for n, data in files.items()
+                                     if n != bk.MANIFEST}
+                files[bk.MANIFEST] = bk._json(manifest)
+                payload = BytesIO()
+                with zipfile.ZipFile(payload, "w") as z:
+                    for name, data in files.items():
+                        z.writestr(name, data)
+                self.archive.write_bytes(bk.MAGIC + b"\0" + payload.getvalue())
+                self.assertRaises(bk.BackupError, self.validate)
+                self.assertFalse((self.dst.data_dir / restore.PENDING).exists())
+                self.assertFalse(bk._stage(self.dst, self.token).exists())
+                self.assertFalse((self.dst.data_dir / bk.APP).exists())
+
     def test_remote_receipt_and_delete_job(self):
+        import hashlib
+        from akealens.nas import NetworkArchive
+        from recording_fixture import recording_segments
+        from recording_validation import validated_media
+
+        _, clips = recording_segments(self.base, duration=5)
+        remote_bytes = clips[0].read_bytes()
+        checksum = hashlib.sha256(remote_bytes).hexdigest()
         archive = Path(self.src.local_root)
         self.dst = RuntimeSettings(replace(self.dst.base, storage_local_root=str(archive)), {})
         day = "2026-12-15"
         media = archive / "0/camera-1" / ("Tapo " + day) / "sample.mp4"
         media.parent.mkdir(parents=True)
-        identity = [1,2,12345,4]
-        proof = dict(identity=identity, seconds=5, signature="sample")
+        identity = [1, 2, len(remote_bytes), 4]
+        proof = dict(identity=identity, seconds=2, signature="sample")
         receipt_path(media).write_text(json.dumps(proof))
         cfg = dict(host="nas", share="archive", folder="", mode="primary", days=90, namespace=secrets.token_hex(16),
                    secret=Vault(self.src.encryption_key).encrypt(json.dumps(dict(user="name", password="pw"))))
@@ -253,7 +349,7 @@ class BackupTests(TestCase):
         for path,status in [(media, "remote"),(media.with_name("other.mp4"),"delete")]:
             obj = f"akealens-{cfg['namespace']}/camera-1/{day}/{secrets.token_hex(16)}-{path.name}"
             db._run("INSERT INTO nas_jobs(path,camera,day,identity,object,size,status,checksum) VALUES (?,?,?,?,?,?,?,?)",
-                    (str(path),1,day,json.dumps(identity),obj,12345,status,"a"*64))
+                    (str(path),1,day,json.dumps(identity),obj,len(remote_bytes),status,checksum))
         db.close()
         self.make_backup()
         receipt_path(media).unlink()
@@ -264,3 +360,14 @@ class BackupTests(TestCase):
         self.assertEqual(receipt(media), proof)
         with closing(sqlite3.connect(self.dst.data_dir / bk.DB)) as c:
             self.assertEqual(list(c.execute("SELECT status FROM nas_jobs")), [("remote",)])
+        with closing(Database(self.dst.data_dir / bk.DB)) as db:
+            archive = NetworkArchive(dict(db=db, settings=self.dst, vault=Vault(self.dst.encryption_key),
+                                          archive_lifecycle_lock=threading.RLock()))
+            recovered = self.base / "recovered.mp4"
+            with mock.patch("akealens.nas.download", return_value=(b for b in [remote_bytes])) as smb:
+                archive.stage(media, recovered, lambda: 0)
+                self.assertEqual(smb.call_args.args[0]["user"], "name")
+                self.assertEqual(smb.call_args.args[0]["password"], "pw")
+                self.assertEqual(smb.call_args.args[1], archive.row(media)["object"])
+            self.assertEqual(recovered.read_bytes(), remote_bytes)
+            self.assertGreater(validated_media(recovered, None).seconds, 0)

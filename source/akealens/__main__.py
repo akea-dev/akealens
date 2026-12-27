@@ -176,13 +176,16 @@ def main(argv=None, environ=None, *, recovery=None):
     finally:
         budget = budget or StopBudget()
         supervisor._stop.set()
+        nas = app.extensions["akealens"]["nas"]
+        transfer = nas.stop_for_restore() if restart.is_set() else None
         # Independent services can exit while cameras are still capturing.
         cleanup = [threading.Thread(target=service.close, daemon=True)
                    for service in (app.extensions["akealens"]["benchmark"], gateway,
                                    app.extensions["akealens"]["backup_scheduler"])]
         for task in cleanup:
             task.start()
-        if supervisor.stop_all(budget):
+        drained = supervisor.stop_all(budget)
+        if drained:
             health.close(timeout=budget.remaining())
             indexer.close()
             handoff = threading.Thread(target=history.save,
@@ -191,9 +194,13 @@ def main(argv=None, environ=None, *, recovery=None):
             handoff.join(budget.remaining())
         for task in cleanup:
             task.join(budget.remaining())
+        if transfer:
+            transfer.join(budget.remaining())
         # Keep repeated SIGTERM harmless during interpreter teardown too.
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         if restart.is_set():
+            from .backup_restore import finish_shutdown
+            finish_shutdown(settings, drained and not (transfer and transfer.is_alive()))
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             os.execv(sys.executable, [sys.executable, "-u", "-m", "akealens", "run"])
 
