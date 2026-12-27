@@ -34,6 +34,182 @@ class Quiet(WSGIRequestHandler):
 
 
 class FederationTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
+    def test_browser_live_archive_and_logout(self):
+        import os
+        import re
+
+        from playwright.sync_api import expect, sync_playwright
+
+        # Disable the local fixture to prevent any network access to camera addresses.
+        self.fed.db.set_camera_status(1, enabled=0, status="offline")
+        peer = self.pair()
+        site = peer["site"]
+        camera_value = site + ".1"
+        self.fed.state["settings"].save({"daily_export_enabled": False})
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=160x90:rate=10",
+                "-t",
+                "7",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-threads",
+                "1",
+                "-g",
+                "10",
+                "-preset",
+                "ultrafast",
+                str(self.clip),
+            ],
+            check=True,
+        )
+        for _ in range(30):
+            if self.client.get(self.timeline).json["events"]:
+                break
+            time.sleep(0.15)
+        segments = self.tmp / "hls"
+        segments.mkdir()
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(self.clip),
+                "-c",
+                "copy",
+                "-hls_time",
+                "1",
+                "-hls_flags",
+                "omit_endlist",
+                "-hls_segment_filename",
+                str(segments / "seg-%08d.ts"),
+                str(segments / "index.m3u8"),
+            ],
+            check=True,
+        )
+        manager = self.remote.state["live_manager"]
+        self.enterContext(patch.object(manager, "start", return_value="a" * 32))
+        self.enterContext(
+            patch.object(
+                manager, "stream_for", return_value=SimpleNamespace(profile="SD", route="shared")
+            )
+        )
+        self.enterContext(
+            patch.object(
+                manager, "get", side_effect=lambda cid, token, name: ((segments / name).read_bytes(), 200)
+            )
+        )
+        move = self.enterContext(patch("akealens.live.move_camera"))
+        server = make_server("127.0.0.1", 0, self.base, threaded=True, request_handler=Quiet)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        origin = f"http://127.0.0.1:{server.server_port}"
+        cookie = self.base.config["SESSION_COOKIE_NAME"]
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                executable_path=os.getenv("CHROMIUM_EXECUTABLE"),
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+            )
+            page = browser.new_page(timezone_id="Asia/Bangkok")
+            page.set_default_timeout(10000)
+            page.context.add_cookies(
+                [{"name": cookie, "value": self.client.get_cookie(cookie).value, "url": origin}]
+            )
+            requests = []
+            errors = []
+            page.on("request", lambda req: requests.append(req.url))
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            if os.getenv("HLS_JS"):
+                page.route(
+                    "**/vendor/hls/hls.min.js", lambda route: route.fulfill(path=os.environ["HLS_JS"])
+                )
+            page.goto(origin)
+            camera = page.locator("#nvr-camera")
+            expect(camera).to_have_value("1")
+            expect(page.locator(".nvr-export")).to_be_hidden()
+            camera.select_option(camera_value)
+            expect(page.locator("#nvr-quality")).to_have_value("sd")
+            expect(page.locator("#nvr-talk")).to_be_hidden()
+            expect(page.locator("#nvr-date-title")).to_contain_text(self.fed.snapshots[site]["timezone"])
+            with page.expect_response("**/live/*/index.m3u8") as response:
+                page.locator("#nvr-quality").select_option("hls")
+            self.assertEqual(response.value.status, 200)
+            if page.evaluate("""()=>window.Hls?.isSupported() ||
+                    document.querySelector('#nvr-video').canPlayType('application/vnd.apple.mpegurl')"""):
+                page.wait_for_function("""()=>{const v=document.querySelector('#nvr-video');
+                    return v.currentTime>0 && v.videoWidth>0;}""")
+            page.locator("#nvr-ptz-toggle").click()
+            page.locator('[data-nvr-ptz="left"]').click()
+            expect(page.locator("#nvr-ptz-state")).not_to_be_empty()
+            date = page.locator("#nvr-date")
+            date.fill(self.day)
+            page.wait_for_function(
+                """prefix=>{const v=document.querySelector('#nvr-video');
+                return v.currentSrc.includes(prefix+'/media/1/')&&v.readyState>=2&&v.videoWidth>0;}""",
+                arg=self.prefix,
+            )
+            move.assert_called_once()
+            expect(page.locator("#nvr-files")).to_be_hidden()
+            page.locator(".export-range summary").click()
+            page.locator("#export-start").fill(self.day + "T09:59:30")
+            page.locator("#export-end").fill(self.day + "T10:01:00")
+            page.locator("#nvr-export").click()
+            download = page.locator("#nvr-export-download")
+            expect(download).to_be_visible(timeout=15000)
+            with page.expect_download() as ready:
+                download.click()
+            self.assertIn(b"ftyp", ready.value.path().read_bytes()[:32])
+            camera.select_option("1")
+            expect(download).not_to_have_attribute("href", re.compile(".+"))
+            self.assertTrue(
+                any(url.startswith(origin + self.prefix + "/cameras/1/live/") for url in requests)
+            )
+            self.assertFalse(any(url.startswith("https://") for url in requests))
+            grant = self.remote.config["in"][self.fed.config["site"]]
+            self.remote.change("in", grant["site"], dict(grant, grants={"1": ["live"]}))
+            self.fed.refresh(peer)
+            page.reload()
+            camera.select_option(camera_value)
+            expect(page.locator("#nvr-calendar-panel")).to_be_hidden()
+            expect(page.locator("#nvr-date")).to_be_hidden()
+            # Now authorize only the archive. No live producer should be requested.
+            camera.select_option("1")
+            self.remote.change("in", grant["site"], dict(grant, grants={"1": ["archive"]}))
+            self.fed.refresh(peer)
+            page.reload()
+            requests.clear()
+            camera.select_option(camera_value)
+            expect(page.locator("#timeline-app")).to_have_attribute("data-mode", "archive")
+            expect(page.locator("#nvr-live")).to_be_disabled()
+            expect(page.locator("#nvr-ptz-toggle")).to_be_hidden()
+            expect(page.locator("#nvr-date-title")).to_contain_text(self.fed.snapshots[site]["timezone"])
+            self.assertFalse(any(self.prefix + "/cameras/" in url for url in requests))
+            date.fill(self.day)
+            expect(page.locator("#nvr-video")).to_have_attribute("src", re.compile(".*/media/1/.*"))
+            self.remote.change("in", grant["site"], None)
+            page.locator("#nvr-refresh").click()
+            expect(date).to_have_value("")
+            expect(page.locator("#nvr-events")).to_be_empty()
+            expect(page.locator("#nvr-video")).not_to_have_attribute("src", re.compile(".+"))
+            camera.select_option("1")
+            expect(date).not_to_have_value("")
+            self.fed.db.revoke_login_sessions(self.admin)
+            page.locator("#nvr-refresh").click()
+            page.wait_for_url("**/login*")
+            self.assertFalse(errors, errors)
+            browser.close()
+
     def node(self, name):
         root = self.tmp / name
         root.mkdir()

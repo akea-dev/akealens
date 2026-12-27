@@ -103,7 +103,11 @@ def register(app):
         if request.args.get("view") != "list":
             selected = request.args.get('camera',type=int) or request_preferences(uid).get('camera_id')
             cameras.sort(key=lambda c: c['id'] != selected)  # only owned camera IDs are considered
-            return render_template("timeline.html", cameras=cameras, can_add_camera=can_add)
+            fed = state.get("federation")
+            remote = fed.inventory(uid) if fed and fed.config['out'] else []
+            return render_template("timeline.html", cameras=cameras, can_add_camera=can_add,
+                                   remote_export=any("export" in camera["grants"] for camera in remote),
+                                   remote_cameras=remote, local_site=fed.local_name if fed else '')
         from .timeline import archive_zone
         selected = request.args.get('camera',type=int)
         if 'camera' in request.args and selected not in {c['id'] for c in cameras}:
