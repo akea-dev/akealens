@@ -1,6 +1,6 @@
 # Your first Akealens recording at home
 
-This guide is for a **new Beta 13 installation** on a trusted LAN. For [HTTPS or remote access](TRAEFIK.md), [updating an installation](../UPDATE.md) or [continuous recording](INSTALLATION.md#continuous-recording), follow the corresponding guide instead.
+This guide is for a **new Beta 14 installation** on a trusted LAN. For [HTTPS or remote access](TRAEFIK.md), [updating an installation](../UPDATE.md) or [continuous recording](INSTALLATION.md#continuous-recording), follow the corresponding guide instead.
 
 You will download one file, change two values and start Akealens. You can use a phone or computer on your home network to watch the camera.
 
@@ -28,7 +28,7 @@ Run these commands in the same terminal. If the folder already exists, stop and 
 ```sh
 umask 077
 mkdir akealens && cd akealens &&
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.13/compose.lan.yaml -o compose.yaml &&
+curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.14/compose.lan.yaml -o compose.yaml &&
 nano compose.yaml
 ```
 

@@ -1,5 +1,11 @@
 # Live streaming
 
+## Other viewers
+
+[Home Assistant](HOME-ASSISTANT.md) uses its camera WebSocket API for signaling. Media flows from the Akealens gateway to the browser. The configured recorder profile must already be publishing. The HA viewer cannot select a different camera stream or initiate a direct camera connection. Its JPEG preview uses the same recorder feed. PTZ requires a separate grant.
+
+[Federation](FEDERATION.md) uses one upstream per active remote camera and profile. The controller negotiates with the edge over HTTPS and sends private UDP checks to the configured edge address on port 8555. The browser uses the controller as usual. The edge keeps recording when viewers leave or the controller becomes unreachable.
+
 ## Ending a session
 
 Signing out, revoking a device session, changing a password or reaching a session expiry cuts off WebRTC access, including talkback. The supervisor checks expiry every second. Akealens tracks sessions that successfully negotiated a camera stream since go2rtc started. Closing a tab does not clear that entry. When a tracked session loses access, the shared gateway restarts to close its peers. Other viewers may briefly reconnect. The recorder runs independently.

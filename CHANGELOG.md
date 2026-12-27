@@ -1,3 +1,11 @@
+# Akealens 1.0.0 - Build 26Q4.1-beta.14
+
+- [Federation](docs/FEDERATION.md) connects independent sites over private HTTPS. Pair with a short-lived code, verify identity, then grant cameras and actions. Browse the remote timeline without mirroring archives. Live viewers share a gateway stream. The site link uses UDP 8555 for WebRTC and needs no inter-site TURN service.
+- [Backup and restore](docs/BACKUPS.md) packages application configuration, keys and the SQLite snapshot. Download on demand or schedule an SMB copy with retention. An empty password requires explicit confirmation. Restore validates first, restarts into review and waits for administrator approval. Keep video, external certificates and deployment files separately.
+- [Home Assistant](docs/HOME-ASSISTANT.md) adds a local custom integration with optional media, PTZ and recording controls. Trigger labelled events, monitor the recorder, watch the recorder feed with native WebRTC and play archived clips. The Home Assistant player is receive-only. Akealens still supports talkback.
+- Reduce Pi overhead with a bounded loopback health check, watched recording inventories and reuse of validated media across a local rename. Preserve fallback scans and checks for pending files.
+- Keep database schema 21. Exercise native upgrades from Beta 7 through Beta 13. After a restore, reauthorize external integrations and re-enter any scheduled backup password.
+
 # Akealens 1.0.0 - Build 26Q4.1-beta.13
 
 - Reuse unchanged timeline revisions within the same access scope. Limit File View resource use across tabs and expire idle snapshots.

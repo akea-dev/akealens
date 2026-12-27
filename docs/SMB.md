@@ -1,5 +1,7 @@
 # SMB storage for Akealens Beta
 
+This page covers video storage. For automatic configuration snapshots use [Backup and restore](BACKUPS.md). Use separate folders and restrict access to the backup destination because a configuration file can contain credentials.
+
 The default is local. There is no NAS poller, mount, extra container, privilege or video conversion in this mode. The optional destination is shared by all cameras. Camera permissions still control playback through Akealens. Anyone with direct access to the share bypasses those permissions.
 
 ## Setup

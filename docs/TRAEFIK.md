@@ -1,8 +1,10 @@
 # Akealens behind an existing Traefik proxy
 
-Use [compose.traefik.yaml](../compose.traefik.yaml) for a **new Beta 13 installation** on the same Docker host as Traefik. You need Docker Compose v2, a shared Docker network, an HTTPS entry point, a certificate and a DNS name that points to Traefik. The example uses the Traefik file provider. No Docker socket is required in Akealens.
+Use [compose.traefik.yaml](../compose.traefik.yaml) for a **new Beta 14 installation** on the same Docker host as Traefik. You need Docker Compose v2, a shared Docker network, an HTTPS entry point, a certificate and a DNS name that points to Traefik. The example uses the Traefik file provider. No Docker socket is required in Akealens.
 
 For direct HTTP on a trusted LAN use [compose.lan.yaml](../compose.lan.yaml). For existing installations [back up the stopped service](../UPDATE.md) and keep your keys, data mount, network aliases and project name. Do not run a second instance on the same data directory.
+
+For [Federation](FEDERATION.md), allow the controller to POST to the edge at `/api/federation/v1` over HTTPS. Retain the Authorization header and set `TRUSTED_PROXY_IP` to the actual proxy address on the backend network. A LAN-only container with no proxy trust will reject requests even when TLS terminates successfully at Traefik. For [Home Assistant](HOME-ASSISTANT.md), limit service access to `/api/ha/v1/` and its subpaths. Do not expose the internal go2rtc API.
 
 ## Which address goes where?
 
@@ -20,11 +22,11 @@ Run `docker network ls` and `docker network inspect traefik` on the Docker host.
 
 ## 2. Configure Akealens
 
-Download the [Beta 13](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.13) template in a new directory.
+Download the [Beta 14](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.14) template in a new directory.
 
 ```sh
 umask 077
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.13/compose.traefik.yaml -o compose.yaml
+curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.14/compose.traefik.yaml -o compose.yaml
 ```
 
 | Field | Enter |

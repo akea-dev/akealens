@@ -2,14 +2,20 @@
 
 [Project overview](../README.md) · [Updates and rollback](../UPDATE.md) · [Remote access](../TURN-SETUP.md) · [Validation](VALIDATION.md)
 
+## Optional features after initial sign-in
+
+- Create or [restore a configuration backup](BACKUPS.md) as administrator. On a replacement host create a bootstrap administrator first and keep cameras isolated until review completes.
+- [Pair a remote site](FEDERATION.md) with a private HTTPS route and an explicit sharing policy. The [editable network diagram](diagrams/federation.drawio) includes the two-site test layout.
+- [Install the Home Assistant component](HOME-ASSISTANT.md) on Home Assistant. Start with a single monitored camera. Test the browser route to Akealens before granting live video.
+
 ## Choose your installation
 
 **First time?** Follow the [home setup guide](QUICKSTART.md) from download to playback.
 
 | Deployment | Start here |
 | --- | --- |
-| Trusted LAN, direct HTTP (Beta 13) | [Single Compose file](IMAGES.md#single-file-lan-setup-beta-13) with a private host IP and an initial password |
-| Existing Traefik network (Beta 13) | [Traefik template and HTTPS route](TRAEFIK.md) |
+| Trusted LAN, direct HTTP (Beta 14) | [Single Compose file](IMAGES.md#single-file-lan-setup-beta-14) with a private host IP and an initial password |
+| Existing Traefik network (Beta 14) | [Traefik template and HTTPS route](TRAEFIK.md) |
 | Published image with HTTPS proxy | [Docker Compose without Git](IMAGES.md#new-installation-without-git) |
 | Existing installation | [Update and restore](../UPDATE.md) |
 | Build from source with an HTTPS proxy | Follow the steps below |

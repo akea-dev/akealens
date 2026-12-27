@@ -2,6 +2,8 @@
 
 Akealens shares selected local cameras with Home Assistant. Recording runs independently. Home Assistant polls one endpoint per installation every five seconds and requests images and recordings on demand. It needs access to the Akealens web address. For live WebRTC the viewing device also needs access to the Akealens LAN address on UDP 8555. No camera credentials, direct connections to individual cameras, MQTT broker or cloud account are required.
 
+[Pi measurements and validation limits](HA-VALIDATION.md)
+
 ## Connect an installation
 
 1. In Akealens, sign in as an administrator and open **Settings → Home Assistant**. Select **Monitor** for each local camera you wish to share. Grant **Control**, **Media** and **PTZ** independently where needed. Create the token and copy it now. It is displayed only once.

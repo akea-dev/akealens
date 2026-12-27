@@ -4,6 +4,13 @@ See the [December 16, 2026 reliability audit](AUDIT-2026-12-16.md) for the WSL r
 
 [Installation](INSTALLATION.md) · [Remote access and security tests](../TURN-SETUP.md) · [Update/rollback](../UPDATE.md)
 
+## Beta 14 checks
+
+- On two sites, verify [pairing and network routes](FEDERATION.md), delayed discovery, restricted users, concurrent playback, microphone permissions, archive range requests, revocation and recovery from an unreachable site. Verify local recording continues with the peer offline.
+- Run `GO2RTC=/path/to/go2rtc bash tests/federation/run.sh` on a Linux host with user and network namespaces, FFmpeg, iproute2, Python dependencies and Playwright Chromium. The isolated test sends synthetic video and silent PCMA and checks shared producers and teardown.
+- Exercise both [configuration backup](BACKUPS.md) formats, SMB failures, retention, invalid imports and recovery on isolated working copies. Always retain the stopped snapshot. Check access and clip continuity after review.
+- Follow the [Home Assistant test report](HA-VALIDATION.md) and repeat the measurements with local hardware. Include alert transitions, a disconnected HA host, two simultaneous viewers and loss of permissions during use.
+
 ## Beta 13 checks
 
 - Refresh an unchanged timeline, then change its access scope. Check independent File View tabs, expiry and resource limits.
