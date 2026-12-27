@@ -1,4 +1,5 @@
 {
+  "integrity_scope": "Only reported motion is checked. Even with 24/7 recording, times without reports are unchecked.",
   "camera_system_default": "System default",
   "recording_policy_continuous": "Continuous recording (24/7)",
   "continuous_global": "Continuous recording applies to all enabled cameras. Individual settings are preserved.",
@@ -1057,8 +1058,8 @@
   "ui_integrity_unverified_help": "The available evidence contains no missing video. Some expected recordings are still unverified.",
   "ui_integrity_checking": "Checking recent recordings",
   "ui_integrity_checking_help": "Akealens is still waiting for some recordings to be saved or checked.",
-  "ui_integrity_no_motion": "No recordings to verify yet",
-  "ui_integrity_verified": "All expected recordings verified",
+  "ui_integrity_no_motion": "No motion reports in this period",
+  "ui_integrity_verified": "Video verified for all reported motion events",
   "ui_integrity_historical": "Results from before monitoring was paused",
   "ui_integrity_expected_verified": "Complete recordings",
   "ui_integrity_partial": "Incomplete",

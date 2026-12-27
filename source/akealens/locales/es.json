@@ -1,4 +1,5 @@
 {
+  "integrity_scope": "Solo se comprueban los movimientos notificados. Los periodos sin avisos no se verifican ni con grabación continua.",
   "camera_system_default": "Valor del sistema",
   "recording_policy_continuous": "Grabación continua (24/7)",
   "continuous_global": "La grabación continua se aplica a todas las cámaras activas. Se conservan los ajustes individuales.",
@@ -1057,8 +1058,8 @@
   "ui_integrity_unverified_help": "Los datos disponibles no muestran vídeos que falten. Quedan grabaciones esperadas por verificar.",
   "ui_integrity_checking": "Comprobando grabaciones recientes",
   "ui_integrity_checking_help": "Algunas grabaciones todavía deben guardarse o verificarse.",
-  "ui_integrity_no_motion": "Aún no hay grabaciones que verificar",
-  "ui_integrity_verified": "Se verificaron todas las grabaciones esperadas",
+  "ui_integrity_no_motion": "Sin avisos de movimiento en este periodo",
+  "ui_integrity_verified": "Vídeo verificado para todos los movimientos notificados",
   "ui_integrity_historical": "Resultados anteriores a la pausa de la supervisión",
   "ui_integrity_expected_verified": "Grabaciones completas",
   "ui_integrity_partial": "Incompletas",

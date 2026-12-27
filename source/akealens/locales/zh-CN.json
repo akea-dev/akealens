@@ -1,4 +1,5 @@
 {
+  "integrity_scope": "仅检查已报告的移动事件。即使开启全天录像，也不会检查没有报告的时段。",
   "camera_system_default": "系统默认值",
   "recording_policy_continuous": "全天候录像 (24/7)",
   "continuous_global": "所有已启用的摄像机均全天候录像。各摄像机的单独设置将保留。",
@@ -1057,8 +1058,8 @@
   "ui_integrity_unverified_help": "现有证据中未发现录像缺失，仍有部分应有的录像尚未核实。",
   "ui_integrity_checking": "正在检查近期录像",
   "ui_integrity_checking_help": "Akealens 正在等待部分录像保存或检查完毕。",
-  "ui_integrity_no_motion": "暂无录像需要核实",
-  "ui_integrity_verified": "所有应有的录像均已核实",
+  "ui_integrity_no_motion": "此时段没有移动报告",
+  "ui_integrity_verified": "所有已报告移动事件的录像均已验证",
   "ui_integrity_historical": "暂停检查之前的结果",
   "ui_integrity_expected_verified": "完整录像",
   "ui_integrity_partial": "不完整",

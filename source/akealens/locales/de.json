@@ -1,4 +1,5 @@
 {
+  "integrity_scope": "Geprüft werden nur gemeldete Bewegungen. Auch bei 24/7-Aufnahme bleiben Zeiten ohne Meldungen ungeprüft.",
   "camera_system_default": "Systemstandard",
   "recording_policy_continuous": "Daueraufzeichnung (24/7)",
   "continuous_global": "Die Daueraufzeichnung gilt für alle aktivierten Kameras. Individuelle Einstellungen bleiben gespeichert.",
@@ -1057,8 +1058,8 @@
   "ui_integrity_unverified_help": "Die verfügbaren Daten zeigen keine fehlenden Videos. Einige erwartete Aufnahmen sind noch ungeprüft.",
   "ui_integrity_checking": "Aktuelle Aufnahmen werden geprüft",
   "ui_integrity_checking_help": "Einige Aufnahmen werden noch gespeichert oder geprüft.",
-  "ui_integrity_no_motion": "Noch keine Aufnahmen zur Prüfung",
-  "ui_integrity_verified": "Alle erwarteten Aufnahmen geprüft",
+  "ui_integrity_no_motion": "Keine Bewegungsmeldungen in diesem Zeitraum",
+  "ui_integrity_verified": "Video für alle gemeldeten Bewegungen geprüft",
   "ui_integrity_historical": "Ergebnisse aus der Zeit vor der Pause",
   "ui_integrity_expected_verified": "Vollständige Aufnahmen",
   "ui_integrity_partial": "Unvollständig",

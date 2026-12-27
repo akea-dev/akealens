@@ -1,4 +1,5 @@
 {
+  "integrity_scope": "Seuls les mouvements signalés sont vérifiés. Même en continu, les périodes sans signalement ne sont pas vérifiées.",
   "camera_system_default": "Valeur système",
   "recording_policy_continuous": "Enregistrement continu (24/7)",
   "continuous_global": "L’enregistrement continu s’applique à toutes les caméras actives. Les réglages individuels sont conservés.",
@@ -1057,8 +1058,8 @@
   "ui_integrity_unverified_help": "Les éléments disponibles ne montrent pas de vidéo manquante. Certains enregistrements attendus restent à vérifier.",
   "ui_integrity_checking": "Vérification des enregistrements récents",
   "ui_integrity_checking_help": "Certains enregistrements attendent encore d’être sauvegardés ou vérifiés.",
-  "ui_integrity_no_motion": "Aucun enregistrement à vérifier pour le moment",
-  "ui_integrity_verified": "Tous les enregistrements attendus ont été vérifiés",
+  "ui_integrity_no_motion": "Aucun mouvement signalé sur cette période",
+  "ui_integrity_verified": "Vidéo vérifiée pour tous les mouvements signalés",
   "ui_integrity_historical": "Résultats antérieurs à la mise en pause de la surveillance",
   "ui_integrity_expected_verified": "Enregistrements complets",
   "ui_integrity_partial": "Incomplets",

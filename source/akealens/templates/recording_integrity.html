@@ -36,7 +36,7 @@
       'ui_integrity_unverified_help' if episodes.covered else 'integrity_verification_unavailable' %}
 {% elif alerts and alerts.acknowledged %}
   {% set tone, icon, headline, hint = 'healthy', 'check_circle_outline', 'ack_clean', 'ack_history' %}
-{% elif waiting and not (alerts and episodes.covered) %}
+{% elif waiting %}
   {% set tone, icon, headline, hint = 'neutral', 'schedule', 'ui_integrity_checking', 'ui_integrity_checking_help' %}
 {% elif not expected %}
   {% set tone, icon, headline, hint = 'neutral', 'info_outline', 'ui_integrity_no_motion', 'integrity_insufficient' %}
@@ -69,6 +69,7 @@
     </dl>
     {% endif %}
   </div>
+  <p class="diagnostic-note">{{ t('integrity_scope') }}</p>
   <p class="diagnostic-note">{{ t('alert_policy') }}</p>
   {% if alerts and alerts.acknowledged %}
     <a href="{{ url_for('setup_checks',tab='recording',days=integrity.days,camera=integrity.camera,show='all',_anchor='incidents') }}">{{ t('ack_done') }} ({{ alerts.acknowledged }}) · {{ t('integrity_all_events') }}</a>

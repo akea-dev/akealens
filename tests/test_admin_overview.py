@@ -902,6 +902,7 @@ class AdminOverview(unittest.TestCase):
                     html = self.admin.get('/diagnostics?tab=recording').get_data(as_text=True)
                 self.assertIn(f'data-integrity-result="{headline}"', html)
                 self.assertIn('<details class="check-details" id="integrity-history">', html)
+                self.assertIn(CATALOGS['en']['integrity_scope'], html.split('<body', 1)[1])
                 self.assertNotIn('100%', html)
                 if 'unknown' in episodes:
                     self.assertIn('<dd>34 / 36</dd>', html)

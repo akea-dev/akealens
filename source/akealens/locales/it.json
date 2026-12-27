@@ -1,4 +1,5 @@
 {
+  "integrity_scope": "Si verificano solo i movimenti segnalati. Anche con la registrazione continua, i periodi senza segnalazioni non vengono verificati.",
   "camera_system_default": "Predefinito di sistema",
   "recording_policy_continuous": "Registrazione continua (24/7)",
   "continuous_global": "La registrazione continua vale per tutte le telecamere attive. Le impostazioni individuali vengono conservate.",
@@ -1057,8 +1058,8 @@
   "ui_integrity_unverified_help": "I dati disponibili non mostrano video mancanti. Alcune registrazioni attese restano da verificare.",
   "ui_integrity_checking": "Verifica delle registrazioni recenti",
   "ui_integrity_checking_help": "Alcune registrazioni devono ancora essere salvate o verificate.",
-  "ui_integrity_no_motion": "Nessuna registrazione da verificare per ora",
-  "ui_integrity_verified": "Tutte le registrazioni attese sono state verificate",
+  "ui_integrity_no_motion": "Nessun movimento segnalato in questo periodo",
+  "ui_integrity_verified": "Video verificato per tutti i movimenti segnalati",
   "ui_integrity_historical": "Risultati precedenti alla sospensione del monitoraggio",
   "ui_integrity_expected_verified": "Registrazioni complete",
   "ui_integrity_partial": "Incomplete",
