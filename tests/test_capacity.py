@@ -63,6 +63,27 @@ class CapacityTest(unittest.TestCase):
         self.assertIsNone(noisy['recommended'])
         self.assertEqual(noisy['bound'], 'partial')
 
+    def test_effective_workload_and_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self.state(Path(tmp))
+            camera = dict(id=1, host='cam', port=554, stream='main', recording={}, password_enc='secret')
+            state['db'].all_enabled_cameras = lambda: [camera, dict(camera, id=2, recording={})]
+            manager = Benchmark(state)
+            before = manager.camera_signature()
+            camera['recording'].update(motion_events='Continuous')
+            mixed = manager.camera_signature()
+            self.assertNotEqual(before, mixed)
+            camera['recording']['motion_pre_seconds'] = 99
+            self.assertEqual(mixed, manager.camera_signature())
+            state['settings'].save(dict(motion_events='Continuous'))
+            continuous = manager.camera_signature()
+            self.assertNotEqual(mixed, continuous)
+            state['settings'].save(dict(max_clip_seconds=60))
+            self.assertNotEqual(continuous, manager.camera_signature())
+            state['settings'].save(dict(motion_events='IsMotion', max_clip_seconds=120, log_keep=False))
+            self.assertEqual(mixed, manager.camera_signature())
+            self.assertNotIn('secret', json.dumps(manager.workload()))
+
     def test_resource_change_stales_a_saved_estimate(self):
         with tempfile.TemporaryDirectory() as tmp:
             manager = Benchmark(self.state(Path(tmp)))

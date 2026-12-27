@@ -32,7 +32,7 @@ STREAMS = {
 }
 RUN_LIMIT = {'quick': 15 * 60, 'full': 35 * 60}
 TELEMETRY_TIMEOUT = 14  # The worker publishes a checkpoint about every six seconds.
-BUILD = 4  # increment when workload/threshold definitions change
+BUILD = 5  # increment when workload/threshold definitions change
 WORK = '.akealens-capacity-work'
 WORK_MARKER = '.akealens-capacity-test'
 FIXTURE_DIR = Path(__file__).resolve().parent.parent
@@ -155,14 +155,33 @@ class Benchmark:
         self.parent_run = None
 
     def camera_signature(self):
+        signature, workload = self.workload()
+        return signature, len(workload['cameras'])
+
+    def workload(self):
         # An opaque fingerprint detects camera and recorder changes without persisting credentials.
         cameras = self.state['db'].all_enabled_cameras()
         current = [(c['id'], c['host'], c['port'], c['stream']) for c in cameras]
         settings = self.settings
-        inputs = (BUILD, sorted(current), str(settings.local_root), str(settings.data_dir),
-                  settings.recording_signature(), settings.ram_buffer_enabled, settings.ram_buffer_mib,
+        defaults = settings.snapshot()
+        profiles = []
+        for camera in sorted(cameras, key=lambda c: c['id']):
+            effective = defaults if defaults['motion_events'] == 'Continuous' else {
+                **defaults, **(camera.get('recording') or {})}
+            mode = effective['motion_events']
+            profiles.append(dict(id=camera['id'], mode=mode,
+                                 pre=0 if mode == 'Continuous' else effective['motion_pre_seconds'],
+                                 post=0 if mode == 'Continuous' else effective['motion_post_seconds']))
+        nas = self.state.get('nas')
+        cfg = nas.config if nas and nas.active else {}
+        workload = dict(cameras=profiles, segment=defaults['buffer_segment_seconds'],
+                        rotation=defaults['max_clip_seconds'], storage=cfg.get('mode', 'local'),
+                        simulated='IsMotion', pre=defaults['motion_pre_seconds'], post=defaults['motion_post_seconds'])
+        inputs = (BUILD, sorted(current), str(settings.local_root), str(settings.data_dir), workload,
+                  tuple(cfg.get(k) for k in ('host', 'share', 'folder', 'overflow', 'require_encryption')),
+                  settings.disk_min_free_gb, settings.ram_buffer_enabled, settings.ram_buffer_mib,
                   resource_signature(settings))
-        return hashlib.sha256(repr(inputs).encode()).hexdigest(), len(cameras)
+        return hashlib.sha256(repr(inputs).encode()).hexdigest(), workload
 
     def result_path(self, quality):
         return self.settings.data_dir / f'capacity-result-{quality}.json'
@@ -228,13 +247,14 @@ class Benchmark:
         with self.lock:
             if self.thread and self.thread.is_alive():
                 return False
-            signature, count = self.camera_signature()
+            signature, workload = self.workload()
+            count = len(workload['cameras'])
             lock = self.acquire_lock()
             if lock is None:
                 return False
             try:
                 self.parent_run = dict(schema=1, build=BUILD, profile=profile, quality=quality,
-                                       signature=signature, real=count,
+                                       signature=signature, real=count, workload=workload,
                                        configured=self.state['db'].camera_count(), started=time.time(),
                                        status='running', stages=[], simulated=0, stage=0, phase='baseline')
                 self.stop.clear()
