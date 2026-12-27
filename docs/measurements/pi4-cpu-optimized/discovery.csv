@@ -1,0 +1,13 @@
+revision,files,case,calls,enumerations,cpu_ms_per_call
+95412e3,5,quiet,40,40,0.67918
+95412e3,5,notifications,120,120,0.61801
+95412e3,32,quiet,40,40,3.71843
+95412e3,32,notifications,120,120,3.12232
+95412e3,300,quiet,40,40,27.10799
+95412e3,300,notifications,120,120,27.10558
+678b205,5,quiet,40,0,0.13281
+678b205,5,notifications,120,0,0.10962
+678b205,32,quiet,40,0,0.21100
+678b205,32,notifications,120,0,0.21326
+678b205,300,quiet,40,0,1.68944
+678b205,300,notifications,120,0,1.66066

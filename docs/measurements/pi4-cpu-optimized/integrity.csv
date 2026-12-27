@@ -1,0 +1,5 @@
+run,camera,files,within_file_gap_annotations,largest_annotation_ms,uncertain_joins,skips,adjacent_file_boundaries,sequence_verified,largest_boundary_delta_ms
+beta13,1,6,0,0,174,0,5,5,14.645
+beta13,2,6,12,18.367,148,0,5,5,21.100
+optimized,1,6,0,0,173,0,5,5,16.644
+optimized,2,6,7,53.622,156,0,5,4,19.990
