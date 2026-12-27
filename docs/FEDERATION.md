@@ -1,0 +1,53 @@
+# Federation over a private network
+
+Federation is optional. Install the same Akealens image on both sites. Basel is the controller in this example and Thailand shares selected cameras. Both sites keep their own accounts, cameras, recordings, retention rules, keys and storage. Neither database is replicated. Removing a pairing leaves recordings in place.
+
+A viewer signs in to Basel. Basel requests the selected camera's data from Thailand, using the site ID as well as the camera number. Camera 1 can exist independently at both sites. The browser needs no route to Thailand. The controller never needs the camera password, camera address, or NAS credentials.
+
+## Network checklist
+
+Provide private routing, for example through a VPN managed by the operator. Check reachability from the controller container, including any Docker subnet overlaps. Synchronize the clocks on both hosts. Assign each installation its own local IANA time zone using `TZ`, for example `Europe/Zurich` and `Asia/Bangkok`.
+
+| Source | Destination | Required for |
+| --- | --- | --- |
+| Basel controller | Thailand private IPv4, TCP 443 or configured HTTPS port | Discovery, authentication, signaling, PTZ, calendar, timeline, previews, MP4 playback, exports and receive-only HLS |
+| Basel gateway | Thailand private IPv4, UDP 8555 with return traffic | Direct WebRTC live audio/video and talkback |
+| Browser | Basel only | Existing [LAN live streaming](LIVE-STREAMING.md) or [external access](../TURN-SETUP.md) |
+
+There is no inter-site TURN server. Thailand needs no public DNS record or inbound Internet port. Restrict the two private paths to the controller's VPN source. The edge address entered in Basel must also be Thailand's advertised `GO2RTC_LAN_IP` and must reach the published UDP port on the same address. Configure the VPN to route that address. HTTPS success alone cannot test the UDP path. Leave go2rtc administration and RTSP on loopback. Camera listeners and camera callback port 8081 stay local.
+
+Use HTTPS for both admin interfaces and for the browser microphone. The receiving site must recognize the connection as HTTPS. A plain HTTP LAN installation needs an HTTPS endpoint, for example a [private Traefik router](TRAEFIK.md). Configure `TRUSTED_PROXY_IP` and `TRUSTED_PROXY_HOPS` for the actual proxy. Forward `POST /api/federation/v1` unchanged, including the Authorization header, original scheme and request length. Avoid browser login redirects, response buffering and body logging on that path. Do not expose backend port 8080.
+
+## Pair two installations
+
+1. Sign in as administrator in Thailand and open **Settings → Federation**. Under **Share local cameras**, enter the name of this site and select the cameras and actions to share. Generate a pairing code. Send it and the displayed site ID securely to the Basel administrator. Each code is single-use, valid for five minutes. Generating a new code replaces the previous one.
+2. In Basel open **Settings → Federation → Add remote site**. Enter Basel's own name, Thailand's private IPv4 address, the HTTPS hostname used by its certificate or proxy and the code. The hostname is used for TLS and the HTTP Host header. The socket always connects to the supplied IP. Leaving the hostname blank requires an IP certificate or a verified pin. Only RFC 1918 addresses and ports 443 or 1024–65535 are accepted.
+3. By default the controller checks the certificate chain and hostname using its system trust store. With a self-signed or private certificate, enter the SHA-256 fingerprint of the actual server leaf certificate under **Advanced**. Obtain it independently from the server administrator, for example using `openssl x509 -in server.crt -noout -fingerprint -sha256` on the server's certificate file. An explicit pin replaces chain and host validation with an exact certificate match. Akealens verifies it before sending sensitive data. A mismatched pin blocks the connection.
+4. Select **Verify site**. Compare the site ID with the value displayed in Thailand, check the name and endpoint, then confirm in the same signed-in browser. Both sites retain a protected pairing credential. The API uses signed requests with a timestamp, a fresh nonce and a short replay cache. It does not use browser cookies to authorize a peer.
+5. Review the discovered cameras. Basel administrators have access to the actions shared by Thailand. Other Basel accounts start without access. Expand each user, select a subset of the shared actions and save. Review grants again after changing the shared cameras.
+
+## Access and playback
+
+- Live access includes incoming audio. PTZ and microphone access each require live access plus their own grant. The camera must support the requested control. Set up the talkback secret locally in Thailand first. Microphone permission is requested at the browser's Basel origin.
+- Archive access allows playback and downloading the original authorized video bytes. Export additionally allows Akealens to assemble a new clip. Enable exports in Thailand and grant both privileges. A job belongs to the initiating viewer session and pairing. Existing export limits, checks and temporary storage apply in Thailand.
+- Open **Live View** in Basel, select the Thailand group and choose a camera. Live media starts on demand. HLS is receive-only. The calendar and export selection use the recording site's local day. The edge resolves local disk or [SMB](SMB.md) footage, with previews and HTTP range requests proxied through Basel.
+- The receiving site rechecks its grant on each operation. The controller checks the signed-in user's session and permissions. Removing a grant also blocks subsequent requests using a previously copied URL. In-flight streams recheck authorization. Video already delivered to a browser cannot be recalled.
+- Camera administration and recording deletion remain local. Federation does not run a second recorder or mirror the archive.
+
+## Operations and recovery
+
+Use **Refresh** to check HTTPS, API v1, authentication and camera discovery. The panel shows last successful contact in UTC, response time, software version, time zone, free local storage, camera states and recording segment health. It does not certify the audio path. Check live video, HLS fallback, microphone with an actual listener, archive seek and export separately.
+
+Inventory is held in memory and refreshed in the background when used, normally every 30 seconds. Cached grants expire after 75 seconds. A failed refresh immediately hides the inventory and retries back off to five minutes. Refresh manually to retry sooner. Reload Live View after reconnection or changing permissions. The controller supports up to 12 remote sites with up to 256 discovered cameras per site. API v1 rejects incompatible versions. A failed request never triggers a recording deletion or a scan of the other site's disk.
+
+- **403** — Check HTTPS proxy trust, certificate pin, clock synchronization, the sharing administrator's active role and both sets of grants.
+- **409** — Check API compatibility, camera state and media availability.
+- **503** — Check VPN routing, HTTPS identity and gateway availability. If only direct live media fails, inspect UDP 8555 and the advertised edge IP.
+- **Rotate or remove** — Revoke the incoming grant in Thailand and remove the outgoing site in Basel. Each action only changes its own installation and works offline. Pair again with a fresh code for a new credential, endpoint or leaf fingerprint. A normal certificate renewal with a trusted chain and unchanged hostname needs no new pin when pinning is disabled.
+- **Restore** — Configuration backups omit federation trust. Revoke the old relationship at the surviving site before pairing again. After an interrupted pairing, remove any incomplete relationship at both ends before retrying.
+
+The initial version uses an administrator-provided HTTPS endpoint. Automatic certificate provisioning, client certificate enrollment and VPN management are outside the application. Browser TURN credentials, camera authentication and site pairing credentials are separate.
+
+## Validation
+
+`tests/test_federation_sites.py` runs two isolated Flask installations over real loopback TLS with a temporary certificate. Tests cover scoped discovery, identity confirmation, replay rejection, revocation, range playback, previews, indexing and FFmpeg exports. PTZ and HLS producers are simulated in these tests. A real camera speaker, VPN impairments, NAS availability and long recording runs require separate field verification. See [Validation](VALIDATION.md).

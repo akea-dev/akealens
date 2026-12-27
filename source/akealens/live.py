@@ -16,7 +16,7 @@ import time
 import weakref
 from pathlib import Path
 
-from flask import abort, jsonify, redirect, request, session, url_for
+from flask import abort, g, jsonify, redirect, request, session, url_for
 
 from .cameras import safe_context
 from .ptz import move_camera, DIRECTIONS, oriented_direction
@@ -329,7 +329,11 @@ def register(app):
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as err:
             log.warning('live start failed for camera %s: %s', camera_id, type(err).__name__)
             return reply({'error': 'Live-Stream konnte nicht gestartet werden.'}, 503)
-        if not state['db'].session_can_view_camera(app.current_user()['id'], camera_id, session.get('sid')):
+        lease = g.get('federation_media_lease')
+        if lease is not None:
+            if lease.camera_id != camera_id or not lease.allowed():
+                abort(404)
+        elif not state['db'].session_can_view_camera(app.current_user()['id'], camera_id, session.get('sid')):
             abort(404)
         if not token:
             return reply({'error': 'Eine andere Kamera wird bereits live angezeigt.'}, 409)

@@ -1,0 +1,125 @@
+{% extends 'base.html' %}
+{% block title %}{{ f.title }} · Akealens{% endblock %}
+{% block page_title %}{{ f.title }}{% endblock %}
+{% macro fields(site='') %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{% if site %}<input type="hidden" name="site" value="{{ site }}">{% endif %}
+{% endmacro %}
+{% macro name() %}
+<label>{{ f.name }}<input class="form-control" maxlength="64" name="name" value="{{ fed.local_name }}" required></label>
+{% endmacro %}
+{% macro grants(cameras,selected,prefix='') %}
+<div class="settings-grid">
+{% for camera in cameras %}
+<fieldset class="settings-field">
+  <legend class="settings-label">{{ camera.name }}</legend>
+  <div class="nvr-button-group">
+    {% for action in camera.grants|default(actions) %}
+    <label class="settings-check"><input type="checkbox" name="{{ prefix }}camera-{{ camera.id }}" value="{{ action }}" {% if action in selected.get(camera.id|string,[]) %}checked{% endif %}>{{ f[action] }}</label>
+    {% endfor %}
+  </div>
+</fieldset>
+{% endfor %}
+</div>
+{% endmacro %}
+{% block content %}
+<section class="nvr-page settings-page">
+  {% set settings_tab='federation' %}{% include 'settings_nav.html' %}
+  {% if error %}<p class="alert alert-danger" role="alert">{{ f[error] }}</p>{% endif %}
+  {% if review %}
+  <div class="card app-card">
+    <h2 class="h5">{{ f.review }}</h2>
+    <p>{{ review.name }} · {{ review.site }}</p>
+    <p>HTTPS · {{ review.host }} · {{ review.ip }} · TCP {{ review.port }} · API v1</p>
+    {% if review.pin %}<p class="text-break">SHA-256 · {{ review.pin }}</p>{% endif %}
+    <form method="post">{{ fields() }}
+      <input type="hidden" name="ticket" value="{{ review.ticket }}">
+      <button class="btn btn-primary" name="operation" value="pair">{{ f.connect }}</button>
+    </form>
+  </div>
+  {% endif %}
+  {% if code %}
+  <div class="card app-card">
+    <h2 class="h5">{{ f.code }}</h2><p>{{ fed.local_name }} · {{ fed.config.site }}</p><p>{{ f.valid }}</p>
+    <input class="form-control" readonly value="{{ code }}" aria-label="{{ f.code }}" autocomplete="off">
+    <form method="post">{{ fields() }}<button class="btn btn-neutral btn-sm" name="operation" value="cancel">{{ f.cancel }}</button></form>
+  </div>
+  {% endif %}
+  {% for site,peer in fed.config.out.items() %}
+  {% set snap=snapshots.get(site,{}) %}
+  <section class="card app-card">
+    <div class="nvr-panel-heading">
+      <h2>{{ peer.name }} · {{ t('Online') if snap.ok else f.offline }}</h2>
+      <form method="post" class="nvr-button-group">
+        {{ fields(site) }}
+        <button name="operation" value="refresh" class="btn btn-neutral btn-sm">{{ t('Aktualisieren') }}</button>
+        <button name="operation" value="disconnect" class="btn btn-danger btn-sm">{{ f.disconnect }}</button>
+      </form>
+    </div>
+    <p class="settings-hint">HTTPS · {{ peer.host }} · {{ peer.ip }} · TCP {{ peer.port }} · API v1 · {{ site }}</p>
+    {% if snap.at %}<p class="settings-hint">{{ f.last }} · {{ timestamp(snap.at) }} UTC</p>{% endif %}
+    {% if snap.ok %}
+    <p>Akealens {{ snap.version }} · {{ snap.timezone }} · {{ snap.latency }} ms · {{ f.free }} {{ '%.1f'|format(snap.free / 1073741824) }} GiB</p>
+    <ul>{% for cam in snap.cameras.values() %}<li>{{ cam.name }} · {{ t(cam.status) }} · {{ t('health_segment') }} · {{ t('health_state_'~cam.segment) }} · {% for a in cam.grants %}{{ f[a] }}{% if not loop.last %}, {% endif %}{% endfor %}</li>{% endfor %}</ul>
+    {% if users and snap.cameras %}
+    <form method="post">
+      {{ fields(site) }}<p>{{ f.subset }}</p>
+      {% for user in users %}
+      <details><summary>{{ user.username }}</summary>
+      {{ grants(snap.cameras.values(),peer.grants.get(actor(user),{}),'u'~user.id~'-') }}</details>
+      {% endfor %}
+      <button name="operation" value="users" class="btn btn-primary">{{ t('Save') }}</button>
+    </form>
+    {% endif %}
+    {% elif snap.error %}<p class="text-muted">{{ f.failure }} ({{ snap.error }})</p>{% endif %}
+  </section>
+  {% endfor %}
+  {% for site,peer in fed.config['in'].items() %}
+  <section class="card app-card">
+    <div class="nvr-panel-heading">
+      <h2>{{ f.sharing }} · {{ peer.name }}</h2>
+      <form method="post">{{ fields(site) }}<button name="operation" value="revoke" class="btn btn-danger btn-sm">{{ f.revoke }}</button></form>
+    </div>
+    <p class="settings-hint">{{ site }}</p>
+    <form method="post">
+      {{ fields(site) }}{{ grants(rows,peer.grants) }}
+      <button name="operation" value="share" class="btn btn-primary">{{ t('Save') }}</button>
+    </form>
+  </section>
+  {% endfor %}
+  <div class="card app-card">
+    <h2 class="h5">{{ f.add }}</h2>
+    <p>{{ f.pair }}</p>
+    <form method="post" autocomplete="off">
+      {{ fields() }}
+      <div class="settings-grid">
+        {{ name() }}
+        <label>{{ f.ip }}<input class="form-control" name="ip" placeholder="10.0.0.10" required></label>
+        <label>{{ f.host }}<input class="form-control" name="host" placeholder="example.org"></label>
+        <label>{{ f.code }}<input class="form-control" name="code" type="password" autocomplete="off" required></label>
+      </div>
+      <details><summary>{{ t('settings_advanced') }}</summary>
+        <div class="settings-grid">
+          <label>HTTPS · TCP<input class="form-control" name="port" type="number" value="443" min="1" max="65535"></label>
+          <label>{{ f.pin }}<input class="form-control" name="pin" placeholder="SHA-256" maxlength="95"></label>
+        </div>
+        <p class="settings-hint">{{ f.verify }}</p>
+      </details>
+      <button name="operation" value="prepare" class="btn btn-primary">{{ f.review }}</button>
+    </form>
+  </div>
+  {% if rows %}
+  <div class="card app-card">
+    <h2 class="h5">{{ f.sharing }}</h2>
+    <p>{{ f.choose }}</p>
+    <form method="post">
+      {{ fields() }}{{ name() }}{{ grants(rows,{}) }}
+      <button name="operation" value="issue" class="btn btn-primary">{{ f.generate }}</button>
+    </form>
+    {% if fed.pairing and not code %}
+    <form method="post">{{ fields() }}<button class="btn btn-neutral" name="operation" value="cancel">{{ f.cancel }}</button></form>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
