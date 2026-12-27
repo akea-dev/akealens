@@ -12,6 +12,7 @@ import signal
 import subprocess
 import threading
 import time
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener, ProxyHandler
@@ -76,6 +77,20 @@ def wait_for_publisher(source):
         time.sleep(.1)
 
 
+class SiteCheck:
+    """Keep rechecking authority until go2rtc confirms the entire source is idle."""
+
+    def __init__(self, name, registration, allowed):
+        self.name = name
+        self.registration = registration
+        self.allowed = allowed
+        self.ready = float('inf')
+        self.idle = False
+
+    def __call__(self):
+        return self.allowed()
+
+
 class Gateway:
     def __init__(self, settings=None, turn=None):
         self.lock = threading.RLock()
@@ -84,7 +99,9 @@ class Gateway:
         self.thread = None
         self.registered = {}
         # One expiry per session and camera, independent of profile switches.
-        self.viewers: dict[tuple[int, int, str], float] = {}
+        self.viewers: dict[tuple[int, int | str, str], float] = {}
+        self.site_checks = {}
+        self.next_site_poll = 0
         self.enabled = settings.go2rtc_enabled if settings is not None else env_default('go2rtc_enabled')
         self.lan_ip = settings.go2rtc_lan_ip if settings is not None else env_default('go2rtc_lan_ip')
         self.turn = turn
@@ -115,6 +132,7 @@ class Gateway:
                 with self.lock:
                     self.registered.clear()
                     self.viewers.clear()
+                    self.site_checks.clear()
                     self.proc = subprocess.Popen(['/usr/local/bin/go2rtc', '-config', str(self.config)],
                                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                                  stderr=subprocess.DEVNULL, start_new_session=True)
@@ -150,8 +168,49 @@ class Gateway:
 
     def expire(self, now):
         with self.lock:
-            if any(deadline <= now for deadline in self.viewers.values()):
+            try:
+                revoked = any(not allowed() for allowed in self.site_checks.values())
+            except Exception:
+                revoked = True
+            if revoked or any(deadline <= now for deadline in self.viewers.values()):
                 self.revoke()
+                return
+            if not self.site_checks:
+                return
+        self._prune_sites(time.monotonic())
+
+    def _prune_sites(self, now):
+        # Per-viewer disconnection is ambiguous on a shared stream. Drop checks
+        # only for sources which had no consumers on two successive polls.
+        with self.lock:
+            process = self.proc
+            if process is None or now < self.next_site_poll:
+                return
+            candidates = [(key, check) for key, check in self.site_checks.items()
+                          if isinstance(check, SiteCheck) and check.ready <= now]
+            if not candidates:
+                return
+            self.next_site_poll = now + 10
+        # One bounded request per gateway. Hold no process or access lock during I/O.
+        try:
+            streams = json.loads(api('/api/streams', timeout=.5))
+        except (ValueError, OSError, HTTPException, RecursionError):
+            streams = None
+        with self.lock:
+            if self.proc is not process:
+                return
+            for key, check in candidates:
+                if self.site_checks.get(key) is not check:
+                    continue
+                entry = streams.get(check.name) if isinstance(streams, dict) else None
+                if (self.registered.get(check.name) is not check.registration or
+                        not isinstance(entry, dict) or entry.get('consumers', False) not in (None, [])):
+                    check.idle = False
+                elif check.idle:
+                    self.site_checks.pop(key)
+                    self.viewers.pop(key, None)
+                else:
+                    check.idle = True
 
     def revoke(self, user_id=None, camera_id=None, *, session_id=None, except_id=None):
         # Removing a stream name alone does not guarantee closure of HTTP SDP
@@ -163,6 +222,7 @@ class Gateway:
                 self._terminate()
                 self.registered.clear()
                 self.viewers.clear()
+                self.site_checks.clear()
 
     def close(self):
         self.stop.set()
