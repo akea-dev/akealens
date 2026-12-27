@@ -72,6 +72,15 @@
       {% endif %}
     {% endfor %}
   {% elif group == 'storage' %}
+    {% if backup_status is defined %}
+      {% set backups = backup_status() %}
+      {% if backups.enabled or backups.error %}
+      <p><a href="{{ url_for('backup_settings') }}">{{ bt('automatic') }}</a> ·
+        {% if backups.error %}<span data-health-state="failed">{{ backup_error(backups.error) }}</span>
+        {% else %}{{ bt('last') }} · {{ backups.last|session_date if backups.last else '–' }}{% endif %}
+      </p>
+      {% endif %}
+    {% endif %}
     {{ checks(health.checks.items()|selectattr('0', 'in', ('storage', 'buffer'))) }}
     {% if health.free is defined and health.free is not none %}
       <p>{{ t('capacity_memory_free_storage') }} {{ (health.free / 1073741824)|round(1) }} GiB · {{ t('capacity_memory_reserve') }} {{ health.reserve }} GiB</p>
