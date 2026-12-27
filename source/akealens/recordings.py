@@ -67,14 +67,24 @@ def episode_files(index, storage, episode, limit=None):
         cursor = cache.execute(
             'SELECT key,part,final FROM episode_parts WHERE episode=? ORDER BY part', (episode,))
         last = None
-        for count, (key, part, final) in enumerate(cursor, 1):
-            if limit and count > limit:
-                raise ValueError('too many files')
+        count = 0
+        for key, part, final in cursor:
             path = Path(key.rsplit('|', 3)[0])
             day = path.parent.name[-10:]
-            if (not NAME_RE.fullmatch(path.name) or date.fromisoformat(day).isoformat() != day or path.parent != storage._folder(day)
-                    or current_key(path) != key):
+            if (not NAME_RE.fullmatch(path.name) or date.fromisoformat(day).isoformat() != day
+                    or path.parent != storage._folder(day)):
                 raise ValueError('stale path')
+            actual = current_key(path)
+            if actual != key:
+                # A restored archive may still have a second hint for the old inode.
+                # Require the exact same part at this path under its current key.
+                if cache.execute('SELECT 1 FROM episode_parts WHERE key=? AND episode=? AND part=? AND final=?',
+                                 (actual, episode, part, final)).fetchone():
+                    continue
+                raise ValueError('stale path')
+            count += 1
+            if limit and count > limit:
+                raise ValueError('too many files')
             metadata = read_metadata(path)
             if (not metadata or metadata.get('episode_id') != episode or metadata['part'] != part
                     or metadata['final'] != bool(final) or (last and (last[1] or last[0]+1 != part))):

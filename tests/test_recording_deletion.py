@@ -60,6 +60,40 @@ class RecordingDeletion(unittest.TestCase):
         return cl.post(event['action_url'],json={'action':action,'identity':event['identity'],'confirm':True},
                        headers={'X-CSRF-Token':'test'} if csrf else {})
 
+    def test_restored_episode_requires_a_matching_current_index_entry(self):
+        from timeline_index import connect_index, store_duration, current_key
+        from recording_validation import Media, media_identity
+        episode = 'a'*32
+        at = datetime.fromisoformat(self.day+'T10:00:00').timestamp()
+        metadata = dict(version=1, episode_version=1, episode_id=episode, start=at, motion=at,
+                        requested_end=at+3, episode_start=at, part=0, final=True, continuous=True)
+        write_metadata(self.a, metadata)
+        old = current_key(self.a)
+        other = self.a.with_suffix('.copy')
+        shutil.copy2(self.a, other)
+        other.replace(self.a)
+        key = current_key(self.a)
+        self.assertNotEqual(old, key)
+        with closing(connect_index(self.index)) as cache, cache:
+            cache.execute('INSERT INTO episode_parts VALUES (?,?,0,1)', (old, episode))
+            cache.execute('INSERT INTO durations VALUES (?,?,?)', (key, 3, time.time()))
+            cache.execute('INSERT INTO episode_parts VALUES (?,?,0,1)', (key, episode))
+        event = self.get(self.a_client)['events'][0]
+
+        def scope():
+            return self.a_client.post(event['action_url'], json=dict(action='scope',
+                identity=event['identity'], episode=episode), headers={'X-CSRF-Token':'test'})
+
+        self.assertEqual(scope().get_json()['count'], 1)
+        with closing(connect_index(self.index)) as cache, cache:
+            cache.execute('DELETE FROM episode_parts WHERE key=?', (key,))
+        self.assertEqual(scope().status_code, 409)
+        self.assertTrue(store_duration(self.index, self.a, key, Media(3, ()), metadata, media_identity(self.a.stat())))
+        with closing(connect_index(self.index)) as cache:
+            self.assertEqual(cache.execute('SELECT key FROM episode_parts').fetchall(), [(key,)])
+            self.assertTrue(cache.execute('SELECT 1 FROM durations WHERE key=?', (current_key(self.b),)).fetchone())
+        self.assertEqual(scope().get_json()['count'], 1)
+
     def test_action_scope_is_episode_wide_and_rechecked(self):
         from timeline_index import connect_index
         midnight = datetime.fromisoformat('2024-10-02').timestamp()
