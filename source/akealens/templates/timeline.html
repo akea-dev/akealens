@@ -14,11 +14,11 @@
           <div class="nvr-camera-navigation">{{ shell_navigation() }}</div>
           <h1 id="nvr-camera-title" class="sr-only">{{ cameras[0].name if cameras else remote_cameras[0].name }}</h1>
           <label for="nvr-camera" class="sr-only">{{ t('Kamera') }}</label><select id="nvr-camera" class="form-control">
-          {% if remote_cameras and cameras %}<optgroup label="{{ local_site or t('local_cameras') }}">{% endif %}
+          {% if federation_active and cameras %}<optgroup label="{{ local_site or t('local_cameras') }}">{% endif %}
           {% for camera in cameras %}<option value="{{ camera.id }}" data-offline="{{ 1 if camera.offline else 0 }}"{% if camera.enabled is defined %} data-enabled="{{ 1 if camera.enabled else 0 }}"{% endif %} data-start="{{ url_for('live_start', camera_id=camera.id) }}" data-webrtc="{{ url_for('webrtc_offer', camera_id=camera.id) }}" data-ptz="{{ url_for('live_ptz', camera_id=camera.id) }}">{{ camera.name }}</option>{% endfor %}
-          {% if remote_cameras and cameras %}</optgroup>{% endif %}
+          {% if federation_active and cameras %}</optgroup>{% endif %}
           {% for site, group in remote_cameras|default([])|groupby('site') %}
-            <optgroup label="{{ group[0].site_name }}">
+            <optgroup data-site="{{ site }}" label="{{ group[0].site_name }}">
             {% for camera in group %}
               {% set prefix = '/federation/' ~ site %}
               {% set live_base = prefix ~ '/cameras/' ~ camera.id %}
@@ -109,7 +109,7 @@
             <span id="nvr-standard-legend"><i class="legend-recording"></i>{{ t("Aufzeichnung") }}</span><span><i class="legend-provisional"></i>{{ t("timeline_provisional") }}</span><span><i class="legend-empty"></i>{{ t("Keine Aufnahme") }}</span><span><i class="legend-approx"></i>{{ t("Zeit geschätzt") }}</span>{% if current_user().role=="admin" %}<span><i class="legend-deleted"></i>{{ t("recording_deleted") }}</span>{% endif %}</div>
           <div class="nvr-button-group"><button type="button" class="btn btn-neutral btn-sm" id="nvr-pan-left" aria-label="{{ t('Zeitfenster nach links') }}">←</button><button type="button" class="btn btn-neutral btn-sm" id="nvr-pan-right" aria-label="{{ t('Zeitfenster nach rechts') }}">→</button></div>
         </div>
-        {% if settings.daily_export_enabled or remote_export %}<div class="nvr-export" data-hours="{{ settings.max_export_hours }}" data-local="{{ 1 if settings.daily_export_enabled else 0 }}">
+        {% if settings.daily_export_enabled or federation_active %}<div class="nvr-export" data-hours="{{ settings.max_export_hours }}" data-local="{{ 1 if settings.daily_export_enabled else 0 }}"{% if not settings.daily_export_enabled %} hidden{% endif %}>
           <details class="export-range">
             <summary>{{ t('capacity_process_export') }} · <span id="export-summary"></span></summary>
             <div class="export-fields">
@@ -148,5 +148,6 @@
 <script defer src="{{ url_for('static', filename='episode.js') }}"></script>
 <script defer src="{{ url_for('static', filename='live-monitor.js') }}"></script>
 <script defer src="{{ url_for('static', filename='timeline.js') }}"></script>
-{% if settings.daily_export_enabled or remote_export %}<script defer src="{{ url_for('static', filename='daily-export.js') }}"></script>{% endif %}
+{% if settings.daily_export_enabled or federation_active %}<script defer src="{{ url_for('static', filename='daily-export.js') }}"></script>{% endif %}
+{% if federation_active %}<script defer src="{{ url_for('static', filename='federation-cameras.js') }}" data-inventory="{{ url_for('federation_inventory') }}"></script>{% endif %}
 {% endblock %}

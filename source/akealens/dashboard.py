@@ -104,9 +104,9 @@ def register(app):
             selected = request.args.get('camera',type=int) or request_preferences(uid).get('camera_id')
             cameras.sort(key=lambda c: c['id'] != selected)  # only owned camera IDs are considered
             fed = state.get("federation")
-            remote = fed.inventory(uid) if fed and fed.config['out'] else []
+            remote, paired, _ = fed.inventory_state(uid) if fed and fed.config['out'] else ([],False,False)
             return render_template("timeline.html", cameras=cameras, can_add_camera=can_add,
-                                   remote_export=any("export" in camera["grants"] for camera in remote),
+                                   federation_active=paired,
                                    remote_cameras=remote, local_site=fed.local_name if fed else '')
         from .timeline import archive_zone
         selected = request.args.get('camera',type=int)

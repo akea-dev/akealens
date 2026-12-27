@@ -411,15 +411,34 @@ class Federation:
         assigned = peer["grants"].get(_actor(user), {}).get(str(camera["id"]), ())
         return _actions(set(assigned).intersection(camera["grants"]))
 
-    def inventory(self, uid):
+    def _visible_sites(self, user):
+        if not user or not user["active"]:
+            return {}
+        return {
+            site: peer
+            for site, peer in self.config["out"].items()
+            if user["role"] == "admin" or peer["grants"].get(_actor(user))
+        }
+
+    def inventory_state(self, uid):
+        """Collect the visible cameras and refresh state in a single snapshot.
+
+        Background workers publish under this same lock, so a refresh started
+        here cannot finish between an empty inventory and the pending flag.
+        """
         user = self.db.user_by_id(uid)
         rows = []
-        for site, peer in self.config["out"].items():
-            for cam in self._snapshot(peer).values():
-                grants = self._grants(user, peer, cam)
-                if grants:
-                    rows.append(dict(cam, site=site, site_name=peer["name"], grants=grants))
-        return rows
+        with self.lock:
+            sites = self._visible_sites(user)
+            for site, peer in sites.items():
+                for cam in self._snapshot(peer).values():
+                    grants = self._grants(user, peer, cam)
+                    if grants:
+                        rows.append(dict(cam, site=site, site_name=peer["name"], grants=grants))
+            return rows, bool(sites), not self.checking.isdisjoint(sites)
+
+    def inventory(self, uid):
+        return self.inventory_state(uid)[0]
 
     def allowed(self, uid, site, cid, action):
         peer = self.config["out"].get(site)
@@ -443,6 +462,26 @@ def register(app):
     state = app.extensions["akealens"]
     fed = state["federation"] = Federation(state)
     register_archive(app, fed)
+
+    @app.get("/api/federation/inventory")
+    @app.login_required
+    def federation_inventory():
+        rows, active, pending = fed.inventory_state(app.current_user()["id"])
+        return {
+            "active": active,
+            "pending": pending,
+            "cameras": [
+                {
+                    "id": str(row["id"]),
+                    "site": row["site"],
+                    "siteName": row["site_name"],
+                    "name": row["name"],
+                    "enabled": row["enabled"],
+                    "grants": row["grants"],
+                }
+                for row in rows
+            ],
+        }
 
     @app.post(PATH)
     def federation_edge():

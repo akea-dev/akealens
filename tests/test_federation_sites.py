@@ -134,10 +134,46 @@ class FederationTest(unittest.TestCase):
                 page.route(
                     "**/vendor/hls/hls.min.js", lambda route: route.fulfill(path=os.environ["HLS_JS"])
                 )
-            page.goto(origin)
+            # Simulate a cold/expired cache and a slow site. No reload, duplicate
+            # request or local player replacement while discovery is pending.
+            self.fed.snapshots[site].update(valid=0, next=0)
+            started, release = threading.Event(), threading.Event()
+            refresh = self.fed.refresh
+
+            def delayed(remote):
+                started.set()
+                release.wait(15)
+                refresh(remote)
+
+            with patch.object(self.fed, "refresh", side_effect=delayed) as worker:
+                try:
+                    page.goto(origin)
+                    self.assertTrue(started.wait(1))
+                    self.assertEqual(page.locator("#nvr-camera option[data-site]").count(), 0)
+                    page.evaluate("window.originalVideo=document.getElementById('nvr-video')")
+                    self.assertTrue(self.client.get("/api/federation/inventory").json["pending"])
+                    self.assertEqual(self.viewer.get("/api/federation/inventory").json["cameras"], [])
+                finally:
+                    release.set()
+                expect(page.locator("#nvr-camera option[data-site]")).to_have_count(1, timeout=10000)
+                self.assertTrue(
+                    page.evaluate("window.originalVideo===document.getElementById('nvr-video')")
+                )
+                worker.assert_called_once()
             camera = page.locator("#nvr-camera")
             expect(camera).to_have_value("1")
             expect(page.locator(".nvr-export")).to_be_hidden()
+            # Returning to a long-idle tab also updates camera availability.
+            self.fed.snapshots[site].update(valid=0, next=0)
+            self.remote.db.set_camera_status(1, enabled=0, status="offline")
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            remote_option = page.locator("#nvr-camera option[data-site]")
+            expect(remote_option).to_have_attribute("data-enabled", "0", timeout=10000)
+            self.remote.db.set_camera_status(1, enabled=1, status="online")
+            self.fed.refresh(peer)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(remote_option).to_have_attribute("data-enabled", "1", timeout=10000)
+            self.assertTrue(page.evaluate("window.originalVideo===document.getElementById('nvr-video')"))
             camera.select_option(camera_value)
             expect(page.locator("#nvr-quality")).to_have_value("sd")
             expect(page.locator("#nvr-talk")).to_be_hidden()

@@ -338,7 +338,6 @@ document.addEventListener('DOMContentLoaded', () => {
     // A TURN cooldown follows WAN, never a newly confirmed direct LAN path.
     },remoteAccess?Math.max(1000,retryAt-performance.now()):Math.max(changed?1000:60000,lanRetryAt-performance.now()));
   }
-  const choices = Array.from($('camera').options);
   const selection = () => $('camera').selectedOptions[0].dataset;
   const permitted = key => !selection().site || selection().grants.split(' ').includes(key);
   let localQuality=$('quality').value;
@@ -386,6 +385,7 @@ document.addEventListener('DOMContentLoaded', () => {
     message('');
   }
   function updateOutages(ids){
+    const choices=Array.from($('camera').options);
     clearTimeout(offlineTimer);
     if(ids)for(const option of choices){
       if(option.dataset.site!==selection().site)continue;
