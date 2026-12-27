@@ -15,7 +15,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
   <script src="{{ url_for('static', filename='theme.js') }}"></script>
-  <script type="application/json" id="ui-messages">{{ ui_messages()|tojson }}</script>
+  <script type="application/json" id="ui-messages">{{ (ui_messages(true) if login_page|default(false) else ui_messages())|tojson }}</script>
   <script src="{{ url_for('static', filename='i18n.js') }}"></script>
 </head>
 <body>

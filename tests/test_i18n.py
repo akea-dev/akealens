@@ -91,7 +91,11 @@ def render_all():
                 assert '/set_language' in html
                 import re
                 catalog = re.search(r'<script type="application/json" id="ui-messages">(.*?)</script>', html, re.S)
-                assert json.loads(catalog.group(1)) == i18n.CATALOGS[lang]
+                expected = i18n.CATALOGS[lang]
+                if file.name == 'login.html':
+                    expected = {key: expected[key] for key in i18n.LOGIN_KEYS}
+                    assert len(catalog.group(1)) < 2048
+                assert json.loads(catalog.group(1)) == expected
                 assert f'data-ui-locale="{i18n.LANGUAGE_INFO[lang][1]}"' in html
                 assert i18n.t('Language') in html
                 if file.name=='dashboard.html':
