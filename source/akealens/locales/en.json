@@ -1,4 +1,6 @@
 {
+  "camera_connection": "Connection",
+  "camera_overview": "Overview",
   "nas_oldest": "Oldest recording awaiting upload",
   "nas_headroom": "Estimated local space for recordings",
   "export_staging": "Estimated local space for temporary copies and the MP4 exceeds available space. Export a shorter interval.",

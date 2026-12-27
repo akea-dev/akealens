@@ -870,3 +870,8 @@ body:has(#camera-credentials:is(:target,.is-selected)) :is(.shell-title,.shell-a
   .setup-page > .diagnostics-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 .settings-actions .btn { white-space: normal; overflow-wrap: anywhere; }
+
+.camera-sections { display:flex; flex-wrap:wrap; gap:.25rem 1rem; margin-block:.75rem; }
+.camera-sections a { display:inline-flex; align-items:center; min-height:2.75rem; overflow-wrap:anywhere; }
+.manage-detail [id] { scroll-margin-top:5rem; }
+.manage-detail button[type=submit] { white-space:normal; overflow-wrap:anywhere; }

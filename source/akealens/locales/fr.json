@@ -1,4 +1,6 @@
 {
+  "camera_connection": "Connexion",
+  "camera_overview": "Aperçu",
   "nas_oldest": "Plus ancien enregistrement à transférer",
   "nas_headroom": "Espace local estimé pour les enregistrements",
   "export_staging": "Espace local estimé insuffisant pour les copies temporaires et le MP4. Exportez une période plus courte.",

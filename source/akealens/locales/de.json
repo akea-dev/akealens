@@ -1,4 +1,6 @@
 {
+  "camera_connection": "Verbindung",
+  "camera_overview": "Übersicht",
   "nas_oldest": "Älteste Aufnahme im Upload-Rückstand",
   "nas_headroom": "Geschätzter lokaler Platz für weitere Aufnahmen",
   "export_staging": "Der geschätzte Platz für temporäre Kopien und die MP4-Datei reicht lokal nicht aus. Exportiere einen kürzeren Zeitraum.",

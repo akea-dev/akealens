@@ -340,13 +340,16 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   const choices = Array.from($('camera').options);
   let offlineTimer, waitingForCamera = false;
+  function disabledCamera(){
+    return $('camera').selectedOptions[0].dataset.enabled==='0';
+  }
   function selectedOffline(){
-    return $('camera').selectedOptions[0].dataset.offline==='1';
+    return disabledCamera() || $('camera').selectedOptions[0].dataset.offline==='1';
   }
   function waitForCamera(){
     stopLive();
     waitingForCamera=true;
-    placeholder(window.akealensT('camera_offline'),$('camera-title').textContent);
+    placeholder(window.akealensT(disabledCamera()?'Nicht aktiv':'camera_offline'),$('camera-title').textContent);
     $('live-stop').disabled=false;
     message('');
   }
@@ -359,7 +362,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if(names.length)offlineTimer=setTimeout(()=>updateOutages([]),15000);
     if(mode!=='live'||!liveWanted||document.hidden)return;
     if(selectedOffline()){
-      if(liveActive && !['webrtc','hls'].includes(liveTransport))waitForCamera();
+      if(liveActive && (disabledCamera() || !['webrtc','hls'].includes(liveTransport)))waitForCamera();
     }else if(waitingForCamera)startLive(false);
   }
   // A blocked audible autoplay should still leave a usable picture.
@@ -1352,6 +1355,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const url=`/api/timeline/${encodeURIComponent($('camera').value)}${mode==='archive'&&day?'?day='+encodeURIComponent(day):''}`;
       const known=!force && data?.revision ? (url.includes('?')?'&':'?')+'known='+encodeURIComponent(data.revision) : '';
       const r=await fetch(url+known,{credentials:'same-origin',cache:'no-store',signal:active.signal});if(r.redirected||r.status===401||r.status===403){if(token===requestToken){liveWanted=false;stopLive();stopPlayer();window.location.assign('/login');}return;}if(!r.ok)throw Error('HTTP');const fresh=await r.json();if(token!==requestToken)return;
+      if(typeof fresh.camera.enabled==='boolean'){
+        $('camera').selectedOptions[0].dataset.enabled=fresh.camera.enabled?'1':'0';
+      }
       updateOutages(fresh.camera.offline_ids||[]);
       pathChanged(fresh.remote_access,revision);
       if(fresh.revision && data?.revision===fresh.revision && !fresh.events){

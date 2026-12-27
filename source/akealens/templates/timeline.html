@@ -13,7 +13,7 @@
         <div class="nvr-camera-bar">
           <div class="nvr-camera-navigation">{{ shell_navigation() }}</div>
           <h1 id="nvr-camera-title" class="sr-only">{{ cameras[0].name }}</h1>
-          <label for="nvr-camera" class="sr-only">{{ t('Kamera') }}</label><select id="nvr-camera" class="form-control">{% for camera in cameras %}<option value="{{ camera.id }}" data-offline="{{ 1 if camera.offline else 0 }}" data-start="{{ url_for('live_start', camera_id=camera.id) }}" data-webrtc="{{ url_for('webrtc_offer', camera_id=camera.id) }}" data-ptz="{{ url_for('live_ptz', camera_id=camera.id) }}">{{ camera.name }}</option>{% endfor %}</select>
+          <label for="nvr-camera" class="sr-only">{{ t('Kamera') }}</label><select id="nvr-camera" class="form-control">{% for camera in cameras %}<option value="{{ camera.id }}" data-offline="{{ 1 if camera.offline else 0 }}"{% if camera.enabled is defined %} data-enabled="{{ 1 if camera.enabled else 0 }}"{% endif %} data-start="{{ url_for('live_start', camera_id=camera.id) }}" data-webrtc="{{ url_for('webrtc_offer', camera_id=camera.id) }}" data-ptz="{{ url_for('live_ptz', camera_id=camera.id) }}">{{ camera.name }}</option>{% endfor %}</select>
           <div class="nvr-camera-statuses">
             <span id="nvr-camera-status" class="nvr-status">{{ t('Status wird geladen') }}</span>
             <span id="nvr-recorder-status" class="nvr-status"></span>

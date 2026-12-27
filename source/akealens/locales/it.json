@@ -1,4 +1,6 @@
 {
+  "camera_connection": "Connessione",
+  "camera_overview": "Panoramica",
   "nas_oldest": "Registrazione meno recente in attesa di invio",
   "nas_headroom": "Spazio locale stimato per le registrazioni",
   "export_staging": "Spazio locale stimato insufficiente per le copie temporanee e il file MP4. Esporta un intervallo più breve.",

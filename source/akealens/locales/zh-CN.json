@@ -1,4 +1,6 @@
 {
+  "camera_connection": "连接",
+  "camera_overview": "概览",
   "nas_oldest": "等待上传的最早录像",
   "nas_headroom": "预计本地可用录像空间",
   "export_staging": "预计本地空间不足以存放临时副本和 MP4 文件。请缩短导出时间范围。",
