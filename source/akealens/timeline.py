@@ -559,6 +559,8 @@ def register(app):
                                 errors += 1
                                 unplaced.append({'title': path.name, 'url': ref, 'reason': 'recording_invalid', 'invalid': True, **action})
                             continue
+                        if metadata and metadata.get('triggers') and not deleted:
+                            action['triggers'] = metadata['triggers']
                         if metadata and metadata.get('episode_id'):
                             episode = metadata['episode_id']
                             action.update(file_day=ds, _signature=signature,

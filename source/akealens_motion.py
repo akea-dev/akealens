@@ -25,7 +25,7 @@ from akealens_storage.base import StorageError
 from akealens.application_log import history, PROPERTIES
 from durable_files import ensure_dir, publish, sync_dir, sync_file, write_json
 from akealens.quarantine import LOCK as quarantine_lock
-from timeline_metadata import metadata_path, read_metadata, valid_detections, write_metadata
+from timeline_metadata import metadata_path, read_metadata, valid_detections, valid_triggers, write_metadata
 from akealens_recorder import log
 from recording_buffer import disk_segments, segment_start
 from event_receipt import Receipt, local_receipt
@@ -42,6 +42,8 @@ from timeline_index import current_key, store_duration
 SUBSCRIPTION_SECONDS = 300
 MAX_UNQUALIFIED_SECONDS = 1800
 MAX_UNQUALIFIED_BYTES = 512 * 1024**2
+# An object identity cannot be supplied as the name of an ONVIF property.
+EXTERNAL_TRIGGER = object()
 
 WSSE = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
 WSU = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"
@@ -570,6 +572,7 @@ class Event:
     stop_reason: str | None = None
     # None means an event-triggered clip. An empty list is quiet 24/7 video.
     detections: list | None = None
+    triggers: list | None = None
 
 
 def detection_slice(rows, left, right):
@@ -755,6 +758,9 @@ def join(parts, out, drain=None):
 
 def event_segments(ctx, event, *, available=None, persistent_only=False):
     first, last = event.start - (ctx.pre if event.pre is None else event.pre), event.end
+    if event.triggers and event.triggers[-1][0] == last:
+        # With zero post-roll the triggering instant can coincide with a new GOP.
+        last = math.nextafter(last, math.inf)
     # The preceding continuous clip already contains any segment starting before the split.
     if available is None:
         available = segments(ctx)
@@ -923,6 +929,13 @@ def save_clip(ctx, event):
             while metadata['detections'] and len(json.dumps(metadata, separators=(',', ':'))) > 65536:
                 del metadata['detections'][-32:]
                 log.warning('Timeline marker limit reached for %s', ctx.name)
+        if event.triggers:
+            metadata['triggers'] = list(event.triggers)
+            # Retain measured timing evidence even during an automation storm.
+            while metadata['triggers'] and len(json.dumps(metadata, separators=(',', ':'))) > 65536:
+                metadata['triggers'].pop()
+            if not metadata['triggers']:
+                metadata.pop('triggers')
         write_metadata(target, metadata)
         paths = [path for _, path in excerpts]
         if ctx.drain:
@@ -1018,6 +1031,8 @@ def controller(ctx, events, stop, report=_ignore):
                 clip = Event(**item)
                 if clip.detections is not None and not valid_detections(clip.detections):
                     clip.detections = []
+                if not valid_triggers(clip.triggers):
+                    clip.triggers = None
                 if clip.episode_id is not None and (
                         not isinstance(clip.episode_id, str) or not re.fullmatch('[a-f0-9]{32}', clip.episode_id)
                         or type(clip.episode_start) not in (int, float) or not math.isfinite(clip.episode_start)
@@ -1080,6 +1095,8 @@ def controller(ctx, events, stop, report=_ignore):
                     ('start', 'end', 'episode_id', 'episode_start', 'part', 'final', 'pre', 'nominal')}
             if clip.detections is not None:
                 item['detections'] = clip.detections
+            if clip.triggers:
+                item['triggers'] = clip.triggers
             if clip.stop_reason:
                 item['stop_reason'] = clip.stop_reason
             return item
@@ -1271,10 +1288,17 @@ def controller(ctx, events, stop, report=_ignore):
                 log.warning("motion %s: %s expired after %ds without confirmation",
                             ctx.name, previous_source, ctx.motion_state_timeout)
 
-            if name is not None:
+            external = name is EXTERNAL_TRIGGER
+            initial = False
+            if external:
+                ctx = idle_policy(ctx, policy, details[0] if details else None)
+                if not ctx.continuous:
+                    policy.trigger(receipt)
+            elif name is not None:
                 values = details.pop() if len(details) == 3 else None
                 ctx = idle_policy(ctx, policy, values)
                 observed = policy.observe(receipt, name.lower(), value, *details)
+                initial = observed.kind == 'initial'
                 if observed.name in MOTION_SOURCES and observed.name != policy.source and observed.kind == 'transition':
                     log.debug("motion %s: ignored alternate source %s", ctx.name, observed.name)
             if previous_source != policy.source and policy.source:
@@ -1282,6 +1306,11 @@ def controller(ctx, events, stop, report=_ignore):
             if ctx.motion_watchdog is not None:
                 active = policy.active_receipt
                 ctx.motion_watchdog.confirm(policy.source, active.monotonic if active is not None else None)
+            if activity is not None:
+                person, person_receipt = policy.states.get(PERSON, (False, None))
+                activity.update_signals(policy.last_active is not None,
+                                        person and receipt.elapsed_since(person_receipt) < policy.timeout,
+                                        logical_now, initial)
 
             # Only real ONVIF observations drive the dashboard and watchdog.
             # Continuous video uses the same spool, journal and rotation as a
@@ -1308,11 +1337,14 @@ def controller(ctx, events, stop, report=_ignore):
                                   detections=[] if ctx.continuous else None)
                     history.event('recorder','Recording started' if episode.qualified else 'Motion detected',
                                   ctx,clip=event_id(event),pre=event.pre,
-                                  trigger='Continuous' if ctx.continuous else PROPERTIES.get(policy.source,'Unknown'))
-                    if not ctx.continuous:
+                                  trigger='Continuous' if ctx.continuous else 'External' if external
+                                  else PROPERTIES.get(policy.source,'Unknown'))
+                    if not ctx.continuous and not external:
                         report("motion", MotionReceipt(policy.source, episode.start))
                     changed = True
                 elif previous_end is not None and episode.end is None:
+                    if event.triggers and previous_active is None and policy.last_active is not None:
+                        report("motion", MotionReceipt(policy.source, policy.last_active))
                     history.event('recorder','Motion resumed',ctx,clip=event_id(event))
                 if ctx.continuous:
                     changed |= markers.update(event.detections, policy, receipt)
@@ -1320,7 +1352,8 @@ def controller(ctx, events, stop, report=_ignore):
                     history.event('recorder','Motion ended' if not episode.reason else 'Motion expired',
                                   ctx,clip=event_id(event),post=ctx.post,reason=episode.reason)
                 if episode.qualified and not event.qualified:
-                    history.event('recorder','Recording started',ctx,clip=event_id(event),trigger='IsPeople',pre=ctx.pre)
+                    history.event('recorder','Recording started',ctx,clip=event_id(event),
+                                  trigger='External' if external else 'IsPeople',pre=ctx.pre)
                     for clip in staged:
                         clip.qualified = True
                         stage_or_queue(clip, now)
@@ -1347,6 +1380,10 @@ def controller(ctx, events, stop, report=_ignore):
                     # Close each 24/7 file independently for retention, deletion
                     # and download. Playback already joins adjacent episodes.
                     remaining = None
+                    next_triggers = None
+                    if event.triggers:
+                        next_triggers = [row for row in event.triggers if row[0] >= boundary]
+                        event.triggers = [row for row in event.triggers if row[0] < boundary]
                     if ctx.continuous:
                         event.final = True
                         remaining = markers.split(event, boundary)
@@ -1358,8 +1395,14 @@ def controller(ctx, events, stop, report=_ignore):
                                   episode_id=secrets.token_hex(16) if ctx.continuous else event.episode_id,
                                   episode_start=boundary if ctx.continuous else event.episode_start,
                                   part=0 if ctx.continuous else event.part + 1, pre=0, nominal=ctx.segment,
-                                  detections=remaining)
+                                  detections=remaining, triggers=next_triggers)
                     changed = True
+                if external:
+                    if event.triggers is None:
+                        event.triggers = []
+                    if len(event.triggers) < 128:
+                        event.triggers.append([logical_now, value])
+                        changed = True
                 # Keep protecting late GOPs while waiting for the successor.
                 end = episode.end if episode.end is not None else target
                 if spool and episode.end is None and logical_now >= target:
@@ -1622,6 +1665,11 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
                 ctx.storage.put(clip, f"{when:%Y-%m-%d}", title, metadata=metadata)
             if activity is not None:
                 activity.phase(id_, 'published', time.time())
+                if metadata:
+                    at, label = (metadata.get('triggers') or [(metadata['motion'], '')])[-1]
+                    if not activity.latest or at > activity.latest[1]['epoch']:
+                        activity.latest = (dest, dict(day=f"{when:%Y-%m-%d}", name=dest.name,
+                                                      epoch=at, label=label))
             # Optional cache I/O must never prevent publication or source cleanup.
             # Hard links retain the validated identity; copied or uncertain
             # files are checked by the bounded timeline worker instead.

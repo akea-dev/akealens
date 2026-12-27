@@ -32,6 +32,23 @@ class RecordingActivity:
         self.events = OrderedDict()
         self.work = OrderedDict()
         self.overflow = False
+        # One immutable snapshot per camera. No database writes on the
+        # recording thread, and no replay of old notifications after restart.
+        self.signals = (False, False, 0, 0)
+        self.latest = None
+
+    def update_signals(self, motion, person, now, initial):
+        before_motion, before_person, motion_at, person_at = self.signals
+        if motion and not before_motion and not initial:
+            motion_at = now
+        if person and not before_person and not initial:
+            person_at = now
+        self.signals = (motion, person, motion_at, person_at)
+
+    def is_recording(self, now):
+        with self.lock:
+            return any(item.phase in ('recording', 'postroll') and item.start <= now <= item.end
+                       for item in self.events.values())
 
     def track(self, id_, start, end, phase, now, episode=None):
         with self.lock:

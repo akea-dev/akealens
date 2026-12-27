@@ -85,6 +85,21 @@ class MotionPolicy:
             self.episode.end = at + self.post
             self.episode.reason = reason
 
+    def trigger(self, moment):
+        """An external pulse qualifies footage without changing ONVIF states.
+
+        A running camera episode has no deadline until motion stops. During
+        post-roll each pulse can only move the deadline forward.
+        """
+        self.receipt = local_receipt(moment)
+        at = self.receipt.wall
+        if self.episode is None:
+            self.episode = Episode(at, True, at + self.post, at)
+        else:
+            self.episode.qualified = True
+            if self.episode.end is not None:
+                self.episode.end = max(self.episode.end, at + self.post)
+
     def _clear_detection(self):
         self.states.clear()
         self.source = self.person_at = None

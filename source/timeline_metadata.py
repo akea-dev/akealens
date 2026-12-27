@@ -65,6 +65,13 @@ def valid_detections(rows):
         and row[0] < row[1] for row in rows)
 
 
+def valid_triggers(rows):
+    return isinstance(rows, list) and len(rows) <= 128 and all(
+        isinstance(row, list) and len(row) == 2 and type(row[0]) in (int, float)
+        and math.isfinite(row[0]) and isinstance(row[1], str)
+        and 0 < len(row[1]) <= 64 and row[1].isprintable() for row in rows)
+
+
 def read_metadata(path):
     try:
         p = metadata_path(path)
@@ -86,6 +93,8 @@ def read_metadata(path):
                 and type(raw.get('part')) is int and 0 <= raw['part'] < 2**63
                 and type(raw.get('final')) is bool):
             result.update({k: raw[k] for k in ('episode_version', 'episode_id', 'episode_start', 'part', 'final')})
+        if valid_triggers(raw.get('triggers')):
+            result['triggers'] = raw['triggers']
         if raw.get('continuous') is True:
             result['continuous'] = True
             if valid_detections(raw.get('detections')):
