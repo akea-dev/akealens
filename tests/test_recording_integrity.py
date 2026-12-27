@@ -231,6 +231,60 @@ class IntegrityTest(unittest.TestCase):
         self.monitor.reconcile()
         self.assertEqual(report()['covered'],1)
 
+    def test_continuous_clip_still_open_at_first_check_survives_restart(self):
+        cid = self.cameras[0]
+        ctx = self.ctx(cid, motion_events={'continuous'})
+        first = int(self.now + 20)
+        self.emit(ctx, first, 'IsMotion', True)
+        self.emit(ctx, first+2, 'IsMotion', False)
+        journal = ctx.data_dir / 'motion-journal.json'
+        clip = dict(start=first-10, end=first+290, pre=0, detections=[])
+        journal.write_text(json.dumps(dict(active=clip, pending=[])))
+        self.now = first + 215
+        self.monitor.reconcile()
+        episodes = lambda: self.monitor.report(cid,1,0,False)['episodes']
+        self.assertEqual(episodes()['pending'], 1)
+        self.assertFalse(self.monitor.report(cid,1,0,True,overview=True)['confirmed'])
+        self.monitor.checkpoint(self.monitor.interrupt_camera(cid, 'shutdown', self.now))
+        self.monitor.close()
+        self.now += 12
+        self.monitor = RecordingIntegrity({'db': self.db, 'settings': self.settings}, lambda: self.now)
+        self.monitor.start()
+        self.monitor.resume_camera(cid, self.now)
+        self.monitor.resume_camera(cid, self.now+2, media=True)
+        journal.write_text(json.dumps(dict(active=None, pending=[clip])))
+        self.now += 100
+        self.monitor.reconcile()
+        self.assertEqual(episodes()['pending'], 1)
+        _, samples = recording_segments(self.settings.data_dir/'fixture', duration=2)
+        self.video_segments(ctx,first,(0,2),samples[0])
+        self.assertTrue(save_clip(ctx,Event(first,first+4)))
+        journal.write_text(json.dumps(dict(active=None, pending=[])))
+        self.assertTrue(save_pending(ctx))
+        self.monitor.request_check(cid)
+        self.monitor.reconcile()
+        self.assertEqual(episodes()['covered'], 1)
+
+    def test_journal_wait_is_bounded_and_specific_to_an_unpublished_interval(self):
+        first = int(self.now + 20)
+        for cid, offset in zip(self.cameras, (0, 100)):
+            ctx = self.ctx(cid)
+            self.emit(ctx, first, 'IsMotion', True)
+            self.emit(ctx, first+2, 'IsMotion', False)
+            (ctx.data_dir / 'motion-journal.json').write_text(json.dumps(dict(
+                active=None, pending=[dict(start=first+offset, end=first+300)])))
+        self.now = first + 400
+        self.monitor.reconcile()
+        episodes = lambda i: self.monitor.report(self.cameras[i],1,0,False)['episodes']
+        self.assertEqual(episodes(0)['pending'], 1)
+        self.assertEqual(episodes(1)['missing'], 1)
+        self.now += 3700
+        self.monitor.reconcile()
+        self.assertEqual(episodes(0)['unknown'], 1)
+        self.now += 3601
+        self.monitor.reconcile()
+        self.assertEqual(episodes(0)['unknown'], 1)
+
     def test_disabled_drain_makes_no_observations(self):
         self.monitor.set_enabled(False)
         self.assertIsNone(self.monitor.interrupt_camera(self.cameras[0],'shutdown',self.now))
