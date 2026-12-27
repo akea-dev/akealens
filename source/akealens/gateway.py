@@ -231,7 +231,7 @@ class Gateway:
         if self.thread:
             self.thread.join(timeout=5)
 
-    def source(self, ctx, camera_id, quality='hd', password=None):
+    def source(self, ctx, camera_id, quality='hd', password=None, *, recorder_only=False):
         if not self.enabled:
             raise RuntimeError('disabled')
         name = f'camera_{int(camera_id)}_{quality}'
@@ -244,6 +244,10 @@ class Gateway:
         else:
             # Prefer camera H264 without transcoding; convert AAC only when WebRTC needs Opus.
             source = resolve(ctx, quality.upper())
+            # HA must never fall back to dialing a second camera stream,
+            # even while a recorder restarts or the configured profile changes.
+            if recorder_only and not re.fullmatch(r'rtsp://127[.]0[.]0[.]1:8554/recorder_[0-9]+#backchannel=0', source):
+                raise RuntimeError('recorder feed unavailable')
             wait_for_publisher(source)
             sources = [source, f'ffmpeg:{name}#audio=opus']
         with self.lock:

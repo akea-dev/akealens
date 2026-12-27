@@ -78,6 +78,9 @@
       {% endfor %}
     {% endwith %}
     {% for note in local_warnings %}<div class="alert alert-warning" role="alert"><span class="mi small" aria-hidden="true">warning</span> {{ note }}</div>{% endfor %}
+    {% if backup_hold is defined and current_user() and current_user().role=='admin' and backup_hold() %}
+      <p class="alert alert-warning"><a href="{{ url_for('backup_settings') }}">{{ bt('hold') }}</a></p>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 

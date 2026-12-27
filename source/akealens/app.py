@@ -121,6 +121,9 @@ def create_app(settings: Settings, db: Database = None):
 
     @app.before_request
     def protect_forms():
+        # Peer requests do not authenticate through a browser session.
+        if request.endpoint in ('federation_edge', 'ha_command'):
+            return
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             sent = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or ""
             expected = session.get("csrf", "")
@@ -322,5 +325,14 @@ def create_app(settings: Settings, db: Database = None):
     register_accounts(app)
     from .nas import register as register_nas
     register_nas(app)
+
+    from . import backup_ui
+    backup_ui.register(app)
+    from . import federation_sites
+    federation_sites.register(app)
+    from . import federation_live
+    federation_live.register(app)
+    from . import home_assistant
+    home_assistant.register(app)
 
     return app

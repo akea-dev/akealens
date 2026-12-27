@@ -152,7 +152,8 @@ class AdminOverview(unittest.TestCase):
                 tabs = re.findall(r'<nav class="settings-tabs".*?</nav>',html,re.S)
                 if url in ('/settings','/settings?tab=advanced'):
                     self.assertEqual(len(tabs),1)
-                    self.assertEqual(re.findall(r'href="([^"]+)"',tabs[0]),['/settings','/settings?tab=advanced'])
+                    self.assertEqual(re.findall(r'href="([^"]+)"',tabs[0]),['/settings','/settings?tab=advanced',
+                                      '/admin/backup','/settings/federation','/settings/home-assistant'])
                 else:
                     self.assertEqual(tabs,[])
                 self.assertIn('id="theme-toggle"',drawer)

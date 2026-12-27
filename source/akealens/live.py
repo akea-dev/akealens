@@ -360,9 +360,11 @@ def register(app):
     @app.post('/cameras/<int:camera_id>/live/ptz')
     @app.login_required
     def live_ptz(camera_id):
+        return perform_ptz(owned(camera_id), request.form.get('direction', ''))
+
+    def perform_ptz(camera, direction):
         nonlocal last_move
-        camera = owned(camera_id)
-        direction = request.form.get('direction', '')
+        camera_id = camera['id']
         if direction not in DIRECTIONS:
             return reply({'error': 'Ungültige Richtung.'}, 400)
         if not ptz_lock.acquire(blocking=False):
@@ -378,3 +380,6 @@ def register(app):
             return reply({'error': 'ONVIF-Steuerung fehlgeschlagen. Firmware bzw. PTZ-Unterstützung prüfen.'}, 502)
         finally:
             ptz_lock.release()
+
+    # All entry points share the same lock, rate limit and bounded movement.
+    state['perform_ptz'] = perform_ptz

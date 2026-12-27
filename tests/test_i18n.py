@@ -47,6 +47,12 @@ def render_all():
                                   "camera_picker.html", "diagnostic_widgets.html", "health_snapshot.html",
                                   "tools.html","recorder_panel.html","recording_integrity.html", "system_performance.html"): continue
                 context = dict(common)
+                if file.name == 'federation.html':
+                    from akealens.federation_labels import _MESSAGES
+                    context.update(f=_MESSAGES[lang], rows=[cam], actions=('live','archive','talk','export','ptz'),
+                                   fed=SimpleNamespace(local_name='Office', config={'in':{},'out':{},'site':'local'}))
+                if file.name == 'home_assistant.html':
+                    context.update(rows=[cam], grants={'1':['media']}, settings_tab='home_assistant')
                 if file.name=='setup_checks.html':
                     context.update(tab='tools', defaults={f.key:f.default for f in FIELDS}, modes=('Minimum','Normal','Debug'), capacities=(1000,5000), options={f.key:f.default for f in FIELDS}, incidents=SimpleNamespace(mode=(0,()),errors=0,enabled=True),
                                    now=1, reports=[], ping_enabled=True, integrity_enabled=True,
