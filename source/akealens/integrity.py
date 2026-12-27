@@ -509,10 +509,9 @@ class RecordingIntegrity:
             previous_verdict = window['last_verdict']
             recovered = now if status == 'covered' and previous_verdict in ('missing','partial') else window['recovered']
             last_verdict = status if status in ('covered','partial','missing') else previous_verdict
-            checked = now if status != 'pending' or window.get('interruption') else None
             updates.append((original, reason, availability,
                             encode(evidence) if evidence is not None else window['evidence'],
-                            checked, now+delay, recovered, last_verdict, window['id']))
+                            now, now+delay, recovered, last_verdict, window['id']))
         if updates or now - self.heartbeat >= 300:
             with self.transaction() as conn:
                 conn.execute('UPDATE integrity_periods SET observed=max(observed,?) WHERE id=?', (now, self.epoch))
@@ -552,14 +551,22 @@ class RecordingIntegrity:
         if (not root.is_dir() or archive.is_symlink() or not os.access(root, os.R_OK | os.X_OK)
                 or archive.exists() and (not archive.is_dir() or not os.access(archive, os.R_OK | os.X_OK))):
             return unknown('storage')
-        if recovery:
+        # Rotation can be longer than the initial audit delay. Keep an open
+        # or unpublished clip eligible for recovery if the recorder restarts.
+        if recovery or window['status'] == 'pending' or window.get('reason') == 'storage':
             journal = data / 'motion-journal.json'
             waiting = unknown('storage') if now >= end + 3600 else ('pending', 'waiting', 'unknown', None)
             try:
-                if journal.exists():
-                    pending = json.loads(journal.read_text()).get('pending', ())
-                    if any(p['start']-(p.get('pre') or 0) < end and p['end'] > start for p in pending):
-                        return waiting
+                if journal not in inventory:
+                    if journal.is_symlink():
+                        return unknown('storage')
+                    saved = json.loads(journal.read_text()) if journal.exists() else {}
+                    clips = list(saved.get('pending', ()))
+                    if saved.get('active') is not None:
+                        clips.append(saved['active'])
+                    inventory[journal] = [(p['start']-(p.get('pre') or 0), p['end']) for p in clips]
+                if any((a < end or a == end == start) and b > start for a,b in inventory[journal]):
+                    return waiting
                 # A journal acknowledgement precedes archive publication.
                 # Consult only bounded, camera-local staging evidence, never
                 # count it as validated coverage or mask a stalled archive.
@@ -744,7 +751,7 @@ class RecordingIntegrity:
         joined = ' FROM detection_events e LEFT JOIN detection_windows w ON w.id=e.window '
         overdue = f"""w.status='pending' AND coalesce(w.reason,'')<>'qualifying'
                       AND w.end+max(180,2*w.segment+125)+120<={now}
-                      AND (w.interruption IS NULL OR w.checked IS NULL OR w.checked+120<={now})"""
+                      AND (w.checked IS NULL OR w.checked+120<={now})"""
         status = f"""CASE WHEN e.derived=0 OR e.reason='input' OR (w.id IS NULL AND e.reason IS NULL)
                     OR (e.epoch IS NULL AND w.status='pending') OR ({overdue})
                     THEN 'unknown' ELSE coalesce(w.status,'ignored') END"""

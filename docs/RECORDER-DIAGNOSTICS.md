@@ -90,6 +90,8 @@ Reserve changes apply at the next free-space check with a minimum of 1 GiB for r
 
 ## Recording Integrity alerts
 
+An open clip can outlast the first integrity check, especially during continuous recording. Overlapping clips in the recorder journal or staging directory keep the check pending until publication. Only validated archive media establishes coverage. If checks stop refreshing or publication stalls for an hour, the result becomes unverified. Home Assistant uses the same loss verdicts as the recording overview.
+
 The default overview highlights missing recordings, continuous coverage gaps of at least one second, and genuine verification failures. Separate smaller gaps never add up to a loss alert. A late frame, restart or uncertain join alone does not establish loss. Stream warnings stay in diagnostics. The archive can only establish coverage from recorded evidence, not prove which frames a camera originally generated.
 
 Use **Acknowledge** for a single incident or **Acknowledge all in filter** for all pages in the selected time and camera scope. This shared admin action keeps recordings, verifier results and history. **All notifications** shows acknowledged events and their timestamps. A different loss interval, new event or changed verdict can raise an alert again. The server checks the reviewed set before accepting a bulk acknowledgement. Pending checks and live monitor faults cannot be dismissed as recording alerts. Acknowledgements expire with the 30-day history cleanup.
