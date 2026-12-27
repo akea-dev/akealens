@@ -365,7 +365,10 @@ def register(app):
         if connection_changed:
             fields.update(enabled=0, status="changed")
         if fields:
-            db.set_camera_status(camera_id, **fields)
+            with state['camera_access_lock']:
+                db.set_camera_status(camera_id, **fields)
+                if connection_changed and (gateway := state.get('gateway')):
+                    gateway.revoke(camera_id=camera_id)
             if connection_changed:
                 state['live_manager'].invalidate([camera_id])
             if connection_changed and (supervisor := app.extensions['akealens'].get('supervisor')):

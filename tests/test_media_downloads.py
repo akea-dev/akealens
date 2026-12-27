@@ -84,6 +84,61 @@ class MediaTests(unittest.TestCase):
         prune_patch.start()
         self.addCleanup(prune_patch.stop)
 
+    def test_offers_overlap_and_late_answers_are_discarded(self):
+        from akealens.gateway import Gateway
+        from session_fixture import authenticate_fixture
+        from test_gateway import sdp
+        from akealens.app import create_app
+
+        other = self.db.add_camera(0, 'Other', '192.168.1.11', 554, 2020, 'stream1', 'u', 'p')
+        for cid in (other, self.cid):
+            self.db.set_camera_status(cid, enabled=1)
+        with patch('akealens.cameras.safe_context'):
+            app = create_app(self.settings, self.db)
+        state = app.extensions['akealens']
+        gateway = state['gateway'] = Gateway()
+        gateway.enabled = True
+        a, b = app.test_client(), app.test_client()
+        for client in (a, b):
+            with client.session_transaction() as sess:
+                authenticate_fixture(self.db, sess, self.uid)
+
+        def offer(client, cid):
+            return client.post(f'/cameras/{cid}/webrtc', data=dict(sdp=sdp(), csrf_token='test')).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool, patch.object(gateway, 'source'), patch.object(gateway, '_terminate'):
+            for cause in ('restart', 'edit', 'permission', 'logout'):
+                with self.subTest(cause=cause):
+                    entered, resume = threading.Event(), threading.Event()
+                    def slow(*args, **kwargs):
+                        if not entered.is_set():
+                            entered.set()
+                            self.assertTrue(resume.wait(4))
+                        return b'v=0'
+
+                    with patch('akealens.gateway.api', side_effect=slow):
+                        pending = pool.submit(offer, a, self.cid)
+                        try:
+                            self.assertTrue(entered.wait(2))
+                            self.assertEqual(offer(b, self.cid), 429)
+                            self.assertEqual(offer(b, other), 200)
+                            if cause == 'restart':
+                                with gateway.lock:
+                                    gateway.viewers.clear()
+                                    gateway.registered.clear()
+                            elif cause == 'edit':
+                                self.db.set_camera_status(self.cid, stream='stream2')
+                            elif cause == 'permission':
+                                self.db.update_camera_permissions({(self.uid, self.cid): False})
+                            else:
+                                with state['camera_access_lock']:
+                                    gateway.revoke(self.uid, self.cid)
+                        finally:
+                            resume.set()
+                        self.assertNotEqual(pending.result(timeout=3), 200)
+                        self.assertFalse(any(k[1] == self.cid for k in gateway.viewers))
+                        self.db.update_camera_permissions({(self.uid, self.cid): True})
+
     def test_webrtc_session_revocation(self):
         from akealens.gateway import Gateway
         from session_fixture import authenticate_fixture

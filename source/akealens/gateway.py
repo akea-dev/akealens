@@ -230,10 +230,10 @@ def register(app):
     from .turn import relay_offer, relay_answer
     state = app.extensions['akealens']
     db, vault = state['db'], state['vault']
-    slots = threading.BoundedSemaphore(2)
+    preparing = set()
 
     metrics_lock = threading.Lock()
-    metrics = dict(signals=0, busy=0, active=0, errors=0, lock_ms=None, upstream_ms=None)
+    metrics = dict(signals=0, busy=0, active=0, errors=0, lock_ms=None, upstream_ms=None, last_rejection=None)
 
     @app.get('/api/live/diagnostics/<int:camera_id>')
     @app.admin_required
@@ -301,20 +301,25 @@ def register(app):
 
     @app.post('/cameras/<int:camera_id>/webrtc')
     def webrtc_offer(camera_id):
-        def busy():
+        def busy(reason):
             with metrics_lock:
                 metrics['busy'] += 1
+                metrics['last_rejection'] = reason
             response = reply({'error': 'Streaming-Dienst ist beschäftigt. Bitte erneut versuchen.'}, 429)
             response.headers['Retry-After'] = '3'
             return response
 
-        if not slots.acquire(blocking=False):
-            return busy()
+        with metrics_lock:
+            reason = 'camera' if camera_id in preparing else 'slots' if len(preparing) >= 2 else None
+            if not reason:
+                preparing.add(camera_id)
+        if reason:
+            return busy(reason)
         began = time.monotonic()
         lock = state['camera_access_lock']
         try:
             if not lock.acquire(timeout=1):
-                return busy()
+                return busy('access_lock')
             try:
                 with metrics_lock:
                     metrics['lock_ms'] = round((time.monotonic()-began)*1000)
@@ -322,7 +327,7 @@ def register(app):
                     metrics['active'] += 1
                 acquired = time.monotonic()
                 result = offer_locked(camera_id)
-                if request.form.get('diagnostics') == '1' and app.current_user()['role'] == 'admin':
+                if request.form.get('diagnostics') == '1' and app.current_user() and app.current_user()['role'] == 'admin':
                     result.headers['X-Live-Wait-Ms'] = str(round((acquired-began)*1000))
                     result.headers['X-Live-Work-Ms'] = str(round((time.monotonic()-acquired)*1000))
                 if result.status_code >= 400:
@@ -334,7 +339,16 @@ def register(app):
                     metrics['active'] -= 1
                 lock.release()
         finally:
-            slots.release()
+            with metrics_lock:
+                preparing.remove(camera_id)
+
+    def outside_access_lock(func, *args, **kwargs):
+        lock = state['camera_access_lock']
+        lock.release()
+        try:
+            return func(*args, **kwargs)
+        finally:
+            lock.acquire()
 
     def offer_locked(camera_id):
         camera = owned(camera_id, refresh=True)
@@ -358,12 +372,53 @@ def register(app):
         secret = db.talk_secret(camera_id) if quality == 'talk' else None
         if quality == 'talk' and not secret:
             return reply({'error': 'Bitte zuerst das Tapo-Kontopasswort in den Gegensprech-Einstellungen hinterlegen.' if app.current_user()['role']=='admin' else 'normal_talk_unconfigured'}, 409)
+        user = app.current_user()
+        key = user['id'], camera_id, session['sid']
+        fingerprint = db.check_fingerprint(camera, None, 'stream')
+        generation = diagnostics(f'camera-{camera_id}').get('copy_generation')
+        pending = False
+
+        def allowed():
+            current = app.current_user(refresh=True)
+            if not current or current['id'] != key[0]:
+                return None
+            now = db.camera_for_user(key[0], camera_id)
+            if (not now or not now['enabled'] or state.get('gateway') is not active
+                    or db.check_fingerprint(now, None, 'stream') != fingerprint
+                    or (quality == 'talk' and db.talk_secret(camera_id) != secret)
+                    or (quality != 'talk' and diagnostics(f'camera-{camera_id}').get('copy_generation') != generation)):
+                return None
+            return db.camera_session_expiry(*key)
+
         try:
             ctx = safe_context(camera, vault, state['settings'], resolver=state['resolver'])
-            name = active.source(ctx, camera_id, quality, vault.decrypt(secret) if secret else None)
+            name = outside_access_lock(active.source, ctx, camera_id, quality, vault.decrypt(secret) if secret else None)
+            expires = allowed()
+            if not expires:
+                return reply({'error': 'unauthorized'}, 401)
+            if isinstance(active, Gateway):
+                with active.lock:
+                    process, registration = active.proc, active.registered.get(name)
+                    if process is not None and (process.poll() is not None or registration is None):
+                        raise RuntimeError('gateway restarted')
+                    # Make even an in-flight offer visible to logout and grant removal.
+                    previous = active.viewers.get(key)
+                    active.viewers[key] = expires
+                    pending = True
             began = time.monotonic()
             try:
-                answer = api('/api/webrtc', 'POST', [('src', name)], offer.encode(), timeout=8).decode()
+                answer = outside_access_lock(api, '/api/webrtc', 'POST', [('src', name)], offer.encode(), timeout=8).decode()
+            except HTTPError:
+                # A rejected POST did not establish a new peer. Keep previous grants.
+                if pending:
+                    with active.lock:
+                        if active.proc is process and key in active.viewers:
+                            if previous is None:
+                                active.viewers.pop(key)
+                            else:
+                                active.viewers[key] = previous
+                    pending = False
+                raise
             finally:
                 with metrics_lock:
                     metrics['upstream_ms'] = round((time.monotonic()-began)*1000)
@@ -378,16 +433,21 @@ def register(app):
                 except ValueError:
                     log.warning('Remote WebRTC rejected: private go2rtc UDP candidate missing')
                     return reply({'error': 'turn_peer_unavailable'}, 503)
-            if isinstance(active, Gateway):
-                key = app.current_user()['id'], camera_id, session['sid']
-                expires = db.camera_session_expiry(*key)
+            expires = allowed()
+            if not expires:
+                return reply({'error': 'unauthorized'}, 401)
+            if pending:
                 with active.lock:
-                    # A peer may already exist upstream when the login expires.
-                    active.viewers[key] = expires or 0
-                    if expires is None:
-                        active.revoke()
-                        return reply({'error': 'unauthorized'}, 401)
+                    if (active.proc is not process or key not in active.viewers
+                            or active.registered.get(name) is not registration
+                            or (process is not None and process.poll() is not None)):
+                        return reply({'error': 'stream_changed'}, 409)
+                    active.viewers[key] = expires
+                    pending = False
             return reply({'sdp': answer})
         except Exception as err:
             log.warning('WebRTC camera %s (%s) failed: %s', camera_id, quality, type(err).__name__)
-            return reply({'error': 'WebRTC-Verbindung fehlgeschlagen. Kamera, Netzwerk und ggf. Tapo-Kontopasswort prüfen.' if app.current_user()['role']=='admin' else ('normal_talk_error' if quality=='talk' else 'normal_live_error')}, 503)
+            return reply({'error': 'WebRTC-Verbindung fehlgeschlagen. Kamera, Netzwerk und ggf. Tapo-Kontopasswort prüfen.' if user['role']=='admin' else ('normal_talk_error' if quality=='talk' else 'normal_live_error')}, 503)
+        finally:
+            if pending:
+                active.revoke(key[0], camera_id, session_id=key[2])
