@@ -137,6 +137,27 @@ class TimelinePublication(unittest.TestCase):
     def timeline(self, uid, cid):
         return self.client(uid).get(f'/api/timeline/{cid}?day={self.day}').json
 
+    def test_neighbour_ranges_revalidate_midnight_and_missing_sidecars(self):
+        ctx = self.contexts[0]
+        source, target = self.pending(ctx, 1)
+        self.assertTrue(save_pending(ctx))
+        tomorrow = '2024-10-02'
+        url = '/api/timeline/1?day=' + tomorrow
+        client = self.client(self.viewer)
+        def rebuild():
+            self.state['invalidate_archive'](1)
+            return client.get(url).json['events']
+        self.assertFalse(rebuild())
+        with patch('akealens.timeline.read_metadata', side_effect=AssertionError('unnecessary read')):
+            self.assertFalse(rebuild())
+        midnight = datetime.fromisoformat(tomorrow).timestamp()
+        write_metadata(target, dict(version=1, start=midnight-1, motion=midnight, requested_end=midnight+2))
+        self.assertEqual(rebuild()[0]['start'], midnight)
+        self.assertEqual(rebuild()[0]['offset'], 1)
+        from timeline_metadata import metadata_path
+        metadata_path(target).unlink()
+        self.assertFalse(rebuild())
+
     def test_continuous_video_without_motion_and_cross_file_detections(self):
         import queue
         from akealens_motion import controller

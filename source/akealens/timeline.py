@@ -22,7 +22,7 @@ from flask import abort, jsonify, request, Response, url_for
 from akealens_storage.base import sidecar_name
 from .sequences import annotate, playback_groups, adjacent
 from coverage_map import align_rotation_edges, groups, media_position
-from timeline_metadata import archive_stat, archive_exists, file_key, read_metadata
+from timeline_metadata import metadata_path, archive_stat, archive_exists, file_key, read_metadata
 from timeline_index import (INVALID_RETRY_SECONDS, connect_index, current_key, indexed_media,
                             store_duration, validation_lock)
 from recording_activity import recording_id
@@ -280,6 +280,31 @@ class Indexer:
             self.preview_lock.release()
 
 
+def episode_completion(cache, events):
+    """Resolve only visible episodes, including their parts on other days."""
+    episodes = list(dict.fromkeys(e['episode'] for e in events if 'episode' in e))
+    closed = {}
+    for offset in range(0, len(episodes), 500):
+        batch = episodes[offset:offset+500]
+        marks = ','.join('?' for _ in batch)
+        # The same descending part order as the individual completion lookup.
+        rows = cache.execute(f"""SELECT episode, final FROM (
+            SELECT episode, final, row_number() OVER (PARTITION BY episode ORDER BY part DESC) AS n
+            FROM episode_parts WHERE episode IN ({marks})) WHERE n=1""", batch)
+        closed.update((episode, bool(final)) for episode, final in rows)
+    for event in events:
+        if 'episode' in event:
+            event['closed'] = closed.get(event['episode'], False)
+
+
+def sidecar_stamp(path):
+    try:
+        stat = metadata_path(path).lstat()
+        return media_identity(stat), stat.st_ctime_ns
+    except OSError:
+        return None
+
+
 def safe_day_files(storage, day):
     folder = storage.root / f'{storage.prefix} {day}'
     if storage.root.is_symlink() or folder.is_symlink() or not folder.is_dir():
@@ -308,6 +333,9 @@ def register(app):
     snapshots = OrderedDict()
     snapshot_lock = threading.Lock()
     cache_stats = {'hit': 0, 'miss': 0}
+    # Old indexes lack coverage rows. Validate both media and sidecar before
+    # reusing a derived range. Never cache permissions, URLs or deletion state.
+    neighbour_ranges = OrderedDict()
 
     def invalidate_recording(path):
         if state.get('nas'):
@@ -488,7 +516,6 @@ def register(app):
             days = [ds for ds in days if storage._folder(ds).name not in marked_days
                     or any(not is_deleted(markers, p) for p in safe_day_files(storage, ds))]
         events, unplaced, detections = [], [], []
-        completion = {}
         waiting = errors = 0
         transient_error = False
         observed_at = time.time()
@@ -523,11 +550,19 @@ def register(app):
                         hits[key] = (value, checked, signature)
                 for key, path in files.items():
                     try:
+                        hit = hits.get(key)
+                        stamp = None
+                        if folder_day != day and hit and hit[0]:
+                            stamp = sidecar_stamp(path)
+                            prior = neighbour_ranges.get(key)
+                            if stamp and prior and prior[:2] == (stamp, hit[0]):
+                                neighbour_ranges.move_to_end(key)
+                                if prior[3] <= start or prior[2] >= end:
+                                    continue
                         deleted = is_deleted(markers, path, key)
                         action = {'identity': recording_identity(path, key), 'deleted': deleted,
                                   'remote': not path.is_file(),
                                   'action_url': url_for('recording_action', camera_id=camera_id, day=ds, name=path.name)}
-                        hit = hits.get(key)
                         seconds, checked, signature = hit or (None, 0, None)
                         retry_at = checked + INVALID_RETRY_SECONDS if seconds is None else math.inf
                         if hit is None or retry_at <= observed_at:
@@ -548,15 +583,10 @@ def register(app):
                             continue
                         if metadata and metadata.get('episode_id'):
                             episode = metadata['episode_id']
-                            if episode not in completion:
-                                row = cache.execute(
-                                    'SELECT final FROM episode_parts WHERE episode=? ORDER BY part DESC LIMIT 1',
-                                    (episode,)).fetchone()
-                                completion[episode] = bool(row and row[0])
                             action.update(file_day=ds, _signature=signature,
                                           _segments=metadata.get('segments') if not metadata.get('skips') else None,
                                           _head=metadata.get('head_clock'), episode=episode, part=metadata['part'], final=metadata['final'],
-                                          closed=completion[episode], gapped=bool(metadata.get("gaps")), interrupted=metadata.get('interrupted', False))
+                                          gapped=bool(metadata.get("gaps")), interrupted=metadata.get('interrupted', False))
                         mapped = groups(metadata, seconds) if metadata and metadata.get('segments') else []
                         if mapped:
                             if metadata.get('episode_id'):
@@ -574,6 +604,15 @@ def register(app):
                                 errors += 1
                                 unplaced.append({'title': path.name, 'url': ref, 'reason': 'recording_invalid', 'invalid': True, **action})
                             continue
+                        if stamp and ranges and metadata and stamp == sidecar_stamp(path):
+                            # Markers can cross a clip boundary. Include them in the
+                            # exclusion bounds even if this clip itself cannot play today.
+                            receipts = metadata.get('detections', ())
+                            left = min([ts for ts, *_ in ranges] + [r[0] for r in receipts])
+                            right = max([newest_end] + [r[1] for r in receipts])
+                            neighbour_ranges[key] = (stamp, seconds, left, right)
+                            if len(neighbour_ranges) > 4096:
+                                neighbour_ranges.popitem(last=False)
                         if not ranges and folder_day == day:
                             unplaced.append({'title': path.name, 'url': ref, 'reason': 'Keine eindeutigen Kapitelzeiten', **action})
                         if metadata and metadata.get('continuous'):
@@ -605,6 +644,7 @@ def register(app):
                         transient_error = True
                         if folder_day == day:
                             errors += 1
+            episode_completion(cache, events)
         events.sort(key=lambda e: (e['start'], e['end'], e['id']))
         align_rotation_edges(events)
         annotate(events)
