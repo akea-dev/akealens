@@ -14,6 +14,12 @@
 | Existing installation | [Update and restore](../UPDATE.md) |
 | Build from source with an HTTPS proxy | Follow the steps below |
 
+## Beta 12 development build
+
+The published Beta 11 image does not include the 24/7 policy, storage forecast or detection markers. For a **separate test host**, replace the clone command below with `git clone --branch develop/beta12 --single-branch https://github.com/akea-dev/akealens.git`. Record `git rev-parse HEAD` in the checkout. Use the source Compose file, independent data and keys, and a separate test archive. Build with `docker compose build akealens` after configuration. Do not use an unpublished registry tag. Do not connect a second recorder to cameras already in production.
+
+For an upgrade test, follow the [restore checklist](../UPDATE.md#independent-restore-check) instead of generating new keys. Test both an interval without motion and a reported motion event. Wait for rotation and publication, play the quiet interval, and use the detection list to reach the event. Recording Integrity checks reported motion only.
+
 ## New LAN installation
 
 The project has been tested with Tapo C200 and C210 cameras. Confirm RTSP and ONVIF support on the specific hardware and firmware, and enable camera motion detection. See the [model and hardware checks](VALIDATION.md#physical-raspberry-pi-and-camera-acceptance).
@@ -258,7 +264,7 @@ For a Tapo API authentication error, check the password and the camera's lockout
 
 ## Persistent paths
 
-Keep `tapo.db`, `application-settings.json`, `capacity-result-*.json` and any legacy `capacity-result.json`, camera directories under `users/<namespace>/camera-<id>/` and the archive under `videos/<namespace>/camera-<id>/` or your configured archive mount. The camera ID and historical namespace remain stable. The current database schema is 20. Back up the entire data volume, the separate archive if present, both environment files, Compose overrides and any remote-access secrets together. Follow the [stopped snapshot procedure](../UPDATE.md#before-changing-the-running-service). Keep current and older deployment keys available for rollback.
+Keep `tapo.db`, `application-settings.json`, `capacity-result-*.json` and any legacy `capacity-result.json`, camera directories under `users/<namespace>/camera-<id>/` and the archive under `videos/<namespace>/camera-<id>/` or your configured archive mount. The camera ID and historical namespace remain stable. The current database schema is 21. Akealens automatically upgrades supported schema 20 databases. Back up the stopped installation before updating. Back up the entire data volume, the separate archive if present, both environment files, Compose overrides and any remote-access secrets together. Follow the [stopped snapshot procedure](../UPDATE.md#before-changing-the-running-service). Keep current and older deployment keys available for rollback.
 
 Use [validation](VALIDATION.md) for development commands and the [third-party notices](../THIRD_PARTY_NOTICES.md) before distributing source or images.
 
@@ -278,6 +284,7 @@ New recorder segments use fragmented MP4. During clip assembly, Akealens reads t
 
 Available on the Beta 12 development branch. Under **Settings → Recording → Recording policy**, select **Continuous recording (24/7)** to record every enabled camera. The deployment default is configurable with `MOTION_EVENTS=Continuous`. The factory setting remains **All motion**.
 
+- The preview uses indexed local clips from the last seven days, up to 24 entries per camera with at least 60 seconds of usable samples. Otherwise it assumes 3 Mbit/s. Day and night rates may differ. The estimate uses current free space after reserve, capped by the shared archive limit and age policy. It excludes motion-only cameras, existing quota consumption, temporary writes and export space. Work and archive space can refer to the same disk. Network retention is unknown. The preview never triggers cleanup.
 - A global 24/7 policy hides per-camera recording controls. Returning to a global motion policy restores the individual settings. To mix policies, use a motion policy globally and choose 24/7 under **Cameras → select a camera → Recording** for each continuous camera.
 - Pre-roll and post-roll are inactive during 24/7 recording. In motion modes each duration follows **System default** independently until you clear its checkbox. Changes apply between motion episodes, after any post-roll.
 - The recorder saves the same stream without waiting for ONVIF notifications. The clip duration and closed video segment boundaries determine file rotation. The default target is two minutes. Finalized files use normal retention and SMB rules. Check available storage before enabling this mode. A 3 Mbit/s stream produces about 32.4 GB of video per day, plus audio, temporary working space and container overhead.

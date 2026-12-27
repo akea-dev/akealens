@@ -5,7 +5,7 @@
 
 Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras. It saves event-triggered or continuous video to local storage and brings live view, camera controls and archive playback together in a browser. Normal recording keeps the camera's H.264 video without re-encoding it.
 
-**[Akealens 1.0.0 Beta 11](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.11)** (public beta) · Build [26Q4.1-beta.11](BUILD) · [Changelog](CHANGELOG.md)
+**[Akealens 1.0.0 Beta 11](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.11)** (public beta) · Build [26Q4.1-beta.11](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.11/BUILD) · [Changelog](CHANGELOG.md)
 
 **New to Akealens?** [Make your first recording at home](docs/QUICKSTART.md) with one file and two settings. Already running a reverse proxy? [Use the Traefik guide](docs/TRAEFIK.md).
 
@@ -23,7 +23,7 @@ The [product version](VERSION) follows MAJOR.MINOR.PATCH. The beta number identi
 
 ## Recording by camera
 
-In the Beta 12 development branch, select **Continuous recording (24/7)** under **Settings → Recording** to record all enabled cameras. This hides the per-camera recording controls and preserves their saved values. Choose a motion policy in Settings to restore those controls and enable 24/7 on selected cameras only. [Storage and timeline details](docs/INSTALLATION.md#continuous-recording).
+For [unreleased Beta 12 source builds](docs/INSTALLATION.md#beta-12-development-build) only, select **Continuous recording (24/7)** under **Settings → Recording** to record all enabled cameras. This hides the per-camera recording controls and preserves their saved values. Choose a motion policy in Settings to restore those controls and enable 24/7 on selected cameras only. [Storage and timeline details](docs/INSTALLATION.md#continuous-recording).
 
 Under **Cameras → select a camera → Recording**, each duration has its own **System default** checkbox. Clear it to set 0–120 seconds before motion or 0–600 seconds after it. Zero and explicit values equal to the current default remain fixed. Check it again to follow future changes. Existing configurations remain in place on upgrade.
 

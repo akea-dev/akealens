@@ -1,12 +1,20 @@
 # Updating Akealens
 
+## Independent restore check
+
+Use this checklist for Beta 7 through Beta 11 before changing the live service. Keep a protected, untouched stopped snapshot. Restore a second copy on an isolated host, including the entire data mount with SQLite sidecars, saved overrides, camera namespaces, pending clips, installation key or original external keys, and any separate archive. Restore the matching environment, time zone, Compose files and proxy configuration. Keep the copy disconnected from production cameras and SMB shares. Use an isolated copy of the SMB archive with matching encryption requirements for remote playback tests.
+
+1. Verify the restored database with SQLite `PRAGMA quick_check`. Start the matching previous image against the working copy. Check sign-in, restricted access with a second account, settings and playback of an older clip.
+2. Stop it and repeat with a copy of the same snapshot and the candidate. Verify schema 21, credentials, restrictions and older playback. On a dedicated test camera check a newly published clip with sound. For [Beta 12 development builds](docs/INSTALLATION.md#beta-12-development-build), also check quiet video and a motion marker.
+3. Stop the candidate. Preserve newly recorded media separately. Rehearse rollback with the previous image, its keys and another fresh copy of the pre-upgrade snapshot. Repeat login, permissions and playback checks. Never start an older image against a newer database as a rollback test.
+
 ## Updating a published image
 
 Use the existing deployment directory and check the [release notes](https://github.com/akea-dev/akealens/releases) for the target version. Never replace an existing HTTPS setup with the LAN template. Keep both original environment keys, timezone, camera data and proxy settings. For a [local build migrating to GHCR](docs/IMAGES.md#updates-and-local-build-migration), preserve the service and project names.
 
 1. Save the current Compose file, overrides, any environment files and the running image ID in a protected backup location. Keep a local copy of the old image. Confirm the actual host path mounted at `/data` and any external archive paths.
 2. Run `docker compose stop --timeout 60 akealens`. Back up the **entire stopped data directory**, including SQLite sidecars, recordings, pending files and `installation.key` if present. Include separate archive mounts. Verify that the backup can be restored before continuing.
-3. For the LAN or Traefik template, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. Only select `v1.0.0-beta.11` once it is listed on the release page.
+3. For the LAN or Traefik template, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. The current published prerelease is [Beta 11](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.11).
 4. Run the following commands and verify login, camera status, an older recording and a new event.
 
 ```sh
