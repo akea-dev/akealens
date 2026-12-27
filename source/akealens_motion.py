@@ -618,7 +618,14 @@ class DetectionTrack:
 def segments(ctx):
     """Ring buffer files as (epoch second the segment starts at, path), oldest first."""
     spool = ctx.segment_spool
-    disk = spool.directory.read() if spool else disk_segments(ctx.buffer_dir)
+    if spool:
+        disk = spool.directory.read()
+    else:
+        try:
+            disk = disk_segments(ctx.buffer_dir)
+        except FileNotFoundError:
+            # Legacy callers may run before the first buffer is created.
+            return []
     ram = {}
     if spool:
         with spool.lock:
