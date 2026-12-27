@@ -262,7 +262,7 @@ class AdminOverview(unittest.TestCase):
         self.assertNotEqual(self.viewer.get(path).status_code,200)
         response = self.admin.get(path)
         self.assertEqual(response.status_code,200)
-        self.assertEqual(set(response.get_json()), {'signals','busy','active','errors','lock_ms','upstream_ms','hls_slots'})
+        self.assertEqual(set(response.get_json()), {'signals','busy','active','errors','lock_ms','upstream_ms','last_rejection','hls_slots'})
         self.assertIn('no-store',response.headers['Cache-Control'])
 
     def test_hls_start_rechecks_edit_during_resolution(self):
