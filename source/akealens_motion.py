@@ -849,6 +849,9 @@ def save_clip(ctx, event):
     if legacy.is_file() and (read_metadata(legacy) or {}).get("motion") == event.start:
         return True
     if target.is_file():
+        # An earlier clock epoch can have exactly the same wall timestamp.
+        if event.detections is not None and (read_metadata(target) or {}).get('episode_id') != event.episode_id:
+            raise FileExistsError("Different continuous recording already pending at this timestamp")
         # A previous attempt can have renamed the file before a directory sync failed.
         sync_file(target)
         sync_dir(target.parent)
@@ -1037,7 +1040,9 @@ def controller(ctx, events, stop, report=_ignore):
                        if item["start"] not in unqualified]
             if saved.get("active") is not None and saved["active"]["start"] not in unqualified:
                 recovered = recover(saved["active"])
-                recovered.end = max(recovered.start, min(recovered.end, time.time()))
+                now = time.time()
+                if recovered.detections is None or now >= recovered.start:
+                    recovered.end = max(recovered.start, min(recovered.end, now))
                 recovered.interrupted = recovered.final = True
                 pending.append(recovered)
             for clip in pending:
@@ -1209,6 +1214,7 @@ def controller(ctx, events, stop, report=_ignore):
                           datetime.fromtimestamp(clip.start).isoformat(timespec="seconds"))
 
     last_prune = retry_storage_at = 0.0
+    last_tick = None
     dirty = True
     job = None
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clip-assembly") if spool else None
@@ -1239,6 +1245,21 @@ def controller(ctx, events, stop, report=_ignore):
             now = current.wall
             receipt = local_receipt(at) if name else current
             logical_now = receipt.wall
+            # A quiet continuous stream has no motion episode to detect a clock
+            # change. Close the old interval before pruning against the new clock.
+            if event and event.detections is not None and last_tick is not None:
+                wall = logical_now - last_tick.wall
+                elapsed = max(0., receipt.elapsed_since(last_tick))
+                if wall < 0 or abs(wall - elapsed) > 2 + .001 * elapsed:
+                    event.end = max(event.start, last_tick.wall + elapsed)
+                    event.interrupted = event.final = True
+                    stage_or_queue(event, now)
+                    event = None
+                    markers = DetectionTrack()
+                    last_prune = retry_storage_at = 0.
+                    dirty = True
+                    log.warning("Recorder clock changed during continuous recording for %s", ctx.name)
+            last_tick = receipt
             previous_end = policy.episode.end if policy.episode else None
             previous_source = policy.source
             previous_active = policy.last_active
