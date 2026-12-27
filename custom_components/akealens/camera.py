@@ -1,6 +1,6 @@
-"""HA obtains JPEGs on demand and handles live MJPEG and snapshots."""
+"""Native receive-only WebRTC, on-demand JPEG snapshots and recording lookup."""
 
-from homeassistant.components.camera import Camera
+from homeassistant.components.camera import Camera, CameraEntityFeature, WebRTCAnswer
 from homeassistant.exceptions import HomeAssistantError
 
 from .api import CLIP, DOMAIN
@@ -23,6 +23,29 @@ class Preview(AkealensEntity, Camera):
     @property
     def is_recording(self):
         return self.values.get("recording", False)
+
+    @property
+    def supported_features(self):
+        if self.values.get("media") and self.values.get("webrtc"):
+            return CameraEntityFeature.STREAM
+        return CameraEntityFeature(0)
+
+    async def async_handle_async_webrtc_offer(self, offer_sdp, session_id, send_message):
+        """Bridge only signalling. HA never sees a camera URL or encodes a stream."""
+        if not self.supported_features or not 0 < len(offer_sdp) <= 65536:
+            raise HomeAssistantError("Akealens WebRTC unavailable")
+        response = await self.request("webrtc", {"sdp": offer_sdp})
+        answer = response.get("sdp")
+        if not isinstance(answer, str) or not answer.startswith("v=0") or len(answer) > 65536:
+            raise HomeAssistantError("Invalid Akealens WebRTC answer")
+        if not self.available or not self.supported_features:
+            raise HomeAssistantError("Akealens WebRTC unavailable")
+        send_message(WebRTCAnswer(answer))
+
+    async def async_on_webrtc_candidate(self, session_id, candidate):
+        # Akealens returns its complete reachable candidates in a single answer.
+        # The browser initiates ICE checks. There is no trickle endpoint.
+        return
 
     async def async_camera_image(self, width=None, height=None):
         try:

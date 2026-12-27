@@ -3,6 +3,8 @@ trigger_recording:
     entity:
       domain: button
       integration: akealens
+      supported_features:
+        - 1
   fields:
     label:
       example: Front door

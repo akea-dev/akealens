@@ -8,7 +8,7 @@ from homeassistant.helpers import config_validation as cv, device_registry
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service import async_register_platform_entity_service
 
-from .api import DOMAIN, Client
+from .api import DOMAIN, TRIGGER_RECORDING, Client
 from .coordinator import AkealensCoordinator
 from .media_source import ClipView
 
@@ -20,7 +20,7 @@ async def async_setup(hass, config):
     async_register_platform_entity_service(
         hass, DOMAIN, "trigger_recording", entity_domain=Platform.BUTTON,
         schema={vol.Optional("label", default="Home Assistant"): vol.All(str, vol.Length(min=1, max=64))},
-        func="async_trigger_recording",
+        func="async_trigger_recording", required_features=[TRIGGER_RECORDING],
     )
     async_register_platform_entity_service(
         hass, DOMAIN, "find_recording", entity_domain=Platform.CAMERA,

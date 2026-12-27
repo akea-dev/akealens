@@ -11,13 +11,17 @@ from aiohttp import ClientSession, web
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant import bootstrap, runner
 from homeassistant.components import media_source
+from homeassistant.components.camera import StreamType, WebRTCAnswer, get_camera_from_entity_id
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import HomeAssistantError
 
 CAMERA = {
     "id": 4, "name": "Gate", "media": True, "control": True, "online": True,
     "motion": True, "motion_at": 15, "recording": False, "person": False,
-    "recorder_ok": True, "mode": "motion",
+    "recorder_ok": True, "mode": "motion", "webrtc": True, "ptz": False,
 }
+OFFER = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=recvonly\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvonly\r\n"
+ANSWER = OFFER.replace("recvonly", "sendonly")
 CLIP = ".clip-4.signed"
 LABEL = "Front door"
 commands = []
@@ -38,6 +42,9 @@ async def api(request):
         }]})
     if endpoint == "cameras/4/snapshot":
         return web.Response(content_type="image/jpeg", body=b"JPEG")
+    if endpoint == "cameras/4/webrtc":
+        assert request.method == "POST" and await request.json() == {"sdp": OFFER}
+        return web.json_response({"sdp": ANSWER})
     if endpoint == f"cameras/4/recordings/{CLIP}":
         assert request.headers["Range"] == "bytes=0-1"
         return web.Response(content_type="video/mp4", status=206, body=b"MP",
@@ -82,6 +89,37 @@ async def check(hass, url):
     assert commands == [
         ("cameras/4/trigger", {"label": LABEL}), ("cameras/4/mode", {"mode": "continuous"}),
     ]
+    preview = get_camera_from_entity_id(hass, "camera.gate")
+    assert preview.camera_capabilities.frontend_stream_types == {StreamType.WEB_RTC}
+    assert not preview.camera_capabilities.two_way_audio
+    messages = []
+    await preview.async_handle_async_webrtc_offer(OFFER, "session", messages.append)
+    assert messages == [WebRTCAnswer(ANSWER)]
+    await preview.async_on_webrtc_candidate("session", None)
+    preview.close_webrtc_session("session")
+    assert hass.states.get("button.gate_pan_left") is None
+    CAMERA.update(ptz=True, control=False, webrtc=False)
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert not preview.camera_capabilities.frontend_stream_types
+    assert await preview.async_camera_image() == b"JPEG"
+    try:
+        await preview.async_handle_async_webrtc_offer(OFFER, "session", messages.append)
+    except HomeAssistantError:
+        pass
+    else:
+        raise AssertionError("Stream advertised while disabled")
+    for entity in ("pan_left", "pan_right", "tilt_up", "tilt_down"):
+        await hass.services.async_call("button", "press", {"entity_id": "button.gate_" + entity}, blocking=True)
+        assert commands[-1] == ("cameras/4/ptz", {"direction": entity.split("_")[1]})
+    try:
+        await hass.services.async_call(
+            "akealens", "trigger_recording", {"entity_id": "button.gate_pan_left"}, blocking=True,
+        )
+    except HomeAssistantError:
+        pass
+    else:
+        raise AssertionError("Recording action accepted on a movement button")
     found = await hass.services.async_call(
         "akealens", "find_recording", {"entity_id": "camera.gate", "label": LABEL},
         blocking=True, return_response=True,
@@ -110,10 +148,11 @@ async def check(hass, url):
         picture = hass.states.get("camera.gate").attributes["entity_picture"]
         async with client.get(local + picture) as response:
             assert response.status == 200 and await response.read() == b"JPEG"
-        CAMERA.update(media=False, control=False)
+        CAMERA.update(media=False, control=False, ptz=False)
         await entry.runtime_data.async_refresh()
         assert hass.states.get("camera.gate").state == "unavailable"
         assert hass.states.get("button.gate_trigger_recording").state == "unavailable"
+        assert hass.states.get("button.gate_pan_left").state == "unavailable"
         async with client.get(local + signed) as response:
             assert response.status == 404
     CAMERA.update(media=True, control=True)
@@ -122,7 +161,7 @@ async def check(hass, url):
     CAMERA["latest"]["epoch"] = 30
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
-    assert len(events) == len(recordings) == 1 and len(commands) == 2
+    assert len(events) == len(recordings) == 1 and len(commands) == 6
     duplicate = await hass.config_entries.flow.async_init(
         "akealens", context={"source": "user"}, data={"url": url, "token": "private-token"},
     )

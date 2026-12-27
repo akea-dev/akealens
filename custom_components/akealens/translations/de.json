@@ -68,6 +68,18 @@
     "button": {
       "trigger": {
         "name": "Aufnahme auslösen"
+      },
+      "ptz_left": {
+        "name": "Nach links schwenken"
+      },
+      "ptz_right": {
+        "name": "Nach rechts schwenken"
+      },
+      "ptz_up": {
+        "name": "Nach oben neigen"
+      },
+      "ptz_down": {
+        "name": "Nach unten neigen"
       }
     },
     "select": {

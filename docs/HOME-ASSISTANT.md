@@ -1,10 +1,10 @@
 # Home Assistant
 
-Akealens can share selected local cameras with Home Assistant over the existing web port. Recording runs independently. Home Assistant polls one endpoint per installation every five seconds and requests images and recordings on demand. It needs network access to the Akealens web address. No camera credentials, direct camera connections, MQTT broker, extra ports or cloud account are required.
+Akealens shares selected local cameras with Home Assistant. Recording runs independently. Home Assistant polls one endpoint per installation every five seconds and requests images and recordings on demand. It needs access to the Akealens web address. For live WebRTC the viewing device also needs access to the Akealens LAN address on UDP 8555. No camera credentials, direct connections to individual cameras, MQTT broker or cloud account are required.
 
 ## Connect an installation
 
-1. In Akealens, sign in as an administrator and open **Settings → Home Assistant**. Select **Monitor** for each local camera you wish to share. Add **Control** and **Media** independently where needed. Create the token and copy it now. It is displayed only once.
+1. In Akealens, sign in as an administrator and open **Settings → Home Assistant**. Select **Monitor** for each local camera you wish to share. Grant **Control**, **Media** and **PTZ** independently where needed. Create the token and copy it now. It is displayed only once.
 2. From the matching Akealens release, copy the entire [`custom_components/akealens`](../custom_components/akealens) directory into the Home Assistant configuration directory. The resulting file should be `/config/custom_components/akealens/manifest.json` on a standard container installation. Restart Home Assistant after installing or updating these files.
 3. In Home Assistant go to **Settings → Devices & services → Add integration → Akealens**. Enter the server's base URL, such as `https://nvr.example.net`, and the dedicated token. Use the actual destination URL. Requests do not follow redirects.
 4. Home Assistant creates the recorder device and discovers all authorized cameras. Changes to camera grants appear on later polls. Repeat with another base URL and token for each independent Akealens site. Federation cameras are not re-exported.
@@ -21,11 +21,26 @@ To replace a lost or disclosed token, rotate it in Akealens and use **Reconfigur
 | --- | --- |
 | Monitor | Server connectivity, storage issues, recording loss for selected cameras, camera connection, recorder connection, recording state, motion and person sensors where available. |
 | Control | Recording trigger button, `akealens.trigger_recording` with an optional label and a recording mode selector for motion or continuous recording. The site-wide continuous policy takes precedence. |
-| Media | Camera entity, snapshots, on-demand live preview, recording events, `akealens.find_recording` and **Media → Akealens → camera → day → recording**. |
+| Media | Camera entity, snapshots, live video with audio, recording events, `akealens.find_recording` and **Media → Akealens → camera → day → recording**. |
+| PTZ | Pan left, pan right, tilt up and tilt down buttons for cameras with supported movement controls. Each press requests one bounded movement with a server-side stop. |
 
-A camera card can request fresh JPEGs through Home Assistant. The preview uses approximately one frame per second while viewed, subject to camera keyframe timing and server load. It requires the Akealens video gateway. This implementation does not offer audio, talkback, PTZ, privacy controls or full-rate HA streaming. Keep frequently refreshed dashboard cards to a minimum on small hosts. MP4 playback streams via Home Assistant with byte ranges for seeking, without re-encoding. A media reference requires an authorized, available camera at playback time.
+Use `button.press` to move the camera from a dashboard or automation. For example, target `button.gate_pan_left`. Grant PTZ only for supported cameras. The camera and the account configured in Akealens must support movement. Recording control alone does not allow movement. Home Assistant read-only users cannot press the buttons.
 
 Use the server connection sensor for an outage alert. Other entities can become unavailable when the server is offline. Recording loss uses the recorder's confirmed loss evidence. Motion and person detection can occur even when a recording is not saved. A camera that does not provide person detections cannot generate them through the integration.
+
+## Live video and audio
+
+Open the camera entity in Home Assistant or use a picture entity card with `camera_view: live`. Use the player's speaker button to mute and unmute. Some browsers require a user gesture before playing sound.
+
+1. The browser sends an offer through Home Assistant. The integration authenticates to Akealens using the media grant. Only receive-only audio and video are accepted.
+2. Akealens uses its [existing recorder feed](LIVE-STREAMING.md) and returns a WebRTC answer containing the configured LAN address. It strips client-supplied addresses. The browser initiates ICE connectivity checks to that address on UDP 8555.
+3. Encrypted media flows from Akealens directly to the browser. The Home Assistant component handles signalling and never opens a camera connection. Video uses the configured recording profile at its original resolution and frame rate without re-encoding. The WebRTC player synchronizes audio and video. Playback depends on the camera sending compatible codecs, the browser decoder and network conditions. Each viewer adds network traffic.
+
+Enable the Akealens video gateway and configure its LAN IPv4 address. On a separate VLAN or VPN, allow UDP 8555 from viewing devices to that address. Keep the private gateway API and RTSP ports closed. A web reverse proxy alone does not carry WebRTC media. The integration does not set up TURN or open public ports.
+
+When native streaming is unavailable, Home Assistant can request still images and a low-rate JPEG preview, about one frame per second while viewed. These also require the recorder feed and gateway. If the browser cannot reach the advertised address, a live card may fail to connect. Check the route and firewall or use the snapshot view. Recorded MP4 playback travels through the authenticated Home Assistant web connection with byte ranges for seeking and no re-encoding. Each request requires media access.
+
+**Talkback feasibility.** Home Assistant Core 2026.12.3 uses a single bidirectional WebRTC audio track for its experimental two-way feature. Akealens uses a separate microphone connection with a dedicated camera backchannel and separate authorization. Bridging the two would require a combined media session and explicit microphone permission, including revocation and camera ownership checks. The integration keeps upstream audio disabled. Use the Akealens web interface for talkback.
 
 ## Example automation
 
@@ -103,3 +118,5 @@ Lookup returns the latest match on the selected day, including its title and sta
 ## Integration verification
 
 [The standalone smoke test](../tests/home_assistant/smoke.py) runs Home Assistant Core with a temporary configuration, a loopback HTTP API fixture and a loopback HA server on port 18129. Run `python tests/home_assistant/smoke.py` from the repository root in an isolated Home Assistant environment with Core dependencies installed. Tested with Home Assistant Core 2026.12.3 on Python 3.14.11. The test covers config flow, invalid credentials, duplicate detection, sensors, events, actions, a snapshot, Media Browser resolution, authenticated byte-range playback, grant removal, reconnect behavior and unload. This fixture does not measure physical camera timing, decode actual video or test phone delivery.
+
+The [live browser test](../tests/home_assistant/live.py) also requires Linux user and network namespaces, `ip`, FFmpeg with libx264, go2rtc, Playwright and Chromium. In the same environment run `GO2RTC=/absolute/path/to/go2rtc bash tests/home_assistant/live.sh`. A private network namespace isolates the temporary Home Assistant instance, gateway and viewer. The test uses a synthetic 640×360 H.264 stream at 15 fps with a PCMA test tone. It checks actual playback in the Home Assistant camera dialog, decoded audio, mute and unmute, PTZ denial for a read-only user and entity availability after revocation. It uses the Akealens SDP filters and an API fixture. It does not measure physical camera latency or lip sync.

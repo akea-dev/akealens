@@ -6,6 +6,7 @@ from aiohttp import ClientSession, ClientTimeout
 from yarl import URL
 
 DOMAIN = "akealens"
+TRIGGER_RECORDING = 1  # Capability bit for the recording button only.
 CLIP = re.compile(r"(?!\.{1,2}$)[a-zA-Z0-9_.-]{1,1024}")
 
 
@@ -50,7 +51,7 @@ class Client:
                 if response.content_type != "image/jpeg":
                     raise ValueError("Unexpected snapshot type")
                 return await response.read()
-            if payload is not None:
+            if payload is not None and not path.endswith("/webrtc"):
                 return None
             data = await response.json()
             if not isinstance(data, dict):

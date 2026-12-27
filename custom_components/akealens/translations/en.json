@@ -68,6 +68,18 @@
     "button": {
       "trigger": {
         "name": "Trigger recording"
+      },
+      "ptz_left": {
+        "name": "Pan left"
+      },
+      "ptz_right": {
+        "name": "Pan right"
+      },
+      "ptz_up": {
+        "name": "Tilt up"
+      },
+      "ptz_down": {
+        "name": "Tilt down"
       }
     },
     "select": {
