@@ -1,0 +1,266 @@
+"""End-to-end configuration snapshots, failure recovery and archive boundaries."""
+from contextlib import closing
+from dataclasses import replace
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, mock
+import json
+import secrets
+import sqlite3
+import threading
+import time
+import zipfile
+
+from akealens import backup as bk, backup_restore as restore
+from akealens.auth_local import hash_password
+from akealens.config import Settings
+from akealens.crypto import Vault
+from akealens.db import Database, SCHEMA_VERSION
+from akealens.runtime_settings import RuntimeSettings
+from akealens.startup import installation_keys
+from timeline_metadata import receipt, receipt_path
+
+
+class BackupTests(TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.src = self.make_site("source")
+        self.dst = self.make_site("destination")
+        db = Database(self.src.data_dir / bk.DB)
+        vault = Vault(self.src.encryption_key)
+        self.cid = db.add_camera(0, "Test", "example.test", 554, 2020, "stream1",
+                                 vault.encrypt("testuser"), vault.encrypt("testpassword"))
+        self.uid = db.add_user("local", "user", "user", "user", hash_password("labpass123"))
+        db.save_preferences(self.uid, theme="dark")
+        db.set_talk_secret(self.cid, vault.encrypt("talk"))
+        db._run("INSERT INTO application_meta VALUES ('federation_v1','not-exported')")
+        db._run("INSERT INTO login_sessions VALUES ('session','old-token',?,'auth',1,1,99,1,'phone')", (self.uid,))
+        db.close()
+        self.token = secrets.token_hex(16)
+        self.archive = self.base / "test.akeabackup"
+
+    def make_site(self, name):
+        s = installation_keys(Settings(data_dir=self.base / name, disk_min_free_gb=0))
+        db = Database(s.data_dir / bk.DB)
+        db.migrate()
+        db.add_user("local", "owner", "Admin", "admin", hash_password("secure-test"))
+        db.close()
+        return RuntimeSettings(s, {})
+
+    def make_backup(self, pwd=""):
+        manifest = bk.create_backup(self.src, self.archive, pwd)
+        self.assertEqual(manifest["schema"], SCHEMA_VERSION)
+        self.assertEqual(manifest["cameras"], 1)
+        self.assertEqual(manifest["users"], 2)
+        with self.archive.open("rb") as stream:
+            self.assertEqual(bk.is_encrypted(stream), bool(pwd))
+            self.assertEqual(stream.tell(), 0)
+        return manifest
+
+    def validate(self, pwd=""):
+        with self.archive.open("rb") as stream:
+            return bk.validate_backup(self.dst, stream, pwd, self.token)
+
+    def restore(self):
+        bk.queue_restore(self.dst, self.token)
+        raw = Settings(data_dir=self.dst.data_dir, disk_min_free_gb=0, storage_local_root=self.dst.storage_local_root)
+        restore.begin_startup(raw)
+        self.assertTrue(bk.review_required(raw))
+        restore.commit_startup(raw)
+        self.dst = RuntimeSettings(installation_keys(raw), {})
+
+    def test_encrypted_fresh_host_and_settings(self):
+        self.src.save({"motion_pre_seconds": 17})
+        before = self.make_backup("x")
+        raw = self.archive.read_bytes()
+        self.assertNotIn(self.src.secret_key.encode(), raw)
+        self.assertNotIn(self.src.encryption_key.encode(), raw)
+        for password in ("", "bad"):
+            self.assertRaisesRegex(bk.BackupError, "backup_wrong_key", self.validate, password)
+        self.archive.write_bytes(raw[:-10] + bytes([raw[-10] ^ 1]) + raw[-9:])
+        self.assertRaisesRegex(bk.BackupError, "backup_wrong_key", self.validate, "x")
+        self.archive.write_bytes(raw)
+        self.assertEqual(self.validate("x"), before)
+        self.restore()
+        self.assertEqual(self.dst.motion_pre_seconds, 17)
+        self.assertEqual(self.dst.encryption_key, self.src.encryption_key)
+        db = Database(self.dst.data_dir / bk.DB)
+        self.assertEqual(db.preferences(self.uid)["theme"], "dark")
+        self.assertEqual(Vault(self.dst.encryption_key).decrypt(db.camera_by_id(self.cid)["password_enc"]), "testpassword")
+        self.assertEqual(Vault(self.dst.encryption_key).decrypt(db.talk_secret(self.cid)), "talk")
+        self.assertIsNone(db._one("SELECT 1 FROM login_sessions"))
+        self.assertIsNone(db._one("SELECT 1 FROM application_meta WHERE key='federation_v1'"))
+        db.close()
+        bk.finish_review(self.dst)
+        self.assertFalse(bk.review_required(self.dst))
+
+    def test_inherited_camera_credentials(self):
+        db = Database(self.src.data_dir / bk.DB)
+        vault = Vault(self.src.encryption_key)
+        db.change_credential_default("local", vault.encrypt("usr"), vault.encrypt("pw"), None, set())
+        db.add_camera(0, "Inherited", "other.test", 554, 2020, "stream1", "", "", inherit_local=True)
+        db._run("INSERT INTO application_meta VALUES ('home_assistant_v1', 'not-exported')")
+        db.close()
+        self.assertEqual(bk.create_backup(self.src, self.archive, "")["cameras"], 2)
+        self.validate()
+        self.restore()
+        db = Database(self.dst.data_dir / bk.DB)
+        self.assertIsNone(db._one("SELECT 1 FROM application_meta WHERE key='home_assistant_v1'"))
+        self.assertEqual(vault.decrypt(db.credential_default("local")["password_enc"]), "pw")
+        db.close()
+
+    def test_plain_no_reusable_schedule_secret(self):
+        vault = Vault(self.src.encryption_key)
+        cred = vault.encrypt(json.dumps(dict(user="name", password="smb")))
+        password = vault.encrypt("scheduled-password")
+        opts = dict(host="nas", share="test", folder="sub", clock="03:00", frequency="daily", weekday=0,
+                    enabled=True, keep=14, require_encryption=True, encrypted=True, secret=cred,
+                    revision=secrets.token_hex(16), protected=password)
+        (self.src.data_dir / bk.SCHEDULE).write_text(json.dumps(opts))
+        self.make_backup()
+        self.validate()
+        root = bk._stage(self.dst, self.token)
+        self.assertFalse((root / bk.APP).exists())
+        for path in root.iterdir():
+            self.assertNotIn(password.encode(), path.read_bytes())
+            self.assertNotIn(b"not-exported", path.read_bytes())
+            self.assertNotIn(b"old-token", path.read_bytes())
+        self.restore()
+        saved = json.loads((self.dst.data_dir / bk.SCHEDULE).read_bytes())
+        self.assertEqual(saved["secret"], cred)
+        self.assertNotIn("protected", saved)
+        self.assertFalse(saved["enabled"])
+
+    def test_never_publish_on_encryption_failure(self):
+        with mock.patch.object(bk, "_key", side_effect=RuntimeError):
+            self.assertRaises(bk.BackupError, self.make_backup, "a")
+        self.assertFalse(self.archive.exists())
+
+    def test_existing_restrictions_and_newer_recordings_survive(self):
+        self.make_backup()
+        self.dst = self.src
+        (self.dst.data_dir / bk.APP).write_text('{"version":1,"values":{"motion_pre_seconds":15}}')
+        media = Path(self.dst.local_root) / "0/camera-1/Tapo 2026-12-26/clip.mp4"
+        media.parent.mkdir(parents=True)
+        media.write_bytes(b"newer video")
+        db = Database(self.dst.data_dir / bk.DB)
+        db._run("INSERT INTO recording_deletions VALUES (?,?,?,0,1,NULL)", (self.cid,str(media),"marker"))
+        db._run("INSERT INTO user_camera_exclusions VALUES (?,?)", (self.uid, self.cid))
+        db.close()
+        self.validate()
+        self.restore()
+        self.assertFalse((self.dst.data_dir / bk.APP).exists())
+        self.assertEqual(media.read_bytes(), b"newer video")
+        db = Database(self.dst.data_dir / bk.DB)
+        self.assertIsNotNone(db._one("SELECT 1 FROM recording_deletions"))
+        self.assertIsNotNone(db._one("SELECT 1 FROM user_camera_exclusions"))
+        db.close()
+        bk.finish_review(self.dst)
+        self.assertEqual(media.read_bytes(), b"newer video")
+
+    def test_rollback_after_power_loss_before_commit(self):
+        self.make_backup()
+        self.validate()
+        old = self.dst
+        bk.queue_restore(self.dst, self.token)
+        raw = Settings(data_dir=self.dst.data_dir, disk_min_free_gb=0)
+        restore.begin_startup(raw)
+        self.assertTrue(bk.review_required(raw))
+        restore.begin_startup(raw)
+        self.assertFalse(bk.review_required(raw))
+        self.assertEqual(installation_keys(raw).secret_key, old.secret_key)
+        db = Database(raw.data_dir / bk.DB)
+        self.assertEqual(db.all_cameras(), [])
+        db.close()
+
+    def test_replace_failure_restores_keys_and_database(self):
+        self.src.save({"motion_pre_seconds": 20})
+        self.make_backup()
+        self.validate()
+        bk.queue_restore(self.dst, self.token)
+        copy = restore._copy_file
+
+        def fail(source, dest):
+            if source.parent.name == restore.PENDING and dest.name == bk.APP:
+                raise OSError("simulated write failure")
+            return copy(source, dest)
+
+        with mock.patch.object(restore, "_copy_file", fail):
+            restore.begin_startup(Settings(data_dir=self.dst.data_dir, disk_min_free_gb=0))
+        self.assertFalse(bk.review_required(self.dst))
+        self.assertEqual(installation_keys(Settings(data_dir=self.dst.data_dir)).secret_key, self.dst.secret_key)
+        db = Database(self.dst.data_dir / bk.DB)
+        self.assertEqual(db.all_cameras(), [])
+        db.close()
+
+    def test_concurrent_writes(self):
+        db = Database(self.src.data_dir / bk.DB)
+        started = threading.Event()
+        stop = threading.Event()
+
+        def writer():
+            while not stop.wait(.003):
+                db._run("INSERT INTO events(camera_id,ts,kind) VALUES (?,?,'write')", (self.cid, time.time()))
+                started.set()
+
+        task = threading.Thread(target=writer)
+        task.start()
+        try:
+            self.assertTrue(started.wait(2))
+            self.make_backup()
+            self.validate()
+        finally:
+            stop.set()
+            task.join()
+            db.close()
+
+    def test_reject_unsafe_member_wrong_key_and_tampered_preview(self):
+        self.make_backup()
+        raw = self.archive.read_bytes()
+        (self.dst.data_dir / "installation.key").unlink()
+        self.assertRaisesRegex(bk.BackupError, "backup_wrong_key", self.validate)
+        (self.dst.data_dir / "installation.key").write_text(self.dst.secret_key + "\n" + self.dst.encryption_key + "\n")
+        with zipfile.ZipFile(self.archive, "a") as z:
+            z.writestr("../unexpected", b"data")
+        self.assertRaises(bk.BackupError, self.validate)
+        self.assertFalse((self.dst.data_dir / "unexpected").exists())
+        self.archive.write_bytes(raw)
+        self.validate()
+        (bk._stage(self.dst, self.token) / bk.DB).write_bytes(b"damaged")
+        self.assertRaises(bk.BackupError, bk.queue_restore, self.dst, self.token)
+
+    def test_bad_archive(self):
+        for blob in (b"AKEABK1", b"AKEABK1\x02", b"AKEABK1\0not a zip", b"AKEABK1\1" + bytes(64)):
+            with self.assertRaises(bk.BackupError):
+                bk.validate_backup(self.dst, BytesIO(blob), "x", self.token)
+
+    def test_remote_receipt_and_delete_job(self):
+        archive = Path(self.src.local_root)
+        self.dst = RuntimeSettings(replace(self.dst.base, storage_local_root=str(archive)), {})
+        day = "2026-12-15"
+        media = archive / "0/camera-1" / ("Tapo " + day) / "sample.mp4"
+        media.parent.mkdir(parents=True)
+        identity = [1,2,12345,4]
+        proof = dict(identity=identity, seconds=5, signature="sample")
+        receipt_path(media).write_text(json.dumps(proof))
+        cfg = dict(host="nas", share="archive", folder="", mode="primary", days=90, namespace=secrets.token_hex(16),
+                   secret=Vault(self.src.encryption_key).encrypt(json.dumps(dict(user="name", password="pw"))))
+        db = Database(self.src.data_dir / bk.DB)
+        db._run("INSERT INTO application_meta VALUES ('nas',?)", (json.dumps(cfg),))
+        for path,status in [(media, "remote"),(media.with_name("other.mp4"),"delete")]:
+            obj = f"akealens-{cfg['namespace']}/camera-1/{day}/{secrets.token_hex(16)}-{path.name}"
+            db._run("INSERT INTO nas_jobs(path,camera,day,identity,object,size,status,checksum) VALUES (?,?,?,?,?,?,?,?)",
+                    (str(path),1,day,json.dumps(identity),obj,12345,status,"a"*64))
+        db.close()
+        self.make_backup()
+        receipt_path(media).unlink()
+        self.validate()
+        self.restore()
+        self.assertFalse(receipt_path(media).exists())
+        bk.finish_review(self.dst)
+        self.assertEqual(receipt(media), proof)
+        with closing(sqlite3.connect(self.dst.data_dir / bk.DB)) as c:
+            self.assertEqual(list(c.execute("SELECT status FROM nas_jobs")), [("remote",)])
