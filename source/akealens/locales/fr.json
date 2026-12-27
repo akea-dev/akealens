@@ -1,4 +1,7 @@
 {
+  "forecast_sample": "D’après les clips récents. Caméras sans échantillon estimées à 3 Mbit/s – {count}.",
+  "forecast_space": "Après réserve de {reserve} GiB, il reste {archive} GiB pour l’archive et {work} GiB pour le travail",
+  "forecast_growth": "Croissance estimée en continu de {daily} GiB/jour. Jusqu’à {days} jours avec l’espace libre actuel, hors autres enregistrements et écritures temporaires.",
   "log_login": "Reconnectez-vous pour voir le journal.",
   "log_retry": "Actualisation du journal impossible. Nouvel essai…",
   "log_entries": "{used} entrées sur {limit}",

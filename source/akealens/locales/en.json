@@ -1,4 +1,7 @@
 {
+  "forecast_sample": "Based on recent clips. Cameras estimated at 3 Mbit/s without samples – {count}.",
+  "forecast_space": "After reserving {reserve} GiB, archive space is {archive} GiB and workspace is {work} GiB",
+  "forecast_growth": "Estimated 24/7 archive growth {daily} GiB/day. Up to {days} days at current free space, excluding other recordings and temporary writes.",
   "log_login": "Sign in again to view the log.",
   "log_retry": "Couldn’t refresh the log. Retrying…",
   "log_entries": "{used} of {limit} entries",

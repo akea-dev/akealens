@@ -100,3 +100,59 @@ def estimate(state, before, after):
     result.update(used=used, incomplete=free is None, due=old, risk=new,
                   additional=max(0, new['total']-old['total']))
     return result
+
+
+def sample_rate(settings, camera):
+    """Read at most 24 recent, current duration entries without creating an index."""
+    import sqlite3
+    from contextlib import closing
+    from timeline_metadata import file_key
+    from .cameras import camera_data_dir
+
+    index = camera_data_dir(settings, camera) / 'timeline-index.sqlite3'
+    archive = Path(settings.local_root) / str(camera['user_id']) / f"camera-{camera['id']}"
+    total = seconds = 0
+    try:
+        if index.is_symlink() or not index.is_file():
+            return None
+        with closing(sqlite3.connect(index.absolute().as_uri() + '?mode=ro', uri=True, timeout=.02)) as db:
+            rows = db.execute('SELECT key,value FROM durations ORDER BY checked DESC LIMIT 24').fetchall()
+        for key, duration in rows:
+            path = Path(key.rsplit('|', 3)[0])
+            if (not duration or not 5 <= duration <= 7200 or path.parent.parent != archive
+                    or path.suffix != '.mp4' or path.is_symlink() or path.parent.is_symlink()):
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            if stat.st_mtime < time.time()-7*86400 or file_key(path, stat) != key or not stat.st_size:
+                continue
+            total += stat.st_size
+            seconds += duration
+    except (ValueError, OSError, TypeError, sqlite3.Error):
+        return None
+    return total / seconds if seconds >= 60 else None
+
+
+def continuous_forecast(state, selected=None):
+    """Advisory continuous archive growth only. Never used by retention."""
+    settings = state['settings']
+    cameras = {c['id']: c for c in state['db'].all_enabled_cameras()
+               if selected is None or c.get('recording', {}).get('motion_events') == 'Continuous'}
+    if selected is not None:
+        cameras[selected['id']] = selected
+    rates = [sample_rate(settings, c) for c in cameras.values()]
+    growth = sum(rate or 3000000/8 for rate in rates) * 86400 / GB
+    reserve = max(1, settings.disk_min_free_gb)
+
+    def usable(root):
+        free = _free_bytes(root)
+        return None if free is None else max(0, free/GB - reserve)
+
+    archive = usable(Path(settings.local_root))
+    work = usable(settings.data_dir)
+    return dict(names=[c['name'] for c in cameras.values()], assumed=rates.count(None),
+                daily=growth, archive=archive, work=work, reserve=reserve,
+                quota=settings.local_quota_gb, age=settings.local_keep_days,
+                network=bool(state.get('nas') and state['nas'].active))

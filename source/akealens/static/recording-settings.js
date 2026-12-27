@@ -2,7 +2,27 @@
   const policy = document.getElementById('motion_events');
   if (!policy) return;
   const form = policy.form;
+  const output = form.querySelector('[data-forecast]');
+  function forecast() {
+    if (!output || policy.value !== 'Continuous') return;
+    const f = JSON.parse(output.dataset.forecast), t = window.akealensT;
+    const format = new Intl.NumberFormat(window.akealensLocale, {maximumFractionDigits:2});
+    const number = n => n == null ? t('integrity_unknown') : format.format(n);
+    const quota = form.elements.local_quota_gb?.valueAsNumber ?? f.quota;
+    const age = form.elements.local_keep_days?.valueAsNumber ?? f.age;
+    let days = null;
+    if (f.daily && !f.network && f.archive != null && f.work != null && isFinite(quota) && isFinite(age)) {
+      days = f.work > 0 ? Math.min(age || Infinity, Math.min(f.archive,quota || Infinity)/f.daily) : 0;
+    }
+    output.textContent = ' ' + t('Kameras') + ' (' + f.names.length + ') · ' + f.names.join(', ') +
+      ' · ' + t('forecast_growth',{daily:number(f.daily),days:number(days)}) +
+      ' · ' + t('forecast_space',{archive:number(f.archive),work:number(f.work),reserve:number(f.reserve)}) +
+      ' · ' + t('setting_local_quota_gb') + ' ' + (quota ? number(quota) : t('unbegrenzt')) +
+      ' · ' + t('forecast_sample',{count:f.assumed}) + (f.network ? ' · ' + t('nas_title') : '');
+  }
+  form.addEventListener('input', forecast);
   function showPolicy() {
+    forecast();
     const continuous = policy.value === 'Continuous';
     form.querySelector('[data-continuous-hint]').hidden = !continuous;
     const hint = form.querySelector('[data-motion-hint]');

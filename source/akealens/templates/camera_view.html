@@ -107,7 +107,10 @@
       {% endif %}
     {% endfor %}
     <p data-motion-hint>{{ t('camera_recording_hint') }} {{ t('impact_event') }}</p>
-    <p data-continuous-hint hidden>{{ t('continuous_hint') }}</p>
+    <p data-continuous-hint hidden>{{ t('continuous_hint') }}{% if storage_forecast is defined %}
+          {% set forecast = storage_forecast(camera) %}
+          <span data-forecast='{{ forecast|tojson }}' role="status"></span>
+        {% endif %}</p>
     <button class="btn btn-primary" type="submit">{{ t('Save') }}</button>
   </form>
   <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>

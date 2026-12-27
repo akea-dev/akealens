@@ -1,4 +1,7 @@
 {
+  "forecast_sample": "In base ai video recenti. Telecamere senza campioni stimate a 3 Mbit/s – {count}.",
+  "forecast_space": "Con {reserve} GiB di riserva restano {archive} GiB per l’archivio e {work} GiB per il lavoro",
+  "forecast_growth": "Crescita stimata in continuo di {daily} GiB/giorno. Fino a {days} giorni con lo spazio libero attuale, escluse altre registrazioni e scritture temporanee.",
   "log_login": "Accedi di nuovo per vedere il registro.",
   "log_retry": "Impossibile aggiornare il registro. Nuovo tentativo…",
   "log_entries": "{used} voci su {limit}",

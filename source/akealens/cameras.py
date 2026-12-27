@@ -379,6 +379,11 @@ def register(app):
         return redirect(f"/cameras/{camera_id}")
 
     @app.template_global()
+    def storage_forecast(camera=None):
+        from .impact import continuous_forecast
+        return continuous_forecast(state, camera)
+
+    @app.template_global()
     def recording_form(camera):
         defaults = settings.snapshot()
         desired = recording_snapshot(settings, lambda: camera.get('recording'))()

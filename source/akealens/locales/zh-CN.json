@@ -1,4 +1,7 @@
 {
+  "forecast_sample": "根据近期录像估算。缺少样本的 {count} 台摄像机按 3 Mbit/s 估算。",
+  "forecast_space": "预留 {reserve} GiB 后，录像库可用 {archive} GiB，工作区可用 {work} GiB",
+  "forecast_growth": "全天录像预计每天新增 {daily} GiB。按当前可用空间最多可保存 {days} 天，未计入其他录像和临时写入。",
   "log_login": "请重新登录以查看日志。",
   "log_retry": "无法刷新日志，正在重试…",
   "log_entries": "{used} / {limit} 条",

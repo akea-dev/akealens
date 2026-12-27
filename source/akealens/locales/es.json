@@ -1,4 +1,7 @@
 {
+  "forecast_sample": "Basado en vídeos recientes. Cámaras sin muestra estimadas a 3 Mbit/s – {count}.",
+  "forecast_space": "Tras reservar {reserve} GiB quedan {archive} GiB para archivo y {work} GiB de trabajo",
+  "forecast_growth": "Crecimiento estimado del archivo continuo de {daily} GiB/día. Hasta {days} días con el espacio libre actual, sin otras grabaciones ni escrituras temporales.",
   "log_login": "Vuelve a iniciar sesión para ver el registro.",
   "log_retry": "No se pudo actualizar el registro. Reintentando…",
   "log_entries": "{used} de {limit} entradas",

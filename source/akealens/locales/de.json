@@ -1,4 +1,7 @@
 {
+  "forecast_sample": "Basis sind aktuelle Clips. Kameras ohne Stichprobe mit angenommenen 3 Mbit/s – {count}.",
+  "forecast_space": "Nach Abzug von {reserve} GiB Reserve sind im Archiv {archive} GiB und im Arbeitsbereich {work} GiB frei",
+  "forecast_growth": "Geschätzter Archivzuwachs bei 24/7 etwa {daily} GiB/Tag. Beim aktuellen freien Platz bis zu {days} Tage, ohne weitere Aufnahmen und temporäre Schreibvorgänge.",
   "log_login": "Zum Anzeigen des Protokolls erneut anmelden.",
   "log_retry": "Protokoll konnte nicht aktualisiert werden. Neuer Versuch…",
   "log_entries": "{used} von {limit} Einträgen",

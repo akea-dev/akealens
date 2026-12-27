@@ -158,6 +158,33 @@ class TimelinePublication(unittest.TestCase):
         metadata_path(target).unlink()
         self.assertFalse(rebuild())
 
+    def test_forecast_read_only_mixed_and_stale_sample(self):
+        from akealens.impact import continuous_forecast, GB
+        self.db._run('UPDATE cameras SET enabled=1')
+        settings = self.state['settings']
+        settings.save(dict(local_quota_gb=50, local_keep_days=7))
+        camera = self.db.camera_by_id(1)
+        ctx = self.contexts[0]
+        _, target = self.pending(ctx, 1)
+        self.assertEqual(continuous_forecast(self.state)['assumed'], 2)
+        self.assertFalse(self.index(ctx).exists())
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_bytes(b'0'*1000)
+        with closing(connect_index(self.index(ctx))) as idx, idx:
+            idx.execute('INSERT INTO durations VALUES (?,?,?)', (file_key(target), 60, time.time()))
+        with patch('akealens.impact._free_bytes', side_effect=[10*GB, GB]):
+            result = continuous_forecast(self.state, camera)
+        self.assertEqual((result['archive'], result['work'], result['assumed']), (9, 0, 0))
+        self.assertAlmostEqual(result['daily'], 1000/60*86400/GB)
+        self.assertEqual((result['quota'], result['age']), (50, 7))
+        self.db.save_recording_options(2, dict(motion_events='Continuous'))
+        target.write_bytes(b'replaced')
+        self.state['nas'].config = dict(mode='primary')
+        result = continuous_forecast(self.state, camera)
+        self.assertTrue(result['network'])
+        self.assertEqual(result['assumed'], 2)
+        self.assertEqual(self.db.camera_by_id(1)['recording'], {})
+
     def test_continuous_video_without_motion_and_cross_file_detections(self):
         import queue
         from akealens_motion import controller

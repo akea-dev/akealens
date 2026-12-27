@@ -30,7 +30,10 @@
           <option value="IsPeople" {% if values[field.key] == 'IsPeople' %}selected{% endif %}>{{ t('recording_policy_people_only') }}</option>
           <option value="Continuous" {% if values[field.key] == 'Continuous' %}selected{% endif %}>{{ t('recording_policy_continuous') }}</option>
         </select>
-        <small class="settings-hint" data-continuous-hint hidden>{{ t('continuous_global') }} {{ t('continuous_hint') }}</small>
+        <small class="settings-hint" data-continuous-hint hidden>{{ t('continuous_global') }} {{ t('continuous_hint') }}{% if storage_forecast is defined %}
+          {% set forecast = storage_forecast() %}
+          <span data-forecast='{{ forecast|tojson }}' role="status"></span>
+        {% endif %}</small>
         {% elif field.kind == 'profile' %}
         <div class="setting-help-row"><label class="settings-label" for="hls_profile">{{ t('setting_hls_profile') }}</label>{{ info(field.key, t('setting_hls_profile')) }}</div>
         <select class="form-control" id="hls_profile" name="hls_profile">
