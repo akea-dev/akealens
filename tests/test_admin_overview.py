@@ -374,6 +374,24 @@ class AdminOverview(unittest.TestCase):
             self.assertEqual(post().status_code, 409)
             self.assertFalse(db.camera_by_id(cid)['enabled'])
 
+    def test_new_camera_access_before_activation(self):
+        db = self.db
+        other = db.add_camera(0, 'Other', 'localhost', 554, 2020, 'stream1', 'u', 'p')
+        db.update_camera_permissions({(self.viewer_id, self.cid): False})
+        self.assertIsNone(db.camera_for_user(self.viewer_id, self.cid))
+        for lang in LANGUAGES:
+            self.db.save_preferences(self.admin_id, language=lang)
+            for path in ('/cameras/new', f'/cameras/{other}'):
+                html = self.admin.get(path).text.split('<body', 1)[1]
+                self.assertIn(CATALOGS[lang]['camera_sharing'], html)
+            self.assertIn('href="#permissions"', html)
+        for enabled in (0, 1):
+            db.set_camera_status(other, enabled=enabled)
+            self.assertTrue(db.camera_for_user(self.viewer_id, other))
+            self.assertTrue(db.camera_for_user(self.admin_id, other))
+        db._run('UPDATE users SET active=0 WHERE id=?', (self.viewer_id,))
+        self.assertIsNone(db.camera_for_user(self.viewer_id, other))
+
     def record_statuses(self):
         camera=self.db.camera_by_id(self.cid)
         self.db.save_camera_check(camera,None,'stream',False,{'tcp':True,'rtsp':True,'onvif':False})

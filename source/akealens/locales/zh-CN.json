@@ -1,4 +1,7 @@
 {
+  "camera_activate": "测试连接并开启录像",
+  "camera_save": "保存摄像机",
+  "camera_sharing": "默认情况下，所有启用的用户都可以看到新摄像机。请在开启录像前检查权限。",
   "integrity_scope": "仅检查已报告的移动事件。即使开启全天录像，也不会检查没有报告的时段。",
   "camera_system_default": "系统默认值",
   "recording_policy_continuous": "全天候录像 (24/7)",

@@ -1,4 +1,7 @@
 {
+  "camera_activate": "Test connection and enable recording",
+  "camera_save": "Save camera",
+  "camera_sharing": "All active users can see new cameras by default. Review access before enabling recording.",
   "integrity_scope": "Only reported motion is checked. Even with 24/7 recording, times without reports are unchecked.",
   "camera_system_default": "System default",
   "recording_policy_continuous": "Continuous recording (24/7)",

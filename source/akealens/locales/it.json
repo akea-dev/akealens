@@ -1,4 +1,7 @@
 {
+  "camera_activate": "Verifica la connessione e attiva la registrazione",
+  "camera_save": "Salva telecamera",
+  "camera_sharing": "Per impostazione predefinita, tutti gli utenti attivi vedono le nuove telecamere. Verifica gli accessi prima di attivare la registrazione.",
   "integrity_scope": "Si verificano solo i movimenti segnalati. Anche con la registrazione continua, i periodi senza segnalazioni non vengono verificati.",
   "camera_system_default": "Predefinito di sistema",
   "recording_policy_continuous": "Registrazione continua (24/7)",

@@ -1,4 +1,7 @@
 {
+  "camera_activate": "Verbindung testen und Aufnahme aktivieren",
+  "camera_save": "Kamera speichern",
+  "camera_sharing": "Alle aktiven Benutzer sehen neue Kameras standardmässig. Prüfe die Zugriffsrechte vor der Aktivierung der Aufnahme.",
   "integrity_scope": "Geprüft werden nur gemeldete Bewegungen. Auch bei 24/7-Aufnahme bleiben Zeiten ohne Meldungen ungeprüft.",
   "camera_system_default": "Systemstandard",
   "recording_policy_continuous": "Daueraufzeichnung (24/7)",

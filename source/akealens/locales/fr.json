@@ -1,4 +1,7 @@
 {
+  "camera_activate": "Tester la connexion et activer l’enregistrement",
+  "camera_save": "Enregistrer la caméra",
+  "camera_sharing": "Par défaut, tous les utilisateurs actifs voient les nouvelles caméras. Vérifiez les accès avant d’activer l’enregistrement.",
   "integrity_scope": "Seuls les mouvements signalés sont vérifiés. Même en continu, les périodes sans signalement ne sont pas vérifiées.",
   "camera_system_default": "Valeur système",
   "recording_policy_continuous": "Enregistrement continu (24/7)",

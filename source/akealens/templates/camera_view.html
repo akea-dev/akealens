@@ -21,6 +21,9 @@
 {% endif %}
 <div class="card app-card camera-summary">
   {% set selected_card = manage_cameras|selectattr('id', 'equalto', camera.id)|first|default(none) %}
+  {% if not camera.enabled and camera.status != 'deletion_pending' %}
+  <p>{{ t('camera_sharing') }} <a href="#permissions">{{ t('camera_user_permissions') }}</a></p>
+  {% endif %}
   <div class="nvr-panel-heading">
     <div><h2>{{ camera.name }}</h2>
       <div class="camera-state"><span class="nvr-status{{ ' online' if selected_card and selected_card.online else '' }}">{{ t('online' if selected_card and selected_card.online else camera.status if camera.enabled else 'Nicht aktiv') }}</span>
@@ -29,7 +32,7 @@
     </div>
     <form method="post" action="/cameras/{{ camera.id }}/test" class="nvr-button-group">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-primary btn-sm" type="submit">{{ t("Test connection") }}</button>{{ info('camera_test',t("Test connection")) }}
+      <button class="btn btn-primary btn-sm" type="submit">{{ t("Test connection" if camera.enabled else "camera_activate") }}</button>{{ info('camera_test',t("Test connection")) }}
     </form>
   </div>
   {% if camera.last_error %}<p class="text-muted">{{ t("Last problem:") }} {{ t(camera.last_error) }}</p>{% endif %}
