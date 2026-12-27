@@ -392,6 +392,8 @@ with sync_playwright() as p:
  set_audio(True);set_audio(False)
  page.evaluate('window.testContinuous=true;testTimelinePoll()')
  page.wait_for_function("document.querySelectorAll('#nvr-detection-list button').length===2")
+ page.locator('#nvr-detection-link').click()
+ assert page.evaluate("document.activeElement===document.querySelector('#nvr-detections summary')")
  page.locator('#nvr-show-motion').uncheck()
  assert page.locator('#nvr-detection-list button').count()==1
  page.locator('#nvr-detection-list .person').click()

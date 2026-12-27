@@ -85,6 +85,7 @@
         <label class="sr-only" for="nvr-seek">{{ t("Zeitpunkt auswählen") }}</label><input id="nvr-seek" type="range" min="0" max="86400" step="1" value="0" aria-label="{{ t('Zeitpunkt auswählen') }}">
         <div class="nvr-timeline-footer">
           <div class="nvr-legend">
+            <button hidden type="button" class="btn btn-neutral btn-sm" aria-controls="nvr-detections" id="nvr-detection-link">{{ t('timeline_detections') }} <b id="nvr-detection-link-count"></b></button>
             <span data-continuous-legend hidden><i class="legend-continuous"></i>{{ t('recording_policy_continuous') }}</span>
             {% for kind in ('motion', 'person') %}
             <span data-continuous-legend hidden><i class="legend-{{ kind }}"></i>{{ t('timeline_' ~ kind) }}</span>
