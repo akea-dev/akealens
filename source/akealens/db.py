@@ -243,9 +243,11 @@ class Database:
 
     def _run(self, sql, params=()):
         with self._lock:
-            cursor = self._conn.execute(sql, params)
-            self._conn.commit()
-            return cursor
+            # Only the owner closes a transaction, including on constraint or commit failure.
+            if self._conn.in_transaction:
+                return self._conn.execute(sql, params)
+            with self._conn:
+                return self._conn.execute(sql, params)
 
     def _one(self, sql, params=()):
         with self._lock:
