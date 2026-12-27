@@ -1,3 +1,11 @@
+# Akealens 1.0.0 - Build 26Q4.1-beta.13
+
+- Reuse unchanged timeline revisions within the same access scope. Limit File View resource use across tabs and expire idle snapshots.
+- Allow two independent cameras to establish live sessions concurrently. Recheck access after negotiation. Revoke affected sessions when inherited credentials change and keep sessions on equivalent saves.
+- Check export size, file count and staging space before scheduling. Export restored files once after revalidation. Show local headroom for NAS transfers.
+- Pause live retries for disabled cameras. Link camera settings sections and show the effective recording mode, its source and pending changes. Reduce translation data on the login page.
+- Keep schema 21, recording defaults, role permissions and diagnostics polling unchanged. Add native upgrade checks from Beta 12.
+
 # Akealens 1.0.0 - Build 26Q4.1-beta.12
 
 - Protect continuous recordings across recorder clock corrections. Isolate conflicting archive files and retry unavailable volumes. Roll back failed standalone database writes.
