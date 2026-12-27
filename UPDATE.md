@@ -14,7 +14,7 @@ Use the existing deployment directory and check the [release notes](https://gith
 
 1. Save the current Compose file, overrides, any environment files and the running image ID in a protected backup location. Keep a local copy of the old image. Confirm the actual host path mounted at `/data` and any external archive paths.
 2. Run `docker compose stop --timeout 60 akealens`. Back up the **entire stopped data directory**, including SQLite sidecars, recordings, pending files and `installation.key` if present. Include separate archive mounts. Verify that the backup can be restored before continuing.
-3. For the LAN or Traefik template, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. The current published prerelease is [Beta 11](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.11).
+3. For the LAN or Traefik template, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. The current published prerelease is [Beta 12](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.12).
 4. Run the following commands and verify login, camera status, an older recording and a new event.
 
 ```sh
@@ -22,7 +22,7 @@ docker compose config --quiet && docker compose pull && docker compose up -d
 docker compose ps
 ```
 
-Beta 11 keeps schema 21. Beta 7 upgrades migrate from schema 20. Never regenerate keys to recover credentials. To roll back, stop the new service and save any newer footage separately. Restore the previous Compose files, keys, complete stopped data snapshot and matching image together. Beta 8 requires external keys and cannot read the generated key file directly.
+Beta 12 keeps schema 21. Beta 7 upgrades migrate from schema 20. Never regenerate keys to recover credentials. To roll back, stop the new service and save any newer footage separately. Restore the previous Compose files, keys, complete stopped data snapshot and matching image together. Beta 8 requires external keys and cannot read the generated key file directly.
 
 ## Updating the local image
 

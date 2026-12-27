@@ -1,4 +1,10 @@
-# Unreleased · Beta 12 development
+# Akealens 1.0.0 - Build 26Q4.1-beta.12
+
+- Protect continuous recordings across recorder clock corrections. Isolate conflicting archive files and retry unavailable volumes. Roll back failed standalone database writes.
+- Preserve recording visibility after file-level restores. Revalidate the selected episode before an action and flag estimated times consistently. Use the matching stopped snapshot for rollback.
+- Require a matching connection check before activation. Keep active cameras running when inherited credentials are unchanged. Explain sharing before activation.
+- Reduce timeline contention, show a storage estimate for continuous recording and invalidate obsolete capacity estimates when recording workloads change.
+- Retire pre-public daily recording and local-time buffer formats. Preserve supported databases, camera settings and recordings from Beta 7 onwards.
 
 - Record continuously on selected cameras or enforce 24/7 recording for all enabled cameras. Save ONVIF motion and person markers with the video and jump to filtered detections on the timeline.
 - Select system defaults independently for camera pre-roll and post-roll. Keep per-camera settings while global 24/7 recording is active.

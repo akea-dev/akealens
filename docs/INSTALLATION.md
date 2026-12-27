@@ -8,15 +8,15 @@
 
 | Deployment | Start here |
 | --- | --- |
-| Trusted LAN, direct HTTP (Beta 11) | [Single Compose file](IMAGES.md#single-file-lan-setup-beta-11) with a private host IP and an initial password |
-| Existing Traefik network (Beta 11) | [Traefik template and HTTPS route](TRAEFIK.md) |
+| Trusted LAN, direct HTTP (Beta 12) | [Single Compose file](IMAGES.md#single-file-lan-setup-beta-12) with a private host IP and an initial password |
+| Existing Traefik network (Beta 12) | [Traefik template and HTTPS route](TRAEFIK.md) |
 | Published image with HTTPS proxy | [Docker Compose without Git](IMAGES.md#new-installation-without-git) |
 | Existing installation | [Update and restore](../UPDATE.md) |
 | Build from source with an HTTPS proxy | Follow the steps below |
 
-## Beta 12 development build
+## Test an upgrade in isolation
 
-The published Beta 11 image does not include the 24/7 policy, storage forecast or detection markers. For a **separate test host**, replace the clone command below with `git clone --branch develop/beta12 --single-branch https://github.com/akea-dev/akealens.git`. Record `git rev-parse HEAD` in the checkout. Use the source Compose file, independent data and keys, and a separate test archive. Build with `docker compose build akealens` after configuration. Do not use an unpublished registry tag. Do not connect a second recorder to cameras already in production.
+Keep the test host, data and archive independent. Do not connect a second recorder to cameras already in production.
 
 For an upgrade test, follow the [restore checklist](../UPDATE.md#independent-restore-check) instead of generating new keys. Test both an interval without motion and a reported motion event. Wait for rotation and publication, play the quiet interval, and use the detection list to reach the event. Recording Integrity checks reported motion only.
 
@@ -282,7 +282,7 @@ New recorder segments use fragmented MP4. During clip assembly, Akealens reads t
 
 ## Continuous recording
 
-Available on the Beta 12 development branch. Under **Settings → Recording → Recording policy**, select **Continuous recording (24/7)** to record every enabled camera. The deployment default is configurable with `MOTION_EVENTS=Continuous`. The factory setting remains **All motion**.
+Available from Beta 12. Under **Settings → Recording → Recording policy**, select **Continuous recording (24/7)** to record every enabled camera. The deployment default is configurable with `MOTION_EVENTS=Continuous`. The factory setting remains **All motion**.
 
 - The preview uses indexed local clips from the last seven days, up to 24 entries per camera with at least 60 seconds of usable samples. Otherwise it assumes 3 Mbit/s. Day and night rates may differ. The estimate uses current free space after reserve, capped by the shared archive limit and age policy. It excludes motion-only cameras, existing quota consumption, temporary writes and export space. Work and archive space can refer to the same disk. Network retention is unknown. The preview never triggers cleanup.
 - A global 24/7 policy hides per-camera recording controls. Returning to a global motion policy restores the individual settings. To mix policies, use a motion policy globally and choose 24/7 under **Cameras → select a camera → Recording** for each continuous camera.
