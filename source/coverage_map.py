@@ -10,10 +10,16 @@ def tolerance(meta):
     return TICK if meta.get('clock') in ('receive', 'rtp') else GAP_TOLERANCE
 
 
+def estimated_clock(meta):
+    """Only local receive timestamps anchor segments to the recorder clock."""
+    return meta.get('clock') != 'receive'
+
+
 def source_spans(meta, seconds):
     """Keep each source anchor. Missing files consume no playback time.
     An internal fragment hole, by contrast, also advances the MP4 clock.
     """
+    estimated = estimated_clock(meta)
     offset = 0.
     skips = dict(meta.get('skips', ()))
     for i, (at, length) in enumerate(meta.get('segments', ())):
@@ -21,7 +27,7 @@ def source_spans(meta, seconds):
         length = min(length, seconds-offset)
         if length <= 0:
             break
-        yield at, length, offset, False, meta.get('motion')
+        yield at, length, offset, estimated, meta.get('motion')
         offset += length
 
 

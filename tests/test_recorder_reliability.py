@@ -42,7 +42,7 @@ class RecorderReliability(unittest.TestCase):
                         'color=size=32x32:duration=1', '-c:v', 'mpeg4', str(path)], check=True)
         return path.read_bytes()
 
-    def test_fall_back_and_legacy_files_survive_archiving(self):
+    def test_fall_back_and_pending_files_survive_archiving(self):
         old_tz = os.environ.get('TZ')
         def restore():
             if old_tz is None:
@@ -62,7 +62,8 @@ class RecorderReliability(unittest.TestCase):
             self.assertTrue(save_clip(self.ctx, Event(stamps[-1], stamps[-1] + 4)))
         legacy = self.ctx.buffer_dir / '20261025_013000.mp4'
         legacy.write_bytes(sample)
-        self.assertIn((datetime(2026, 10, 25, 1, 30).timestamp(), legacy), segments(self.ctx))
+        self.assertNotIn(legacy, [path for _, path in segments(self.ctx)])
+        self.assertTrue(legacy.exists())
         day = self.ctx.events_dir / '20261025'
         (day / '013000.mp4').write_bytes(sample)
         save_pending(self.ctx)
@@ -73,22 +74,13 @@ class RecorderReliability(unittest.TestCase):
         self.assertEqual(sorted(read_metadata(p)['motion'] for p in repeated), stamps)
         self.assertFalse(list(day.glob('*.mp4')))
 
-    def test_filename_rollback_contract(self):
-        import re
+    def test_spool_uses_utc_and_keeps_pending_files_readable(self):
         from recording_buffer import FILE_RE
         from akealens.pending import CLIP_RE
-        # The old binary recognizes only the legacy format. Keep this
-        # incompatibility explicit; a rollback needs the saved pre-upgrade data.
-        legacy_buffer = '20261025_013000.mp4'
-        utc_buffer = '20261025_013000Z.mp4'
-        legacy_clip = '013000.mp4'
-        unique_clip = '013000_1792891800000000.mp4'
-        self.assertTrue(FILE_RE.fullmatch(legacy_buffer))
-        self.assertTrue(FILE_RE.fullmatch(utc_buffer))
-        self.assertTrue(CLIP_RE.fullmatch(legacy_clip))
-        self.assertTrue(CLIP_RE.fullmatch(unique_clip))
-        self.assertIsNone(re.fullmatch(r'\\d{8}_\\d{6}\\.mp4', utc_buffer))
-        self.assertIsNone(re.fullmatch(r'\\d{6}\\.mp4', unique_clip))
+        self.assertIsNone(FILE_RE.fullmatch('20261025_013000.mp4'))
+        self.assertTrue(FILE_RE.fullmatch('20261025_013000Z.mp4'))
+        self.assertTrue(CLIP_RE.fullmatch('013000.mp4'))
+        self.assertTrue(CLIP_RE.fullmatch('013000_1792891800000000.mp4'))
 
     def test_archive_status_is_independent_of_recorder(self):
         worker = CameraWorker(self.ctx, Mock())

@@ -30,6 +30,17 @@ class TimelineGaps(unittest.TestCase):
                                  source_ranges(path, count*1.5, 0, read_metadata(path)))
                 self.assertEqual(intervals(path, '2026-12-01', 2, 0)[-1][1], .5)
 
+    def test_segment_clock_precision_matches_export(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'event.mp4'
+            for clock in ('rtp', None, 'receive'):
+                meta = dict(version=1, start=100, motion=100, requested_end=104,
+                            segments=[[100, 2], [102, 2]], clock=clock)
+                write_metadata(path, meta)
+                for spans in (intervals(path, '', 4, 0), source_ranges(path, 4, 0, read_metadata(path))):
+                    self.assertTrue(spans)
+                    self.assertEqual({s[3] for s in spans}, {clock != 'receive'})
+
     def test_midnight_and_jitter(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'event.mp4'

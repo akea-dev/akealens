@@ -112,6 +112,8 @@ class Rotation(unittest.TestCase):
             reports = []
             journal = root / 'motion-journal.json'
 
+            from event_receipt import Receipt
+
             class Quiet:
                 def get(self, timeout):
                     nonlocal now
@@ -122,6 +124,7 @@ class Rotation(unittest.TestCase):
                     raise queue.Empty
 
             with patch('akealens_motion.time.time', lambda: now), \
+                 patch('akealens_motion.Receipt.now', lambda: Receipt(now, now-start)), \
                  patch('akealens_motion.prune_buffer'), \
                  patch('akealens_motion.save_clip', lambda c, e: clips.append(e)):
                 with patch('akealens_motion.write_json') as writes:

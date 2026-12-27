@@ -309,7 +309,13 @@ class AdminOverview(unittest.TestCase):
         with patch.object(self.state['live_manager'], 'invalidate') as invalidate:
             self.admin.post(local, data={**csrf, 'password': 'rotated-local', 'affected': inherited})
             invalidate.assert_called_once_with([inherited])
-        self.admin.post(tapo, data={**csrf, 'password': 'rotated-tapo', 'affected': inherited})
+        gateway = Mock()
+        with patch.dict(self.state, gateway=gateway):
+            self.admin.post(tapo, data={**csrf, 'password': old_tapo, 'affected': inherited})
+            self.admin.post(tapo, data={**csrf, 'source': self.cid, 'affected': inherited})
+            gateway.revoke.assert_not_called()
+            self.admin.post(tapo, data={**csrf, 'password': 'rotated-tapo', 'affected': inherited})
+            gateway.revoke.assert_called_once_with(camera_id=inherited)
         self.assertEqual(vault.decrypt(db.camera_for_user(self.admin_id, inherited)['password_enc']), 'rotated-local')
         self.assertEqual(vault.decrypt(db.talk_secret(inherited)), 'rotated-tapo')
         self.assertEqual(vault.decrypt(db.camera_by_id(self.cid)['password_enc']), 'local-secret')
@@ -336,6 +342,29 @@ class AdminOverview(unittest.TestCase):
             for secret in ('rotated-local', 'rotated-tapo', 'other-local', 'other-tapo', old_tapo, 'local-secret'):
                 self.assertNotIn(secret, text)
         self.state['tapo_control'].assert_not_called()
+
+    def test_unchanged_local_defaults_preserve_activation(self):
+        db, cid = self.db, self.cid
+        db.change_credential_default('local', None, None, cid, set())
+        db.set_camera_status(cid, inherit_local=1, enabled=1)
+        stored = db.credential_default('local')
+        other = db.add_camera(0, 'Source', 'localhost', 554, 2020, 'stream1',
+                              self.state['vault'].encrypt('local-user'), self.state['vault'].encrypt('local-secret'))
+        def save(**fields):
+            return self.admin.post('/settings/camera-credentials/local',
+                data=dict(csrf_token='test', confirm='yes', affected=cid, **fields))
+        gateway = Mock()
+        with patch.dict(self.state, gateway=gateway), patch.object(self.state['live_manager'], 'invalidate') as invalidate:
+            for form in (dict(username='local-user'), dict(password='local-secret'), dict(source=other)):
+                self.assertEqual(save(**form).status_code, 302)
+                self.assertEqual(db.credential_default('local'), stored)
+                self.assertTrue(db.camera_by_id(cid)['enabled'])
+            invalidate.assert_not_called()
+            gateway.revoke.assert_not_called()
+            self.assertEqual(save(password='different').status_code, 302)
+            self.assertFalse(db.camera_by_id(cid)['enabled'])
+            invalidate.assert_called_once_with([cid])
+            gateway.revoke.assert_called_once_with(camera_id=cid)
 
     def test_activation_matches_tested_connection(self):
         db, cid = self.db, self.cid

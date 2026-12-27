@@ -167,7 +167,7 @@ class RuntimeSettings:
                 saved = json.loads(self.path.read_text(encoding='utf-8'))
                 if not isinstance(saved,dict) or saved.get('version') != 1 or not isinstance(saved.get('values'),dict): raise ValueError()
                 self.overrides = {k:validate(BY_KEY[k],v) for k,v in saved['values'].items() if k in BY_KEY}
-                # beta.1 allowed saved intervals based on an implicit ten-second segment.
+                # Preserve effective intervals accepted by the first public release.
                 clip = self.overrides.get('max_clip_seconds')
                 if (clip and 'buffer_segment_seconds' not in self.overrides
                         and 'buffer_segment_seconds' not in self.explicit_env

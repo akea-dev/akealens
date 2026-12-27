@@ -4,7 +4,12 @@ See the [December 16, 2026 reliability audit](AUDIT-2026-12-16.md) for the WSL r
 
 [Installation](INSTALLATION.md) · [Remote access and security tests](../TURN-SETUP.md) · [Update/rollback](../UPDATE.md)
 
-## Beta 12 development
+## Beta 12 checks
+
+- Exercise a quiet continuous recording across forward and backward recorder clock corrections. Use injected clocks and verify output on both sides. Test graceful shutdown and recovery separately.
+- Restore a stopped copy to new inodes, start with restricted access, rebuild the index and check direct playback, previews, export and timeline visibility with a regular test account. Verify an administrator can explicitly reconcile a restored clip.
+- Reapply inherited local credentials without changing them. Verify enabled cameras remain active. A real credential change still requires a fresh test.
+- Compare the timeline and recording action time ranges for receive, RTP and estimated clocks.
 
 Run the regression and RTSP jobs with Python 3.15. The native image tests also compare decoded video frames and archive metadata using the FFmpeg executable shipped on each platform. Keep both CSV end-time conventions covered. Test a dropped frame on a stable grid separately from timing jitter with a short sample at a join. The one-second loss alarm threshold stays unchanged.
 
