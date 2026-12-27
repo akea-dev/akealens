@@ -77,6 +77,29 @@ class TimelinePublication(unittest.TestCase):
             ctx.ensure_dirs()
             self.contexts.append(ctx)
 
+    def test_conflict_isolated_across_sweeps_and_restart(self):
+        ctx = self.contexts[0]
+        (clip, dest), *later = [self.pending(ctx, n) for n in (1, 2, 3)]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b'unrelated')
+        retries = {}
+        self.assertFalse(save_pending(ctx, retries=retries))
+        self.assertEqual(dest.read_bytes(), b'unrelated')
+        self.assertTrue(clip.exists())
+        for src, target in later:
+            self.assertFalse(src.exists())
+            self.assertEqual(target.read_bytes(), self.sample.read_bytes())
+        with patch('akealens_motion.validated_media') as validate:
+            self.assertFalse(save_pending(ctx, retries=retries))
+            validate.assert_not_called()
+        self.assertFalse(save_pending(ctx))
+        dest.rename(dest.with_suffix('.original'))
+        self.assertTrue(save_pending(ctx))
+        self.assertTrue(save_pending(ctx))
+        self.assertFalse(clip.exists())
+        self.assertEqual(len(list(dest.parent.glob('*.mp4'))), 3)
+        self.assertEqual(dest.with_suffix('.original').read_bytes(), b'unrelated')
+
     def pending(self, ctx, minute, *, bad=False, metadata=True):
         folder = ctx.events_dir / self.day.replace('-', '')
         folder.mkdir(exist_ok=True)

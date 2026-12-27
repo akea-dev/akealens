@@ -1508,12 +1508,22 @@ def pending_recordings(ctx):
             yield from sorted(day.glob("[0-9]*.mp4"))
 
 
-def save_pending(ctx, report=_ignore, *, clips=None):
+class ArchiveConflict(StorageError):
+    """One occupied destination must not stall unrelated publications."""
+
+
+def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
     """Publish completed clips. Return None when the archive lock is busy."""
     if ctx.storage is None:
         raise StorageError("local archive not configured")
     healthy = True
     activity = ctx.recording_activity
+    if retries is None:
+        retries = {}
+    if clips is None:
+        for path in tuple(retries):
+            if not path.is_file():
+                retries.pop(path)
     for clip in pending_recordings(ctx) if clips is None else clips:
         if not re.fullmatch(r"\d{6}(?:_\d{1,18})?\.mp4", clip.name) or clip.is_symlink() or not clip.is_file():
             continue
@@ -1536,6 +1546,12 @@ def save_pending(ctx, report=_ignore, *, clips=None):
             lock.release()
         try:
             source_identity = media_identity(clip.stat())
+            previous, deadline, delay = retries.get(clip, (None, 0, 0))
+            if previous != source_identity:
+                delay = 0
+            elif time.monotonic() < deadline:
+                healthy = False
+                continue
             metadata = read_metadata(clip)
             if activity is not None and id_:
                 now = time.time()
@@ -1567,15 +1583,17 @@ def save_pending(ctx, report=_ignore, *, clips=None):
             publication_started = time.monotonic()
             # Never overwrite a finalized archive with an unrelated clip.
             dest = ctx.storage._folder(f"{when:%Y-%m-%d}") / (title + '.mp4')
+            if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+                raise ArchiveConflict("Invalid archive destination; pending source retained")
             if dest.with_suffix('.mp4.nas').exists() and not dest.exists():
-                raise StorageError("Already archived on NAS; pending source retained")
+                raise ArchiveConflict("Already archived on NAS; pending source retained")
             if dest.exists():
                 if not dest.samefile(clip):
                     if dest.stat().st_size != clip.stat().st_size:
-                        raise StorageError("Existing archive differs; pending source retained")
+                        raise ArchiveConflict("Existing archive differs; pending source retained")
                     import filecmp
                     if not filecmp.cmp(dest, clip, shallow=False):
-                        raise StorageError("Existing archive differs; pending source retained")
+                        raise ArchiveConflict("Existing archive differs; pending source retained")
                 sync_file(dest)
                 sync_dir(dest.parent)
             else:
@@ -1612,24 +1630,37 @@ def save_pending(ctx, report=_ignore, *, clips=None):
             metadata_path(clip).unlink(missing_ok=True)
             history.event('storage','Clip saved',ctx,clip=id_,target='local',duration=media.seconds,
                           size=source_identity[2],elapsed=time.monotonic()-publication_started)
+            retries.pop(clip, None)
             report("uploaded", title)
         except (StorageError, OSError) as err:
             history.event('storage','Publication failed',ctx,30,clip=id_,target='local',
                           reason='storage' if isinstance(err,StorageError) else 'io')
             if activity is not None:
                 activity.phase(id_, 'archive_error', time.time())
-            raise
+            if not isinstance(err, (ArchiveConflict, FileExistsError, IsADirectoryError)):
+                raise
+            # Keep retry state bounded. Disk remains the durable work queue.
+            delay = min(600, max(30, delay * 2))
+            if len(retries) >= 256 and clip not in retries:
+                retries.pop(next(iter(retries)))
+            retries[clip] = source_identity, time.monotonic() + delay, delay
+            reason = ctx.scrub(f"{clip.name}: {err}")
+            log.error("Archive conflict: %s", reason)
+            report("error", reason)
+            healthy = False
         finally:
             if lock is not None:
                 lock.release()
     # The recorder may be writing a new clip here. Never remove its directory.
-    return healthy
+    return healthy and not retries
 
 
 def archive_loop(ctx, stop, report=_ignore, interval=60):
     activity = ctx.recording_activity
     next_sweep = 0
     lock_retry = .5
+    volume_retry = 5
+    retries = {}
     while not stop.is_set():
         # Consume notifications before work. Acknowledgements that arrive during
         # publication remain queued and signalled for the next iteration.
@@ -1639,18 +1670,20 @@ def archive_loop(ctx, stop, report=_ignore, interval=60):
             batch, next_sweep = None, now + interval
         if batch != ():
             try:
-                healthy = save_pending(ctx, report, clips=batch)
+                healthy = save_pending(ctx, report, clips=batch, retries=retries)
                 if healthy is None:
                     next_sweep = min(next_sweep, time.monotonic() + lock_retry)
                     lock_retry = min(5, lock_retry * 2)
                 else:
                     lock_retry = .5
+                    volume_retry = 5
                     report("archive_state", "ok" if healthy else "error")
             except (StorageError, OSError) as err:
                 report("archive_state", "error")
                 log.error("local archive failed: %s", ctx.scrub(str(err)))
                 report("error", ctx.scrub(str(err)))
-                stop.wait(600)
+                stop.wait(volume_retry)
+                volume_retry = min(600, volume_retry * 2)
                 next_sweep = 0
                 continue
             except Exception as err:
