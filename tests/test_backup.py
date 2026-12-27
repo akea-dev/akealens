@@ -113,6 +113,70 @@ class BackupTests(TestCase):
         self.assertEqual(vault.decrypt(db.credential_default("local")["password_enc"]), "pw")
         db.close()
 
+    def test_upgraded_public_and_legacy_schema_round_trip(self):
+        # Recreate Beta 7's ALTER TABLE layout and older renamed cameras.
+        # Keep the fixture independent of access to a Git working tree.
+        from akealens.db import SCHEMA
+        from akealens.auth_local import verify_password
+
+        additions = {
+            "cameras": ("ptz_inverted INTEGER NOT NULL DEFAULT 0",
+                        "inherit_local INTEGER NOT NULL DEFAULT 0", "inherit_tapo INTEGER NOT NULL DEFAULT 0"),
+            "account_preferences": ("play_audio INTEGER NOT NULL DEFAULT 1",),
+            "detection_windows": ("epoch INTEGER", "episode INTEGER", "interruption INTEGER"),
+            "detection_motion_state": ("due REAL",),
+            "detection_events": ("epoch INTEGER", "receipt_mono REAL", "operation TEXT",
+                                 "derived INTEGER NOT NULL DEFAULT 1", "point INTEGER NOT NULL DEFAULT 0"),
+            "integrity_periods": ("camera INTEGER", "checkpoint INTEGER", "media_resumed REAL"),
+        }
+        settings = installation_keys(Settings(data_dir=self.base / "legacy", disk_min_free_gb=0))
+        self.src = RuntimeSettings(settings, {})
+        vault = Vault(self.src.encryption_key)
+        old_password = "long-standing-passphrase"
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            for table, columns in additions.items():
+                statement = SCHEMA.split(f"CREATE TABLE IF NOT EXISTS {table} (")[1].split(");")[0]
+                original = statement.split(columns[0])[0].rstrip().removesuffix(",")
+                name = '"cameras"' if table == "cameras" else table
+                db._run(f"CREATE TABLE {name} ({original}\n)")
+                for column in columns:
+                    db._run(f"ALTER TABLE {table} ADD COLUMN {column}")
+            db._conn.executescript(SCHEMA)
+            db._run("INSERT INTO schema_version VALUES (20)")
+            db._run("CREATE TABLE user_settings (user_id INTEGER PRIMARY KEY REFERENCES users(id) "
+                    "ON DELETE CASCADE, local_keep_days INTEGER, local_quota_gb REAL)")
+            uid = db.add_user("local", "owner", "Admin", "admin", hash_password(old_password))
+            db._run("INSERT INTO user_settings VALUES (?,90,10)", (uid,))
+            cid = db.add_camera(uid, "Camera", "old.test", 554, 2020, "stream1",
+                                vault.encrypt("legacy-user"), vault.encrypt("legacy-password"))
+            db.set_talk_secret(cid, vault.encrypt("legacy-talk"))
+            retired = ("quota", "storage_configs", "storage_sources", "youtube_links")
+            for name in retired:
+                db._run(f"CREATE TABLE {name} (token TEXT)")
+                db._run(f"INSERT INTO {name} VALUES ('obsolete-secret')")
+            for key in ("federation_v1", "home_assistant_v1"):
+                db._run("INSERT INTO application_meta VALUES (?, 'live-grant')", (key,))
+            db.migrate()
+            db.initialize_shared_limits(self.src)
+            db.save_recording_options(cid, {"motion_events": "Continuous"})
+            bk.create_backup(self.src, self.archive, "x")
+            self.assertEqual(db._one("SELECT token FROM storage_configs")["token"], "obsolete-secret")
+            self.assertEqual(db._one("SELECT value FROM application_meta WHERE key='home_assistant_v1'")["value"],
+                             "live-grant")
+        self.validate("x")
+        staged = (bk._stage(self.dst, self.token) / bk.DB).read_bytes()
+        for marker in (b"obsolete-secret", b"live-grant"):
+            self.assertNotIn(marker, staged)
+        self.restore()
+        with closing(Database(self.dst.data_dir / bk.DB)) as db:
+            self.assertTrue(verify_password(old_password, db.user_by_id(uid)["password_hash"]))
+            self.assertEqual(db._one("SELECT local_keep_days FROM user_settings")["local_keep_days"], 90)
+            vault = Vault(self.dst.encryption_key)
+            self.assertEqual(vault.decrypt(db.camera_by_id(cid)["password_enc"]), "legacy-password")
+            self.assertEqual(vault.decrypt(db.talk_secret(cid)), "legacy-talk")
+            self.assertEqual(db.recording_options(cid)["motion_events"], "Continuous")
+            self.assertEqual(db._one("PRAGMA quick_check")["quick_check"], "ok")
+
     def test_plain_no_reusable_schedule_secret(self):
         vault = Vault(self.src.encryption_key)
         cred = vault.encrypt(json.dumps(dict(user="name", password="smb")))

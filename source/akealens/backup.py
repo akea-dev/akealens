@@ -198,6 +198,13 @@ def _check_db(path, vault, *, imported=False):
         c.execute("PRAGMA temp_store=FILE")
         c.execute("PRAGMA secure_delete=ON")
         c.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 16 * 1024**2)
+        if not imported:
+            # Local snapshots can still include abandoned pre-release storage
+            # integrations and their credentials. Never modify the live database
+            # or execute schema cleanup on a file supplied by the browser.
+            with c:
+                for name in ("storage_sources", "storage_configs", "youtube_links", "quota"):
+                    c.execute(f'DROP TABLE IF EXISTS "{name}"')
         if imported:
             _require(not c.execute("SELECT 1 FROM sqlite_master WHERE type NOT IN ('index','table') "
                                    "OR length(sql)>65536 LIMIT 1").fetchone(), "backup_incompatible")
@@ -261,8 +268,16 @@ def _check_db(path, vault, *, imported=False):
 def _check_schema(conn, version):
     from .db import SCHEMA
 
+    def normalized(sql):
+        # SQLite inserts a space before the comma and closes the last column
+        # differently after ALTER TABLE ADD COLUMN (the first public schema).
+        # Compare the actual declarations without comments or punctuation gaps.
+        sql = re.sub(r"--[^\n]*", "", sql)
+        sql = sql.replace('CREATE TABLE "cameras"', 'CREATE TABLE cameras')
+        return re.sub(r"\s*([(),])\s*", r"\1", " ".join(sql.split())).lower()
+
     def objects(c):
-        return {(kind, name): " ".join(sql.split()).lower()
+        return {(kind, name): normalized(sql)
                 for kind, name, sql in c.execute("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL")
                 if name not in ("sqlite_sequence", "sqlite_stat1", "sqlite_stat4")}
 
@@ -273,6 +288,14 @@ def _check_schema(conn, version):
         else:
             reference.migrate()
         actual = objects(conn)
+        if ("table", "user_settings") in actual:
+            # Beta 7 retained these per-user limits for the one-time shared
+            # archive migration. Preserve the exact table, including its FK.
+            reference._conn.execute("""CREATE TABLE user_settings (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                local_keep_days INTEGER,
+                local_quota_gb REAL
+            )""")
         expected = objects(reference._conn)
         _require(actual == expected, "backup_incompatible")
     finally:
