@@ -57,6 +57,19 @@ class BackupUI(unittest.TestCase):
                 self.assertIn('backup-restore', page.text)
                 self.assertTrue(page.cache_control.no_store)
 
+    def test_first_camera_setup_offers_restore_for_signed_in_admin_only(self):
+        self.assertTrue(self.db.delete_camera(self.admin_id, self.cid))
+        page = self.admin.get('/cameras')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('href="/admin/backup#restore"', page.text)
+        self.assertIn('Restore backup', page.text)
+        self.assertIn('id="restore"', self.admin.get(BASE).text)
+        for other in (self.viewer, self.app.test_client()):
+            for path in ('/cameras', BASE):
+                response = other.get(path)
+                self.assertIn(response.status_code, {302, 403})
+                self.assertNotIn('id="backup-restore"', response.text)
+
     def test_guard_blank_password_mismatch_and_disabled(self):
         for fields in ({}, dict(backup_password='z'), dict(confirmation='z'),
                        dict(backup_password='x', confirmation='y', confirm_clear='1')):
@@ -102,12 +115,15 @@ class BackupUI(unittest.TestCase):
                 if password:
                     manual.locator('[name=backup_password]').fill(password)
                     manual.locator('[name=confirmation]').fill(password)
+                    manual.locator('[data-show]').check()
+                    expect(manual.locator('[name=backup_password]')).to_have_attribute('type', 'text')
                 with page.expect_download() as received:
                     manual.locator('button').click()
                     if not password:
                         warning.locator('[value=accept]').click()
                 path = self.root / received.value.suggested_filename
                 received.value.save_as(path)
+                expect(manual.locator('[name=backup_password]')).to_have_attribute('type', 'password')
                 form = page.locator('#backup-restore')
                 form.locator('[type=file]').set_input_files(path)
                 expect(form.locator('button')).to_be_enabled()

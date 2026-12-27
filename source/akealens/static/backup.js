@@ -60,7 +60,10 @@
         }, {once:true});
         dialog.showModal();
       } else if (form !== schedule) {
-        setTimeout(() => form.reset(), 0);
+        setTimeout(() => {
+          form.reset();
+          fields.backup_password.type = fields.confirmation.type = 'password';
+        }, 0);
       }
     });
   }
