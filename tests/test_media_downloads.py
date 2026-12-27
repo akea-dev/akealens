@@ -107,8 +107,11 @@ class MediaTests(unittest.TestCase):
             return client.post(f'/cameras/{cid}/webrtc', data=dict(sdp=sdp(), csrf_token='test')).status_code
 
         with ThreadPoolExecutor(max_workers=2) as pool, patch.object(gateway, 'source'), patch.object(gateway, '_terminate'):
-            for cause in ('restart', 'edit', 'permission', 'logout'):
+            for cause in ('restart', 'edit', 'permission', 'logout', 'password'):
                 with self.subTest(cause=cause):
+                    with a.session_transaction() as sess:
+                        authenticate_fixture(self.db, sess, self.uid)
+                        sid = sess['sid']
                     entered, resume = threading.Event(), threading.Event()
                     def slow(*args, **kwargs):
                         if not entered.is_set():
@@ -130,9 +133,13 @@ class MediaTests(unittest.TestCase):
                                 self.db.set_camera_status(self.cid, stream='stream2')
                             elif cause == 'permission':
                                 self.db.update_camera_permissions({(self.uid, self.cid): False})
+                            elif cause == 'logout':
+                                app.revoke_session(self.uid, sid)
                             else:
-                                with state['camera_access_lock']:
-                                    gateway.revoke(self.uid, self.cid)
+                                response = b.post('/profile/password', data=dict(csrf_token='test',
+                                    current='viewer-test-pw', password='new-password', confirm='new-password'))
+                                self.assertEqual(response.status_code, 302)
+                                self.assertFalse(gateway.viewers)
                         finally:
                             resume.set()
                         self.assertNotEqual(pending.result(timeout=3), 200)
