@@ -86,7 +86,7 @@ def remove_camera_files(settings, db, camera, supervisor, user_id):
         raise OSError("camera deletion could not be finalized")
 
 
-RECORDING_KEYS = ('motion_pre_seconds', 'motion_post_seconds', 'motion_events')
+RECORDING_KEYS = ('motion_events', 'motion_pre_seconds', 'motion_post_seconds')
 
 
 def recording_snapshot(settings, overrides):
@@ -397,7 +397,11 @@ def register(app):
         pending = bool(active and (active.pre, active.post, active.motion_events) != (
             desired['motion_pre_seconds'], desired['motion_post_seconds'],
             {desired['motion_events'].lower()}))
-        return [BY_KEY[k] for k in RECORDING_KEYS], defaults, pending
+        current = desired['motion_events']
+        if pending:
+            current = next((mode for mode in ('Continuous', 'IsPeople', 'IsMotion')
+                            if mode.lower() in active.motion_events), current)
+        return [BY_KEY[k] for k in RECORDING_KEYS], defaults, pending, current
 
     @app.post("/cameras/<int:camera_id>/recording")
     @app.admin_required

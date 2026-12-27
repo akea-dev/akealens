@@ -26,6 +26,10 @@
 </nav>
 <div class="card app-card camera-summary" id="summary" tabindex="-1">
   {% set selected_card = manage_cameras|selectattr('id', 'equalto', camera.id)|first|default(none) %}
+  {% set fields, defaults, pending, current_mode = recording_form(camera) %}
+  {% set policies = {'IsMotion': t('recording_policy_all_motion'), 'IsPeople': t('recording_policy_people_only'), 'Continuous': t('recording_policy_continuous')} %}
+  {% set inherited = defaults.motion_events == 'Continuous' or not camera.recording.get('motion_events') %}
+  {% set configured_mode = defaults.motion_events if inherited else camera.recording.motion_events %}
   {% if not camera.enabled and camera.status != 'deletion_pending' %}
   <p>{{ t('camera_sharing') }} <a href="#permissions">{{ t('camera_user_permissions') }}</a></p>
   {% endif %}
@@ -41,6 +45,12 @@
     </form>
   </div>
   {% if camera.last_error %}<p class="text-muted">{{ t("Last problem:") }} {{ t(camera.last_error) }}</p>{% endif %}
+  <p data-recording-mode="{{ current_mode }}">
+    {{ t('setting_motion_events') }} · <strong>{{ policies[current_mode] }}</strong>
+    {% if pending %}→ {{ policies[configured_mode] }}{% endif %}
+    ({{ t('camera_system_default' if inherited else 'Kamera') }})
+  </p>
+  {% if pending %}<p class="alert alert-warning" role="status">{{ t('camera_recording_pending') }}</p>{% endif %}
   <dl class="compact-facts">
     {% if selected_card %}
       <div><dt>{{ t('Letzte Bewegung') }}</dt><dd>{{ selected_card.last_motion }}</dd></div>
@@ -83,14 +93,12 @@
 
 <section class="card app-card" id="recording" tabindex="-1">
   <h2 class="h5">{{ t('settings_category_recording') }}</h2>
-  {% set fields, defaults, pending = recording_form(camera) %}
   {% if pending %}<p class="alert alert-warning" role="status">{{ t('camera_recording_pending') }}</p>{% endif %}
   {% if defaults.motion_events == 'Continuous' %}
   <p class="mb-0">{{ t('continuous_global') }}</p>
   {% else %}
   <form method="post" action="{{ url_for('camera_recording', camera_id=camera.id) }}" class="control-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    {% set policies = {'IsMotion': t('recording_policy_all_motion'), 'IsPeople': t('recording_policy_people_only'), 'Continuous': t('recording_policy_continuous')} %}
     {% for field in fields %}
       {% set key = field.key %}
       {% set default = t('camera_system_default') ~ ' (' ~ (policies[defaults[key]] if field.kind == 'events' else defaults[key] ~ ' s') ~ ')' %}
