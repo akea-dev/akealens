@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 from flask import abort, jsonify, request, Response, url_for
 from .sequences import annotate, playback_groups, adjacent
-from coverage_map import align_rotation_edges, groups, media_position
+from coverage_map import align_rotation_edges, estimated_clock, groups, media_position
 from timeline_metadata import metadata_path, archive_stat, archive_exists, file_key, read_metadata
 from timeline_index import (INVALID_RETRY_SECONDS, connect_index, current_key, indexed_media,
                             store_duration, validation_lock)
@@ -56,7 +56,7 @@ def intervals(path, day, seconds, pre):
 
 def _intervals(path, day, seconds, pre, meta):
     if meta and meta.get('segments'):
-        return [[left, right-left, offset, meta.get('clock') != 'receive', meta['motion']]
+        return [[left, right-left, offset, estimated_clock(meta), meta['motion']]
                 for left,right,offset,_,_ in groups(meta, seconds)]
     if meta:
         return [(meta['start'], seconds, 0, False, meta['motion'])]
@@ -562,7 +562,7 @@ def register(app):
                         if mapped:
                             if metadata.get('episode_id'):
                                 mapped = playback_groups(mapped)
-                            ranges = [(left, right-left, offset, metadata.get('clock') != 'receive', metadata['motion'])
+                            ranges = [(left, right-left, offset, estimated_clock(metadata), metadata['motion'])
                                       for left,right,offset,_,_ in mapped]
                             action.update(clock=metadata.get('clock', 'estimated'),
                                           gapped=len(mapped) > 1 or any(not adjacent(a, b) for a, b in metadata.get('gaps', ())))
