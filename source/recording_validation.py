@@ -90,7 +90,9 @@ def validated_media(path, metadata):
         # Timeouts and execution failures are transient. Do not persist a negative
         # result or let the in-memory LRU postpone the next attempt.
         return Media(None, (), cacheable=False)
-    if verification_key(path) != identity:
+    # An export may add a hard link during background indexing. The pending
+    # handoff separately checks ctime and link count on both sides of the probe.
+    if verification_key(path)[:4] != identity[:4]:
         raise ValueError('recording changed during verification')
     if result.seconds is not None and not plausible_duration(metadata, result.seconds):
         return Media(None, ())
