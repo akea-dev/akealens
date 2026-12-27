@@ -39,12 +39,20 @@ def browser_locale():
     return LANGUAGE_INFO[language()][1]
 
 
-def ui_messages():
+# Only shared shell scripts run before sign-in. Keep their fallback strings
+# inline so a failed or cached asset cannot block login.
+LOGIN_KEYS = ('Video', 'Aktuell · ', 'Aktualisierung fehlgeschlagen – ', 'Seite ggf. neu laden',
+              'settings_invalid', 'Fullscreen unavailable')
+
+
+def ui_messages(login=False):
     """Expose only the active catalog, with English filling missing entries.
 
     The template serializes this as inert JSON before the player scripts run.
     No async fetch or duplicate generated translation bundle is necessary.
     """
+    if login:
+        return {key: t(key) for key in LOGIN_KEYS}
     return {**CATALOGS['en'], **CATALOGS[language()]}
 
 

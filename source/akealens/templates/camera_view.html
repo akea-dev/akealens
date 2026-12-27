@@ -19,8 +19,17 @@
   <details><summary>{{ t("technical_details") }}</summary>{{ t(result.detail) }}{% if result.rtsp_diagnostic and result.rtsp_diagnostic != result.detail %}<p>{{ t(result.rtsp_diagnostic) }}</p>{% endif %}</details>
 </div>
 {% endif %}
-<div class="card app-card camera-summary">
+<nav class="camera-sections" aria-label="{{ t('Kamera') }}">
+  {% for anchor, label in [('summary','camera_overview'), ('recording','settings_category_recording'), ('connection','camera_connection'), ('orientation','ptz_orientation'), ('talk','Gegensprechen'), ('permissions','camera_user_permissions'), ('network','settings_advanced')] %}
+    <a href="#{{ anchor }}">{{ t(label) }}</a>
+  {% endfor %}
+</nav>
+<div class="card app-card camera-summary" id="summary" tabindex="-1">
   {% set selected_card = manage_cameras|selectattr('id', 'equalto', camera.id)|first|default(none) %}
+  {% set fields, defaults, pending, current_mode = recording_form(camera) %}
+  {% set policies = {'IsMotion': t('recording_policy_all_motion'), 'IsPeople': t('recording_policy_people_only'), 'Continuous': t('recording_policy_continuous')} %}
+  {% set inherited = defaults.motion_events == 'Continuous' or not camera.recording.get('motion_events') %}
+  {% set configured_mode = defaults.motion_events if inherited else camera.recording.motion_events %}
   {% if not camera.enabled and camera.status != 'deletion_pending' %}
   <p>{{ t('camera_sharing') }} <a href="#permissions">{{ t('camera_user_permissions') }}</a></p>
   {% endif %}
@@ -36,6 +45,12 @@
     </form>
   </div>
   {% if camera.last_error %}<p class="text-muted">{{ t("Last problem:") }} {{ t(camera.last_error) }}</p>{% endif %}
+  <p data-recording-mode="{{ current_mode }}">
+    {{ t('setting_motion_events') }} · <strong>{{ policies[current_mode] }}</strong>
+    {% if pending %}→ {{ policies[configured_mode] }}{% endif %}
+    ({{ t('camera_system_default' if inherited else 'Kamera') }})
+  </p>
+  {% if pending %}<p class="alert alert-warning" role="status">{{ t('camera_recording_pending') }}</p>{% endif %}
   <dl class="compact-facts">
     {% if selected_card %}
       <div><dt>{{ t('Letzte Bewegung') }}</dt><dd>{{ selected_card.last_motion }}</dd></div>
@@ -49,8 +64,8 @@
   </details>
 </div>
 
-<div class="card app-card">
-  <h2 class="h5">{{ t("Settings") }}</h2>
+<div class="card app-card" id="connection" tabindex="-1">
+  <h2 class="h5">{{ t("camera_connection") }}</h2>
   <form method="post" action="/cameras/{{ camera.id }}" class="control-form" data-connection-review>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="control-grid">
@@ -72,20 +87,18 @@
         <option value="stream1" {% if camera.stream == 'stream1' %}selected{% endif %}>{{ t("High (stream1)") }}</option>
         <option value="stream2" {% if camera.stream == 'stream2' %}selected{% endif %}>{{ t("Low (stream2)") }}</option>
       </select></div>
-    <button class="btn btn-primary btn-round" type="submit">{{ t("Save") }}</button>
+    <button class="btn btn-primary btn-round" type="submit">{{ t("camera_save") }}</button>
   </form>
 </div>
 
-<section class="card app-card" id="recording">
+<section class="card app-card" id="recording" tabindex="-1">
   <h2 class="h5">{{ t('settings_category_recording') }}</h2>
-  {% set fields, defaults, pending = recording_form(camera) %}
   {% if pending %}<p class="alert alert-warning" role="status">{{ t('camera_recording_pending') }}</p>{% endif %}
   {% if defaults.motion_events == 'Continuous' %}
   <p class="mb-0">{{ t('continuous_global') }}</p>
   {% else %}
   <form method="post" action="{{ url_for('camera_recording', camera_id=camera.id) }}" class="control-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    {% set policies = {'IsMotion': t('recording_policy_all_motion'), 'IsPeople': t('recording_policy_people_only'), 'Continuous': t('recording_policy_continuous')} %}
     {% for field in fields %}
       {% set key = field.key %}
       {% set default = t('camera_system_default') ~ ' (' ~ (policies[defaults[key]] if field.kind == 'events' else defaults[key] ~ ' s') ~ ')' %}
@@ -111,7 +124,7 @@
           {% set forecast = storage_forecast(camera) %}
           <span data-forecast='{{ forecast|tojson }}' role="status"></span>
         {% endif %}</p>
-    <button class="btn btn-primary" type="submit">{{ t('Save') }}</button>
+    <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('settings_category_recording') }}</button>
   </form>
   <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>
   {% endif %}
@@ -119,12 +132,12 @@
 
 {% include 'camera_info.html' %}
 
-<div class="card app-card"><h2 class="h5">{{ t('ptz_orientation') }}</h2>
+<div class="card app-card" id="orientation" tabindex="-1"><h2 class="h5">{{ t('ptz_orientation') }}</h2>
 <form method="post" action="{{ url_for('camera_orientation',camera_id=camera.id) }}">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if camera.ptz_inverted %}checked{% endif %}> {{ t('ptz_inverted') }}</label>
-<p class="text-muted">{{ t('ptz_inverted_help') }}</p><button class="btn btn-primary" type="submit">{{ t('Save') }}</button></form></div>
-<div class="card app-card" id="talk"><h2 class="h5">{{ t('Gegensprechen') }}</h2>
+<p class="text-muted">{{ t('ptz_inverted_help') }}</p><button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('ptz_orientation') }}</button></form></div>
+<div class="card app-card" id="talk" tabindex="-1"><h2 class="h5">{{ t('Gegensprechen') }}</h2>
 <p>{{ t("Für Tapo wird das Passwort des TP-Link-Kontos benötigt, mit dem die Kamera eingerichtet wurde. Nicht das RTSP-Kamerapasswort. Der Audiostream bleibt lokal.") }}</p>
 <p>{{ t("Passwort:") }} {{ t('Hinterlegt' if configured else 'Nicht hinterlegt') }}</p>
 <form method="post" action="{{ url_for('talk_settings_save',camera_id=camera.id) }}" class="control-form">
@@ -140,11 +153,11 @@
     <input class="form-control" id="talk-password" name="password" type="password" autocomplete="new-password" maxlength="512">
     <p class="text-muted">{{ t("Wird verschlüsselt gespeichert. Das Passwort wird nicht angezeigt.") }}</p>
   </fieldset>
-  <button class="btn btn-primary" type="submit">{{ t("Speichern") }}</button>
+  <button class="btn btn-primary" type="submit">{{ t("Speichern") }} · {{ t("Gegensprechen") }}</button>
 </form>
 {% if configured %}<form method="post" action="{{ url_for('talk_settings_save',camera_id=camera.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="remove" value="1"><button class="btn btn-neutral" type="submit">{{ t("Passwort entfernen") }}</button></form>{% endif %}
 </div>
-<section class="card app-card" id="permissions">
+<section class="card app-card" id="permissions" tabindex="-1">
   <h2 class="h5">{{ t('camera_user_permissions') }}</h2>
   <p class="text-muted">{{ t('camera_permissions_new') }}</p>
   {% set users, cameras, excluded, counts = permissions_context() %}

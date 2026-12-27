@@ -505,12 +505,12 @@ class Database:
                 secret = secret or previous.get('password_enc')
             if not secret or (kind == 'local' and not username_enc):
                 raise ValueError('credential_defaults_missing')
-            # Fernet tokens are randomized. Compare the effective pair inside
+            # Fernet tokens are randomized. Compare effective credentials inside
             # the same transaction, including credentials copied from a camera.
-            if kind == 'local' and previous and vault is not None:
+            if previous and vault is not None:
                 from .crypto import VaultError
                 try:
-                    if (vault.decrypt(username_enc) == vault.decrypt(previous['username_enc'])
+                    if ((kind == 'tapo' or vault.decrypt(username_enc) == vault.decrypt(previous['username_enc']))
                             and vault.decrypt(secret) == vault.decrypt(previous['password_enc'])):
                         return False
                 except VaultError:

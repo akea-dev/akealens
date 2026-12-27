@@ -291,6 +291,7 @@ def safe_day_files(storage, day):
 class Snapshot:
     folders: tuple[Path, ...]
     signature: list
+    zone: str
     expires: float
     recheck_at: float
     revision: str
@@ -399,10 +400,10 @@ def register(app):
                 signature = None
                 break
         admin = app.current_user()['role'] == 'admin'
-        cache_key = (camera_id, day, request.script_root, admin)
+        cache_key = (camera_id, day, request.script_root, admin, app.current_user()['id'])
         with snapshot_lock:
-            entry = snapshots.get(cache_key)
-            if (entry and entry.signature == signature and entry.expires > time.monotonic()
+            previous = entry = snapshots.get(cache_key)
+            if (entry and entry.zone == archive_zone() and entry.signature == signature and entry.expires > time.monotonic()
                     and entry.recheck_at > time.time()):
                 snapshots.move_to_end(cache_key)
             else:
@@ -421,8 +422,14 @@ def register(app):
                 complete = False
             revision = uuid.uuid4().hex
             if complete and signature is not None:
+                zone = archive_zone()
                 with snapshot_lock:
-                    snapshots[cache_key] = Snapshot(tuple(folders[1:]), signature, time.monotonic() + 120,
+                    # Expiry requires a rebuild. Retain identity only after comparing
+                    # all visible fields, including sequence tokens and deletion state.
+                    if (previous and previous is snapshots.get(cache_key)
+                            and previous.zone == zone and previous.archive == archive):
+                        revision = previous.revision
+                    snapshots[cache_key] = Snapshot(tuple(folders[1:]), signature, zone, time.monotonic() + 120,
                                                     recheck_at, revision, archive)
                     if len(snapshots) > 16:
                         snapshots.popitem(last=False)

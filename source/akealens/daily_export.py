@@ -109,6 +109,23 @@ class Exports:
                         self.jobs.pop(jid, None)
                         shutil.rmtree(self.root / jid, ignore_errors=True)
 
+    def preflight(self, clips):
+        if len(clips) > MAX_FILES:
+            raise ExportError('export_too_many')
+        # Local inputs are linked. Remote inputs need a complete verified copy
+        # in addition to the output. Trimming and overlap may reduce the output.
+        total = staging = 0
+        for clip in clips:
+            size = clip.identity[2]
+            if size <= 0:
+                raise ExportError('recording_export_changed')
+            total += size
+            if not clip.path.is_file():
+                staging += size
+        needed = staging + total + max(64 * 1024**2, total // 20)
+        if shutil.disk_usage(self.root).free < self.reserve_bytes() + needed:
+            raise ExportError('export_staging')
+
     def start(self, uid, cid, day, clips, index):
         with self.lock:
             self.prune()
@@ -118,13 +135,14 @@ class Exports:
                             and job.get('sources') == clips):
                         return jid
                     raise ExportError('Ein anderer Tagesexport läuft bereits. Bitte später erneut versuchen.')
+            if self.root.is_symlink():
+                raise ExportError('Exportverzeichnis ist ungültig.')
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.preflight(clips)
             if len(self.jobs) >= 3:
                 oldest = min(self.jobs, key=lambda j: self.jobs[j]['updated'])
                 shutil.rmtree(self.root / oldest, ignore_errors=True)
                 self.jobs.pop(oldest, None)
-            if self.root.is_symlink():
-                raise ExportError('Exportverzeichnis ist ungültig.')
-            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
             jid = uuid.uuid4().hex
             work = self.root / jid
             work.mkdir(mode=0o700)
@@ -373,7 +391,9 @@ def register(app):
                 # Never accept paths, member lists or time boundaries from a client.
                 events = state['archive_events'](camera_id, day)
                 members = [e for e in events if e.get('sequence_token') == token]
-                if (not members or len(members) > MAX_FILES or
+                if len(members) > MAX_FILES:
+                    return reply({'error':'export_too_many'},400)
+                if (not members or
                         any(e['deleted'] or not e['sequence_closed'] for e in members)):
                     return reply({'error':'recording_export_changed'},409)
                 if len({e['identity'] for e in members}) != len(members):
@@ -391,6 +411,9 @@ def register(app):
                         return cache.execute(f"""SELECT start, max(end,start+value), final FROM episode_parts
                             JOIN coverage_media USING(key) JOIN durations USING(key)
                             WHERE episode=? ORDER BY part {order} LIMIT 1""", (episode,)).fetchone()
+                    if cache.execute('SELECT 1 FROM episode_parts WHERE episode=? LIMIT 1 OFFSET ?',
+                                     (episode, MAX_FILES)).fetchone():
+                        return reply({'error':'export_too_many'},400)
                     first, last = edge('ASC'), edge('DESC')
                     if not first or not last or not last[2]:
                         raise ValueError()
@@ -433,9 +456,14 @@ def register(app):
                     try:
                         clip = Recording.select(path)
                     except OSError:
-                        continue
+                        return reply({'error':'recording_export_changed'},409)
                     if clip.key != key:
-                        continue
+                        # Restoring a copied archive can leave two cached keys for
+                        # the same path. Only the current entry can enter the range.
+                        if (not members and not episode and cache.execute(
+                                'SELECT 1 FROM durations WHERE key=? AND value>0', (clip.key,)).fetchone()):
+                            continue
+                        return reply({'error':'recording_export_changed'},409)
                     ranges = source_ranges(path, seconds, settings.legacy_pre_seconds, clip.metadata)
                     if not ranges or not any(ts < end and ts+n > start for ts,n,*_ in ranges):
                         continue
@@ -449,7 +477,7 @@ def register(app):
                             raise ValueError('sequence changed')
                     selected.append((ranges[0][0], clip))
                     if len(selected) > MAX_FILES:
-                        return reply({'error':'Keine Aufnahmen oder zu viele Dateien für einen Tagesexport.'},400)
+                        return reply({'error':'export_too_many'},400)
         except (ValueError, OSError, sqlite3.Error):
             return reply({'error':'recording_export_changed'},409)
         # Legacy align flags are ignored. Only overlapping, authorized files can

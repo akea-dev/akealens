@@ -53,6 +53,25 @@ class FileView(unittest.TestCase):
         self.assertNotIn(CATALOGS['en']['files_scope'], html)
         self.assertNotIn(CATALOGS['en']['recording_confirm_delete'], html)
 
+    def test_concurrent_tabs_and_low_space_before_execution(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        self.publish(self.a)
+        first = self.send('open')
+        second = self.send('open')
+        self.assertNotEqual(first['key'], second['key'])
+        self.key = first['key']
+        self.assertEqual(self.send('page', sort='large')['total'], 1)
+        self.send('select', ids='all', value=True)
+        ticket = self.send('prepare', action='purge')['ticket']
+        with patch('akealens.file_view.shutil.disk_usage', return_value=SimpleNamespace(free=1)):
+            self.send('execute', 413, ticket=ticket, action='purge', confirm=True, permanent=True)
+            self.send('open', 413)
+        self.assertTrue(self.a.exists())
+        self.send('cancel')
+        with patch('akealens.file_view.TOTAL_LIMIT', 1):
+            self.send('open', 413)
+
     def test_boundaries(self):
         zone=ZoneInfo('Europe/Zurich')
         for day,hours in [('2026-03-29',23),('2026-10-25',25),('2026-10-25T02:10',1)]:

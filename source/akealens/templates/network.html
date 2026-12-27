@@ -9,6 +9,8 @@
   <p class="text-break">//{{ nas.host }}/{{ nas.share }}{% if nas.folder %}/{{ nas.folder }}{% endif %} · {{ t(modes[nas.mode]) }}</p>
   <div class="storage-details-grid">
     <p>{{ t('nas_status') }}<br><strong>{{ nas.stored }} · {{ nas.pending }} ({{ nas.bytes }}) · {{ nas.failed }}</strong></p>
+    <p>{{ t('nas_oldest') }}<br><strong>{{ nas.oldest or '–' }}</strong></p>
+    <p>{{ t('nas_headroom') }}<br><strong>{{ nas.headroom }}</strong></p>
     <p>{{ t('nas_last') }}<br><strong>{{ nas.synced }} · {{ nas.free }} ({{ nas.checked }})</strong></p>
   </div>
   {% if nas.security %}

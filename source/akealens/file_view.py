@@ -3,7 +3,9 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+import os
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
@@ -67,6 +69,43 @@ def verify(index, files, expected, hidden, markers):
                 abort(409)
 
 
+MIB = 1024**2
+VIEW_LIMIT = 64*MIB
+TOTAL_LIMIT = 192*MIB
+allocations = {}
+budget_lock = threading.Lock()
+
+
+def spill_directory():
+    # Mirror SQLite's Unix temporary-directory preference, including explicit
+    # deployment overrides. SQLite still owns its anonymous, delete-on-close file.
+    for candidate in (os.getenv('SQLITE_TMPDIR'), os.getenv('TMPDIR'), '/var/tmp', '/usr/tmp', '/tmp', '.'):
+        if candidate and os.path.isdir(candidate) and os.access(candidate, os.W_OK | os.X_OK):
+            return candidate
+    abort(413)
+
+
+def reserve(slot, size):
+    with budget_lock:
+        try:
+            free = shutil.disk_usage(spill_directory()).free
+        except OSError:
+            abort(413)
+        growth = max(0, size-allocations.get(slot, 0))
+        if (size > VIEW_LIMIT or sum(allocations.values()) + growth > TOTAL_LIMIT
+                or free < growth + max(4*MIB, size//2)):
+            abort(413)
+        allocations[slot] = size
+
+
+def release(sql, slot):
+    try:
+        sql.close()
+    finally:
+        with budget_lock:
+            allocations.pop(slot, None)
+
+
 class Snapshot:
     def __init__(self, owner, hidden):
         self.owner = owner
@@ -79,7 +118,11 @@ class Snapshot:
         self.sql = sqlite3.connect('', check_same_thread=False)
         # Eviction may overlap another request holding this snapshot. Keep
         # its temporary database open until the final reference is gone.
-        weakref.finalize(self, self.sql.close)
+        self.slot = object()
+        weakref.finalize(self, release, self.sql, self.slot)
+        reserve(self.slot, MIB)
+        self.page_size = self.sql.execute('PRAGMA page_size').fetchone()[0]
+        self.sql.execute(f'PRAGMA max_page_count={VIEW_LIMIT//self.page_size}')
         self.sql.row_factory = sqlite3.Row
         self.sql.executescript("""
           PRAGMA cache_size=-512;
@@ -90,6 +133,12 @@ class Snapshot:
           CREATE INDEX selection ON clips(selected);
           CREATE INDEX queue ON clips(queued);
         """)
+
+    def preflight(self, extra=MIB):
+        size = self.sql.execute('PRAGMA page_count').fetchone()[0]*self.page_size
+        limit = min(VIEW_LIMIT, size+extra)
+        reserve(self.slot, limit)
+        self.sql.execute(f'PRAGMA max_page_count={limit//self.page_size}')
 
     def collect(self, db, settings, camera, lo, hi, storage):
         cid = camera['id']
@@ -124,6 +173,7 @@ class Snapshot:
                             or not 0 < start < stop < 253402214400 or int(size) <= 0):
                         continue
                     rows.append((cid, key, device, digest, start, stop, int(size), episode))
+                self.preflight()
                 self.sql.executemany("""INSERT INTO clips(cid,key,device,digest,start,stop,bytes,episode)
                                         VALUES(?,?,?,?,?,?,?,?)""", rows)
                 if self.sql.total_changes > 150000:
@@ -238,6 +288,28 @@ def register_files(app, apply):
     @app.post('/api/files')
     @app.login_required
     def files_api():
+        try:
+            return file_request()
+        except sqlite3.OperationalError as err:
+            if getattr(err, 'sqlite_errorcode', None) == sqlite3.SQLITE_FULL:
+                abort(413)
+            raise
+
+    def schedule_expiry():
+        if sessions:
+            deadline = min(entry.expiry for entry in sessions.values())
+            timer = threading.Timer(max(.1, deadline-time.monotonic()), expire)
+            timer.daemon = True
+            timer.start()
+
+    def expire():
+        with guard:
+            for key, entry in list(sessions.items()):
+                if entry.expiry <= time.monotonic():
+                    sessions.pop(key)
+            schedule_expiry()
+
+    def file_request():
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             abort(400)
@@ -261,10 +333,6 @@ def register_files(app, apply):
                 abort(400)
             key = secrets.token_urlsafe()
             snap = Snapshot(owner, hidden)
-            with guard:
-                for old, entry in list(sessions.items()):
-                    if entry.expiry < time.monotonic() or entry.owner[2] == session['sid']:
-                        sessions.pop(old)
             with snap.sql:
                 for cid in sorted(names):
                     if camera in (None, cid):
@@ -277,11 +345,17 @@ def register_files(app, apply):
                         storage = build(resolve(settings, db, state['vault'], current['user_id']), settings,
                                         SimpleNamespace(data_dir=camera_data_dir(settings, current), playlist_prefix='Tapo'))
                         snap.collect(db, settings, current, lo, hi, storage)
+                # Reserve space before both index builds. SQLite also enforces
+                # the per-view high-water mark while statements are running.
+                snap.preflight(4*MIB + snap.sql.total_changes*64)
                 snap.sql.executescript('CREATE INDEX dates ON clips(start,id); CREATE INDEX sizes ON clips(bytes,id);')
+                snap.preflight()
             with guard:
                 if len(sessions) >= 12:
                     sessions.pop(next(iter(sessions)))
                 sessions[key] = snap
+                if len(sessions) == 1:
+                    schedule_expiry()
         else:
             with guard:
                 snap = sessions.get(key) if isinstance(key, str) else None
@@ -290,6 +364,8 @@ def register_files(app, apply):
         with snap.lock, snap.sql:
             if op != 'open' and snap.version != body.get('version'):
                 abort(409)
+            if op in ('select', 'prepare', 'execute'):
+                snap.preflight()
             if op == 'select':
                 snap.select(body)
             elif op == 'prepare':

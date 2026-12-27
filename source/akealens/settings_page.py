@@ -222,9 +222,13 @@ def register(app):
         try:
             if not (source or username or password):
                 raise ValueError('credential_defaults_missing')
-            changed = db.change_credential_default(
-                kind, vault.encrypt(username) if username else None, vault.encrypt(password) if password else None,
-                int(source) if source else None, set(affected), vault=vault)
+            with state['camera_access_lock']:
+                changed = db.change_credential_default(
+                    kind, vault.encrypt(username) if username else None, vault.encrypt(password) if password else None,
+                    int(source) if source else None, set(affected), vault=vault)
+                if changed and (gateway := state.get('gateway')):
+                    for cid in set(affected):
+                        gateway.revoke(camera_id=cid)
         except ValueError as exc:
             flash(str(exc), 'danger')
         else:

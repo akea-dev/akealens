@@ -4,6 +4,13 @@ See the [December 16, 2026 reliability audit](AUDIT-2026-12-16.md) for the WSL r
 
 [Installation](INSTALLATION.md) · [Remote access and security tests](../TURN-SETUP.md) · [Update/rollback](../UPDATE.md)
 
+## Beta 13 checks
+
+- Refresh an unchanged timeline, then change its access scope. Check independent File View tabs, expiry and resource limits.
+- Open two different live cameras at once. Revoke a session while an offer is in flight. Confirm unchanged inherited local and Tapo credentials preserve live sessions and changed defaults revoke affected peers.
+- Exercise export preflight at the file-count and free-space limits. Revalidate restored entries and check each recording appears once in the export.
+- Check the login page, disabled camera retries, section links, recording mode and inherited values on desktop and mobile. Recheck the Beta 12 cases below.
+
 ## Beta 12 checks
 
 - Exercise a quiet continuous recording across forward and backward recorder clock corrections. Use injected clocks and verify output on both sides. Test graceful shutdown and recovery separately.

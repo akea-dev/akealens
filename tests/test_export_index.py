@@ -75,6 +75,23 @@ class ExportIndex(unittest.TestCase):
         with patch('akealens.daily_export.threading.Thread'):
             return Exports(settings, threading.RLock())
 
+    def test_preflight_includes_remote_staging_and_limit(self):
+        from akealens.export_core import ExportError, MAX_FILES
+        from dataclasses import replace
+        one = self.add(1)
+        remote = replace(one, path=self.root/'remote.mp4')
+        self.manager.settings.disk_min_free_gb = 2
+        free = self.manager.reserve_bytes() + 64*1024**2 + 2*one.identity[2]
+        with patch('akealens.daily_export.shutil.disk_usage', return_value=SimpleNamespace(free=free)):
+            self.manager.preflight([one, one])
+            with self.assertRaisesRegex(ExportError, 'export_staging'):
+                self.manager.preflight([one, remote])
+        with patch('akealens.daily_export.shutil.disk_usage', return_value=SimpleNamespace(free=10**12)):
+            self.manager.preflight([one]*(MAX_FILES-1))
+            self.manager.preflight([one]*MAX_FILES)
+            with self.assertRaisesRegex(ExportError, 'export_too_many'):
+                self.manager.preflight([one]*(MAX_FILES+1))
+
     def add(self, n, *, corrupt=False):
         path = self.archive / f'Tapo {self.day} event 10-{n:02d}-00.mp4'
         if corrupt:

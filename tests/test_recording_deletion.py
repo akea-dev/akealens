@@ -173,6 +173,37 @@ class RecordingDeletion(unittest.TestCase):
         self.assertEqual(send(self.u_client, 'scope').status_code, 404)
         self.assertEqual(send(self.a_client, 'restore', scope_token=preview['token']).status_code, 200)
 
+    def test_known_after_repeated_expiry_keeps_live_data(self):
+        initial = self.get(self.a_client)
+        url = self.url+'&known='+initial['revision']
+        now = time.monotonic()
+        for index in (1, 2):
+            self.db.set_camera_status(self.cid, name=f'Camera {index}')
+            with patch('akealens.timeline.time.monotonic', return_value=now+index*125):
+                response = self.a_client.get(url).json
+                self.assertNotIn('events', response)
+                self.assertEqual(response['camera']['name'], f'Camera {index}')
+                self.assertEqual(response['revision'], initial['revision'])
+        self.assertIn('events', self.u_client.get(url).json)
+        self.assertEqual(self.action(self.a_client, initial['events'][0], 'delete').status_code, 200)
+        self.assertIn('events', self.a_client.get(url).json)
+
+    def test_range_export_after_restoring_an_archive(self):
+        from timeline_index import connect_index
+        restored = self.a.with_suffix('.copy')
+        shutil.copy2(self.a, restored)
+        restored.replace(self.a)
+        def request_export():
+            return self.a_client.post(f'/api/export/{self.cid}', headers={'X-CSRF-Token':'test'},
+                                      json={'start':self.day+'T09:00','end':self.day+'T11:00'})
+        with patch.object(self.app.extensions['akealens']['exports'], 'start', return_value='fixture') as start:
+            self.assertEqual(request_export().status_code, 409)
+            start.assert_not_called()
+            with closing(connect_index(self.index)) as cache, cache:
+                cache.execute('INSERT INTO durations VALUES (?,?,?)', (file_key(self.a),3,time.time()))
+            self.assertEqual(request_export().status_code, 202)
+            self.assertEqual([clip.path for clip in start.call_args.args[3]], [self.a, self.b])
+
     def test_sequence_export(self):
         self.check_sequence_export(False)
 

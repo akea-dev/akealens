@@ -19,7 +19,7 @@ def environment(lang):
     user = dict(id=1,display_name='Original Camera Owner',username='owner',role='admin',origin='local',active=True)
     from akealens.runtime_settings import BY_KEY, FACTORY
     from akealens.cameras import RECORDING_KEYS
-    env.globals['recording_form'] = lambda camera: ([BY_KEY[k] for k in RECORDING_KEYS], FACTORY, False)
+    env.globals['recording_form'] = lambda camera: ([BY_KEY[k] for k in RECORDING_KEYS], FACTORY, False, FACTORY['motion_events'])
     env.globals.update(release_version=__version__,release_build=__build__,url_for=lambda name,**kw:'/'+name+('/'+str(kw['camera_id']) if 'camera_id' in kw else ''),
         csrf_token=lambda:'test',current_user=lambda:user,preferences=lambda:{},get_flashed_messages=lambda **kw:[],
         ui_language=lambda:lang,ui_languages=i18n.LANGUAGE_OPTIONS,ui_locale=i18n.browser_locale,ui_messages=i18n.ui_messages,t=i18n.t,pending_title=i18n.pending_title,pending_group=i18n.pending_group,
@@ -91,7 +91,11 @@ def render_all():
                 assert '/set_language' in html
                 import re
                 catalog = re.search(r'<script type="application/json" id="ui-messages">(.*?)</script>', html, re.S)
-                assert json.loads(catalog.group(1)) == i18n.CATALOGS[lang]
+                expected = i18n.CATALOGS[lang]
+                if file.name == 'login.html':
+                    expected = {key: expected[key] for key in i18n.LOGIN_KEYS}
+                    assert len(catalog.group(1)) < 2048
+                assert json.loads(catalog.group(1)) == expected
                 assert f'data-ui-locale="{i18n.LANGUAGE_INFO[lang][1]}"' in html
                 assert i18n.t('Language') in html
                 if file.name=='dashboard.html':
