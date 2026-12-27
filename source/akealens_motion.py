@@ -34,7 +34,8 @@ from coverage_map import tolerance
 from join_evidence import annotate, correct_tails, JoinEvidence, partition
 from mp4_coverage import GAP_TOLERANCE, MAX_COVERAGE_RANGES, segment_coverage, segment_intervals, segment_profile
 from recording_activity import recording_id
-from recording_validation import media_identity, plausible_duration, validated_duration, validated_media, wallclock_valid
+from recording_validation import (media_identity, plausible_duration, take_validation, validate_and_publish,
+                                  validated_duration, validated_media, verification_key)
 from timeline_index import current_key, store_duration
 
 # the camera's subscription is short-lived: ask for a new one before it expires
@@ -740,10 +741,7 @@ def join(parts, out, drain=None):
                         raise subprocess.CalledProcessError(code, command)
                 finally:
                     drain.assembly = None
-        seconds = validated_duration(part)
-        if not wallclock_valid(out, seconds):
-            raise ValueError('assembled duration disagrees with event metadata')
-        publish(part, out)
+        validate_and_publish(part, out, publish)
     finally:
         list_file.unlink(missing_ok=True)
         part.unlink(missing_ok=True)
@@ -1562,7 +1560,8 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
                 return None
             lock.release()
         try:
-            source_identity = media_identity(clip.stat())
+            source_key = verification_key(clip)
+            source_identity = source_key[:4]
             previous, deadline, delay = retries.get(clip, (None, 0, 0))
             if previous != source_identity:
                 delay = 0
@@ -1574,10 +1573,10 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
                 now = time.time()
                 if not activity.phase(id_, 'archiving', now) and metadata:
                     activity.track(id_, metadata['start'], metadata['requested_end'], 'archiving', now, metadata.get('episode_id'))
-            media = validated_media(clip, metadata)
+            media = take_validation(clip, metadata, source_key) or validated_media(clip, metadata)
             if media.seconds is None:
                 raise ValueError('invalid pending recording')
-            if media_identity(clip.stat()) != source_identity or read_metadata(clip) != metadata:
+            if verification_key(clip) != source_key or read_metadata(clip) != metadata:
                 raise ValueError('pending recording changed during validation')
             if activity is not None:
                 activity.phase(id_, 'validated', time.time())
@@ -1593,7 +1592,7 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
         if lock is not None and not lock.acquire(blocking=False):
             return None
         try:
-            if (clip.is_symlink() or media_identity(clip.stat()) != source_identity
+            if (clip.is_symlink() or verification_key(clip) != source_key
                     or read_metadata(clip) != metadata):
                 healthy = False
                 continue

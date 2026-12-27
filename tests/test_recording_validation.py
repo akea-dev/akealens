@@ -1,4 +1,6 @@
 """Real synthetic MP4s, no camera or web dependencies."""
+import os
+from contextlib import nullcontext
 import shutil
 import subprocess
 import sys
@@ -10,7 +12,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from recording_validation import Media, validated_duration, wallclock_valid
 from timeline_metadata import read_metadata, write_metadata
-from akealens_motion import recover_interrupted, save_pending
+import recording_validation as validation
+from akealens_motion import join, recover_interrupted, save_pending
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
 
@@ -66,3 +69,73 @@ class MediaValidation(unittest.TestCase):
         self.assertTrue(bad.exists())
         self.assertEqual(len(list(self.ctx.storage.root.rglob('*.mp4'))),1)
         self.assertTrue(any(k=='error' for k,v in reports))
+
+    def pending(self, name='010000.mp4'):
+        target = self.ctx.events_dir / '20261001' / name
+        target.parent.mkdir(exist_ok=True)
+        write_metadata(target, {'version': 1, 'start': 100, 'motion': 100, 'requested_end': 110})
+        return target
+
+    def test_rename_to_archive_starts_only_four_children(self):
+        target = self.pending()
+        with patch('subprocess.run', wraps=subprocess.run) as run:
+            join([self.sample], target)
+            self.assertTrue(save_pending(self.ctx))
+        self.assertEqual([call.args[0][0] for call in run.call_args_list],
+                         ['ffmpeg', 'ffprobe', 'ffmpeg', 'ffmpeg'])
+        self.assertNotIn(target, validation._handoffs)
+
+    def test_recheck_on_uncertain_handoff(self):
+        for i, case in enumerate(('restart', 'expired', 'metadata', 'replaced', 'rewrite',
+                                  'copy', 'no_watch', 'corrupt', 'symlink')):
+            with self.subTest(case=case):
+                target = self.pending(f'0100{i:02}.mp4')
+                part = target.with_suffix('.part')
+                shutil.copyfile(self.sample, part)
+
+                def transfer(source, dest):
+                    if case == 'copy':
+                        shutil.copy2(source, dest)
+                        source.unlink()
+                    else:
+                        source.replace(dest)
+                    if case == 'rewrite':
+                        stamp = dest.stat().st_mtime_ns
+                        dest.write_bytes(dest.read_bytes())
+                        os.utime(dest, ns=(stamp, stamp))
+
+                with patch('recorder.changes.ctypes.CDLL', side_effect=OSError) if case == 'no_watch' else nullcontext():
+                    validation.validate_and_publish(part, target, transfer)
+                if case == 'restart':
+                    validation._handoffs.clear()
+                elif case == 'expired':
+                    stamp, *proof = validation._handoffs[target]
+                    validation._handoffs[target] = (stamp - 31, *proof)
+                elif case == 'metadata':
+                    write_metadata(target, dict(read_metadata(target), requested_end=111))
+                elif case == 'replaced':
+                    shutil.copy2(target, part)
+                    part.replace(target)
+                elif case == 'corrupt':
+                    stamp = target.stat().st_mtime_ns
+                    target.write_bytes(bytes(target.stat().st_size))
+                    os.utime(target, ns=(stamp, stamp))
+                elif case == 'symlink':
+                    target.unlink()
+                    target.symlink_to(self.sample)
+                with patch('subprocess.run', wraps=subprocess.run) as run:
+                    save_pending(self.ctx, clips=[target])
+                self.assertEqual(run.call_count, {'corrupt': 1, 'symlink': 0}.get(case, 3))
+                self.assertEqual(target.exists(), case in ('corrupt', 'symlink'))
+
+    def test_timeout_does_not_grant_proof(self):
+        target = self.pending()
+        part = target.with_suffix('.part')
+        shutil.copyfile(self.sample, part)
+        with patch('subprocess.run', side_effect=subprocess.TimeoutExpired('ffprobe', 8)):
+            with self.assertRaises(ValueError):
+                validation.validate_and_publish(part, target, Path.replace)
+        self.assertFalse(target.exists())
+        self.assertNotIn(target, validation._handoffs)
+        validation.validate_and_publish(part, target, Path.replace)
+        self.assertTrue(save_pending(self.ctx))

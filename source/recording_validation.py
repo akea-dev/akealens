@@ -3,9 +3,13 @@ import json
 import math
 import subprocess
 import time
+import stat
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
 
+from recorder.changes import CONTENT, MOVE_SELF, Watch
 from timeline_metadata import read_metadata
 
 SIGNATURE_FIELDS = ('codec_type', 'codec_name', 'profile', 'width', 'height', 'pix_fmt',
@@ -71,17 +75,22 @@ def _probe(path, identity, time_bucket):
         return Media(None, ())
 
 
-def validated_media(path, metadata):
-    if path.is_symlink() or not path.is_file():
+def verification_key(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
         raise ValueError('not a regular recording')
-    identity = media_identity(path.stat())
+    return (*media_identity(info), info.st_ctime_ns, info.st_nlink)
+
+
+def validated_media(path, metadata):
+    identity = verification_key(path)
     try:
         result = _probe(path, identity, int(time.monotonic() // 600))
     except (OSError, subprocess.SubprocessError):
         # Timeouts and execution failures are transient. Do not persist a negative
         # result or let the in-memory LRU postpone the next attempt.
         return Media(None, (), cacheable=False)
-    if path.is_symlink() or media_identity(path.stat()) != identity:
+    if verification_key(path) != identity:
         raise ValueError('recording changed during verification')
     if result.seconds is not None and not plausible_duration(metadata, result.seconds):
         return Media(None, ())
@@ -94,3 +103,43 @@ def validated_duration(path):
     if result.seconds is None or read_metadata(path) != metadata:
         raise ValueError('unreadable or implausible recording')
     return result.seconds
+
+
+# One process, one rename, one archive attempt. No proof survives recovery.
+_handoffs = OrderedDict()
+_lock = threading.Lock()
+
+
+def validate_and_publish(part, target, publish):
+    # The sidecar belongs to both suffixes. ctime changes on rename, so also
+    # watch the inode through that transition, including writes with restored mtime.
+    watch = Watch(part, CONTENT)
+    try:
+        before = verification_key(part)
+        metadata = read_metadata(part)
+        media = validated_media(part, metadata)
+        if (media.seconds is None or verification_key(part) != before
+                or read_metadata(target) != metadata):
+            raise ValueError('unreadable, changed or implausible recording')
+        publish(part, target)
+        after = verification_key(target)
+        if (metadata and media.cacheable and media.signature and before[-1] == after[-1] == 1
+                and before[:4] == after[:4] and watch.matches(MOVE_SELF)):
+            with _lock:
+                _handoffs[target] = (time.monotonic(), after, metadata, media)
+                _handoffs.move_to_end(target)
+                if len(_handoffs) > 32:
+                    _handoffs.popitem(last=False)
+    finally:
+        watch.close()
+
+
+def take_validation(path, metadata, identity):
+    with _lock:
+        proof = _handoffs.pop(path, None)
+    if proof:
+        stamp, key, original, media = proof
+        if (0 <= time.monotonic() - stamp < 30 and identity == key and metadata == original
+                and plausible_duration(metadata, media.seconds)):
+            return media
+    return None
