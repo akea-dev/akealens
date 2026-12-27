@@ -29,9 +29,24 @@ def deletion_rows(db, cid):
         'SELECT * FROM recording_deletions WHERE camera_id=?', (cid,))}
 
 
+def deletion_identity(path, key):
+    # Keep the exact selection fingerprint. Size also survives file-level
+    # restores where the inode and modification time can both change.
+    return f"v2:{key.rsplit('|', 3)[2]}:{recording_identity(path, key)}"
+
+
 def is_deleted(rows, path, key=None):
     row = rows.get(str(path))
-    return bool(row and row['identity'] == recording_identity(path, key))
+    if not row:
+        return False
+    # Do not grant access on ambiguous identity changes. Pre-12 markers
+    # contain only an opaque digest. A different length proves replacement
+    # for new markers. This visibility rule never authorizes a mutation.
+    marker = row['identity']
+    if not marker.startswith('v2:'):
+        return True
+    key = key or file_key(path)
+    return marker.split(':', 2)[1] == key.rsplit('|', 3)[2]
 
 
 def prune_markers(db, cid, storage, now):
@@ -207,10 +222,10 @@ def register(app):
                 # Commit visibility for the entire selection before irreversible I/O.
                 with db._lock, db._conn:
                     for _, path, key in files:
-                        identity = recording_identity(path, key)
+                        identity = deletion_identity(path, key)
                         if action == 'restore':
                             db._conn.execute('DELETE FROM recording_deletions WHERE camera_id=? AND path=? AND identity=?',
-                                             (camera_id, str(path), identity))
+                                             (camera_id, str(path), markers[str(path)]['identity']))
                         else:
                             db._conn.execute("""INSERT INTO recording_deletions
                                 (camera_id,path,identity,deleted_at,deleted_by) VALUES (?,?,?,?,?)
@@ -248,7 +263,7 @@ def register(app):
                         except (OSError, sqlite3.Error):
                             log.warning('Could not prune optional recording index for camera %s', camera_id)
                         db._run('DELETE FROM recording_deletions WHERE camera_id=? AND path=? AND identity=?',
-                                (camera_id, str(path), identity))
+                                (camera_id, str(path), deletion_identity(path, key)))
                         try:
                             path.parent.rmdir()
                         except OSError:

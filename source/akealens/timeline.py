@@ -59,7 +59,7 @@ def intervals(path, day, seconds, pre):
 
 def _intervals(path, day, seconds, pre, meta):
     if meta and meta.get('segments'):
-        return [[left, right-left, offset, False, meta['motion']]
+        return [[left, right-left, offset, meta.get('clock') != 'receive', meta['motion']]
                 for left,right,offset,_,_ in groups(meta, seconds)]
     if meta:
         return [(meta['start'], seconds, 0, False, meta['motion'])]
