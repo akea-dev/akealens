@@ -85,6 +85,21 @@ class RecordingDeletion(unittest.TestCase):
         self.assertEqual(send(self.u_client, 'scope').status_code, 404)
         self.assertEqual(send(self.a_client, 'restore', scope_token=preview['token']).status_code, 200)
 
+    def test_known_after_repeated_expiry_keeps_live_data(self):
+        initial = self.get(self.a_client)
+        url = self.url+'&known='+initial['revision']
+        now = time.monotonic()
+        for index in (1, 2):
+            self.db.set_camera_status(self.cid, name=f'Camera {index}')
+            with patch('akealens.timeline.time.monotonic', return_value=now+index*125):
+                response = self.a_client.get(url).json
+                self.assertNotIn('events', response)
+                self.assertEqual(response['camera']['name'], f'Camera {index}')
+                self.assertEqual(response['revision'], initial['revision'])
+        self.assertIn('events', self.u_client.get(url).json)
+        self.assertEqual(self.action(self.a_client, initial['events'][0], 'delete').status_code, 200)
+        self.assertIn('events', self.a_client.get(url).json)
+
     def test_sequence_export(self):
         self.check_sequence_export(False)
 
