@@ -75,6 +75,37 @@ case = AdminOverview()
 case.setUp()
 try:
     nas = case.state['nas']
+    if expect == '3.1.1':
+        import io, time
+        from akealens.backup import is_encrypted
+        scheduler = case.state['backup_scheduler']
+        scheduler.configure(dict(cfg, backup_password='x', confirmation='x', keep='1'))
+        for run in range(2):
+            scheduler.request_run()
+            scheduler.step(time.time())
+            assert not scheduler.snapshot()['error'], scheduler.snapshot()['error']
+            files = scheduler.record['issued']
+            assert len(files) == 1
+            if not run:
+                first = files[0][0]
+        assert files[0][0] != first
+        import smbclient
+        smbclient.register_session(cfg['host'], username=cfg['user'], password=cfg['password'], encrypt=True)
+        share = '\\\\' + cfg['host'] + '\\clips'
+        assert first not in smbclient.listdir(share)
+        with smbclient.open_file(share + '\\' + files[0][0], 'rb') as saved:
+            assert is_encrypted(io.BytesIO(saved.read(8)))
+        scheduler.configure(dict(cfg, revision=scheduler.cfg['revision'], keep='1',
+                                 disable_encryption='1', confirm_clear='1'))
+        scheduler.request_run()
+        scheduler.step(time.time())
+        assert not scheduler.snapshot()['error'], scheduler.snapshot()['error']
+        assert files[0][0] not in smbclient.listdir(share)
+        clear = scheduler.record['issued'][0][0]
+        with smbclient.open_file(share + '\\' + clear, 'rb') as saved:
+            assert not is_encrypted(io.BytesIO(saved.read(8)))
+        smbclient.reset_connection_cache()
+        print('Automatic encrypted and clear backups and retention OK')
     nas.configure(dict(cfg,mode='primary',days=90), True)
     day = (date.today()-timedelta(days=1)).isoformat()
     path = (Path(nas.settings.local_root)/str(case.admin_id)/f'camera-{case.cid}'/

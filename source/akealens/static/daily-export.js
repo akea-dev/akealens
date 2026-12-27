@@ -38,7 +38,16 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('akealens-recording-changed',()=>{download.hidden=true;download.removeAttribute('href');});
   const from=document.getElementById('export-start'), to=document.getElementById('export-end');
   const summary=document.getElementById('export-summary'), hours=Number(button.closest('.nvr-export').dataset.hours);
-  let zone, format, busy=false;
+  const initialStatus=status.textContent;
+  let zone, format, busy=false, generation=0;
+  function reset(){
+    generation++;
+    busy=false;format=null;
+    status.textContent=initialStatus;summary.textContent='';
+    progress.hidden=true;button.disabled=true;
+    download.hidden=true;download.removeAttribute('href');
+  }
+  document.addEventListener('archive-reset',reset);
   function local(seconds){
     const parts=Object.fromEntries(format.formatToParts(seconds*1000).map(p=>[p.type,p.value]));
     return [parts.year,parts.month,parts.day].join('-')+'T'+[parts.hour,parts.minute,parts.second].join(':');
@@ -60,12 +69,12 @@ document.addEventListener('DOMContentLoaded', () => {
     return !error;
   }
   document.addEventListener('archive-day',({detail:data})=>{
+    reset();
     zone=data.timezone;
     format=new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',
       hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
     const end=Math.floor(Math.min(data.now,data.end,(data.events[0]?.start??data.start)+hours*3600));
     from.value=local(Math.max(data.start,end-hours*3600));to.value=local(end);
-    if(!busy)download.hidden=true;
     validate();
   });
   for(const input of [from,to])input.addEventListener('input',()=>{download.hidden=true;validate();});
@@ -74,18 +83,20 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.addEventListener('episode-export',event=>run(event.detail));
   async function run(payload){
-    if(busy)return;
+    if(busy||button.closest('.nvr-export').hidden)return;
+    const current=generation;
     const cid = camera.value, date = day.value;
     if (!cid || !date) {status.textContent=window.akealensT('Bitte zuerst ein Datum auswählen.'); return;}
     busy=true;button.disabled = true; download.hidden = true; download.removeAttribute('href');
     progress.hidden=false;progress.max=100;progress.removeAttribute('value');
     status.textContent = window.akealensT("export_preparing", {date});
     try {
-      const start = await json(`/api/export/${encodeURIComponent(cid)}`, {method:'POST',
+      const start = await json(camera.selectedOptions[0].dataset.export||`/api/export/${encodeURIComponent(cid)}`, {method:'POST',
         headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf}, body:JSON.stringify(payload)});
       const end = Date.now() + 31 * 60 * 1000;
-      while (Date.now() < end) {
+      while (current===generation && Date.now() < end) {
         const job = await json(start.status_url);
+        if(current!==generation)return;
         if (job.status === 'ready') {
           download.href=job.download;download.hidden=false;progress.max=100;progress.value=100;
           status.textContent=window.akealensT("export_ready", {date,count:job.count,minutes:job.remaining_minutes});
@@ -106,6 +117,7 @@ document.addEventListener('DOMContentLoaded', () => {
         await delay(2000);
       }
       throw new Error(window.akealensT('Zeitlimit erreicht. Bitte erneut versuchen.'));
-    } catch (err) {progress.hidden=true;status.textContent=err.message;} finally {busy=false;validate();}
+    } catch (err) {if(current===generation){progress.hidden=true;status.textContent=err.message;}}
+    finally {if(current===generation){busy=false;validate();}}
   }
 });

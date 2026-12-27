@@ -3,7 +3,7 @@ import logging
 import re
 from types import SimpleNamespace
 
-from flask import Response, abort, request, send_file, session
+from flask import Response, abort, g, request, send_file, session
 
 from akealens_storage.base import DAY_RE
 
@@ -15,13 +15,20 @@ NAME_RE = re.compile(r"^[A-Za-z0-9 ._()-]+\.mp4$")
 PREFIX = "Tapo"
 
 
+def _access(db, user_id, camera_id):
+    lease = g.get('federation_media_lease')
+    if lease is not None:
+        return lease if lease.camera_id == camera_id and lease.allowed() else None
+    return db.open_media_access(user_id, camera_id, session.get('sid'))
+
+
 def video_response(path, *, db, user_id, camera_id, download_name=None):
     """Stream from the file descriptor while retaining Werkzeug byte-range handling."""
     # Do not serve a symlink or a non-regular file. Parent paths are constructed
     # from the database and validated date, not a user-supplied filesystem path.
     if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         abort(404)
-    access = db.open_media_access(user_id, camera_id, session.get('sid'))
+    access = _access(db, user_id, camera_id)
     if access is None:
         abort(404)
     try:
@@ -104,7 +111,7 @@ def register(app):
 def network_response(manager, path, uid, cid):
     from .nas import download
     from werkzeug.exceptions import RequestedRangeNotSatisfiable
-    access = manager.db.open_media_access(uid, cid, session.get('sid'))
+    access = _access(manager.db, uid, cid)
     if access is None:
         abort(404)
     chunks = None

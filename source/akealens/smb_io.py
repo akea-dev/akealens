@@ -101,6 +101,19 @@ def execute(cfg, op, key='', source=None, size=0, checksum=None, start=0, length
             return dict(details, free=None)
 
     target = ntpath.join(root, *key.split('/'))
+    if op == 'prune_backup':
+        from .backup_schedule import NAME
+        if not NAME.fullmatch(key) or not checksum:
+            raise ValueError('unmanaged backup')
+        try:
+            with smb.open_file(target, 'rb') as f:
+                if digest(f) != checksum:
+                    raise ValueError('replaced backup')
+            smb.remove(target)
+        except OSError as exc:
+            if exc.errno != 2:
+                raise
+        return True
     if op == 'remove':
         for candidate in (target + '.part', target):
             try:

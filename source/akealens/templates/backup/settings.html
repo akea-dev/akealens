@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}{{ t('backup_title') }} · Akealens{% endblock %}
+{% block page_title %}{{ t('backup_title') }}{% endblock %}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+{% macro encryption(value) %}<strong class="{{ 'text-muted' if value else 'backup-warning' }}">{{ bt('encrypted' if value else 'plain') }}</strong>{% endmacro %}
+{% macro password_fields(existing=false) %}
+<div class="backup-passwords">
+  <div class="storage-details-grid">
+    <label>{{ bt('password') }}<input class="form-control" name="backup_password" type="password" autocomplete="new-password"></label>
+    <label>{{ t('repeat_password') }}<input class="form-control" name="confirmation" type="password" autocomplete="new-password"></label>
+  </div>
+  <label><input type="checkbox" data-show> {{ bt('show') }}</label>
+  <p class="text-muted">{{ bt('recommend') }} {{ bt('keep_password' if existing else 'optional') }}</p>
+  {% if existing %}<label><input type="checkbox" name="disable_encryption" value="1"> {{ bt('disable') }}</label>{% endif %}
+  <input name="confirm_clear" type="hidden" value="">
+</div>
+{% endmacro %}
+{% block content %}
+<section class="nvr-page settings-page backup-page">
+  {% set settings_tab='backup' %}{% include 'settings_nav.html' %}
+  {% if restarting %}
+  <section class="card app-card">
+    <h2 class="h5">{{ bt('restart') }}</h2>
+    <a class="btn btn-primary" href="{{ url_for('login') }}">{{ t('Anmelden') }}</a>
+  </section>
+  {% elif preview %}
+  <section class="card app-card">
+    <h2 class="h5">{{ bt('valid') }}</h2>
+    <p>{{ preview.created_at }} · {{ encryption(preview.encrypted) }}</p>
+    <p>Akealens {{ preview.version }} · {{ preview.build }} · SQLite {{ preview.schema }}</p>
+    <p>{{ t('Kameras') }} {{ preview.cameras }} · {{ t('Users') }} {{ preview.users }}</p>
+    <p class="alert alert-warning">{{ bt('replace') }}</p>
+    <form method="post" action="{{ url_for('backup_restore') }}">
+      {{ csrf() }}<input type="hidden" name="token" value="{{ token }}">
+      <div class="nvr-button-group">
+        <button class="btn btn-neutral" name="action" value="cancel">{{ t('recording_cancel') }}</button>
+        <button class="btn btn-danger" name="action" value="restore" data-confirm-restore>{{ bt('apply') }}</button>
+        <input type="hidden" name="confirm" value="1">
+      </div>
+    </form>
+  </section>
+  {% elif backup_hold() %}
+  <section class="card app-card">
+    <h2 class="h5">{{ bt('hold') }}</h2>
+    <form method="post" action="{{ url_for('backup_restore') }}">
+      {{ csrf() }}
+      <p><label><input type="checkbox" name="confirm" value="1" required> {{ bt('review') }}</label></p>
+      <button class="btn btn-primary" name="action" value="resume">{{ bt('resume') }}</button>
+    </form>
+  </section>
+  {% else %}
+  <section class="card app-card">
+    <h2 class="h5">{{ bt('manual') }}</h2>
+    <p>{{ bt('includes') }}</p>
+    {% if report.manual %}<p>{{ bt('last') }} · {{ report.manual|session_date }} · {{ encryption(report.manual_encrypted) }}</p>{% endif %}
+    <form method="post" action="{{ url_for('backup_download') }}" data-backup>
+      {{ csrf() }}
+      {{ password_fields() }}
+      <button class="btn btn-primary" type="submit">{{ bt('download') }}</button>
+    </form>
+  </section>
+  <section class="card app-card" id="automatic">
+    <div class="nvr-panel-heading">
+      <h2>{{ bt('automatic') }} · SMB</h2>
+      <span>{{ t('Aktiv' if report.enabled else 'Deaktiviert') }}{% if report.revision %} · {{ encryption(report.encrypted) }}{% endif %}</span>
+    </div>
+    {% if report.error %}<p role="alert" class="alert alert-warning">{{ backup_error(report.error) }}{% if report.failed %} · {{ report.failed|session_date }}{% endif %}</p>{% endif %}
+    {% if report.host %}<p class="text-break">//{{ report.host }}/{{ report.share }}/{{ report.folder }}</p>{% endif %}
+    {% if report.paused %}<p class="alert alert-warning">{{ bt('needs_password') }}</p>{% endif %}
+    {% if report.enabled %}
+    <p>{{ bt('last') }} · {{ report.last|session_date if report.last else '–' }} &nbsp; {{ bt('next') }} · {{ report.next|session_date }} {{ zone }}</p>
+    <form method="post" action="{{ url_for('backup_schedule') }}" class="nvr-button-group mb-3">
+      {{ csrf() }}
+      <button class="btn btn-neutral" name="action" value="run" {% if report.active %}disabled{% endif %}>{{ bt('queued' if report.active else 'run') }}</button>
+      <button class="btn btn-neutral" name="action" value="pause">{{ bt('pause') }}</button>
+    </form>
+    {% endif %}
+    <details>
+      <summary>{{ bt('configure') }}</summary>
+      <form method="post" action="{{ url_for('backup_schedule') }}" data-backup data-auto class="mt-3">
+        {{ csrf() }}<input type="hidden" name="revision" value="{{ report.revision|default('') }}">
+        {% if reuse %}<p><label><input type="checkbox" name="reuse" value="1"> {{ bt('reuse') }}</label></p>{% endif %}
+        <div data-destination>
+          <div class="storage-details-grid">
+            <label>{{ t('nas_host') }}<input class="form-control" name="host" value="{{ report.host|default('') }}" required></label>
+            <label>{{ t('nas_share') }}<input class="form-control" name="share" value="{{ report.share|default('') }}" required></label>
+            <label>{{ t('Username') }}<input class="form-control" name="user" autocomplete="off"></label>
+            <label>SMB · {{ t('Password') }}<input class="form-control" type="password" name="password" autocomplete="new-password"></label>
+          </div>
+          {% if report.host %}<p class="text-muted">{{ t('Username') }} / {{ t('Password') }} · {{ t('Leave empty to keep the current one') }}</p>{% endif %}
+          <p><label><input type="checkbox" name="require_encryption" value="1" {% if report.require_encryption %}checked{% endif %}> SMB · {{ t('nas_require') }}</label></p>
+        </div>
+        <label>{{ t('nas_folder') }}<input class="form-control" name="folder" value="{{ report.folder|default('') }}"></label>
+        <p><button class="btn btn-neutral" name="action" value="test">{{ t('nas_test') }}</button> <output role="status"></output></p>
+        <div class="storage-details-grid">
+          <label>{{ bt('automatic') }}
+            <select class="form-control" name="frequency">
+              {% for freq in ('daily','weekly') %}<option value="{{ freq }}" {% if report.frequency==freq %}selected{% endif %}>{{ bt(freq) }}</option>{% endfor %}
+            </select>
+          </label>
+          <label data-day>{{ t('Tag') }}
+            <select class="form-control" name="weekday">
+              {% for day in range(7) %}<option value="{{ day }}" {% if report.weekday==day %}selected{% endif %}>{{ day+1 }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>{{ bt('time') }} · {{ zone }}<input class="form-control" type="time" name="clock" value="{{ report.clock }}" required></label>
+          <label>{{ bt('keep') }}<input class="form-control" type="number" name="keep" min="1" max="365" value="{{ report.keep }}" required></label>
+        </div>
+        {{ password_fields(report.encrypted) }}
+        <button type="submit" class="btn btn-primary" name="action" value="save">{{ bt('enable') }}</button>
+      </form>
+    </details>
+  </section>
+  <section class="card app-card" id="restore">
+    <h2 class="h5">{{ bt('restore') }}</h2>
+    <form method="post" action="{{ url_for('backup_validate') }}" id="backup-restore" data-upload="{{ url_for('backup_upload') }}" data-limit="{{ limit }}">
+      {{ csrf() }}
+      <input type="hidden" name="upload">
+      <label>{{ bt('file') }} · {{ limit // 1048576 }} MiB
+        <input class="form-control" type="file" accept=".akeabackup" required>
+      </label>
+      <div class="backup-passwords" hidden>
+        <label>{{ bt('password') }}<input class="form-control" name="backup_password" type="password" autocomplete="off" disabled></label>
+        <label><input type="checkbox" data-show> {{ bt('show') }}</label>
+      </div>
+      <p><output role="status" data-invalid="{{ bt('backup_invalid') }}" data-plain="{{ bt('plain') }}" data-encrypted="{{ bt('encrypted') }}"></output></p>
+      <button type="submit" class="btn btn-neutral" disabled>{{ bt('validate') }}</button>
+    </form>
+  </section>
+  <dialog id="backup-warning" class="setting-help-dialog" aria-labelledby="backup-warning-heading">
+    <form method="dialog">
+      <h2 class="h5" id="backup-warning-heading">{{ bt('plain') }}</h2>
+      <p>{{ bt('warning') }}</p>
+      <p data-auto-note>{{ bt('future') }}</p>
+      <div class="nvr-button-group">
+        <button class="btn btn-neutral" value="cancel" autofocus>{{ t('recording_cancel') }}</button>
+        <button class="btn btn-danger" value="accept">{{ bt('confirm_clear') }}</button>
+      </div>
+    </form>
+  </dialog>
+  <script src="{{ url_for('static',filename='backup.js') }}"></script>
+  {% endif %}
+</section>
+{% endblock %}

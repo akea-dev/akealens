@@ -1,0 +1,621 @@
+"""Two-sided grants, explicit pairing and bounded site discovery."""
+
+import hmac
+import json
+import re
+import secrets
+import shutil
+import threading
+import time
+import uuid
+from collections import OrderedDict
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from flask import abort, jsonify, redirect, render_template, request, session, url_for
+
+from . import __build__, __version__
+from .crypto import VaultError
+from .federation_transport import (
+    MAX_REQUEST,
+    PATH,
+    FederationError,
+    destination,
+    read_json,
+    send,
+)
+from .timeline import archive_zone
+
+CONFIG = "federation_v1"
+ACTIONS = ("live", "talk", "ptz", "archive", "export")
+LIMIT = 12
+POLL = 30
+TTL = 75
+
+
+def _name(value):
+    if not isinstance(value, str) or not 0 < len(value.strip()) <= 64 or not value.isprintable():
+        raise ValueError("invalid name")
+    return value.strip()
+
+
+def _actions(requested):
+    selected = set(requested).intersection(ACTIONS)
+    if "archive" not in selected:
+        selected.discard("export")
+    if "live" not in selected:
+        selected.difference_update(("talk", "ptz"))
+    return sorted(selected)
+
+
+def _scope(action):
+    return {"hls": "live", "media": "archive"}.get(action, action)
+
+
+def _actor(user):
+    # A deleted local user id can be reused by SQLite.
+    return f"{user['id']}@{user['created_at']}"
+
+
+class Federation:
+    def __init__(self, state):
+        self.state = state
+        self.db, self.vault = state["db"], state["vault"]
+        self.lock = threading.RLock()
+        self.handlers = {}
+        self.pairing = None
+        self.pending = None
+        self.seen = OrderedDict()
+        self.snapshots = {}
+        self.checking = set()
+        self.slots = threading.BoundedSemaphore(8)
+        row = self.db._one("SELECT value FROM application_meta WHERE key=?", (CONFIG,))
+        self.config = (
+            json.loads(row["value"])
+            if row
+            else {"site": uuid.uuid4().hex, "name": "Akealens", "in": {}, "out": {}}
+        )
+        for peer in self.config["out"].values():
+            self._snapshot(peer)
+
+    @property
+    def local_name(self):
+        return self.config["name"]
+
+    def save(self, **changes):
+        # Locked copy-on-write snapshots keep the previous config on SQL errors.
+        updated = {**self.config, **changes}
+        self.db._run(
+            "INSERT OR REPLACE INTO application_meta(key,value) VALUES (?,?)",
+            (CONFIG, json.dumps(updated, separators=(",", ":"))),
+        )
+        self.config = updated
+
+    def change(self, kind, site, replacement):
+        peers = self.config[kind].copy()
+        if replacement:
+            if len(peers) >= LIMIT and site not in peers:
+                raise ValueError("site limit")
+            peers[site] = replacement
+        else:
+            peers.pop(site, None)
+        self.save(**{kind: peers})
+
+    def handler(self, action):
+        def register(handler):
+            self.handlers[action] = handler
+            return handler
+
+        return register
+
+    def issue(self, owner, name, share):
+        if not share or not owner["active"] or owner["role"] != "admin":
+            raise ValueError("no grants")
+        code = secrets.token_urlsafe(32)
+        with self.lock:
+            self.save(name=_name(name))
+            self.pairing = (code, time.monotonic() + 300, owner["id"], _actor(owner), share)
+        return code
+
+    def accept(self, data):
+        with self.lock:
+            code, site = data.get("code"), data.get("site")
+            if (
+                not self.pairing
+                or self.pairing[1] < time.monotonic()
+                or not isinstance(code, str)
+                or not code.isascii()
+                or not hmac.compare_digest(code, self.pairing[0])
+                or not isinstance(site, str)
+                or not re.fullmatch("[0-9a-f]{32}", site)
+                or site == self.config["site"]
+                or site in self.config["in"]
+            ):
+                abort(403)
+            _, _, owner, actor, grants = self.pairing
+            if data["action"] == "identify":
+                return {"api": 1, "site": self.config["site"], "name": self.local_name}
+            if data.get("expected", self.config["site"]) != self.config["site"]:
+                abort(403)
+            secret = secrets.token_urlsafe(32)
+            peer = {
+                "name": _name(data.get("name")),
+                "site": site,
+                "owner": owner,
+                "actor": actor,
+                "grants": grants,
+                "auth": self.vault.encrypt(secret),
+            }
+            if not self._owner(peer):
+                abort(403)
+            self.change("in", site, peer)
+            self.pairing = None
+            return {"api": 1, "site": self.config["site"], "name": self.local_name, "secret": secret}
+
+    def prepare(self, name, endpoint, code):
+        """Keep the pairing code out of the confirmation page and session cookie."""
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{43}", code):
+            raise ValueError("invalid code")
+        name = _name(name)
+        result = read_json(
+            send(endpoint, {"site": self.config["site"], "code": code, "action": "identify"})
+        )
+        site = result.get("site")
+        if (
+            result.get("api") != 1
+            or not isinstance(site, str)
+            or not re.fullmatch("[a-f0-9]{32}", site)
+            or site == self.config["site"]
+            or site in self.config["out"]
+        ):
+            raise FederationError()
+        review = dict(ticket=secrets.token_urlsafe(32), name=_name(result["name"]), site=site, **endpoint)
+        with self.lock:
+            self.pending = (
+                session["sid"],
+                time.monotonic() + 300,
+                review["ticket"],
+                (name, endpoint, code, site),
+            )
+        return review
+
+    def confirm(self, ticket):
+        with self.lock:
+            if (
+                not self.pending
+                or self.pending[0] != session["sid"]
+                or self.pending[1] < time.monotonic()
+                or not ticket.isascii()
+                or not hmac.compare_digest(ticket, self.pending[2])
+            ):
+                abort(403)
+            args = self.pending[3]
+            self.pending = None
+        self.connect(*args)
+
+    def connect(self, name, endpoint, code, expected=None):
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{43}", code):
+            raise ValueError("invalid code")
+        with self.lock:
+            if len(self.config["out"]) >= LIMIT:
+                raise ValueError("site limit")
+            self.save(name=_name(name))
+            local = self.config["site"]
+        request_data = {"site": local, "name": self.local_name, "code": code, "action": "pair"}
+        if expected:
+            request_data["expected"] = expected
+        result = read_json(send(endpoint, request_data))
+        site = result.get("site")
+        if (
+            result.get("api") != 1
+            or not isinstance(site, str)
+            or not re.fullmatch("[a-f0-9]{32}", site)
+            or site == local
+            or (expected and site != expected)
+            or not isinstance(result.get("secret"), str)
+            or not re.fullmatch("[a-zA-Z0-9_-]{43}", result["secret"])
+        ):
+            raise FederationError()
+        peer = dict(
+            endpoint,
+            site=site,
+            name=_name(result.get("name")),
+            auth=self.vault.encrypt(result["secret"]),
+            grants={},
+        )
+        with self.lock:
+            if site in self.config["out"]:
+                raise ValueError("site already paired")
+            self.change("out", site, peer)
+        self.refresh(peer)
+
+    def authenticate(self, raw, data, authorization):
+        site, nonce, stamp = data.get("site"), data.get("nonce"), data.get("time")
+        if (
+            not isinstance(site, str)
+            or not isinstance(nonce, str)
+            or not re.fullmatch("[a-f0-9]{32}", nonce)
+            or type(stamp) is not int
+            or abs(stamp - time.time()) > 60
+        ):
+            abort(403)
+        peer = self.config["in"].get(site)
+        if not peer or not self._owner(peer):
+            abort(403)
+        key = self.vault.decrypt(peer["auth"]).encode()
+        expected = "Akealens " + hmac.digest(key, raw, "sha256").hex()
+        if not authorization.isascii() or not hmac.compare_digest(expected, authorization):
+            abort(403)
+        with self.lock:
+            now = time.monotonic()
+            while self.seen and next(iter(self.seen.values())) < now:
+                self.seen.popitem(last=False)
+            if (site, nonce) in self.seen or len(self.seen) >= 8192:
+                abort(403)
+            self.seen[site, nonce] = now + 121
+        return peer
+
+    def _owner(self, peer):
+        user = self.db.user_by_id(peer["owner"])
+        return (
+            user
+            if (user and user["active"] and user["role"] == "admin" and _actor(user) == peer["actor"])
+            else None
+        )
+
+    def edge_allowed(self, peer, cid, action):
+        current = self.config["in"].get(peer["site"])
+        cam = self.db.camera_by_id(cid)
+        return bool(
+            current
+            and current["auth"] == peer["auth"]
+            and self._owner(current)
+            and _scope(action) in current["grants"].get(str(cid), ())
+            and cam
+            and not self.db.camera_deletion(cid)
+            and (cam["enabled"] or _scope(action) in ("archive", "export"))
+        )
+
+    def describe(self, peer):
+        cameras = []
+        health = self.state["health"].current["cameras"]
+        for cam in self.db.all_cameras():
+            cid = cam["id"]
+            grants = list(peer["grants"].get(str(cid), ()))
+            if not grants or self.db.camera_deletion(cid):
+                continue
+            if not self.db.talk_secret(cid) and "talk" in grants:
+                grants.remove("talk")
+            if not self.state["settings"].daily_export_enabled and "export" in grants:
+                grants.remove("export")
+            checks = health.get(cid, {})
+            segment = checks.get("segment", checks.get("camera", {})).get("state", "initializing")
+            cameras.append(
+                {
+                    "id": cid,
+                    "name": cam["name"],
+                    "enabled": bool(cam["enabled"]),
+                    "status": cam["status"],
+                    "grants": grants,
+                    "segment": segment,
+                }
+            )
+        try:
+            free = shutil.disk_usage(self.state["settings"].local_root).free
+        except OSError:
+            free = 0
+        return {
+            "site": self.config["site"],
+            "name": self.local_name,
+            "api": 1,
+            "cameras": cameras,
+            "timezone": archive_zone(),
+            "version": f"{__version__} {__build__}",
+            "free": free,
+        }
+
+    def stream(self, peer, cid, action, payload):
+        current = self.config["out"].get(peer["site"])
+        if not current or current["auth"] != peer["auth"]:
+            raise FederationError(403)
+        try:
+            return send(
+                peer,
+                {"site": self.config["site"], "cid": cid, "action": action, "data": payload},
+                self.vault.decrypt(peer["auth"]),
+            )
+        except VaultError as err:
+            raise FederationError(403) from err
+
+    def post(self, peer, cid, action, payload):
+        return read_json(self.stream(peer, cid, action, payload))
+
+    def refresh(self, peer):
+        site = peer["site"]
+        start = time.monotonic()
+        try:
+            data = self.post(peer, 0, "inventory", {})
+            if (
+                data.get("api") != 1
+                or data.get("site") != site
+                or not isinstance(data.get("cameras"), list)
+            ):
+                raise FederationError(409)
+            ZoneInfo(_name(data["timezone"]))
+            cameras = {}
+            for cam in data["cameras"][:256]:
+                cid = cam["id"]
+                if type(cid) is not int or not 0 < cid < 2**63 or cid in cameras:
+                    raise ValueError("invalid camera")
+                cameras[cid] = {
+                    "id": cid,
+                    "name": _name(cam["name"]),
+                    "enabled": cam["enabled"] is True,
+                    "status": _name(cam["status"]),
+                    "grants": _actions(cam["grants"]),
+                    "segment": _name(cam.get("segment", "initializing")),
+                }
+            snap = {
+                "ok": True,
+                "at": time.time(),
+                "valid": start + TTL,
+                "next": start + POLL,
+                "version": _name(data["version"]),
+                "timezone": _name(data["timezone"]),
+                "free": max(0, int(data["free"])),
+                "latency": round((time.monotonic() - start) * 1000),
+                "cameras": cameras,
+            }
+        except (
+            FederationError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            ZoneInfoNotFoundError,
+        ) as exc:
+            previous = self.snapshots.get(site, {})
+            delay = min(300, previous.get("delay", POLL // 2) * 2)
+            snap = {
+                "ok": False,
+                "at": previous.get("at"),
+                "valid": 0,
+                "cameras": {},
+                "error": getattr(exc, "status", 503),
+                "delay": delay,
+                "next": time.monotonic() + delay,
+            }
+        with self.lock:
+            if self.config["out"].get(site, {}).get("auth") == peer["auth"]:
+                self.snapshots[site] = snap
+            self.checking.discard(site)
+
+    def _snapshot(self, peer):
+        # Never let a slow site block the local dashboard or recorder.
+        with self.lock:
+            site = peer["site"]
+            snap = self.snapshots.get(site, {})
+            now = time.monotonic()
+            if snap.get("next", 0) <= now and site not in self.checking:
+                self.checking.add(site)
+                threading.Thread(
+                    target=self.refresh, args=(peer,), name="federation-status", daemon=True
+                ).start()
+            return snap["cameras"] if snap.get("valid", 0) > now else {}
+
+    def _grants(self, user, peer, camera):
+        if not user or not user["active"] or not camera:
+            return []
+        if user["role"] == "admin":
+            return camera["grants"]
+        assigned = peer["grants"].get(_actor(user), {}).get(str(camera["id"]), ())
+        return _actions(set(assigned).intersection(camera["grants"]))
+
+    def _visible_sites(self, user):
+        if not user or not user["active"]:
+            return {}
+        return {
+            site: peer
+            for site, peer in self.config["out"].items()
+            if user["role"] == "admin" or peer["grants"].get(_actor(user))
+        }
+
+    def inventory_state(self, uid):
+        """Collect the visible cameras and refresh state in a single snapshot.
+
+        Background workers publish under this same lock, so a refresh started
+        here cannot finish between an empty inventory and the pending flag.
+        """
+        user = self.db.user_by_id(uid)
+        rows = []
+        with self.lock:
+            sites = self._visible_sites(user)
+            for site, peer in sites.items():
+                for cam in self._snapshot(peer).values():
+                    grants = self._grants(user, peer, cam)
+                    if grants:
+                        rows.append(dict(cam, site=site, site_name=peer["name"], grants=grants))
+            return rows, bool(sites), not self.checking.isdisjoint(sites)
+
+    def inventory(self, uid):
+        return self.inventory_state(uid)[0]
+
+    def allowed(self, uid, site, cid, action):
+        peer = self.config["out"].get(site)
+        return bool(
+            peer
+            and _scope(action)
+            in self._grants(self.db.user_by_id(uid), peer, self._snapshot(peer).get(cid))
+        )
+
+    def authorize(self, uid, site, cid, action):
+        peer = self.config["out"].get(site)
+        if not peer or not self.allowed(uid, site, cid, action):
+            abort(403)
+        return peer
+
+
+def register(app):
+    from .federation_archive import register as register_archive
+    from .federation_labels import labels
+
+    state = app.extensions["akealens"]
+    fed = state["federation"] = Federation(state)
+    register_archive(app, fed)
+
+    @app.get("/api/federation/inventory")
+    @app.login_required
+    def federation_inventory():
+        rows, active, pending = fed.inventory_state(app.current_user()["id"])
+        return {
+            "active": active,
+            "pending": pending,
+            "cameras": [
+                {
+                    "id": str(row["id"]),
+                    "site": row["site"],
+                    "siteName": row["site_name"],
+                    "name": row["name"],
+                    "enabled": row["enabled"],
+                    "grants": row["grants"],
+                }
+                for row in rows
+            ],
+        }
+
+    @app.post(PATH)
+    def federation_edge():
+        # This route never accepts cookie auth. It has its own one-use pairing
+        # code or signed request with a bounded validity and replay cache.
+        if not request.is_secure or request.mimetype != "application/json":
+            abort(403)
+        if not request.content_length or request.content_length > MAX_REQUEST:
+            abort(413)
+        raw = request.get_data()
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict) or data.get("api") != 1:
+                abort(409)
+            action = data.get("action")
+            if action in ("identify", "pair"):
+                return jsonify(fed.accept(data))
+            peer = fed.authenticate(raw, data, request.headers.get("Authorization", ""))
+            if action == "inventory":
+                inventory = fed.describe(peer)
+                if fed.config["in"].get(peer["site"]) is not peer or not fed._owner(peer):
+                    abort(403)
+                return jsonify(inventory)
+            cid = data.get("cid")
+            if (
+                type(cid) is not int
+                or not 0 < cid < 2**63
+                or not isinstance(action, str)
+                or action not in fed.handlers
+                or not isinstance(data.get("data"), dict)
+                or not fed.edge_allowed(peer, cid, action)
+            ):
+                abort(403)
+            if not fed.slots.acquire(blocking=False):
+                abort(429)
+            streaming = False
+            try:
+                reply = app.make_response(fed.handlers[action](peer, cid, data["data"]))
+                if not fed.edge_allowed(peer, cid, action):
+                    reply.close()
+                    abort(403)
+                if reply.is_streamed:
+                    reply.call_on_close(fed.slots.release)
+                    streaming = True
+                reply.headers["Cache-Control"] = "private, no-store"
+                return reply
+            finally:
+                if not streaming:
+                    fed.slots.release()
+        except (TypeError, ValueError, OverflowError, RecursionError, KeyError, VaultError):
+            abort(400)
+        except FederationError as err:
+            abort(err.status)
+
+    @app.route("/settings/federation", methods=["GET", "POST"])
+    @app.admin_required
+    def federation_settings():
+        code = None
+        review = None
+        error = None
+        users = [u for u in fed.db.list_users() if u["role"] == "user" and u["active"]]
+        cameras = fed.db.permission_cameras()
+
+        def grants(rows, prefix=""):
+            result = {}
+            for row in rows:
+                cid = str(row["id"])
+                actions = _actions(request.form.getlist(f"{prefix}camera-{cid}"))
+                if actions:
+                    result[cid] = actions
+            return result
+
+        if request.method == "POST":
+            form = request.form
+            op = form["operation"]
+            site = form.get("site")
+            try:
+                if op == "issue":
+                    code = fed.issue(app.current_user(refresh=True), form["name"], grants(cameras))
+                elif op == "prepare":
+                    peer = destination(
+                        form["ip"], form.get("host", ""), form.get("pin", ""), form.get("port") or 443
+                    )
+                    review = fed.prepare(form["name"], peer, form["code"].strip())
+                elif op == "pair":
+                    fed.confirm(form["ticket"])
+                elif op == "refresh":
+                    fed.refresh(fed.config["out"][site])
+                else:
+                    with fed.lock:
+                        if op == "cancel":
+                            fed.pairing = None
+                        elif op in ("disconnect", "revoke"):
+                            kind = "out" if op == "disconnect" else "in"
+                            fed.change(kind, site, None)
+                            if kind == "out":
+                                fed.snapshots.pop(site, None)
+                        elif op == "share":
+                            peer = fed.config["in"][site]
+                            fed.change("in", site, dict(peer, grants=grants(cameras)))
+                        elif op == "users":
+                            peer = fed.config["out"][site]
+                            inventory = fed._snapshot(peer)
+                            if not inventory:
+                                abort(409)
+                            assignments = {}
+                            for user in users:
+                                requested = grants(inventory.values(), f"u{user['id']}-")
+                                assignments[_actor(user)] = {
+                                    key: _actions(set(inventory[int(key)]["grants"]).intersection(value))
+                                    for key, value in requested.items()
+                                }
+                            fed.change("out", site, dict(peer, grants=assignments))
+                        else:
+                            abort(400)
+                if not code and not review:
+                    return redirect(url_for("federation_settings"))
+            except (FederationError, ValueError, KeyError, VaultError):
+                error = "failure"
+        for peer in fed.config["out"].values():
+            fed._snapshot(peer)
+        return render_template(
+            "federation.html",
+            fed=fed,
+            snapshots=fed.snapshots.copy(),
+            users=users,
+            rows=cameras,
+            actions=ACTIONS,
+            actor=_actor,
+            code=code,
+            review=review,
+            f=labels(),
+            error=error,
+            timestamp=lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t)),
+        )
+
+    return fed

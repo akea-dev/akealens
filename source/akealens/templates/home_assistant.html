@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% block title %}Home Assistant · Akealens{% endblock %}
+{% block page_title %}Home Assistant{% endblock %}
+{% block content %}
+<section class="nvr-page settings-page">
+  {% include 'settings_nav.html' %}
+  {% if error %}<p class="alert alert-danger" role="alert">{{ t('ha_required') }}</p>{% endif %}
+  {% if token %}
+  <div class="card app-card" role="status">
+    <label class="settings-label">{{ t('ha_once') }}
+      <input class="form-control" readonly value="{{ token }}" autocomplete="off" dir="ltr" spellcheck="false">
+    </label>
+  </div>
+  {% endif %}
+  <form method="post" class="card app-card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <h2 class="h5">{{ t('ha_active' if configured else 'ha_inactive') }}</h2>
+    <p>{{ t('ha_help') }}</p>
+    <div class="settings-grid">
+      {% for camera in rows %}
+      {% set key = camera.id|string %}
+      <fieldset class="settings-field">
+        <legend class="settings-label">{{ camera.name }}</legend>
+        {% for scope, label in [('monitor','ha_monitor'), ('control','ha_control'), ('media','ha_media'), ('ptz','ha_ptz')] %}
+        <label class="settings-check">
+          <input type="checkbox" name="{{ scope }}-{{ key }}" {% if (scope=='monitor' and key in grants) or scope in grants.get(key,[]) %}checked{% endif %}>
+          {{ t(label) }}
+        </label>
+        {% endfor %}
+      </fieldset>
+      {% endfor %}
+    </div>
+    <div class="nvr-button-group">
+      {% if rows %}<button class="btn btn-primary" name="operation" value="save">{{ t('ha_save' if configured else 'ha_create') }}</button>{% endif %}
+      {% if configured %}
+      {% if rows %}<button class="btn btn-neutral" name="operation" value="rotate">{{ t('ha_rotate') }}</button>{% endif %}
+      <button class="btn btn-danger" name="operation" value="disable">{{ t('ha_revoke') }}</button>
+      {% endif %}
+    </div>
+  </form>
+</section>
+{% endblock %}

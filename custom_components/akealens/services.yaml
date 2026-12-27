@@ -1,0 +1,25 @@
+trigger_recording:
+  target:
+    entity:
+      domain: button
+      integration: akealens
+      supported_features:
+        - 1
+  fields:
+    label:
+      example: Front door
+      selector:
+        text:
+find_recording:
+  target:
+    entity:
+      domain: camera
+      integration: akealens
+  fields:
+    label:
+      example: Front door
+      selector:
+        text:
+    day:
+      selector:
+        date:

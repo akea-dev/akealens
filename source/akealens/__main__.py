@@ -49,7 +49,7 @@ def bootstrap_admin(db, environ):
     create_admin(db, username, password)
 
 
-def main(argv=None, environ=None):
+def main(argv=None, environ=None, *, recovery=None):
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(prog="python -m akealens")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -62,6 +62,12 @@ def main(argv=None, environ=None):
     try:
         configure_lan(environ)
         configure_timezone(environ)
+        if args.command == "run":
+            from .backup_restore import JOURNAL, begin_startup
+            raw = Settings.from_env(environ)
+            begin_startup(raw)
+            if recovery is not None and (raw.data_dir / JOURNAL).exists():
+                recovery.append(raw.data_dir / JOURNAL)
         settings, db = _open(environ)
     except SettingsError as err:
         sys.exit(f"Configuration error: {err}")
@@ -109,7 +115,27 @@ def main(argv=None, environ=None):
             raise SettingsError('Shared hostname requires exactly one reserved trusted reverse proxy IP')
     except (ValueError, OSError, KeyError) as err:
         sys.exit(f"Configuration error: {err}")
+    from .backup import review_required
+    from .backup_restore import commit_startup, install_restart, restrict_review
     app.extensions["akealens"]["supervisor"] = supervisor  # the personal page shows what the workers report
+    restart = install_restart(app)
+    if review_required(settings):
+        # The first boot of restored data must never start a camera, retention,
+        # SMB or scheduled worker before the destination has been reviewed.
+        restrict_review(app)
+        from waitress import create_server
+        server = create_server(app, host=environ.get("HOST", "0.0.0.0"), port=int(environ.get("PORT", "8080")),
+                               **WAITRESS_OUTPUT, **proxy_options)
+        commit_startup(settings)
+        try:
+            server.run()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.close()
+            if restart.is_set():
+                os.execv(sys.executable, [sys.executable, "-u", "-m", "akealens", "run"])
+        return
     app.extensions["akealens"]["benchmark"].recover_interrupted()
     supervisor.archive_lifecycle_lock = app.extensions["akealens"]["archive_lifecycle_lock"]
     indexer = app.extensions["akealens"]["timeline_indexer"]
@@ -135,6 +161,7 @@ def main(argv=None, environ=None):
     health = app.extensions["akealens"]["health"]
     health.start()
     app.extensions["akealens"]["ping_history"].start(supervisor)
+    app.extensions["akealens"]["backup_scheduler"].start()
     budget = None
     def terminate(_signum, _frame):
         nonlocal budget
@@ -149,12 +176,16 @@ def main(argv=None, environ=None):
     finally:
         budget = budget or StopBudget()
         supervisor._stop.set()
+        nas = app.extensions["akealens"]["nas"]
+        transfer = nas.stop_for_restore() if restart.is_set() else None
         # Independent services can exit while cameras are still capturing.
         cleanup = [threading.Thread(target=service.close, daemon=True)
-                   for service in (app.extensions["akealens"]["benchmark"], gateway)]
+                   for service in (app.extensions["akealens"]["benchmark"], gateway,
+                                   app.extensions["akealens"]["backup_scheduler"])]
         for task in cleanup:
             task.start()
-        if supervisor.stop_all(budget):
+        drained = supervisor.stop_all(budget)
+        if drained:
             health.close(timeout=budget.remaining())
             indexer.close()
             handoff = threading.Thread(target=history.save,
@@ -163,9 +194,24 @@ def main(argv=None, environ=None):
             handoff.join(budget.remaining())
         for task in cleanup:
             task.join(budget.remaining())
+        if transfer:
+            transfer.join(budget.remaining())
         # Keep repeated SIGTERM harmless during interpreter teardown too.
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if restart.is_set():
+            from .backup_restore import finish_shutdown
+            finish_shutdown(settings, drained and not (transfer and transfer.is_alive()))
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            os.execv(sys.executable, [sys.executable, "-u", "-m", "akealens", "run"])
 
 
 if __name__ == "__main__":
-    main()
+    recovery = []
+    try:
+        main(recovery=recovery)
+    except BaseException:
+        if recovery and recovery[0].exists():
+            # Drop all handles before rollback. No retry loop if rollback fails.
+            logging.error("Restored configuration failed startup. Restarting with rollback.")
+            os.execv(sys.executable, [sys.executable, "-u", "-m", "akealens", "run"])
+        raise

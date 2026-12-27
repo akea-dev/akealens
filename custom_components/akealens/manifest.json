@@ -1,0 +1,16 @@
+{
+  "domain": "akealens",
+  "name": "Akealens",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "media_source"
+  ],
+  "documentation": "https://github.com/akea-dev/akealens/blob/main/docs/HOME-ASSISTANT.md",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/akea-dev/akealens/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

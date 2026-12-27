@@ -36,13 +36,13 @@ RUN cd /app && /opt/akealens-camera/bin/python -c "from akealens.tapo_local.clie
 RUN --mount=type=bind,target=/build sh /build/make_benchmark_fixture.sh /app/benchmark-fixture.mp4 \
     && sh /build/make_benchmark_fixture.sh /app/benchmark-fixture-2k.mp4 2560x1440 4000k \
     && python /build/fetch_hls.py \
-    && python -c "import flask, waitress, cryptography, tzdata; from akealens.app import create_app" \
+    && python -c "import aiohttp, flask, waitress, cryptography, tzdata; from akealens.app import create_app" \
     && ffmpeg -hide_banner -encoders 2>/dev/null | grep -w libx264 \
     && ffmpeg -hide_banner -encoders 2>/dev/null | grep -w aac \
     && ffprobe -version \
     && /usr/local/bin/go2rtc -version
 ARG REVISION=local
-LABEL org.opencontainers.image.version="1.0.0-beta.13" \
+LABEL org.opencontainers.image.version="1.0.0-beta.14" \
       org.opencontainers.image.revision="$REVISION" \
       org.opencontainers.image.source="https://github.com/akea-dev/akealens" \
       org.opencontainers.image.licenses="GPL-3.0-only"

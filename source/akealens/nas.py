@@ -91,6 +91,7 @@ class NetworkArchive:
         self.lock = state['archive_lifecycle_lock']
         self.inbox = queue.Queue(512)
         self.wake = threading.Event()
+        self.stopping = threading.Event()
         self.worker = None
         self.deleting = False
         self.running = self.pressure = False
@@ -190,10 +191,19 @@ class NetworkArchive:
 
     def start(self):
         with self.lock:
+            if self.stopping.is_set():
+                return
             self.running = True
             if self.active and not self.worker:
                 self.worker = threading.Thread(target=self.run, name='smb-storage', daemon=True)
                 self.worker.start()
+
+    def stop_for_restore(self):
+        """No new SMB jobs. Let any in-flight transfer finish its DB update."""
+        self.stopping.set()
+        self.wake.set()
+        with self.lock:
+            return self.worker
 
     def notify(self, path):
         import queue
@@ -439,8 +449,10 @@ class NetworkArchive:
         import queue
 
         try:
-            while self.active:
+            while self.active and not self.stopping.is_set():
                 self.wake.clear()
+                if self.stopping.is_set():
+                    break
                 try:
                     for _ in range(32):
                         try:
@@ -448,10 +460,11 @@ class NetworkArchive:
                         except queue.Empty:
                             break
                         self.enqueue(path)
-                    if self.active and time.time() >= self.backoff:
+                    if self.active and not self.stopping.is_set() and time.time() >= self.backoff:
                         if self.step():
                             continue
-                        if time.time() >= self.backoff and time.time() - (self.checked or 0) > 600:
+                        if (not self.stopping.is_set() and time.time() >= self.backoff
+                                and time.time() - (self.checked or 0) > 600):
                             cfg = self.config
                             if self.active:
                                 try:
@@ -471,7 +484,7 @@ class NetworkArchive:
         finally:
             with self.lock:
                 self.worker = None
-                if self.active:
+                if self.active and not self.stopping.is_set():
                     self.start()
 
     def reader(self, path):

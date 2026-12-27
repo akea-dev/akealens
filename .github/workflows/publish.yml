@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: a92f8ff3662e0e51c6c43c165508d7c7953bd95b # v1.0.0-beta.12
+          ref: 95412e3aac34035c98f6c6fc96bae04c7de48c88 # v1.0.0-beta.13
           path: before
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
