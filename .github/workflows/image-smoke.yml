@@ -40,7 +40,7 @@ jobs:
         run: |
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
             -v "$PWD/tests:/tests:ro" -e PYTHONPATH=/app:/tests akealens:smoke \
-            python -m unittest test_join_evidence \
+            python -m unittest test_join_evidence test_native_recorder test_native_archive \
             test_recording_integrity.IntegrityTest.test_real_segment_clock_uncertainty_survives_archive_and_stats
       - name: Pinned coturn startup and private UDP security smoke
         run: bash tests/image/turn_smoke.sh
@@ -102,6 +102,13 @@ jobs:
           persist-credentials: false
       - name: Upgrade from Beta 13
         run: bash tests/image/smoke.sh previous/source
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5a758602bbb2daefd48ecbbdd629b60dd00642f5 # v1.0.0-beta.14
+          path: beta14
+          persist-credentials: false
+      - name: Upgrade from Beta 14
+        run: bash tests/image/smoke.sh beta14/source
       - name: Inventory and scan the tested image
         if: ${{ !cancelled() && hashFiles('candidate.tar') != '' }}
         run: bash tests/image/audit.sh

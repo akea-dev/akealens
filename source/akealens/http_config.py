@@ -5,7 +5,10 @@ from .config import SettingsError
 # Keep streamed responses in small RAM buffers. The spill threshold is higher
 # than the backpressure threshold plus normal response chunks (8–256 KiB).
 # Camera downloads check for cancellation between chunks and use this backpressure.
-WAITRESS_OUTPUT = {"outbuf_high_watermark": 512 * 1024, "outbuf_overflow": 4 * 1024 * 1024}
+# One request of lookahead enables waitress.client_disconnected during
+# on-demand audio conversion, before the first media byte has been sent.
+WAITRESS_OUTPUT = {"outbuf_high_watermark": 512 * 1024, "outbuf_overflow": 4 * 1024 * 1024,
+                   "channel_request_lookahead": 1}
 
 
 

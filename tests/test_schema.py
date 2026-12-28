@@ -24,9 +24,11 @@ class SchemaTests(unittest.TestCase):
         trace = []
         self.conn.set_trace_callback(trace.append)
         self.store.migrate()
+        trace.clear()
         self.store.migrate()
         self.assertEqual(self.versions(), [db.SCHEMA_VERSION])
         self.assertFalse(any(sql.strip().upper().startswith('ALTER TABLE') for sql in trace))
+        self.assertIn('native_audio', {r[1] for r in self.conn.execute('PRAGMA table_info(camera_recording)')})
         self.assertFalse(self.store._one("SELECT name FROM sqlite_master WHERE name='user_settings'"))
         self.assertEqual(self.conn.execute('PRAGMA foreign_keys').fetchone()[0], 1)
         self.assertEqual(self.conn.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
@@ -67,6 +69,18 @@ class SchemaTests(unittest.TestCase):
                     self.assertEqual(reader.execute('SELECT count(*) FROM users').fetchone()[0], 1)
                     conn.rollback()
                     self.assertEqual(conn.execute('SELECT count(*) FROM users').fetchone()[0], 1)
+
+    def test_backup_reference_and_upgrade_from_schema_21(self):
+        from akealens.backup import _check_schema
+        with patch.object(db, 'SCHEMA_VERSION', 21):
+            self.store.migrate()
+        cid = self.store.add_camera(0, 'Older', 'localhost', 554, 2020, 'stream1', 'u', 'p')
+        self.store._run('INSERT INTO camera_recording VALUES (?,12,45,?)', (cid, 'IsPeople'))
+        _check_schema(self.conn, 21)
+        self.store.migrate()
+        _check_schema(self.conn, db.SCHEMA_VERSION)
+        self.assertEqual(self.store.recording_options(cid), dict(motion_pre_seconds=12,
+                         motion_post_seconds=45, motion_events='IsPeople'))
 
     def test_ordered_upgrade_and_rollback(self):
         self.store.migrate()

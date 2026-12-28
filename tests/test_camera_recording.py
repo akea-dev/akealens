@@ -57,6 +57,38 @@ class CameraRecording(unittest.TestCase):
             self.save(1, 400, **{'motion_pre_seconds': 8, 'motion_post_seconds': 2, **invalid})
             self.assertEqual(self.db.recording_options(1), {})
 
+    def test_audio_is_opt_in_independent_of_policy_and_persistent(self):
+        from akealens.cameras import context_for
+        from unittest.mock import Mock
+
+        def enabled(cid):
+            return context_for(self.db.camera_by_id(cid), Mock(), self.settings).native_audio
+
+        def post(value, csrf='test'):
+            return self.client.post('/cameras/1/audio', data={'csrf_token': csrf, 'native_audio': value}).status_code
+
+        self.assertFalse(enabled(1))
+        self.login(self.user)
+        self.assertEqual(post('1'), 403)
+        self.login(self.admin)
+        for value in ('', 'true', '2', ['1', '0']):
+            self.assertEqual(post(value), 400)
+        self.assertEqual(post('1', ''), 400)
+        self.settings.save(dict(motion_events='Continuous'))
+        self.assertIn('id="native_audio"', self.client.get('/cameras/1').get_data(as_text=True))
+        self.assertEqual(post('1'), 302)
+        self.assertTrue(enabled(1))
+        self.assertFalse(enabled(2))
+        self.settings.save(dict(motion_events='IsPeople'))
+        self.save(1, motion_pre_seconds=11)
+        reopened = db.Database(self.path)
+        self.addCleanup(reopened.close)
+        reopened.migrate()
+        self.assertEqual(reopened.recording_options(1), {'motion_pre_seconds': 11, 'native_audio': 1})
+        self.assertEqual(post('0'), 302)
+        self.assertFalse(enabled(1))
+        self.assertEqual(self.db.recording_options(1), {'motion_pre_seconds': 11})
+
     def test_live_defaults_and_restart(self):
         readers = [recording_snapshot(self.settings, lambda i=i: self.db.recording_options(i))
                    for i in (1, 2, 3)]

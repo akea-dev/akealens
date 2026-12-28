@@ -1,19 +1,19 @@
 """Clips that wait for local archiving: available to authenticated users.
 
-They sit on the server as `events/YYYYMMDD/HHMMSS.mp4`. The route never takes a path: the day and the name must
+They sit on the server as `events/YYYYMMDD/HHMMSS.mp4 or HHMMSS.mov`. The route never takes a path: the day and the name must
 match a strict pattern, a link is never followed, and every request checks authentication.
 """
 import re
 import time
 
-from flask import abort
+from flask import Response, abort
 
 from .cameras import camera_data_dir
-from .media import video_response
+from .media import recording_response
 from recording_validation import validated_duration
 
 DAY_DIR_RE = re.compile(r"^\d{8}$")
-CLIP_RE = re.compile(r"^\d{6}(?:_\d{1,18})?\.mp4$")
+CLIP_RE = re.compile(r"^\d{6}(?:_\d{1,18})?\.(?:mp4|mov)$")
 STILL_WRITING_SECONDS = 120  # the recorder is still adding to a file touched more recently than this
 GROUP_TITLE = "Ausstehende lokale Speicherung"
 
@@ -67,7 +67,8 @@ def register(app):
     @app.login_required
     def pending_clip(camera_id, day, name):
         with state['archive_lifecycle_lock']:
-            return pending_locked(camera_id, day, name)
+            result = pending_locked(camera_id, day, name)
+        return result() if callable(result) and not isinstance(result, Response) else result
 
     def pending_locked(camera_id, day, name):
         camera = db.camera_for_user(app.current_user()['id'], camera_id)
@@ -83,4 +84,4 @@ def register(app):
             validated_duration(path)
         except (ValueError, OSError):
             abort(404)
-        return video_response(path, db=db, user_id=app.current_user()['id'], camera_id=camera_id)
+        return recording_response(state, path, app.current_user()['id'], camera_id, path.is_file)

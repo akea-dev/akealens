@@ -339,6 +339,9 @@ def register(app):
                 abort(403)
         headers = {"Range": request.headers["Range"]} if clip and "Range" in request.headers else {}
         query = {"day": request.args["day"]} if not clip and "day" in request.args else {}
+        if clip:
+            # HA's authenticated recording proxy promises MP4 even for a native MOV.
+            query = {"compatible": "1"}
         with (
             closing(
                 EnvironBuilder(
@@ -346,6 +349,9 @@ def register(app):
                     base_url="https://localhost",
                     method=request.method,
                     query_string=query,
+                    environ_overrides={"waitress.client_disconnected": request.environ.get(
+                        "waitress.client_disconnected"
+                    )},
                     headers=headers,
                 )
             ) as builder,

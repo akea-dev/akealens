@@ -4,7 +4,8 @@
 window.episodeStream = function(video, first, parts, onPart, fallback, growing=()=>false, seek=0) {
   const Source = window.MediaSource || window.ManagedMediaSource;
   const type = 'video/mp4; codecs="avc1.42E01E,mp4a.40.2"';
-  if (!Source?.isTypeSupported(type)) return null;
+  // MOV/PCMA needs the normal file player and its AAC fallback.
+  if (!Source?.isTypeSupported(type) || first.url.endsWith('.mov')) return null;
   const source = new Source(), url = URL.createObjectURL(source);
   const controller = new AbortController(), signal = controller.signal;
   let current = first, start = 0;
@@ -90,7 +91,7 @@ window.episodeStream = function(video, first, parts, onPart, fallback, growing=(
         next = successor(item);
         if (!next && !visible.some(p=>p.episode===item.episode && p.part===item.part && !p.deleted && !p.closed)) break;
       }
-      if (!next || next.deleted || next.gapped || next.interrupted || next.offset>0.001 || (item.sequence && next.sequence!==item.sequence) || item.interrupted) break;
+      if (!next || next.url.endsWith('.mov') || next.deleted || next.gapped || next.interrupted || next.offset>0.001 || (item.sequence && next.sequence!==item.sequence) || item.interrupted) break;
       // A negative wall-clock residual alone is not evidence of repeated frames.
       // Keep each encoded sample exactly once on the continuous media clock.
       item=next;

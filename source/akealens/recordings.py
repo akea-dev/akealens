@@ -213,10 +213,10 @@ def register(app):
                         abort(409)
                     # A crash between publishing and unlinking the pending source
                     # must not allow a deleted video to be republished on restart.
-                    match = re.fullmatch(r'Tapo \d{4}-\d{2}-\d{2} event (\d{2})-(\d{2})-(\d{2})(_\d{1,18})?\.mp4', name)
+                    match = re.fullmatch(r'Tapo \d{4}-\d{2}-\d{2} event (\d{2})-(\d{2})-(\d{2})(_\d{1,18})?\.(?:mp4|mov)', name)
                     if (action != 'restore' or expected is not None) and match:
                         pending = camera_data_dir(settings, camera) / 'events' / day.replace('-','') / (
-                            ''.join(match.groups()[:3]) + (match[4] or '') + '.mp4')
+                            ''.join(match.groups()[:3]) + (match[4] or '') + path.suffix)
                         if pending.exists() or pending.is_symlink():
                             return jsonify(error='recording_action_failed'), 409
                 # Commit visibility for the entire selection before irreversible I/O.

@@ -1,4 +1,9 @@
 {
+  "recording_audio": "Aufnahmeton",
+  "audio_compatible": "Kompatibel · MP4 / AAC (Standard)",
+  "audio_native": "Originalton · MOV / G.711 A-law",
+  "audio_native_hint": "Spart CPU, indem der Kameraton direkt übernommen wird. Andere Formate werden als MP4 gespeichert. Dateien können größer sein. Die Wiedergabe erfordert teilweise eine Umwandlung. Bei einer Änderung startet die Aufnahme dieser Kamera kurz neu.",
+  "download_mov": "Original als MOV herunterladen",
   "ha_title": "Home Assistant",
   "ha_required": "Wähle für mindestens eine Kamera die Überwachung aus.",
   "ha_once": "Kopiere dieses Token jetzt in Home Assistant. Es wird nur einmal angezeigt.",

@@ -36,6 +36,54 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 });
 
+// Test audio decoding on the actual authenticated clip. A browser may
+// accept MOV and display H.264 while dropping the entire G.711 track.
+// Only try direct playback when decoded audio bytes can be observed.
+window.archiveSource = function (video, url, ready) {
+    const mov = url.endsWith('.mov');
+    const direct = mov && 'webkitAudioDecodedByteCount' in video;
+    const compatible = url + '?compatible=1';
+    const original = direct || !mov ? url : compatible;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const stop = () => controller.abort();
+    let onMetadata;
+    function load(source, offset) {
+        video.pause();
+        video.preload = 'metadata';
+        if (onMetadata) video.removeEventListener('loadedmetadata', onMetadata);
+        onMetadata = () => ready(offset);
+        video.addEventListener('loadedmetadata', onMetadata, {once:true, signal});
+        video.src = source;
+        video.load();
+    }
+    if (direct) {
+        const probe = new AbortController();
+        signal.addEventListener('abort', () => probe.abort(), {once:true});
+        let start;
+        function check(event) {
+            if (video.getAttribute('src') !== url) return;
+            if (event.type !== 'error') {
+                if (video.webkitAudioDecodedByteCount > 0) {
+                    probe.abort();
+                    return;
+                }
+                if (event.type === 'playing') start = video.currentTime;
+                if (event.type !== 'ended' && (start == null || video.currentTime-start < .35)) return;
+            }
+            event.stopImmediatePropagation();
+            probe.abort();
+            load(compatible, event.type === 'ended' || start == null ? undefined : video.currentTime);
+        }
+        for (const event of ['error','playing','timeupdate','ended']) {
+            video.addEventListener(event, check, {capture:true, signal:probe.signal});
+        }
+    }
+    if (video.getAttribute('src') === original && video.readyState >= 1) ready();
+    else load(original);
+    return stop;
+};
+
 /* AKEALENS - LIVE DASHBOARD */
 
 document.addEventListener('DOMContentLoaded', function () {
@@ -81,7 +129,6 @@ document.addEventListener('DOMContentLoaded', function () {
 
         player = document.createElement('video');
 
-        player.src = url.href;
         player.controls = true;
         player.playsInline = true;
         player.preload = 'metadata';
@@ -96,9 +143,10 @@ document.addEventListener('DOMContentLoaded', function () {
 
         dialog.showModal();
 
-        if (player.tagName === 'VIDEO') {
+        player.stopArchive = window.archiveSource(player, url.href, offset => {
+            if (offset) player.currentTime = offset;
             player.play().catch(function () {});
-        }
+        });
     });
 
     dialog.addEventListener('close', function () {
@@ -106,6 +154,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const video = stage.querySelector('video');
 
         if (video) {
+            video.stopArchive?.();
             video.pause();
             video.removeAttribute('src');
             video.load();

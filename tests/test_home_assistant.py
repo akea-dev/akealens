@@ -371,6 +371,34 @@ class HomeAssistantTest(unittest.TestCase):
             self.assertEqual(self.get().status_code, 401)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
+    def test_native_media_keeps_ha_mp4_contract(self):
+        from test_native_archive import native
+
+        self.configure("monitor-1", "media-1")
+        date = "2024-10-01"
+        root = self.tmp / "videos" / "0" / "camera-1" / ("Tapo " + date)
+        root.mkdir(parents=True)
+        path = root / ("Tapo " + date + " event 10-00-00.mov")
+        native(path)
+        for _ in range(40):
+            listing = self.get(CAM + "/recordings?day=" + date)
+            if listing.json["clips"]:
+                break
+            time.sleep(0.15)
+        item = listing.json["clips"][0]
+        url = CAM + "/recordings/" + item["id"]
+        with self.get(url) as result:
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.mimetype, "video/mp4")
+            self.assertIn(b"mp4a", result.data)
+            expected = result.data[5:40]
+        with self.api.get(url, headers={**self.headers, "Range": "bytes=5-39"}) as seek:
+            self.assertEqual(seek.status_code, 206)
+            self.assertEqual(seek.data, expected)
+        self.configure("monitor-1")
+        self.assertEqual(self.get(url).status_code, 403)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
     def test_recording_list_and_scoped_range(self):
         self.configure("monitor-1", "media-1", "monitor-2", "media-2")
         date = "2024-10-01"

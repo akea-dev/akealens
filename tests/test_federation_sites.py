@@ -461,6 +461,31 @@ class FederationTest(unittest.TestCase):
         self.assertNotIn(secret, json.dumps(self.fed.config))
         self.assertNotIn(secret, json.dumps(self.remote.config))
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
+    def test_native_media_range_compatibility_and_grants(self):
+        from test_native_archive import native
+
+        self.pair()
+        path = self.clip.with_suffix(".mov")
+        native(path)
+        media = self.media[:-4] + ".mov"
+        with self.client.get(media, headers={"Range": "bytes=20-70"}) as original:
+            self.assertEqual(original.status_code, 206)
+            self.assertEqual(original.mimetype, "video/quicktime")
+            self.assertEqual(original.data, path.read_bytes()[20:71])
+        compatible = media + "?compatible=1"
+        with self.client.get(compatible + "&download=1") as export:
+            self.assertEqual(export.status_code, 200)
+            self.assertEqual(export.mimetype, "video/mp4")
+            self.assertIn(self.clip.name, export.headers["Content-Disposition"])
+            self.assertNotEqual(export.data, path.read_bytes())
+            expected = export.data[20:71]
+        with self.client.get(compatible, headers={"Range": "bytes=20-70"}) as seek:
+            self.assertEqual(seek.status_code, 206)
+            self.assertEqual(seek.data, expected)
+        self.assertEqual(self.viewer.get(compatible).status_code, 403)
+        self.assertEqual(self.viewer.get(media + "?download=1").status_code, 403)
+
     def test_http_range_and_local_permissions(self):
         peer = self.pair()
         self.clip.write_bytes(b"abcdefghijkl")

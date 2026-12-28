@@ -199,6 +199,27 @@ class ControlledStop(unittest.TestCase):
         sup.worker_factory.assert_called_once()
         sup.worker_factory.return_value.start.assert_called_once()
 
+    def test_audio_change_only_drains_the_affected_recorder(self):
+        sup = self.supervisor
+        self.addCleanup(sup.stop_all)
+        cameras = [dict(id=i, user_id=0, host='localhost', port=554, onvif_port=2020,
+                        stream='stream1', username_enc='u', password_enc='p', enabled=1,
+                        recording={}) for i in (1, 2)]
+        sup.db.all_enabled_cameras.return_value = cameras
+        for camera in cameras:
+            self.start_camera(camera['id'])
+            sup.running[camera['id']].update(signature=_signature(camera),
+                storage=Resolved(str(self.root)).signature(), recording=sup._recording_signature())
+        first = sup.running[1]['worker']
+        other = sup.running[2]['worker']
+        cameras[0]['recording'] = {'native_audio': 1}
+        sup.sync()
+        wait_for(lambda: 1 not in sup.running)
+        self.assertTrue(first.drain.durable)
+        self.assertFalse(first.drain.immediate)
+        self.assertTrue(other.alive)
+        self.assertIsNone(other.drain.budget)
+
     def test_disable_preempts_active_drain(self):
         sup = self.supervisor
         worker = self.start_camera(1)

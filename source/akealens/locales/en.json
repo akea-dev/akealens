@@ -1,4 +1,9 @@
 {
+  "recording_audio": "Recording audio",
+  "audio_compatible": "Compatible · MP4 / AAC (default)",
+  "audio_native": "Camera audio · MOV / G.711 A-law",
+  "audio_native_hint": "Copies supported camera audio to reduce CPU use. Other streams use MP4. Files can be larger. Playback may need conversion. Changing this setting briefly restarts this recorder.",
+  "download_mov": "Download original MOV",
   "ha_title": "Home Assistant",
   "ha_required": "Monitor at least one camera.",
   "ha_once": "Copy this token into Home Assistant now. It is shown only once.",

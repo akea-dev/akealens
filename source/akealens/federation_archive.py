@@ -102,7 +102,10 @@ def register(app, fed):
                 (owner["auth_version"] + peer["auth"] + viewer).encode()
             ).hexdigest()
         owner["role"] = "user"
-        lease = Lease(cid, lambda: fed.edge_allowed(peer, cid, action))
+        download = options.pop("download", False)
+        lease = Lease(cid, lambda: fed.edge_allowed(peer, cid, action) and (
+            not download or (state["settings"].daily_export_enabled and fed.edge_allowed(peer, cid, "export"))
+        ))
         if not lease.allowed():
             abort(403)
         with (
@@ -135,7 +138,12 @@ def register(app, fed):
             args = {"camera_id": cid, "day": data["day"], "name": data["name"]}
             if op == "media":
                 return delegate(
-                    peer, cid, "archive", "media", args=args, headers=_range(data.get("range"))
+                    peer, cid, "archive", "media", args=args, headers=_range(data.get("range")),
+                    download=data.get("download") is True,
+                    query_string={"compatible": "1"} if data.get("compatible") is True else {},
+                    environ_overrides={"waitress.client_disconnected": request.environ.get(
+                        "waitress.client_disconnected"
+                    )},
                 )
             return delegate(
                 peer,
@@ -202,7 +210,7 @@ def register(app, fed):
             headers=_range(data.get("range")),
         )
 
-    def access(site, cid, action):
+    def access(site, cid, action, download=False):
         uid = app.current_user()["id"]
         peer = fed.authorize(uid, site, cid, action)
         sid = session["sid"]
@@ -214,13 +222,16 @@ def register(app, fed):
                 login
                 and login[0]["id"] == uid
                 and fed.allowed(uid, site, cid, action)
+                and (not download or fed.allowed(uid, site, cid, "export"))
                 and fed.config["out"].get(site, {}).get("auth") == peer["auth"]
             )
 
         return peer, Lease(cid, allowed)
 
     def call(site, cid, action, data, kind=None):
-        peer, lease = access(site, cid, action)
+        peer, lease = access(site, cid, action, data.get("download"))
+        if data.get("download") and not lease.allowed():
+            abort(403)
         try:
             if not kind:
                 payload = fed.post(peer, cid, action, data)
@@ -261,7 +272,7 @@ def register(app, fed):
                 response.call_on_close(upstream.close)
                 if upstream.length is not None:
                     response.content_length = upstream.length
-                if kind == "video/mp4":
+                if kind in ("video/mp4", "video/quicktime"):
                     response.headers["Accept-Ranges"] = "bytes"
                     if upstream.status == 206:
                         span = upstream.getheader("Content-Range", "")
@@ -358,13 +369,23 @@ def register(app, fed):
     @app.get(PREFIX + "/media/<int:camera_id>/<day>/<name>")
     @app.login_required
     def federation_media(site, camera_id, day, name):
-        return call(
+        if not NAME_RE.fullmatch(name):
+            abort(404)
+        compatible = request.args.get("compatible") == "1" and name.endswith(".mov")
+        download = request.args.get("download") == "1"
+        kind = "video/quicktime" if name.endswith(".mov") and not compatible else "video/mp4"
+        response = call(
             site,
             camera_id,
             "archive",
-            {"operation": "media", "day": day, "name": name, "range": request.headers.get("Range")},
-            "video/mp4",
+            {"operation": "media", "day": day, "name": name, "range": request.headers.get("Range"),
+             "compatible": compatible, "download": download},
+            kind,
         )
+        if download:
+            filename = name[:-4] + ".mp4" if compatible else name
+            response.headers.set("Content-Disposition", "attachment", filename=filename)
+        return response
 
     @app.post(LIVE + "/ptz")
     @app.login_required

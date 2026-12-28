@@ -10,7 +10,7 @@ LIMIT = 128
 
 
 def recording_id(filename):
-    match = re.search(r'_(\d{1,18})\.mp4$', filename)
+    match = re.search(r'_(\d{1,18})\.(?:mp4|mov)$', filename)
     return match[1] if match else None
 
 

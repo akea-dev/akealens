@@ -93,6 +93,58 @@ class Rotation(unittest.TestCase):
         self.assertFalse(self.old.exists())
         self.assertTrue(self.new.exists())
 
+    def test_quiet_boundary_and_active_nas_skip_ordering(self):
+        self.settings.local_keep_days = 1  # Exact cutoff day is retained.
+        self.settings.local_quota_gb = 2048/r.GB
+        self.settings.disk_min_free_gb = 1
+        self.old.with_suffix('.part').write_bytes(bytes(1024))
+        with patch.object(r, 'recording_order', side_effect=AssertionError('unexpected sort')):
+            state = self.rotate(lambda _: r.GB)['shared']
+            self.assertEqual((state['used'], state['unresolved'], state['trimmed']), (3072, 1024, 0))
+            self.db.nas = Mock(active=True)
+            self.settings.local_quota_gb = 1/r.GB
+            self.assertTrue(self.rotate(lambda _: 0)['disk_low'])
+            self.assertEqual(self.db.nas.used, 2048)
+            self.db.nas.wake.set.assert_called_once_with()
+        self.assertTrue(self.old.exists() and self.new.exists())
+
+    def test_shared_age_quota_and_reserve_with_mov(self):
+        other = LocalStorage(self.store.root.parent/'camera-2', 'Tapo')
+        folder = other._folder('2026-11-30')
+        folder.mkdir(parents=True)
+        expired = folder/'Tapo 2026-11-30 event 23-59-59.mov'
+        expired.write_bytes(bytes(1024))
+        self.new = self.new.rename(self.new.with_suffix('.mov'))
+        self.settings.local_keep_days = 1
+        self.settings.disk_min_free_gb = 1
+        # Age evicts the second camera's clip, quota the earlier MP4.
+        # Reserve alone requires deleting the last MOV.
+        free = Mock(side_effect=[0, 1, 2, r.GB])
+        with patch.object(r, 'local_storages', return_value=[self.store, other]):
+            state = self.rotate(free)['shared']
+        self.assertEqual((state['used'], state['trimmed']), (0, 1))
+        self.assertEqual([call.args[3] for call in self.mark.call_args_list],
+                         [expired.name, self.old.name, self.new.name])
+
+    def test_missing_oldest_suspends_quota_but_keeps_aging(self):
+        self.settings.local_keep_days = 1
+        self.settings.local_quota_gb = 1/r.GB
+        folder = self.store._folder('2026-11-30')
+        folder.mkdir(parents=True)
+        missing = folder/'Tapo 2026-11-30 event 00-00-00.mp4'
+        expired = folder/'Tapo 2026-11-30 event 00-00-01.mp4'
+        missing.touch()
+        expired.touch()
+        def key(path):
+            if path == missing:
+                path.unlink()
+            return file_key(path)
+        with patch.object(r, 'file_key', key):
+            state = self.rotate()['shared']
+        self.assertEqual((state['used'], state['trimmed']), (2048, 0))
+        self.assertFalse(expired.exists())
+        self.assertTrue(self.old.exists() and self.new.exists())
+
     def partial(self, sidecar):
         sidecar.write_bytes(bytes(2048))
         key = file_key(self.old)
@@ -201,6 +253,7 @@ class Rotation(unittest.TestCase):
             return recording_order((SimpleNamespace(day=day,name=filename),store))
         day = '2026-10-25'
         self.assertLess(key(day,name(times[0])), key(day,name(times[0]),other))
+        self.assertLess(key(day,name(times[0])), key(day,name(times[1]).replace('.mp4', '.mov'),other))
         self.assertLess(key(day,'Tapo 2026-10-25 event 00-01-00.mp4'),key(day,name(times[0])))
         self.assertLess(key(day,name(times[1])),key(day,'Tapo 2026-10-25 event 23-00-00_999.mp4'))
         self.assertLess(key(day,'legacy.mp4'),key('2026-10-26','00.mp4'))

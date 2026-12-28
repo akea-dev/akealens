@@ -4,6 +4,7 @@ from unittest.mock import patch
 from contextlib import ExitStack
 from dataclasses import replace
 import json
+import os
 import resource
 import threading
 from pathlib import Path
@@ -60,7 +61,8 @@ def decode(path):
     streams = json.loads(subprocess.check_output([
         'ffprobe', '-v', 'error', '-count_frames', '-show_entries',
         'stream=codec_name,nb_read_frames', '-of', 'json', path], timeout=20))['streams']
-    if not {'h264', 'aac'} <= {s['codec_name'] for s in streams if int(s['nb_read_frames']) > 0}:
+    audio = 'pcm_alaw' if path.suffix == '.mov' else 'aac'
+    if not {'h264', audio} <= {s['codec_name'] for s in streams if int(s['nb_read_frames']) > 0}:
         raise ValueError('missing video or audio')
     subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', path,
                     '-f', 'null', '-'], check=True, timeout=25)
@@ -102,7 +104,8 @@ def watch(stack, spool, root, enabled):
     return monitor
 
 
-def run(stack, scenario, port, diagnostics=False, extended=False, recorder_copy=False, full_rotation=False):
+def run(stack, scenario, port, diagnostics=False, extended=False, recorder_copy=False,
+        full_rotation=False, native_audio=False):
     root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
     cam, port = camera(stack, port)
     ram = Path(stack.enter_context(tempfile.TemporaryDirectory(dir='/dev/shm')))
@@ -110,7 +113,7 @@ def run(stack, scenario, port, diagnostics=False, extended=False, recorder_copy=
     storage = LocalStorage(root / 'archive' / 'camera-1', 'Tapo')
     ctx = CameraContext('Lab', '127.0.0.1', port=port, data_dir=root, segment=2,
                         pre=3, post=2, rotation_default=(120 if full_rotation else 10) if scenario == 'rotate' else None,
-                        storage=storage, recorder_copy=recorder_copy)
+                        storage=storage, recorder_copy=recorder_copy, native_audio=native_audio)
     if scenario == 'hot':
         from akealens.runtime_settings import RuntimeSettings
         # Exercise a real change and reset even when the factory reserve is 2 GiB.
@@ -148,7 +151,7 @@ def run(stack, scenario, port, diagnostics=False, extended=False, recorder_copy=
     stack.callback(lambda: worker.stop() if worker.alive else None)
 
     def clips():
-        return sorted(storage.root.rglob('*.mp4'))
+        return sorted(path for path in storage.root.rglob('*.m??') if path.suffix in ('.mov', '.mp4'))
 
     def interrupt():
         stop_camera(cam)
@@ -194,6 +197,9 @@ def run(stack, scenario, port, diagnostics=False, extended=False, recorder_copy=
     worker.stop()
     check_capture(scenario, launches.call_count, worker.drain)
     before = clips()
+    suffix = '.mov' if native_audio and os.getenv('RTSP_TEST_AAC') != '1' else '.mp4'
+    if not before or any(p.suffix != suffix for p in before):
+        raise AssertionError(f'expected {suffix} output')
     save_pending(ctx)
     if worker.alive or clips() != before:
         raise AssertionError('incomplete stop or duplicate publication')
@@ -256,10 +262,12 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=0)
     parser.add_argument('--diagnostics', action='store_true')
     parser.add_argument('--recorder-copy', action='store_true')
+    parser.add_argument('--native-audio', action='store_true', help='Expect PCMA in MOV or AAC fallback for RTSP_TEST_AAC=1')
     parser.add_argument('--extended', action='store_true')
     parser.add_argument('--full-rotation', action='store_true', help='Hold motion for 132 s across a 120 s rotation')
     args = parser.parse_args()
     if args.full_rotation and args.scenario != 'rotate':
         parser.error('--full-rotation requires rotate')
     with ExitStack() as stack:
-        run(stack, args.scenario, args.port, args.diagnostics or args.extended, args.extended, args.recorder_copy, args.full_rotation)
+        run(stack, args.scenario, args.port, args.diagnostics or args.extended, args.extended,
+            args.recorder_copy, args.full_rotation, args.native_audio)

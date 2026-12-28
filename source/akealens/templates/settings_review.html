@@ -23,7 +23,7 @@
       <p>{{ t('capacity_memory_free_storage') }} {{ size(preview.free) }} · {{ t('impact_used') }} {{ size(preview.used) }}</p>
       {% if preview.risk is defined %}
         <p>{{ t('impact_due') }} ≈ {{ size(preview.due.total) }} → {{ size(preview.risk.total) }} (+{{ size(preview.additional) }})</p>
-        {% if preview.risk.count %}<p>{{ preview.risk.count }} × MP4 · {{ preview.risk.oldest }} – {{ preview.risk.newest }}</p>{% endif %}
+        {% if preview.risk.count %}<p>{{ preview.risk.count }} × {{ t("Aufzeichnung") }} · {{ preview.risk.oldest }} – {{ preview.risk.newest }}</p>{% endif %}
       {% endif %}
       {% if preview.incomplete %}<p>{{ t('impact_incomplete') }}</p>{% endif %}
       <p class="alert {{ 'alert-warning' if preview.incomplete or preview.risk.count else 'alert-info' }}">{{ t('impact_delete' if preview.incomplete or preview.risk.count else 'impact_safe') }}</p>

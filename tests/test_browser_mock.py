@@ -6,6 +6,7 @@ from unittest.mock import patch
 from test_i18n import environment, i18n, base
 from akealens import __version__, __build__
 from akealens.runtime_settings import FACTORY
+from akealens.timeline import visible_detections
 lang=os.environ.get('TEST_LANG','de')
 remote=os.environ.get('TEST_TURN')=='1'
 with patch.object(i18n,'language',return_value=lang):
@@ -43,6 +44,9 @@ window.RTCPeerConnection=class {
  this.localDescription=v;
 }async setRemoteDescription(){this.connectionState='connected';this.iceConnectionState='connected';if(this.trans.some(t=>t.kind==='audio'&&t.direction==='sendonly')){this.trans.filter(t=>t.kind==='video').forEach(t=>t.currentDirection='inactive');}else if(this.trans.some(t=>t.kind==='video')){this.ontrack?.({track:new FakeTrack('video')});if(this.trans.some(t=>t.kind==='audio'))this.ontrack?.({track:new FakeTrack('audio')});}}close(){this.connectionState='closed';}};
 Object.defineProperty(HTMLMediaElement.prototype,'srcObject',{get(){return this._obj||null;},set(v){this._obj=v;},configurable:true});
+// Keep the actual element at preload=none. A 204 mock response is not
+// decodable media and must not emit an unrelated asynchronous error.
+Object.defineProperty(HTMLMediaElement.prototype,'preload',{get(){return this._preload||'none';},set(v){this._preload=v;}});
 HTMLMediaElement.prototype.play=async function(){window.testPlayCalls++;};HTMLMediaElement.prototype.pause=function(){};HTMLMediaElement.prototype.load=function(){};HTMLMediaElement.prototype.canPlayType=function(){return 'probably';};
 window.fetch=async(url,opts={})=>{
  const u=String(url);const ok=data=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
@@ -68,6 +72,17 @@ window.fetch=async(url,opts={})=>{
    if(window.testContinuous){
      response.events[0].continuous=true;
      response.detections=[[1796428803,1796428840,'motion'],[1796428812,1796428816,'person']];
+   }
+   if(window.nativeRows){
+     const a=response.events[0], start=a.start;
+     Object.assign(a,{url:'/media/a.mov',duration:240,end:start+240,continuous:true});
+     response.detections=nativeRows.map(([left,right,kind])=>[start+left,start+right,kind]);
+     if(window.growing){
+       const closed=window.growing===2;
+       Object.assign(a,{episode:'growing',sequence:'growing',part:0,closed,final:false});
+       if(closed)response.events.splice(1,0,{...a,id:'c',part:1,url:'/media/c.mov',
+                                          start:a.end,end:a.end+240,final:true});
+     }
    }
    const admin=document.getElementById('timeline-app')?.dataset.admin==='1';
    response.events=response.events.map(e=>({...e,identity:'identity-'+e.id,action_url:'/api/recordings/'+e.id,deleted:window.recordingStates[e.id]==='hidden'}))
@@ -636,7 +651,121 @@ with sync_playwright() as p:
  page.wait_for_function("document.querySelector('#nvr-unmute').hidden && !document.querySelector('#nvr-video').muted")
  assert page.evaluate('micTracks.every(t=>t.readyState==="ended")')
  print('Blocked audible autoplay retained video and offered manual sound')
+ if remote:
+  # A fresh page restores real recovery delays after the accelerated quota tests.
+  page.reload()
+  page.wait_for_function("document.querySelector('#nvr-transport').textContent.endsWith('TURN/UDP')")
+  page.evaluate("""()=> {
+    const fetch=window.fetch;
+    window.fetch=async (u,o)=>{
+      if(u==='/turn_credentials'){
+        window.fetch=fetch;
+        window.testPath=false; // Switch after the WAN check, before the TURN POST.
+        return new Response('',{status:403});
+      }
+      return fetch(u,o);
+    };
+  }""")
+  page.select_option('#nvr-quality','sd')
+  page.wait_for_function("document.querySelector('#nvr-transport').textContent.endsWith(akealensT('rtc_direct'))",timeout=5000)
+  assert page.evaluate('!hlsStarts && testOffers.length===2 && !peers.at(-1).config.iceServers.length')
+  page.evaluate('window.testPath=true;testTimelinePoll()')
+  page.wait_for_function("document.querySelector('#nvr-transport').textContent.endsWith('TURN/UDP')")
+  # Access check sees the new LAN before the poll. First LAN offer loses
+  # the race with the changing interface. Keep HLS until a fresh peer advances.
+  page.evaluate("""()=> {
+    window.testPath=false;
+    window.acceptHLS=true;
+    window.rejectRTC=true;
+    window.Hls=class {static isSupported(){return false;}};
+  }""")
+  page.select_option('#nvr-quality','hd')
+  page.wait_for_function("hlsStarts===1 && document.querySelector('#nvr-transport').textContent.startsWith('HLS')")
+  page.evaluate("window.rejectRTC=false")
+  page.wait_for_function("document.querySelector('#nvr-transport').textContent.endsWith(akealensT('rtc_direct'))",timeout=5000)
+  assert page.evaluate('hlsStarts===1 && peers.filter(p=>p.connectionState!=="closed").length===1')
+  # Unchanged WAN or revoked access must still fail closed.
+  for revoked in (False, True):
+   page.evaluate("""revoked=>{
+     const fetch=window.fetch;
+     window.testPath=true;
+     window.beforeDenied=testOffers.length;
+     window.fetch=async (u,o)=>{
+       if(u==='/turn_credentials'){
+         window.fetch=(url,opts)=>url==='/access_mode' && revoked ?
+           new Response('',{status:401}):fetch(url,opts);
+         return new Response('',{status:403});
+       }
+       return fetch(u,o);
+     };
+     testTimelinePoll();
+   }""",revoked)
+   if revoked:
+    page.locator('#nvr-live').evaluate('e=>e.click()')
+   page.wait_for_function("document.querySelector('#nvr-live-stop').disabled")
+   assert page.evaluate('testOffers.length===beforeDenied && hlsStarts===1 && peers.every(p=>p.connectionState==="closed")')
+  assert not errors,errors
+  print('TURN credential race, prompt LAN retry after HLS and authorization loss')
+ page.reload()
+ page.wait_for_function("document.querySelector('#nvr-transport').textContent.startsWith('WebRTC')")
+ # Use real motion grouping, the rendered player and synthetic media events.
+ # The two grouped intervals span 13 s and 15 s, starting 3 s into the clip.
+ rows=visible_detections([dict(start=0,end=240,continuous=True)],
+                         [[3+a,3+b,'motion'] for a,b in [(0,1),(2,4),(7,10),(11,13),
+                                                         (178,179),(184,187),(191,193)]])
+ assert rows==[[3,16,'motion'],[181,196,'motion']]
+ page.evaluate("""async rows=>{
+   window.nativeRows=rows;
+   const v=window.nativeVideo=document.querySelector('#nvr-video');
+   const remove=v.removeAttribute.bind(v), get=v.getAttribute.bind(v);
+   let source=null;
+   // Avoid network requests and stale browser decoder events during the mock.
+   Object.defineProperties(v,{
+     src:{get:()=>source,set:url=>{source=url;v.ended=false;v.currentTime=0;}},
+     webkitAudioDecodedByteCount:{value:0,writable:true},
+     ended:{value:false,writable:true},duration:{value:240},readyState:{value:0},
+     currentTime:{value:0,writable:true}
+   });
+   v.getAttribute=k=>k==='src'?source:get(k);
+   v.removeAttribute=k=>{if(k==='src')source=null;else remove(k);};
+   window.emitVideo=type=>v.dispatchEvent(new Event(type));
+   await testTimelinePoll();
+ }""",rows)
+ assert page.locator('#nvr-detection-count').text_content()=='2'
+ buttons=page.locator('#nvr-detection-list button.motion')
+ assert buttons.count()==2
+ page.locator('#nvr-speed').evaluate("e=>{e.value='2'}")
+ buttons.last.evaluate('e=>e.click()')
+ assert page.evaluate("nativeVideo.src==='/media/a.mov' && !nativeVideo.srcObject && nativeVideo.preload==='metadata'")
+ assert page.locator('#nvr-original').get_attribute('href')=='/media/a.mov?download=1'
+ assert page.locator('#nvr-download').get_attribute('href')=='/media/a.mov?compatible=1&download=1'
+ page.evaluate("window.beforeFallback=testPlayCalls; emitVideo('error');emitVideo('loadedmetadata')")
+ assert page.evaluate("""nativeVideo.src==='/media/a.mov?compatible=1' && testPlayCalls===beforeFallback+1
+                        && nativeVideo.currentTime===3 && nativeVideo.playbackRate===2""")
+ buttons.first.evaluate('e=>e.click()')
+ page.evaluate("nativeVideo.webkitAudioDecodedByteCount=256;emitVideo('loadedmetadata');emitVideo('playing')")
+ assert page.evaluate("nativeVideo.src==='/media/a.mov' && nativeVideo.currentTime===181")
+ assert page.locator('#nvr-time').text_content()==buttons.first.locator('strong').text_content()
+ page.evaluate("nativeVideo.ended=true;emitVideo('ended')")
+ assert page.evaluate("nativeVideo.src==='/media/test-b.mp4' && document.querySelector('#nvr-original').hidden")
+ page.evaluate("window.growing=1;testTimelinePoll()")
+ page.locator('[data-event-id=growing]').evaluate('e=>e.click()')
+ assert page.locator('#nvr-download').get_attribute('aria-disabled')=='true'
+ assert page.locator('#nvr-original').is_hidden()
+ page.evaluate("""emitVideo('loadedmetadata');emitVideo('playing');
+                nativeVideo.currentTime=240;nativeVideo.ended=true;emitVideo('timeupdate');emitVideo('ended')""")
+ assert page.evaluate("nativeVideo.src==='/media/a.mov'")
+ page.evaluate("window.growing=2;testTimelinePoll()")
+ page.wait_for_function("nativeVideo.src==='/media/c.mov'",timeout=3000)
+ page.locator('#nvr-live').evaluate('e=>e.click()')
+ page.wait_for_function("!!nativeVideo.srcObject && document.querySelector('#nvr-transport').textContent.startsWith('WebRTC')")
+ assert page.evaluate("""()=>{const count=testPlayCalls;emitVideo('loadedmetadata');emitVideo('ended');
+                        return nativeVideo.src===null && count===testPlayCalls && !!nativeVideo.srcObject;}""")
+ assert not errors,errors
+ print('Motion grouping, native playback, compatible fallback, growing MOV sequence and live handoff')
  if not mobile:
+  page.reload()
+  page.wait_for_function("document.querySelector('#nvr-transport').textContent.startsWith('WebRTC')")
   page.evaluate('window.fixtureEnabled=false;testTimelinePoll()')
   page.wait_for_function("document.querySelector('#nvr-empty-title').textContent===akealensT('Nicht aktiv')")
   before=page.evaluate('[testOffers.length,hlsStarts]')

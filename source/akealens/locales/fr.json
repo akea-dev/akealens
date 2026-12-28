@@ -1,4 +1,9 @@
 {
+  "recording_audio": "Son des enregistrements",
+  "audio_compatible": "Compatible · MP4 / AAC (par défaut)",
+  "audio_native": "Son original · MOV / G.711 A-law",
+  "audio_native_hint": "La copie directe du son réduit la charge du processeur. Les autres flux utilisent le MP4. Les fichiers peuvent être plus volumineux et la lecture peut nécessiter une conversion. La modification redémarre brièvement cet enregistreur.",
+  "download_mov": "Télécharger le MOV original",
   "ha_title": "Home Assistant",
   "ha_required": "Sélectionnez la surveillance pour au moins une caméra.",
   "ha_once": "Copiez ce jeton dans Home Assistant maintenant. Il ne sera affiché qu’une fois.",

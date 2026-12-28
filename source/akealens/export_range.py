@@ -119,7 +119,7 @@ def trim(target, left, right, reserve, deadline, cancelled, *, exact_left=False)
                    '-copyts','-protocol_whitelist','file','-i',str(target),
                    '-map','0:v:0','-map','0:a:0?','-c','copy',
                    '-bsf:v',f"noise=drop='{vdrop}'",'-bsf:a',f"noise=drop='{adrop}'",
-                   '-avoid_negative_ts','make_zero','-f','mp4',str(temp)]
+                   '-avoid_negative_ts','make_zero','-f','mov' if target.suffix == '.mov' else 'mp4',str(temp)]
         if remux(command,target.parent,reserve,deadline,None,lambda *_:None,cancelled):
             return None
         media = validated_media(temp, None)

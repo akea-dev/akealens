@@ -58,7 +58,7 @@ def _remove(storage, item):
         return None
 
 
-_EVENT = re.compile(r'\bevent (\d{2})-(\d{2})-(\d{2})(?:_(\d{1,18}))?\.mp4$')
+_EVENT = re.compile(r'\bevent (\d{2})-(\d{2})-(\d{2})(?:_(\d{1,18}))?\.(?:mp4|mov)$')
 
 
 def recording_order(pair):
@@ -113,7 +113,9 @@ def run_local_retention(settings, db, vault, resolver, now, free_bytes=_free_byt
     if nas and nas.active:
         nas.used = used - unresolved
         nas.wake.set()
-    elif cutoff or (limit and used - unresolved > limit) or low:
+    # Keep accounting above unconditional. Only parse timestamps (including
+    # repeated local hours) when at least one eviction rule can apply.
+    elif low or (limit and used - unresolved > limit) or (cutoff and any(item.day < cutoff for item, _ in records)):
         records.sort(key=recording_order)
         for item, storage in records:
             expired = cutoff and item.day < cutoff
@@ -134,7 +136,7 @@ def run_local_retention(settings, db, vault, resolver, now, free_bytes=_free_byt
             evidence = read_metadata(path) if integrity is None or integrity.enabled else None
             freed = _remove(storage, item)
             if freed is None or freed < item.size:
-                # The MP4 may already be gone. Suspend quota decisions until
+                # The recording may already be gone. Suspend quota decisions until
                 # the next pass, but still honor independent age/reserve rules.
                 uncertain = True
             else:

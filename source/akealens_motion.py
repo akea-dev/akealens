@@ -17,11 +17,12 @@ from xml.sax.saxutils import escape
 from xml.etree import ElementTree
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 
-from akealens_storage.base import StorageError
+from akealens_storage.base import StorageError, VIDEO_SUFFIXES
+from recorder.native import FormatBoundary, expected_content, layout
 from akealens.application_log import history, PROPERTIES
 from durable_files import ensure_dir, publish, sync_dir, sync_file, write_json
 from akealens.quarantine import LOCK as quarantine_lock
@@ -659,15 +660,19 @@ def prune_buffer(ctx, event, now):
                 path.unlink(missing_ok=True)
 
 
+def assembly_part(out):
+    return out.with_suffix('.mov.part' if out.suffix == '.mov' else '.part')
+
+
 def recover_part(out):
-    part = out.with_suffix('.part')
+    part = assembly_part(out)
     if not part.exists() or out.exists():
         return False
     metadata = read_metadata(out)
     # A crash can leave a valid fMP4 prefix with its original full sidecar.
     # New journal entries retain their input segments until atomic publication.
     # Never promote a prefix as the committed part or acknowledge its journal.
-    if metadata and metadata.get('episode_id'):
+    if out.suffix == '.mov' or (metadata and metadata.get('episode_id')):
         part.rename(part.with_name(part.name + '.interrupted-' + secrets.token_hex(4)))
         sync_dir(part.parent)
         return False
@@ -699,24 +704,30 @@ def recover_interrupted(ctx):
         if folder.is_symlink() or not folder.is_dir():
             continue
         for part in folder.glob('*.part'):
-            if part.is_symlink() or not re.fullmatch(r'\d{6}(?:_\d{1,18})?\.part', part.name):
+            if part.is_symlink() or not re.fullmatch(r'\d{6}(?:_\d{1,18})?(?:\.mov)?\.part', part.name):
                 continue
             if examined >= 8:
                 log.warning("More interrupted assemblies retained for manual recovery")
                 return recovered
             examined += 1
-            target = part.with_suffix('.mp4')
+            target = part.with_suffix('' if part.name.endswith('.mov.part') else '.mp4')
             if recover_part(target):
                 recovered.append(target)
     return recovered
 
 
-def join(parts, out, drain=None):
-    """Concatenate mp4 files without re-encoding. Written as .part first so nobody reads it half done."""
-    list_file = out.with_suffix(".txt")
-    part = out.with_suffix(".part")
+def join(parts, out, drain=None, *, expected=None):
+    """Stream copy one consistent recording format, then publish atomically."""
+    native = out.suffix == '.mov'
+    for index, path in enumerate(parts):
+        if path.suffix != out.suffix:
+            raise FormatBoundary(index)
+    list_file = out.with_suffix(".mov.txt" if native else ".txt")
+    part = assembly_part(out)
     if recover_part(out):
         return
+    if native and expected is None:
+        expected = expected_content(parts)
     # The longest track (usually AAC padding) is not the video clock.
     # A duration directive shifts the next file without dropping any packet.
     metadata = read_metadata(out) or {}
@@ -726,15 +737,19 @@ def join(parts, out, drain=None):
         manifest.append(f"file '{path.resolve().as_posix()}'\n")
         if len(timing) == len(parts):
             manifest.append(f"duration {timing[number][1]:.9f}\n")
-        elif metadata.get('skips'):
+        elif native or metadata.get('skips'):
             profile = segment_profile(path)
             if profile:
                 manifest.append(f"duration {profile.duration:.9f}\n")
     list_file.write_text(''.join(manifest))
     try:
+        # MOV already carries the H.264 decoder configuration. Inserting
+        # Annex B headers at every file would change the stored packets.
         command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
-                        "-i", str(list_file), "-c", "copy",
-                        "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", str(part)]
+                   *(["-auto_convert", "0"] if native else []), "-i", str(list_file),
+                   *(["-map", "0:v:0", "-map", "0:a:0"] if native else []), "-c", "copy",
+                   "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+                   "-f", "mov" if native else "mp4", str(part)]
         if drain is None:
             subprocess.run(command, stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=600)
         else:
@@ -750,6 +765,8 @@ def join(parts, out, drain=None):
                         raise subprocess.CalledProcessError(code, command)
                 finally:
                     drain.assembly = None
+        if native and layout(part)[1:] != expected:
+            raise ValueError("native assembly differs from the input frame or media byte count")
         validate_and_publish(part, out, publish)
     finally:
         list_file.unlink(missing_ok=True)
@@ -811,8 +828,9 @@ def quarantine_clip(ctx, event):
             except FileExistsError:
                 if target.is_symlink() or not target.samefile(path):
                     raise OSError("invalid existing quarantine segment")
-        for source in folder.glob("*.mp4"):
-            sync_file(source)
+        for source in folder.glob("*.m??"):
+            if source.suffix in VIDEO_SUFFIXES:
+                sync_file(source)
         # The marker makes the complete set of links durable.
         write_json(marker, vars(event))
 
@@ -845,7 +863,35 @@ def coverage_gaps(coverage, precision=GAP_TOLERANCE):
 
 def clip_target(ctx, event):
     when = datetime.fromtimestamp(event.start)
-    return ctx.events_dir / f"{when:%Y%m%d}" / f"{when:%H%M%S}_{event_id(event)}.mp4"
+    target = ctx.events_dir / f"{when:%Y%m%d}" / f"{when:%H%M%S}_{event_id(event)}.mp4"
+    # On recovery the camera option may already have changed. The prior
+    # atomic rename, then the durable segments, determine the real format.
+    native = target.with_suffix('.mov')
+    return native if native.is_file() else target
+
+
+class SplitRecording(Exception):
+    """Return two journal entries to the controller, without publishing either."""
+
+    def __init__(self, clip, first, boundary):
+        super().__init__("Recording format changed")
+        if not first < boundary <= clip.end or not clip.episode_id:
+            raise ValueError("uncertain recording format boundary")
+        # A mode switch may even be inside pre-roll. In that case anchor
+        # the first file at the first included GOP, before the trigger.
+        left = replace(clip, end=boundary, final=False, stop_reason=None)
+        if boundary <= clip.start:
+            left.start, left.pre, left.continuation = first, 0, True
+            left.episode_start = min(first, clip.episode_start)
+        right = replace(clip, start=boundary, continuation=True, pre=0,
+                        episode_start=left.episode_start, part=clip.part + 1)
+        if clip.triggers:
+            left.triggers = [row for row in clip.triggers if row[0] < boundary]
+            right.triggers = [row for row in clip.triggers if row[0] >= boundary]
+        if clip.detections is not None:
+            left.detections = detection_slice(clip.detections, left.start, boundary)
+            right.detections = detection_slice(clip.detections, boundary, clip.end)
+        self.clips = left, right
 
 
 def save_clip(ctx, event):
@@ -862,6 +908,8 @@ def save_clip(ctx, event):
         sync_file(target)
         sync_dir(target.parent)
         return True
+    if parts and parts[0].suffix == '.mov':
+        target = target.with_suffix('.mov')
     if recover_part(target):
         return True
     if getattr(ctx.segment_spool, 'diagnostics', None):
@@ -871,12 +919,22 @@ def save_clip(ctx, event):
         return False
     ensure_dir(day_dir)
     def assemble(excerpts, extra_gaps=()):
-        # Publish metadata before the MP4 so recovery has the original time window.
+        # Publish metadata before the video so recovery has the original time window.
         gaps = [[before + ctx.segment, after]
                 for (before, _), (after, _) in zip(excerpts, excerpts[1:])
                 if after - before >= ctx.segment * 2]
         metadata = {"version": 1, "start": excerpts[0][0],
                     "motion": event.start, "requested_end": event.end}
+        paths = [path for _, path in excerpts]
+        for index, path in enumerate(paths[1:], 1):
+            if path.suffix != paths[0].suffix:
+                raise SplitRecording(event, excerpts[0][0], excerpts[index][0])
+        if target.suffix == '.mov':
+            try:
+                expected = expected_content(paths)
+            except FormatBoundary as change:
+                raise SplitRecording(event, excerpts[0][0], excerpts[change.index][0]) from change
+            metadata['native_content'] = list(expected)
         if event.episode_id:
             metadata.update(episode_version=1, episode_id=event.episode_id,
                             episode_start=event.episode_start, part=event.part,
@@ -937,8 +995,9 @@ def save_clip(ctx, event):
             if not metadata['triggers']:
                 metadata.pop('triggers')
         write_metadata(target, metadata)
-        paths = [path for _, path in excerpts]
-        if ctx.drain:
+        if target.suffix == '.mov':
+            join(paths, target, ctx.drain, expected=expected)
+        elif ctx.drain:
             join(paths, target, ctx.drain)
         else:
             join(paths, target)
@@ -1483,6 +1542,22 @@ def controller(ctx, events, stop, report=_ignore):
                         future.result()
                     else:
                         assemble(clip, retries.get(clip.start, (0, 0))[0])
+                except SplitRecording as split:
+                    # The writer may have moved on while the assembly worker
+                    # inspected the closed inputs. Only the controller mutates
+                    # journal state. Persist both halves before the next job.
+                    for other in pending + staged + ([event] if event else []):
+                        if other.episode_id == clip.episode_id and other.part > clip.part:
+                            other.part += 1
+                            other.episode_start = split.clips[0].episode_start
+                    index = pending.index(clip)
+                    pending[index:index+1] = split.clips
+                    retries.pop(clip.start, None)
+                    if activity is not None:
+                        activity.discard(str(event_id(clip)))
+                    for half in split.clips:
+                        track(half, 'pending', time.time())
+                    dirty = True
                 except Exception as err:
                     log.exception("could not save or preserve clip; will retry")
                     report("error", ctx.scrub(str(err)))
@@ -1569,7 +1644,7 @@ def journal_references(ctx, clip):
 def pending_recordings(ctx):
     for day in sorted(ctx.events_dir.glob("[0-9]" * 8)):
         if day.is_dir() and not day.is_symlink():
-            yield from sorted(day.glob("[0-9]*.mp4"))
+            yield from sorted(p for p in day.glob("[0-9]*.m??") if p.suffix in VIDEO_SUFFIXES)
 
 
 class ArchiveConflict(StorageError):
@@ -1589,7 +1664,7 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
             if not path.is_file():
                 retries.pop(path)
     for clip in pending_recordings(ctx) if clips is None else clips:
-        if not re.fullmatch(r"\d{6}(?:_\d{1,18})?\.mp4", clip.name) or clip.is_symlink() or not clip.is_file():
+        if not re.fullmatch(r"\d{6}(?:_\d{1,18})?\.(?:mp4|mov)", clip.name) or clip.is_symlink() or not clip.is_file():
             continue
         id_ = recording_id(clip.name)
         if activity is not None and activity.awaiting_ack(id_):
@@ -1622,7 +1697,14 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
                 now = time.time()
                 if not activity.phase(id_, 'archiving', now) and metadata:
                     activity.track(id_, metadata['start'], metadata['requested_end'], 'archiving', now, metadata.get('episode_id'))
-            media = take_validation(clip, metadata, source_key) or validated_media(clip, metadata)
+            media = take_validation(clip, metadata, source_key)
+            if media is None:
+                # Recovery has no in-memory proof of the atomic rename. Even
+                # a playable MOV ending at a fragment boundary can be short.
+                if (clip.suffix == '.mov' and
+                        (not metadata or metadata.get('native_content') != list(layout(clip)[1:]))):
+                    raise ValueError('missing or inconsistent native recording evidence')
+                media = validated_media(clip, metadata)
             if media.seconds is None:
                 raise ValueError('invalid pending recording')
             if verification_key(clip) != source_key or read_metadata(clip) != metadata:
@@ -1647,10 +1729,10 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
                 continue
             publication_started = time.monotonic()
             # Never overwrite a finalized archive with an unrelated clip.
-            dest = ctx.storage._folder(f"{when:%Y-%m-%d}") / (title + '.mp4')
+            dest = ctx.storage._folder(f"{when:%Y-%m-%d}") / (title + clip.suffix)
             if dest.is_symlink() or (dest.exists() and not dest.is_file()):
                 raise ArchiveConflict("Invalid archive destination; pending source retained")
-            if dest.with_suffix('.mp4.nas').exists() and not dest.exists():
+            if dest.with_suffix(clip.suffix + '.nas').exists() and not dest.exists():
                 raise ArchiveConflict("Already archived on NAS; pending source retained")
             if dest.exists():
                 if not dest.samefile(clip):

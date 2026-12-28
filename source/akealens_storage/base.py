@@ -4,6 +4,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+VIDEO_SUFFIXES = ('.mp4', '.mov')
+
+
+def sidecar_stem(name):
+    # Keep historic MP4 names. An MOV can share its timestamp with an MP4.
+    return name[:-4] if name.endswith('.mp4') else name
+
+
 CHUNK = 1024 * 1024
 _MAX_NAME = 150
 
@@ -39,7 +47,7 @@ DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 def sidecar_name(name):
     """The chapters file next to a video: 'x.mp4' -> 'x.chapters.txt'."""
-    return f"{name[:-4] if name.endswith('.mp4') else name}.chapters.txt"
+    return f"{sidecar_stem(name)}.chapters.txt"
 
 
 class Storage:

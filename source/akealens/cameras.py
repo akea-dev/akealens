@@ -130,6 +130,7 @@ def context_for(camera, vault, settings):
         motion_sync_enabled=values.get('motion_sync_enabled', FACTORY['motion_sync_enabled']),
         disk_min_free_gb=values.get("disk_min_free_gb", settings.disk_min_free_gb),
         live_video_copy=values.get("live_video_copy"),
+        native_audio=bool(camera.get('recording', {}).get('native_audio')),
         recorder_copy=getattr(settings, "go2rtc_enabled", False),
         motion_events=frozenset(
             value.strip().lower()
@@ -427,6 +428,21 @@ def register(app):
         if not changes:
             abort(400)
         db.save_recording_options(camera_id, changes)
+        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='recording'))
+
+    @app.post("/cameras/<int:camera_id>/audio")
+    @app.admin_required
+    def camera_audio(camera_id):
+        camera = owned(camera_id)
+        values = request.form.getlist('native_audio')
+        if values not in (['0'], ['1']):
+            abort(400)
+        enabled = values == ['1']
+        if enabled != bool(camera['recording'].get('native_audio')):
+            db.save_recording_options(camera_id, {'native_audio': 1 if enabled else None})
+            if supervisor := state.get('supervisor'):
+                supervisor.wake.set()
+        flash('camera_settings_saved', 'info')
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='recording'))
 
     @app.post("/cameras/<int:camera_id>/orientation")

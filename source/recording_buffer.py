@@ -1,4 +1,4 @@
-"""Bounded tmpfs spool and receiver for completed FFmpeg MP4 segments.
+"""Bounded tmpfs spool and receiver for completed FFmpeg MP4/MOV segments.
 
 FFmpeg's chunked HTTP output provides a completion marker. Switching the spool's
 backing file mid-segment needs no change to the encoder or RTSP connection.
@@ -30,8 +30,8 @@ from durable_files import publish, sync_dir, sync_file, write_json
 MIB = 1024 ** 2
 CHUNK = 64 * 1024
 RAM_PATH = Path("/run/akealens-recording")
-FILE_RE = re.compile(r"^(\d{8})_(\d{6})Z\.mp4$")
-HTTP_NAME = re.compile(r"^/([a-f0-9]{48})/(\d{8}_\d{6}Z\.mp4)$")
+FILE_RE = re.compile(r"^(\d{8})_(\d{6})Z\.(?:mp4|mov)$")
+HTTP_NAME = re.compile(r"^/([a-f0-9]{48})/(\d{8}_\d{6}Z\.(?:mp4|mov))$")
 PAGE = os.sysconf("SC_PAGE_SIZE")
 
 
@@ -240,8 +240,8 @@ def copy_complete(source, target):
         sync_file(target)
         sync_dir(target.parent)
         return
-    part = target.with_suffix(".transfer")
-    marker = target.with_suffix(".transfer.json")
+    part = target.with_suffix(".mov.transfer" if target.suffix == ".mov" else ".transfer")
+    marker = part.with_suffix(".transfer.json")
     expected = source.stat().st_size
     write_json(marker, {"size": expected})
     with source.open("rb") as origin, part.open("wb") as destination:
@@ -257,10 +257,10 @@ def recover_transfers(folder):
         incomplete.rename(incomplete.with_suffix(".incomplete"))
         sync_dir(folder)
     for marker in folder.glob("*.transfer.json"):
-        target = marker.with_name(marker.name.removesuffix(".transfer.json") + ".mp4")
+        part = marker.with_suffix("")
+        target = part.with_suffix("") if part.name.endswith(".mov.transfer") else part.with_suffix(".mp4")
         if not FILE_RE.fullmatch(target.name):
             continue
-        part = target.with_suffix(".transfer")
         if target.exists():
             sync_file(target)
             sync_dir(folder)
@@ -373,7 +373,7 @@ class SegmentSpool:
         self.wake = lambda: None
         self.budget.register(self.owner)
         if budget.mounted(budget.path):
-            for path in self.ram_dir.glob("*.mp4"):
+            for path in self.ram_dir.glob("*.m??"):
                 if FILE_RE.fullmatch(path.name):
                     size = ((path.stat().st_size + PAGE - 1) // PAGE) * PAGE
                     self.ram_files[path.name] = (path, size)

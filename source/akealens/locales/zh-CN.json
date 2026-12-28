@@ -1,4 +1,9 @@
 {
+  "recording_audio": "录音格式",
+  "audio_compatible": "兼容模式 · MP4 / AAC（默认）",
+  "audio_native": "摄像头原声 · MOV / G.711 A-law",
+  "audio_native_hint": "直接复制支持的音频可降低 CPU 占用。其他流使用 MP4。文件可能更大，播放时可能需要转换。更改设置后，此摄像头的录像将短暂重启。",
+  "download_mov": "下载原始 MOV 文件",
   "ha_title": "Home Assistant",
   "ha_required": "请至少选择一台摄像机进行监控。",
   "ha_once": "请立即将此令牌复制到 Home Assistant。令牌仅显示一次。",
