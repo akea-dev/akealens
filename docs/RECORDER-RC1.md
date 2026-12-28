@@ -14,6 +14,10 @@ A busy slot leaves the pending event in the controller and its journal. The next
 
 Staggering scheduled rotation alone leaves simultaneous motion endings and recovery bursts untreated. Removing validation risks accepting damaged media. A second durable work queue would require another crash recovery and acknowledgement protocol. The existing journal already protects pending work. File locks do not guarantee FIFO order, so monitor oldest pending work and latency as well as throughput.
 
+## Test source startup
+
+When a stage launches more virtual sources than available CPUs, the test spaces their initial RTSP probes by up to half a second. The total scheduled wait stays within six seconds. Recording starts, simultaneous event endings and validation in the regular recorder are unchanged. If a synthetic source switches to a different audio path, the test reports a profile mismatch and withholds the estimate. Check the actual audio and available resources before repeating. An audio mismatch alone does not establish a recording gap.
+
 ## Ownership and recovery
 
 Keep one controller per camera. It serializes event qualification, changes between motion and continuous recording, rotations, retries, controlled stop and journal acknowledgement. The camera worker owns acquisition and hands completed segments to storage. Storage owns publication and the archive index. The supervisor owns worker lifetime. The controller must retain the final decision to release pending media.

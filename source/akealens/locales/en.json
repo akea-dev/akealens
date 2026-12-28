@@ -275,6 +275,7 @@
   "capacity_reason_web": "Web response time",
   "capacity_reason_archive_delay": "Archive delay",
   "capacity_reason_archive_backlog": "Clips awaiting publication",
+  "capacity_reason_audio_profile": "Test camera audio differs from the selected profile. Run the test again.",
   "capacity_reason_recording": "Synthetic recording health",
   "capacity_reason_production": "Production recorder needs headroom",
   "capacity_reason_metrics_unavailable": "Required metrics unavailable",

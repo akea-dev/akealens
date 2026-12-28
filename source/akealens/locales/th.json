@@ -275,6 +275,7 @@
   "capacity_reason_web": "เวลาตอบสนองของเว็บ",
   "capacity_reason_archive_delay": "ความล่าช้าในการจัดเก็บ",
   "capacity_reason_archive_backlog": "คลิปที่รอจัดเก็บ",
+  "capacity_reason_audio_profile": "เสียงของกล้องทดสอบไม่ตรงกับโปรไฟล์ที่เลือก โปรดทดสอบอีกครั้ง",
   "capacity_reason_recording": "สถานะการบันทึกจำลอง",
   "capacity_reason_production": "เครื่องบันทึกจริงต้องการทรัพยากรสำรอง",
   "capacity_reason_metrics_unavailable": "ไม่มีค่าที่จำเป็น",

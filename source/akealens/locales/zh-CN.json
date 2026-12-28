@@ -275,6 +275,7 @@
   "capacity_reason_web": "网页响应时间",
   "capacity_reason_archive_delay": "归档延迟",
   "capacity_reason_archive_backlog": "等待归档的录像",
+  "capacity_reason_audio_profile": "测试摄像头的音频与所选配置不一致。请重新测试。",
   "capacity_reason_recording": "模拟录制状态",
   "capacity_reason_production": "生产录制需要额外余量",
   "capacity_reason_metrics_unavailable": "缺少必要指标",

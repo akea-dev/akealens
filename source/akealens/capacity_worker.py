@@ -656,19 +656,26 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
         if plan and not reasons:
             for row, camera, clips, minimum in zip(health, cameras, archived, required_clips):
                 profile = camera.profile
+                audio = camera.spool.audio.snapshot()
                 row.update(mode=profile['mode'], rotation=profile['rotation'],
-                           audio=camera.spool.audio.snapshot()['format'], required_archives=minimum)
+                           audio=audio['format'], expected_audio=profile['audio'],
+                           audio_reason=audio.get('reason', ''), required_archives=minimum)
                 native = profile['audio'] == 'native'
                 row['replayed'] = camera.replayed
                 row['coverage'] = coverage(camera, [read_metadata(p) for p in clips], started_at + warm)
-                if (not row['coverage']['complete'] or len(clips) < minimum or row['audio'] != profile['audio']
-                        or any((p.suffix == '.mov') != native for p in clips)):
+                row['audio_mismatch'] = (row['audio'] != profile['audio']
+                                         or any((p.suffix == '.mov') != native for p in clips))
+                if not row['coverage']['complete'] or len(clips) < minimum:
                     row['errors'] += 1
         if not reasons:
             # Cooling after stop must not dilute an intake bottleneck, nor
             # can deferred CPU work disappear when the recorder stops.
             reasons = intake_issues + bottlenecks(info, steady + samples[intake_samples:] if drain else steady)
             reasons.extend(publication.limits())
+            # A fallback changes the workload. Reject the result without
+            # reporting lost footage or inferring a smaller camera capacity.
+            if any(row.get('audio_mismatch') for row in health):
+                reasons.append('audio_profile')
             cpu_samples = max(sum(sample[key] is not None for sample in steady) for key in ('cpu', 'container_cpu'))
             if cpu_samples < required or info.get('free_memory_mib') is None:
                 reasons.append('metrics_unavailable')
@@ -758,6 +765,14 @@ def recover(run, config, metrics, result_path, baseline):
     return ['recovery']
 
 
+def launch_interval(target, cores):
+    # Extra simultaneous RTSP probes can consume their own timeout before
+    # the first sample. Leave room for telemetry and keep event waves intact.
+    if target <= cores:
+        return .15
+    return min(.5, 6 / target)
+
+
 def growth_step(stage, reserve_mib):
     """Use the least available headroom. These bands only select the next load."""
     stats = stage['metrics']
@@ -835,8 +850,9 @@ def execute(config):
             if target and receiver is None:
                 server, port = rtsp_server(config, source, config['parent'])
                 receiver = SegmentReceiver()
+            interval = launch_interval(target, len(os.sched_getaffinity(0)))
             for number in range(len(cameras), target):
-                wait(.15, config['parent'])
+                wait(interval, config['parent'])
                 cameras.append(VirtualCamera(number+1, port, config, source, archive, receiver, budget))
             stage = run_stage(run, config, metrics, result_path, archive, budget, cameras,
                               port if target else None, duration if target else baseline_time, plan)
