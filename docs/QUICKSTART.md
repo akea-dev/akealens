@@ -68,7 +68,7 @@ After signing in successfully, open `nano compose.yaml` again. Delete the two li
 
 1. In the Tapo app, open the camera settings. Enable motion detection and set up a local [Camera Account](https://www.tp-link.com/en/support/faq/2790/) under **Advanced Settings** if you have not already done so. Menu names may vary by model.
 2. In Akealens, open **Cameras** and choose **Add camera**. Enter its name and address. Select a saved local account or enter the one you just prepared. You can save it as the default for other cameras. These credentials are separate from your Akealens login.
-3. Choose **Continue**, then **Test connection** on the camera page. A successful test enables recording.
+3. Choose **Save camera**. The Administrator and User roles can see new cameras by default. [Review permissions](INSTALLATION.md#camera-permissions-and-default-credentials) before activation. On the camera’s **Overview** tab, select **Test connection and enable recording**.
 4. Walk in front of the camera, then leave the area. Wait about a minute so the recording can finish.
 5. Open **Live & Archive**, select your camera and play the new event.
 

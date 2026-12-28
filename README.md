@@ -70,11 +70,11 @@ The [single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-rc1) needs only
 
 1. Save [compose.lan.yaml](compose.lan.yaml) as `compose.yaml` in a private directory and edit `x-lan-ip` and `ADMIN_PASSWORD`.
 2. Run `docker compose up -d` and sign in as `admin` at `http://<host-ip>:8080`.
-3. Remove both ADMIN entries and run `docker compose up -d` again. Back up the entire data directory, including `installation.key`.
+3. Remove both ADMIN entries and run `docker compose up -d` again. [Back up the entire data directory](UPDATE.md#updating-a-published-image) with the service stopped, including `installation.key`.
 
 See [optional settings](docs/IMAGES.md#optional-settings) for timezone, storage, camera networking and trusted proxy options.
 
-After signing in, choose **Cameras > Add camera**, enter the name, address and local account (or use a saved default) and select **Continue**. Run **Test connection** to enable recording. Trigger motion, wait for post-roll and play the finished recording.
+Choose **Cameras → Add camera**, enter the name, address and local account (or use a saved default) and select **Save camera**. Review access under **Security → Roles**. On the camera’s **Overview** tab, select **Test connection and enable recording**. Trigger motion, wait for post-roll and play the finished recording.
 
 [Local build and HTTPS setup](docs/INSTALLATION.md) / [Update and rollback](UPDATE.md) / [Remote access with HTTPS and TURN](TURN-SETUP.md)
 

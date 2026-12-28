@@ -43,7 +43,7 @@ docker compose ps
 
 Open `http://<host-ip>:8080` and sign in as `admin`. After the first successful login remove both ADMIN entries and run `docker compose up -d` again to clear them from the container environment. Existing accounts are preserved. If you prefer to omit both entries from the start, create the first account interactively with `docker compose exec akealens python -m akealens create-admin`.
 
-Choose **Cameras > Add camera** and enter the local Tapo camera account. Select **Continue**, then **Test connection** on the camera page to enable recording. Trigger motion, wait for post-roll and verify playback in **Live & Archive**.
+Choose **Cameras → Add camera**, enter the name, address and local camera account, then select **Save camera**. [Review camera permissions](INSTALLATION.md#camera-permissions-and-default-credentials). On **Overview**, select **Test connection and enable recording**. Trigger motion, wait for post-roll and verify playback in **Live & Archive**.
 
 ### Optional settings
 
@@ -75,7 +75,7 @@ python3 -c 'import secrets; print(secrets.token_hex(32))'
 python3 -c 'import secrets,base64; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())'
 ```
 
-Put the first output in SECRET_KEY and the second in ENCRYPTION_KEY in akealens.env. Add AKEALENS_BIND_IP to .env using the Docker host's actual private IPv4 address. Set PUBLIC_URL, TZ, GO2RTC_LAN_IP, TRUSTED_PROXY_HOPS=1 for a single proxy and TRUSTED_PROXY_IP as described in the [LAN guide](INSTALLATION.md#2-prepare-the-storage-and-proxy-network). Prepare /srv/akealens, any external archive mounts and the external proxy network before starting. Keep TCP 8080 private. Preserve ONVIF 8081 and WebRTC 8555 TCP/UDP mappings. Set up [SMB](SMB.md) from the storage page. For [optional TURN](../TURN-SETUP.md), download prepare-turn.py from the same tag and follow the separate proxy and credential instructions.
+Put the first output in SECRET_KEY and the second in ENCRYPTION_KEY in akealens.env. Add AKEALENS_BIND_IP to .env using the Docker host's actual private IPv4 address. Set PUBLIC_URL, TZ, GO2RTC_LAN_IP, TRUSTED_PROXY_HOPS=1 for a single proxy and TRUSTED_PROXY_IP as described in the [LAN guide](INSTALLATION.md#2-prepare-the-storage-and-proxy-network). Prepare /srv/akealens, any external archive mounts and the external proxy network before starting. Keep TCP 8080 private. Preserve ONVIF 8081 and WebRTC 8555 TCP/UDP mappings. Set up [SMB](SMB.md) from the storage page. For [optional TURN](../TURN-SETUP.md#generate-turn-and-proxy-configuration), use the generator and its matching Python modules from the same release.
 
 ```sh
 docker compose config --quiet
@@ -102,4 +102,4 @@ docker compose up -d
 docker compose ps
 ```
 
-To roll back, stop the new service, preserve new recordings separately and restore the original Compose files, matching image, keys and stopped snapshot together. Beta.7 uses schema 20 and cannot open schema 21. Never edit the schema number or delete volumes to force a downgrade. Follow [rollback](../UPDATE.md) and verify old and new footage before retiring any backup.
+To roll back, stop the new service, preserve new recordings separately and restore the original Compose files, matching image, keys and stopped snapshot together. Beta 15 cannot open an RC1 database with schema 27. Never edit the schema number or delete volumes to force a downgrade. Follow [rollback](../UPDATE.md) and verify old and new footage before retiring any backup.

@@ -14,8 +14,8 @@ Please include what you can safely share:
 
 Use synthetic footage and placeholders. Omit passwords, cookies, tokens, private keys, camera URLs, hostnames and identifying images or audio. Do not attach environment files, databases, complete logs or diagnostic bundles.
 
-## Beta releases
+## Pre-releases
 
-During the beta, please check the [latest published pre-release](https://github.com/akea-dev/akealens/releases) if you can do so safely. Reports about older builds are welcome. Include the affected build even if you cannot retest.
+During beta and release candidate testing, please check the [latest published pre-release](https://github.com/akea-dev/akealens/releases) if you can do so safely. Reports about older builds are welcome. Include the affected build even if you cannot retest.
 
 Use the private report to coordinate verification and disclosure with the maintainers. Avoid publishing reproduction details while users are still exposed.
