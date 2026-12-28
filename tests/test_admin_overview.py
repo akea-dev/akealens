@@ -1005,7 +1005,13 @@ class AdminOverview(unittest.TestCase):
             response = self.admin.post(action, data={'csrf_token':'test', 'action':'quick'},
                                        headers={'Accept':'application/json'})
             self.assertEqual(response.status_code, 202)
-            start.assert_called_once_with('quick', '1080p')
+            start.assert_called_once_with('quick', '1080p', size_ram=False)
+            start.reset_mock()
+            response = self.admin.post(action, data={'csrf_token':'test', 'action':'quick',
+                                                      'quality':'2k', 'size_ram':'1'},
+                                       headers={'Accept':'application/json'})
+            self.assertEqual(response.status_code, 202)
+            start.assert_called_once_with('quick', '2k', size_ram=True)
 
     def test_integrity_tab_admin_only_and_localized_empty_state(self):
         self.state['integrity'].set_enabled(True)
