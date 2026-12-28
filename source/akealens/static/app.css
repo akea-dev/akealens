@@ -80,6 +80,7 @@ label { display: inline-block; margin-bottom: .5rem; }
 .alert-danger { background: #c83d48; }
 .alert-warning { background: #9a6113; }
 .alert-info { background: #196e9c; }
+.alert a:not(.btn) { color: inherit; text-decoration: underline; outline-color: currentColor; }
 .badge {
   display: inline-block; text-align: center; vertical-align: baseline;
   font-size: .7142em; font-weight: 700; line-height: 12px;
@@ -896,4 +897,6 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
   [data-edit-guard] .credential-fields { margin-block-end:0; }
 }
 .manage-detail [id] { scroll-margin-top:5rem; }
+/* Keep the camera selector and wrapped tabs visible after a switch or save. */
+.manage-detail [data-camera-panel] { scroll-margin-top:20rem; }
 .manage-detail button[type=submit] { white-space:normal; overflow-wrap:anywhere; }

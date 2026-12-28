@@ -1255,6 +1255,8 @@ class AdminOverview(unittest.TestCase):
         other.tap()
         expect(page.locator('#name')).to_have_value('Second')
         expect(page.locator('#connection')).to_be_visible()
+        expect(picker.locator('summary')).to_be_in_viewport()
+        expect(page.locator('.camera-tabs')).to_be_in_viewport(ratio=1)
         page.tap('#tab-recording')
         page.select_option('#motion_events', 'Continuous')
         expect(page.locator('#motion_pre_seconds')).to_be_hidden()
