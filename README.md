@@ -43,6 +43,7 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 | Task | Guide |
 | --- | --- |
 | Set up the recorder | [Single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-rc1) / [HTTPS setup](docs/INSTALLATION.md#new-lan-installation) · [First recording](docs/INSTALLATION.md#3-start-and-record-an-event) · [Factory settings](docs/INSTALLATION.md#factory-settings) |
+| Review recorder changes and capacity limits | [RC1 recorder design](docs/RECORDER-RC1.md) |
 | Understand the architecture | [Camera connections and ports](docs/INSTALLATION.md#camera-connectivity) · [Streaming and recording](docs/LIVE-STREAMING.md#streaming-and-recording) |
 | Find, save or delete footage | [File view](docs/INSTALLATION.md#file-view) · [Time-range export](docs/INSTALLATION.md#recording-duration-and-export) · [SMB storage](docs/SMB.md) |
 | Manage access | [Camera permissions](docs/INSTALLATION.md#camera-permissions-and-default-credentials) · [Optional remote access](TURN-SETUP.md) |
@@ -81,7 +82,9 @@ After signing in, choose **Cameras > Add camera**, enter the name, address and l
 
 ![Akealens live player with camera controls, timeline and calendar](docs/screenshots/timeline.webp)
 
-These screenshots show version 1.0.0, build 26Q4.1-beta.7, with simulated events and an AI-generated garden scene in the player.
+RC1 examples use synthetic cameras and accounts. Browse [Overview](docs/screenshots/camera-overview.png), [Recording](docs/screenshots/camera-recording.png), [Credentials](docs/screenshots/camera-credentials.png), [Roles](docs/screenshots/camera-roles.png) and [Add camera](docs/screenshots/camera-new.png). Personal live diagnostics are in [Diagnostic settings](docs/screenshots/diagnostic-tools.png).
+
+The player and the following examples show version 1.0.0, build 26Q4.1-beta.7, with simulated events and an AI-generated garden scene in the player.
 
 - [Mobile timeline](docs/screenshots/mobile.webp) and [navigation menu](docs/screenshots/menu.webp)
 - [Recording clip rotation interval](docs/screenshots/clip-rotation.png) and [range export](docs/screenshots/export-range.png)

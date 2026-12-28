@@ -1,4 +1,13 @@
-# Akealens 1.0.0 - Build 26Q4.1-beta.15
+# Akealens 1.0.0 - Build 26Q4.1-rc.1
+
+- [Upgrade from Beta 15](UPDATE.md) with a stopped snapshot. RC1 establishes schema 27 and the new support baseline. Use the fixed image tag for reproducible installations or follow the separate `rc` channel.
+- Control ordinary Delete (hide) and permanent deletion separately for each local role and camera. Archive access is required. Check existing roles after upgrade. Remote shares cannot grant deletion.
+- Deactivate a camera while keeping the archive. Test and reactivate it explicitly. Manage shared credential profiles centrally, retain individual overrides and review affected cameras.
+- Use five camera tabs to review the overview, connection, recording, camera features and advanced settings. Find the personal advanced live diagnostic option under Diagnostic settings.
+- [Limit concurrent clip finalization](docs/RECORDER-RC1.md) and measure pending work and publication delay during the capacity test. Repeat existing tests to obtain a current recommendation.
+- Cancel stalled network archive reads on disconnect or access revocation. Reject a range export if a selected recording is missing or corrupt.
+
+## Akealens 1.0.0 - Build 26Q4.1-beta.15
 
 - Manage live video and sound, talkback, camera control, archives and exports under **Security → Users / Roles**. Use bulk selection for roles and site shares. Existing restrictions migrate to individual roles where needed. A remote site's share always sets the ceiling.
 - Choose a default [recording audio format](docs/INSTALLATION.md#recording-audio) in Advanced settings. Override individual cameras, including under 24/7 recording. Compatible MP4/AAC remains the default. Supported H.264 and mono 8 kHz G.711 A-law sources can retain original audio in MOV. Check the effective format and fallback reason in System health. Play mixed archives and export compatible MP4.
