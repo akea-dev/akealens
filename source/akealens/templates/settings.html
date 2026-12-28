@@ -1,17 +1,12 @@
 {% extends "base.html" %}
-{% set credentials_selected = group == 'normal' and request.args.get('view') == 'camera-credentials' %}
-{% block title %}{{ t('credential_defaults' if credentials_selected else 'Einstellungen') }} · Akealens{% endblock %}
-{% block page_title %}
-  <span class="settings-view-only">{{ t('Einstellungen') }}</span>
-  {% if group == 'normal' %}<span class="credentials-view-only">{{ t('credential_defaults') }}</span>{% endif %}
-{% endblock %}
+{% block title %}{{ t('Einstellungen') }} · Akealens{% endblock %}
+{% block page_title %}{{ t('Einstellungen') }}{% endblock %}
 {% block page_actions %}
-  <a href="{{ url_for('home') }}" class="btn btn-neutral btn-sm settings-view-only">{{ t('nav_live_archive') }}</a>
-  {% if group == 'normal' %}<a href="{{ url_for('cameras_index') }}" class="btn btn-neutral btn-sm credentials-view-only">{{ t('Kameras') }}</a>{% endif %}
+  <a href="{{ url_for('home') }}" class="btn btn-neutral btn-sm">{{ t('nav_live_archive') }}</a>
 {% endblock %}
 {% block content %}
 {% from 'setting_help.html' import info, category_card, checkbox, save_actions with context %}
-<section class="nvr-page settings-page settings-view-only">
+<section class="nvr-page settings-page">
   {% set settings_tab=group %}{% include 'settings_nav.html' %}
   {% if recorder_state %}<p role="status" class="alert alert-warning">{{ t(recorder_state) }}</p>{% endif %}
   {% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}
@@ -75,6 +70,6 @@
   </form>
   <script defer src="{{ url_for('static',filename='impacts.js') }}" data-tools="{{ url_for('setup_checks',tab='tools') }}"></script>
 </section>
-{% if group == 'normal' %}{% include 'camera_credential_defaults.html' %}{% endif %}
+<a id="legacy-credentials" href="{{ url_for('admin_credentials') }}" hidden>{{ t('credentials') }}</a>
 <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>
 {% endblock %}

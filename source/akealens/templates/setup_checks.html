@@ -48,7 +48,7 @@
       <summary>
         <span class="setup-camera-summary">
           <span class="setup-camera-title"><strong>{{ camera.name }}</strong><code>{{ camera.host }}</code></span>
-          {{ status(setup.state, t(labels[setup.state])) }}
+          {{ status('disabled', t('camera_disabled')) if camera.manually_disabled else status(setup.state, t(labels[setup.state])) }}
           <span class="setup-indicators">
             {% for row in setup.rows %}
               {{ indicator(row.key, row.state, t('setup_talkback_short') if row.key == 'talkback' else (t('settings_category_recording') if row.key == 'recording' else row.label)) }}
@@ -58,6 +58,7 @@
       </summary>
       <div class="setup-disclosure-body">
         <a class="btn btn-neutral btn-sm" href="{{ url_for('camera_view',camera_id=camera.id) }}">{{ t('Einstellungen') }}</a>
+      {% if not camera.manually_disabled %}
       {% set auth_feedback = {'error': check_error, 'retry_after': retry_after, 'app_retry_after': app_retry_after} if error_camera==camera.id else setup.auth_block %}
       {% if auth_feedback and auth_feedback.error %}<p class="alert alert-danger" role="alert">{{ t(auth_feedback.error) }}{% if auth_feedback.retry_after %} {{ t('camera_info_retry_after', seconds=auth_feedback.retry_after) }}{% elif auth_feedback.app_retry_after %} {{ t('camera_info_app_retry_after', seconds=auth_feedback.app_retry_after) }}{% endif %}</p>{% endif %}
       {% if camera.inherit_tapo %}<p class="text-muted">{{ t('credential_test_override') }}</p>{% endif %}
@@ -124,6 +125,7 @@
         </form>
       </div>
       </details>
+      {% else %}<p>{{ t('help_camera_deactivate') }}</p>{% endif %}
       </div>
     </details>
     {% else %}<p>{{ t('Keine Kamera vorhanden.') }}</p><a href="{{ url_for('camera_new') }}">{{ t('Kamera hinzufügen') }}</a>{% endfor %}

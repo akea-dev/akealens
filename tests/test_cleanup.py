@@ -15,7 +15,9 @@ for lang in i18n.LANGUAGES:
         assert '/live_page/' not in page
         html=env.get_template('camera_view.html').render(**args)
         assert 'id="talk"' in html and 'id="network"' in html
-        assert '/talk_settings_save/1' in html and 'name="confirm"' in html
+        assert '/talk_settings_save/1' not in html and 'name="confirm"' in html
+        assert 'name="tapo_mode"' in html and '/admin_credentials' in html
+        assert html.count('data-camera-panel') == 5
         assert '/live_page/' not in html
         assert '/settings_page?tab=advanced' not in html and '/admin' in html
         assert '/cameras_index' in html and '/storage_page' in html and '/setup_checks' in html

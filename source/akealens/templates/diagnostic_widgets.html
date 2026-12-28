@@ -1,2 +1,11 @@
 {% macro result_icon(icon) %}<span class="result-icon" aria-hidden="true"><span class="mi">{{ icon }}</span></span>{% endmacro %}
 {% macro local_time(timestamp) %}<time data-local-time="{{ timestamp }}" title="{{ timestamp|audit_date }}">{{ timestamp|audit_date }}</time>{% endmacro %}
+{% macro audio_status(audio) %}
+    <p><strong>{{ t('recording_audio') }}</strong> ·
+      {% if audio.format == 'native' %}MOV / G.711 A-law
+      {% elif audio.format == 'aac' %}MP4 / AAC
+      {% elif audio.format == 'missing' %}{{ t('audio_no_samples') }}
+      {% else %}{{ t('health_state_unverified') }}{% endif %}
+      {% if audio.reason %} · {{ t({'unsupported':'audio_unsupported','probe':'audio_unconfirmed','unreliable':'audio_unreliable'}[audio.reason]) }}{% endif %}
+    </p>
+{% endmacro %}

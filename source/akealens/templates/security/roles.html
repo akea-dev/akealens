@@ -6,10 +6,7 @@
 {% block content %}
 <section class="nvr-page settings-page role-page">
   <link rel="stylesheet" href="{{ url_for('static', filename='rights.css') }}">
-  <nav class="nvr-button-group" aria-label="{{ t('security') }}">
-    <a class="btn btn-neutral btn-sm" href="{{ url_for('admin') }}">{{ t('Users') }}</a>
-    <a class="btn btn-primary btn-sm" aria-current="page" href="{{ url_for('admin_roles') }}">{{ t('roles') }}</a>
-  </nav>
+  {% set security_tab='admin_roles' %}{% include 'security/nav.html' %}
   <section class="card app-card">
     <nav class="nvr-button-group" aria-label="{{ t('roles') }}">
       {% for key, name in names.items() %}

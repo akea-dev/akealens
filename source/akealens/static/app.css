@@ -764,13 +764,16 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .camera-state { display:flex; align-items:center; flex-wrap:wrap; gap:var(--ui-gap); margin-top:4px; }
 .camera-summary .nvr-panel-heading > * { min-width:0; }
 
-.credentials-view-only { display:none !important; }
-/* An existing credential save redirects to this fragment on /settings. */
-#camera-credentials { scroll-margin-top:4rem; }
-#camera-credentials:is(:target,.is-selected) { display:block !important; }
-body:has(#camera-credentials:is(:target,.is-selected)) .settings-view-only { display:none !important; }
-body:has(#camera-credentials:is(:target,.is-selected)) :is(.shell-title,.shell-actions) > .credentials-view-only { display:inline-flex !important; }
-.credentials-card > summary { cursor:pointer; }
+
+.credentials-card, .credential-assignment { border-top:1px solid var(--line); padding-block:.65rem; }
+.credentials-card > summary { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; min-height:2.75rem; }
+.credentials-card > summary::before { content:"+"; color:var(--accent); }
+.credentials-card[open] > summary::before { content:"−"; }
+.credentials-card > summary small { margin-inline-start:auto; }
+.credential-assignment { display:grid; gap:.5rem; grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr)); }
+#camera-credentials, .credential-assignment > *, .camera-tabs a { overflow-wrap:anywhere; min-width:0; }
+.credential-fields { margin-block-start:.5rem; }
+
 .credentials-card > summary .badge { margin-inline-start:6px; }
 .credentials-card > form { margin-block-start:var(--ui-section-gap); }
 .credentials-card .control-grid label { margin:0; }
@@ -868,7 +871,29 @@ body:has(#camera-credentials:is(:target,.is-selected)) :is(.shell-title,.shell-a
 }
 .settings-actions .btn { white-space: normal; overflow-wrap: anywhere; }
 
-.camera-sections { display:flex; flex-wrap:wrap; gap:.25rem 1rem; margin-block:.75rem; }
-.camera-sections a { display:inline-flex; align-items:center; min-height:2.75rem; overflow-wrap:anywhere; }
+.camera-tabs { display:flex; flex-wrap:wrap; gap:.25rem; margin-block:.75rem; border-bottom:1px solid var(--line); }
+.camera-tabs a { display:grid; place-items:center; text-align:center; color:var(--ink); min-height:2.75rem; padding:.35rem .75rem; border-bottom:3px solid transparent; }
+.camera-tabs a[aria-selected=true] { color:var(--accent); font-weight:700; border-bottom-color:currentColor; }
+.camera-tabs a:hover { background:var(--nvr-soft); text-decoration:none; }
+.camera-deactivation summary { cursor:pointer; padding-block:.6rem; }
+[data-edit-guard] small { font-size:.83rem; }
+[data-edit-guard] p { font-size:1rem; }
+[data-edit-guard] .form-control { max-width:100%; min-width:0; }
+[data-edit-guard] :is(summary, h2, label, .btn) { overflow-wrap:anywhere; }
+[data-edit-guard] .btn { white-space:normal; }
+[data-edit-guard] .compact-facts + p { margin-block-start:var(--ui-section-gap); }
+[data-edit-guard] :is(.compact-facts, .control-grid) { row-gap:var(--ui-section-gap); }
+#recording form + form { margin-top:1rem; padding-top:1rem; border-top:1px solid var(--line); }
+@media (max-width:650px) {
+  .camera-tabs a { flex:1 0 auto; max-width:100%; padding-inline:.25rem; font-size:.875rem; }
+  .camera-tabs a:nth-child(n+4) { flex-basis:45%; }
+  .camera-toolbar .camera-picker { flex:1 1 0; }
+  .camera-add, .camera-toolbar .camera-credentials-link { width:44px; min-height:44px; justify-content:center; }
+  .camera-add .camera-action-text, .camera-toolbar:has(.camera-picker) .camera-action-text { display:none; }
+  .camera-toolbar:not(:has(.camera-picker)) .camera-credentials-link { width:auto; }
+  [data-edit-guard] .form-control { font-size:1rem; min-height:44px; }
+  [data-edit-guard] .btn { min-height:44px; }
+  [data-edit-guard] .credential-fields { margin-block-end:0; }
+}
 .manage-detail [id] { scroll-margin-top:5rem; }
 .manage-detail button[type=submit] { white-space:normal; overflow-wrap:anywhere; }

@@ -55,7 +55,7 @@ class LocaleKeys(unittest.TestCase):
         }
         generated |= {prefix + key for prefix, keys in suffixes.items() for key in keys}
         env = jinja2.Environment()
-        for file in (base/'templates').glob('*.html'):
+        for file in (base/'templates').rglob('*.html'):
             tree = env.parse(file.read_text(encoding='utf-8'))
             for call in tree.find_all(nodes.Call):
                 if not isinstance(call.node, nodes.Name) or not call.args:
@@ -66,8 +66,12 @@ class LocaleKeys(unittest.TestCase):
                         direct.add(arg.value)
                     elif isinstance(arg, nodes.CondExpr):
                         direct.update(branch.value for branch in (arg.expr1, arg.expr2) if isinstance(branch,nodes.Const) and isinstance(branch.value,str))
-                elif call.node.name == 'info' and isinstance(arg,nodes.Const):
-                    generated.add('help_'+arg.value)
+                elif call.node.name == 'info':
+                    branches = (arg.expr1, arg.expr2) if isinstance(arg, nodes.CondExpr) else (arg,)
+                    generated.update('help_' + k.value for k in branches if isinstance(k, nodes.Const))
+        # Both account types use shared label and help macros.
+        for kind in ('local', 'tapo'):
+            generated.update({'credential_' + kind, 'help_credential_' + kind})
         # Profile password help is generated from a tuple of field names.
         generated |= {'help_'+name for name in ('current_password','new_password','repeat_password')}
         files = [p for p in base.parent.rglob('*') if p.is_file() and p.suffix in ('.py','.html','.js') and 'vendor' not in p.parts]

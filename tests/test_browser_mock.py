@@ -71,7 +71,7 @@ window.fetch=async(url,opts={})=>{
    if(request.action==='purge')window.recordingStates[id]='purged';
    return ok({ok:true});
  }
- if(u.startsWith('/api/timeline/')){const response={day:'2026-12-05',today:'2026-12-05',days:['2026-12-05'],timezone:'Europe/Zurich',camera:{id:1,name:'Test Camera',status:'online',enabled:window.fixtureEnabled??true},start:1796425200,end:1796511600,now:1796450000,events:[{id:"a",start:1796428800,end:1796428860,duration:60,offset:0,url:"/media/test-a.mp4",preview:"/media/test-a.jpg",approx:false},{id:"b",start:1796432400,end:1796432460,duration:60,offset:0,url:"/media/test-b.mp4",preview:"/media/test-b.jpg",approx:false}],unplaced:[],indexing:0,errors:0};
+ if(u.startsWith('/api/timeline/')){const response={day:'2026-12-05',today:'2026-12-05',days:['2026-12-05'],timezone:'Europe/Zurich',camera:{id:1,name:'Test Camera',status:window.fixtureStatus??'online',enabled:window.fixtureEnabled??true},start:1796425200,end:1796511600,now:1796450000,events:[{id:"a",start:1796428800,end:1796428860,duration:60,offset:0,url:"/media/test-a.mp4",preview:"/media/test-a.jpg",approx:false},{id:"b",start:1796432400,end:1796432460,duration:60,offset:0,url:"/media/test-b.mp4",preview:"/media/test-b.jpg",approx:false}],unplaced:[],indexing:0,errors:0};
    response.camera.offline_ids=window.offlineIds||[];
    response.camera.grants=window.updatedGrants;
    response.remote_access=window.testPath;
@@ -800,10 +800,12 @@ with sync_playwright() as p:
   page.evaluate('window.fixtureEnabled=false;testTimelinePoll()')
   page.wait_for_function("document.querySelector('#nvr-empty-title').textContent===akealensT('Nicht aktiv')")
   before=page.evaluate('[testOffers.length,hlsStarts]')
+  page.evaluate('window.fixtureStatus="disabled";testTimelinePoll()')
+  page.wait_for_function("document.querySelector('#nvr-empty-title').textContent===akealensT('camera_disabled')")
   page.locator('#nvr-live').evaluate('e=>e.click()')
   page.evaluate('testTimelinePoll()')
   assert page.evaluate('[testOffers.length,hlsStarts]')==before
-  page.evaluate('window.fixtureEnabled=true;testTimelinePoll()')
+  page.evaluate("window.fixtureStatus='online';window.fixtureEnabled=true;testTimelinePoll()")
   page.wait_for_function('n=>testOffers.length>n',arg=before[0])
   html=html.replace('data-offline="0"', 'data-offline="1"').replace(
       'Test Camera</option>', 'Test Camera</option><option value="2">Second</option>', 1)
