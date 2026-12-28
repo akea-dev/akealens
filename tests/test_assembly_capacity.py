@@ -95,10 +95,20 @@ except finalization.Busy:
         self.assertFalse(short['complete'])
         self.assertEqual(short['missing_seconds'], 2)
         self.assertEqual(coverage(camera, [first, second], 0),
-                         dict(events=2, requested_seconds=19, missing_seconds=0, complete=True))
+                         dict(events=2, requested_seconds=19, missing_seconds=0, max_gap_seconds=0, complete=True))
         # A resumed event can legitimately share one recording.
         camera.windows[1][0] = 9
         self.assertTrue(coverage(camera, [dict(first, requested_end=31, segments=[[2, 29]])], 0)['complete'])
+
+    def test_measure_individual_gaps_without_combining_timestamp_residuals(self):
+        camera = SimpleNamespace(worker=SimpleNamespace(ctx=SimpleNamespace(continuous=False)),
+                                 windows=[[0, 200]], profile=dict(pre=0))
+        clip = dict(motion=0, requested_end=200, segments=[[5*i, 4.95] for i in range(40)])
+        evidence = coverage(camera, [clip], 0)
+        self.assertTrue(evidence['complete'])
+        self.assertEqual((evidence['missing_seconds'], evidence['max_gap_seconds']), (2, .05))
+        clip['segments'][7][1] = 4
+        self.assertFalse(coverage(camera, [clip], 0)['complete'])
 
     def test_continuous_requires_the_closed_tail(self):
         worker = SimpleNamespace(ctx=SimpleNamespace(continuous=True), drain=SimpleNamespace(cutoff=30))

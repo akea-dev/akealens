@@ -290,6 +290,65 @@ class CapacityTest(unittest.TestCase):
                 self.assertEqual(stage['metrics']['cpu']['peak'], 99)
                 camera.worker.stop_event.set.assert_called_once()
 
+    def test_stage_samples_shutdown_and_rejects_a_hot_or_stalled_drain(self):
+        from recording_stop import StopBudget
+        for mode, stop in [('normal', None), ('hot', 'cpu_protection'), ('stalled', 'capacity')]:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)
+                clock = [100.]
+                spool = SimpleNamespace(completed=0, failures=0, accepted_bytes=0, sync_seconds=0,
+                                        persisted=0, pending=0, last_completed=100, audio=Mock())
+                spool.audio.snapshot.return_value = {'format': 'aac'}
+                camera = SimpleNamespace(worker=Mock(), spool=spool, errors=0, uploads=0,
+                                         clips=Mock(return_value=[path/'a.mp4']), windows=[[100, 102]],
+                                         profile=dict(mode='IsMotion', pre=0, audio='aac', rotation=120),
+                                         finisher=Mock(), start_drain=Mock(), drained=True, replayed=False)
+                camera.worker.ctx.continuous = False
+                camera.worker.ctx.recording_activity.backlog.return_value = (0, 0)
+                if mode == 'normal':
+                    # The closing tail is busy for the first sample. It must
+                    # not reset the previously settled live/export workload.
+                    camera.finisher.is_alive.side_effect = [True, False]
+                else:
+                    camera.finisher.is_alive.return_value = True
+                manager = Mock(live=Mock(poll=lambda: 0), merger=None, done=True, error=None,
+                               playback_bytes=100, export_bytes=200)
+                metrics = Mock()
+
+                def advance(seconds, _):
+                    clock[0] += seconds
+                    if not camera.start_drain.called:
+                        spool.completed += 1
+                        spool.last_completed = clock[0]
+                        camera.uploads = 1
+
+                def sample():
+                    if camera.start_drain.called:
+                        busy = mode == 'normal' and camera.finisher.is_alive.call_count == 1
+                        camera.worker.ctx.recording_activity.backlog.return_value = (1, 1) if busy else (0, 0)
+                        return self.sample(cpu=99 if mode == 'hot' else 30)
+                    return self.sample()
+
+                metrics.sample.side_effect = sample
+                cfg = dict(source=tmp, archive=tmp, ram=tmp, reserve=1.75, segment=5, parent=os.getpid())
+                clip = dict(motion=100, requested_end=102, segments=[[100, 2]])
+                with (patch('akealens.capacity_worker.time.monotonic', side_effect=lambda: clock[0]),
+                      patch('akealens.capacity_worker.time.time', side_effect=lambda: clock[0]),
+                      patch('akealens.capacity_worker.wait', side_effect=advance),
+                      patch('akealens.capacity_worker.StopBudget', side_effect=lambda **kw: StopBudget(clock[0], **kw)),
+                      patch('akealens.capacity_worker.UserLoad', return_value=manager),
+                      patch('akealens.capacity_worker.read_metadata', return_value=clip)):
+                    stage = run_stage(dict(run(), real=1, profile='quick'), cfg, metrics, path/'result.json',
+                                      path, Mock(), [camera], 1234, 16, plan=(0, 0, 12, []))
+                camera.start_drain.assert_called_once()
+                self.assertEqual(stage['stop'], stop, stage)
+                self.assertEqual(stage['complete'], mode == 'normal', stage)
+                self.assertGreaterEqual(stage['drain_seconds'], 2)
+                if mode == 'hot':
+                    self.assertEqual(stage['seconds_over_95'], 6)
+                if mode == 'stalled':
+                    self.assertEqual(stage['reasons'], ['archive_backlog'])
+
     def test_recovery_requires_fresh_production_segments_and_baseline_headroom(self):
         baseline = {1: (True, 1, 5, 100, 0, 0, 'ok')}
         gate = ProductionRecovery(baseline)

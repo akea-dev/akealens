@@ -22,7 +22,9 @@ from akealens_storage.base import VIDEO_SUFFIXES
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
 from camera_worker import CameraWorker
+from coverage_map import TICK
 from durable_files import write_json
+from mp4_coverage import GAP_TOLERANCE
 from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool, MIB, is_tmpfs
 from recording_stop import StopBudget
 from timeline_metadata import read_metadata
@@ -31,6 +33,7 @@ from .capacity import CAPACITY_REASONS, PROFILES, finish, results
 from .capacity_metrics import (CPU_REASONS, CPU_THRESHOLDS, SYNTHETIC_CPU_THRESHOLDS, Metrics, bottlenecks,
                                emergency, recovery_healthy, summarize, warnings)
 from .export_core import ExportError, compatible_mp4, concat_files, conversion_slot
+from .integrity import measure
 from .stream_diagnostics import Stream, collect
 
 
@@ -212,39 +215,29 @@ class VirtualCamera:
             self.spool.budget.unregister(self.spool.owner)
 
 
-def merged(windows):
-    result = []
-    for start, end in sorted(windows):
-        if result and start <= result[-1][1]:
-            result[-1][1] = max(end, result[-1][1])
-        else:
-            result.append([start, end])
-    return result
-
-
-def missing(windows, spans):
-    """Return seconds outside the union of supplied coverage, counting overlaps once."""
-    return sum(end - start - sum(max(0, min(end, b) - max(start, a)) for a, b in spans)
-               for start, end in merged(windows))
-
-
 def coverage(camera, metadata, warm_end):
     # Merged motion episodes and split clips may have a many-to-many relation.
     # Prove every trigger window, plus the actual video coverage with pre-roll.
-    if not all(metadata) or any(end is None for _, end in camera.windows):
+    if (not metadata or not all(row and row.get('segments') for row in metadata)
+            or any(end is None for _, end in camera.windows)):
         return dict(events=len(camera.windows), complete=False)
-    requested = merged((row['motion'], row['requested_end']) for row in metadata)
-    spans = merged((at, at + length) for row in metadata for at, length in row.get('segments', ()))
+    requested = [(row['motion'], row['requested_end']) for row in metadata]
+    spans = [(at, at + length) for row in metadata for at, length in row['segments']]
     if camera.worker.ctx.continuous:
         windows = targets = [(warm_end, camera.worker.drain.cutoff)]
     else:
         windows = camera.windows
         targets = [(start - camera.profile['pre'], end) for start, end in windows]
-    seconds = sum(b - a for a, b in merged(targets))
-    gaps = max(0., missing(targets, spans))
-    complete = bool(windows and spans and seconds > 0 and missing(windows, requested) <= .001 and gaps < 1)
+    accepted = all(not measure(a, b, requested, TICK)[1] for a, b in windows)
+    targets, _ = measure(-math.inf, math.inf, targets)
+    seconds = sum(b - a for a, b in targets)
+    # Report all residuals, but separate subsecond GOP timing offsets must
+    # not combine into a single continuous loss in a longer stage.
+    gaps = [b - a for start, end in targets for a, b in measure(start, end, spans, 0)[1]]
+    largest = round(max(gaps, default=0), 6)
     return dict(events=len(camera.windows), requested_seconds=round(seconds, 3),
-                missing_seconds=round(gaps, 3), complete=complete)
+                missing_seconds=round(sum(gaps), 3), max_gap_seconds=round(largest, 3),
+                complete=accepted and seconds > 0 and largest < GAP_TOLERANCE)
 
 
 LIVE_SECONDS = 6
