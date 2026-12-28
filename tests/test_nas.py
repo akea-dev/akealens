@@ -421,8 +421,26 @@ class NetworkStorage(unittest.TestCase):
                 page.goto(origin + '/settings/storage')
                 form = page.locator('#nas-form')
                 expect(form.locator('[name=host]')).to_be_hidden()
-                form.locator('select').select_option('backup')
-                expect(form.locator('[name=overflow]')).to_be_visible()
+                option = form.locator('[name=overflow]')
+                help_text = form.locator('#nas-overflow-help')
+                for lang in (*[code for code in fixture.LANGUAGES if code != 'en'], 'en'):
+                    self.db.save_preferences(self.admin_id, language=lang)
+                    page.reload()
+                    catalog = fixture.CATALOGS[lang]
+                    expect(option).to_be_hidden()
+                    for mode in ('backup', 'archive', 'primary', 'local', 'backup'):
+                        form.locator('select').select_option(mode)
+                        if mode in ('primary', 'local'):
+                            expect(option).to_be_hidden()
+                            expect(help_text).to_be_hidden()
+                            continue
+                        label = catalog['nas_overflow_' + mode]
+                        expect(form.get_by_role('checkbox', name=label, exact=True)).to_be_visible()
+                        expect(help_text.locator('span:visible')).to_have_text(catalog['nas_overflow_' + mode + '_help'])
+                        if mode == 'backup' and not option.is_checked():
+                            option.check()
+                        expect(option).to_be_checked()
+                        self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), 360)
                 for key in ('host', 'share', 'user', 'password'):
                     form.locator(f'[name={key}]').fill(self.cfg[key])
                 form.locator('button[value=test]').click()
@@ -431,6 +449,8 @@ class NetworkStorage(unittest.TestCase):
                 form.locator('button[value=save]').click()
                 expect(form.locator('[name=password]')).to_have_value('')
                 self.assertEqual(self.nas.config['mode'], 'backup')
+                self.assertTrue(self.nas.config['overflow'])
+                expect(option).to_be_checked()
                 self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), 360)
                 form.locator('select').select_option('primary')
                 expect(form.locator('[name=overflow]')).to_be_hidden()
