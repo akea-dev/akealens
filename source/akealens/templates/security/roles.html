@@ -6,10 +6,7 @@
 {% block content %}
 <section class="nvr-page settings-page role-page">
   <link rel="stylesheet" href="{{ url_for('static', filename='rights.css') }}">
-  <nav class="nvr-button-group" aria-label="{{ t('security') }}">
-    <a class="btn btn-neutral btn-sm" href="{{ url_for('admin') }}">{{ t('Users') }}</a>
-    <a class="btn btn-primary btn-sm" aria-current="page" href="{{ url_for('admin_roles') }}">{{ t('roles') }}</a>
-  </nav>
+  {% set security_tab='admin_roles' %}{% include 'security/nav.html' %}
   <section class="card app-card">
     <nav class="nvr-button-group" aria-label="{{ t('roles') }}">
       {% for key, name in names.items() %}
@@ -34,10 +31,15 @@
     </label>
     {% endif %}
     {% if not duplicate and role != 'new' %}
-    <p><strong>{{ t('role_members') }}</strong> · {{ members|join(', ') or '–' }}</p>
+    <p><strong>{{ t('role_members') }}</strong> ·
+      {% for name, active in members %}{{ name }}{% if not active %} ({{ t('deactivated') }}){% endif %}{{ ', ' if not loop.last }}{% else %}–{% endfor %}
+    </p>
     {% endif %}
     <p class="settings-hint">{{ t('help_role') }}</p>
-    {% if role != 'admin' %}<p class="settings-hint">{{ f.choose }}</p>{% endif %}
+    {% if role != 'admin' %}
+    <p class="settings-hint">{{ f.choose }}</p>
+    <p class="settings-hint">{{ t('role_delete_help') }}</p>
+    {% endif %}
     {{ matrix(sites, selected, role == 'admin') }}
     {% if role != 'admin' %}
     {{ admin_password() }}

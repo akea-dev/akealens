@@ -1,3 +1,11 @@
+{% macro status(item) -%}
+  {%- if item.manually_disabled or item.status == 'disabled' -%}{{ t('camera_disabled') }}
+  {%- elif item.offline -%}{{ t('camera_offline') }}
+  {%- elif item.status == 'changed' -%}{{ t('camera_changed') }}
+  {%- elif item.status == 'new' -%}{{ t('camera_unconfigured') }}
+  {%- else -%}{{ t('online' if item.online else item.status) }}
+  {%- endif -%}
+{%- endmacro %}
 {% macro picker(cameras, selected=none) %}
 <div class="page-toolbar camera-toolbar">
   {% if cameras %}
@@ -11,15 +19,19 @@
     <ul>
       {% for item in cameras %}
       <li><a href="{{ url_for('camera_view', camera_id=item.id) }}" {% if selected and selected.id == item.id %}aria-current="page"{% endif %}>
-        <span>{{ item.name }}</span><small class="nvr-status{{ ' online' if item.online else '' }}">{{ t('online' if item.online else item.status if item.enabled else 'Nicht aktiv') }}</small>
+        <span>{{ item.name }}</span><small class="nvr-status{{ ' online' if item.online else '' }}">{{ status(item) }}</small>
       </a></li>
       {% endfor %}
     </ul>
   </details>
   {% endif %}
-  <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page', view='camera-credentials') }}"><span class="mi" aria-hidden="true">key</span> {{ t('credential_defaults') }}</a>
+  <a class="btn btn-neutral btn-sm camera-credentials-link" href="{{ url_for('admin_credentials') }}" aria-label="{{ t('credentials') }}" title="{{ t('credentials') }}">
+    <span class="mi" aria-hidden="true">key</span><span class="camera-action-text">{{ t('credentials') }}</span>
+  </a>
 </div>
 {% endmacro %}
 {% macro add_camera() %}
-<a href="{{ url_for('camera_new') }}" class="btn btn-primary btn-sm"><span class="mi" aria-hidden="true">add</span> {{ t('Kamera hinzufügen') }}</a>
+<a href="{{ url_for('camera_new') }}" class="btn btn-primary btn-sm camera-add" aria-label="{{ t('Kamera hinzufügen') }}" title="{{ t('Kamera hinzufügen') }}">
+  <span class="mi" aria-hidden="true">add</span><span class="camera-action-text">{{ t('Kamera hinzufügen') }}</span>
+</a>
 {% endmacro %}

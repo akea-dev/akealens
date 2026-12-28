@@ -13,6 +13,8 @@ for (const matrix of document.querySelectorAll('[data-rights]')) {
     if (kind === 'camera') scope = Object.values(rows.get(bulk.closest('[data-camera-row]')));
     if (kind === 'site') scope = [...bulk.closest('[data-site-group]').querySelectorAll('[data-right]')];
     if (kind === 'function') scope = all.filter(box => box.value === bulk.value);
+    // Require an explicit check in the permanent deletion column.
+    if (kind !== 'function') scope = scope.filter(box => box.value !== 'purge');
     const editable = scope.filter(box => !box.disabled);
     bulk.disabled = !editable.length;
     groups.set(bulk, editable.length ? editable : scope);
@@ -32,10 +34,12 @@ for (const matrix of document.querySelectorAll('[data-rights]')) {
       box.checked = input.checked;
       if (box.checked) {
         if (box === row.talk || box === row.ptz) row.live.checked = true;
-        if (box === row.export) row.archive.checked = true;
+        if (box === row.export || box === row.delete || box === row.purge) row.archive.checked = true;
       } else {
         if (box === row.live) row.talk.checked = row.ptz.checked = false;
-        if (box === row.archive) row.export.checked = false;
+        if (box === row.archive) {
+          for (const child of [row.export, row.delete, row.purge]) if (child) child.checked = false;
+        }
       }
     }
     refresh();

@@ -17,6 +17,8 @@ from dataclasses import dataclass
 
 from camera_context import CameraContext
 
+from . import credential_ui
+from .credential_profiles import same_account, same_secret
 from .crypto import VaultError
 from .security import UnsafeHost, assert_public_host, checked_host
 
@@ -223,6 +225,7 @@ def register(app):
     state = app.extensions["akealens"]
     settings, db, vault = state["settings"], state["db"], state["vault"]
     deletion_lock = state.setdefault('archive_lifecycle_lock', threading.RLock())
+    credential_ui.register(app)
     state.setdefault("probe", probe_camera)
     state.setdefault("supervisor", None)
 
@@ -241,6 +244,10 @@ def register(app):
     app.jinja_env.globals['camera_account_username'] = camera_account_username
     app.jinja_env.globals['has_credential_default'] = lambda kind: bool(db.credential_default(kind))
 
+    @app.template_global()
+    def camera_audio_state(camera_id):
+        return state['health'].current.get('audio', {}).get(camera_id, {})
+
     def me():
         return app.current_user()
 
@@ -253,32 +260,20 @@ def register(app):
     def read_form(camera=None):
         form = request.form
         name, host = form.get("name", "").strip(), form.get("host", "").strip()
-        user, password = form.get("camera_user", "").strip(), form.get("camera_password", "")
         stream = form.get("stream", "stream1")
-        inherit_by_default = camera['inherit_local'] if camera else not (user or password) and db.credential_default('local')
-        local_mode = form.get('local_mode', 'default' if inherit_by_default else 'individual')
-        if local_mode not in ('default', 'individual'):
-            return None, 'credential_defaults_missing'
-        inherit_local = local_mode == 'default'
-        if inherit_local and not db.credential_default('local'):
-            return None, 'credential_defaults_missing'
         if not 1 <= len(name) <= 60:
             return None, "Give the camera a name of up to 60 characters."
         if stream not in STREAMS:
             return None, "Choose stream1 or stream2."
-        if not inherit_local and (not user or len(user) > 512 or len(password) > 512
-                                  or ((not camera or camera['inherit_local']) and not password)):
-            return None, "Enter the camera account username and password (created in the Tapo app)."
-        if password == '••••••••':
-            password = ''
-        if not inherit_local and (not camera or camera['inherit_local']) and not password:
-            return None, "Enter the camera account username and password (created in the Tapo app)."
         try:
-            assert_public_host(host, settings.allow_private_hosts, state["resolver"])
+            if not camera or camera['host'] != host:
+                assert_public_host(host, settings.allow_private_hosts, state["resolver"])
+            credentials = credential_ui.assignments(db, vault, form, camera)
         except UnsafeHost as err:
             return None, t("address_not_allowed", detail=host_detail(str(err)))
-        return {"name": name, "host": host, "user": user, "password": password, "stream": stream,
-                "inherit_local": inherit_local}, None
+        except ValueError as err:
+            return None, str(err)
+        return dict(credentials, name=name, host=host, stream=stream), None
 
     def form_page(error=None, status=200, camera=None):
         return render_template("camera_form.html", error=error, camera=camera), status
@@ -310,27 +305,29 @@ def register(app):
         if error:
             return form_page(error, 400)
         rtsp_port, onvif_port = 554, 2020  # local Tapo connection, no WAN port forwarding
-        tapo_password = request.form.get('tapo_password', '')
-        inherit_tapo = not tapo_password and db.credential_default('tapo')
-        tapo_mode = request.form.get('tapo_mode', 'default' if inherit_tapo else 'individual')
-        if tapo_mode not in ('default', 'individual') or len(tapo_password) > 512:
-            abort(400)
-        if tapo_password == '••••••••':
-            tapo_password = ''
         try:
-            camera_id = db.add_camera(0, data["name"], data["host"], rtsp_port, onvif_port, data["stream"],
-                                      vault.encrypt(data["user"]), vault.encrypt(data["password"]),
-                                      inherit_local=data['inherit_local'], inherit_tapo=tapo_mode == 'default',
-                                      tapo_secret=vault.encrypt(tapo_password) if tapo_password else None)
-        except ValueError:
-            return form_page('credential_defaults_missing', 400)
+            with state['camera_access_lock']:
+                if (app.current_user(refresh=True) or {}).get('role') != 'admin':
+                    abort(403)
+                camera_id = db.add_camera(0, data["name"], data["host"], rtsp_port, onvif_port, data["stream"],
+                                          data["username_enc"], data["password_enc"],
+                                          inherit_local=data['local_mode'] == 'default',
+                                          inherit_tapo=data['tapo_mode'] == 'default',
+                                          tapo_secret=data['tapo_secret'], local_profile=data['local_profile'],
+                                          tapo_profile=data['tapo_profile'],
+                                          save_local_default=request.form.get('save_local_default') == '1',
+                                          save_tapo_default=request.form.get('save_tapo_default') == '1')
+        except ValueError as err:
+            return form_page(str(err), 400)
         db.set_camera_status(camera_id, ptz_inverted=int(request.form.get("ptz_inverted") == "1"))
         return redirect(url_for("camera_view",camera_id=camera_id))
 
     @app.get("/cameras/<int:camera_id>")
     @app.admin_required
     def camera_view(camera_id):
-        return render_template("camera_view.html", camera=owned(camera_id), result=None, configured=bool(db.talk_secret(camera_id)))
+        camera = owned(camera_id)
+        camera['has_tapo'] = bool(db.talk_secret(camera_id))
+        return render_template("camera_view.html", camera=camera, result=None, configured=camera['has_tapo'])
 
     @app.post("/cameras/<int:camera_id>")
     @app.admin_required
@@ -339,25 +336,22 @@ def register(app):
         data, error = read_form(camera)
         if error:
             return render_template("camera_view.html", camera=camera, result=None, error=error, configured=bool(db.talk_secret(camera_id))), 400
-        fields = {key: data[key] for key in ("name", "host", "stream") if data[key] != camera[key]}
-        if data['inherit_local']:
-            if not camera['inherit_local']:
-                fields.update(username_enc='', password_enc='', inherit_local=1)
-        else:
-            if camera['inherit_local']:
-                fields.update(inherit_local=0, username_enc=vault.encrypt(data['user']),
-                              password_enc=vault.encrypt(data['password']))
-            else:
-                if data['user'] != stored_value(camera, 'username_enc'):
-                    fields['username_enc'] = vault.encrypt(data['user'])
-                if data['password'] and data['password'] != stored_value(camera, 'password_enc'):
-                    fields['password_enc'] = vault.encrypt(data['password'])
-        connection_changed = bool(set(fields) - {"name"})
+        connection_changed = (any(data[k] != camera[k] for k in ('host', 'stream'))
+                              or not same_account(vault, data, camera))
+        old_tapo = db.talk_secret(camera_id)
+        talk_changed = not same_secret(vault, old_tapo, data['tapo_secret'])
         if connection_changed and camera['enabled']:
-            # Bind the second POST without returning a credential or its plain hash.
+            # Bind both assignments and their effective profile versions to
+            # this preview. Never send a saved credential to the browser.
             signer = TimestampSigner(app.secret_key, salt='connection-change')
+            form = {k: v for k, v in request.form.items() if k not in ('csrf_token', 'review')}
+            try:
+                tokens = [db.profile(kind, data[f'{kind}_mode'] == 'default', data[f'{kind}_profile'])
+                          for kind in ('local', 'tapo')]
+            except ValueError:
+                abort(409)
             plan = json.dumps([camera_id, camera['host'], camera['stream'], camera['username_enc'],
-                               camera['password_enc'], data], sort_keys=True).encode()
+                               camera['password_enc'], old_tapo, form, tokens], sort_keys=True).encode()
             digest = signer.get_signature(plan)
             try:
                 approved = hmac.compare_digest(signer.unsign(request.form.get('review',''), max_age=300), digest)
@@ -367,25 +361,36 @@ def register(app):
                 if request.headers.get('X-Review') == 'camera':
                     return dict(review=signer.sign(digest).decode(), warning=t('impact_camera'))
                 return render_template("camera_view.html", camera=camera, result=None, error='impact_camera',
-                                       configured=bool(db.talk_secret(camera_id))), 409
-        if connection_changed:
-            fields.update(enabled=0, status="changed")
-        if fields:
-            with state['camera_access_lock']:
-                db.set_camera_status(camera_id, **fields)
-                if connection_changed and (gateway := state.get('gateway')):
-                    gateway.revoke(camera_id=camera_id)
-            if connection_changed:
-                state['live_manager'].invalidate([camera_id])
-            if connection_changed and (supervisor := app.extensions['akealens'].get('supervisor')):
-                supervisor.credentials_changed([camera_id])
-        if connection_changed:
-            flash("Saved. Run the connection test again before recording starts.", "info")
-        else:
+                                       configured=bool(old_tapo)), 409
+        with state['camera_access_lock']:
+            if (app.current_user(refresh=True) or {}).get('role') != 'admin':
+                abort(403)
+            fresh = owned(camera_id)
+            fields = ('name', 'host', 'stream', 'username_enc', 'password_enc', 'enabled',
+                      'manually_disabled', 'inherit_local', 'inherit_tapo', 'local_profile', 'tapo_profile')
+            if (any(camera[k] != fresh[k] for k in fields) or db.camera_deletion(camera_id)
+                    or old_tapo != db.talk_secret(camera_id)):
+                abort(409)
+            for kind in ('local', 'tapo'):
+                try:
+                    p = db.profile(kind, data[f'{kind}_mode'] == 'default', data[f'{kind}_profile'])
+                except ValueError:
+                    abort(409)
+                if p and (p['password_enc'] != data['password_enc' if kind == 'local' else 'tapo_secret']
+                          or kind == 'local' and p['username_enc'] != data['username_enc']):
+                    abort(409)
+            if (connection_changed or talk_changed or data['name'] != camera['name']
+                    or any(camera[f'{kind}_profile'] != data[f'{kind}_profile']
+                           or bool(camera[f'inherit_{kind}']) != (data[f'{kind}_mode'] == 'default')
+                           for kind in ('local', 'tapo'))):
+                db.save_connection(camera_id, data, connection_changed)
+            if connection_changed or talk_changed:
+                credential_ui.revoke(state, [camera_id])
+        if not connection_changed or credential_ui.reconnect(state, [camera_id]):
             flash("camera_settings_saved", "info")
         if request.headers.get('X-Review') == 'camera':
             return dict(saved=True)
-        return redirect(f"/cameras/{camera_id}")
+        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='connection'))
 
     @app.template_global()
     def storage_forecast(camera=None):
@@ -455,7 +460,7 @@ def register(app):
     def camera_orientation(camera_id):
         owned(camera_id)
         db.set_camera_status(camera_id, ptz_inverted=int(request.form.get('ptz_inverted') == '1'))
-        return redirect(url_for('camera_view', camera_id=camera_id))
+        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='features'))
 
     @app.get("/cameras/<int:camera_id>/guide")
     @app.admin_required
@@ -463,21 +468,34 @@ def register(app):
         owned(camera_id)
         return redirect(url_for('camera_view',camera_id=camera_id)+'#network')
 
+    @app.post("/cameras/<int:camera_id>/deactivate")
+    @app.admin_required
+    def camera_deactivate(camera_id):
+        if request.form.get('confirm') != 'yes':
+            abort(400)
+        with state['camera_access_lock']:
+            if (app.current_user(refresh=True) or {}).get('role') != 'admin':
+                abort(403)
+            owned(camera_id)
+            if not db.deactivate(camera_id):
+                abort(409)
+            credential_ui.revoke(state, [camera_id])
+        if supervisor := state.get('supervisor'):
+            supervisor.deactivate(camera_id)
+        state['live_manager'].invalidate([camera_id])
+        flash('camera_disabled', 'info')
+        return redirect(url_for('camera_view', camera_id=camera_id), 303)
+
     @app.post("/cameras/<int:camera_id>/test")
     @app.admin_required
     def camera_test(camera_id):
-        camera = owned(camera_id)
-        try:
-            ctx = safe_context(camera, vault, settings, resolver=state["resolver"])
-            supervisor = state.get("supervisor")
-            evidence = supervisor.rtsp_evidence(camera, ctx) if supervisor and hasattr(supervisor, 'rtsp_evidence') else None
-            result = state["probe"](ctx, recorder_evidence=evidence) if evidence else state["probe"](ctx)
-        except UnsafeHost as err:
-            result = ProbeResult(False, False, False, f"That address is not allowed: {err}.")
-        saved = db.save_camera_check(camera, None, 'stream', result.ok,
-                                     {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
-                                      'rtsp_diagnostic': result.rtsp_diagnostic},
-                                     activation_error=None if request.form.get('setup') == '1' else result.detail or '')
+        with state['live_manager'].camera_lock(camera_id):
+            camera = owned(camera_id)
+            setup = request.form.get('setup') == '1'
+            reactivate = request.form.get('reactivate') == 'yes' and not setup
+            if db.camera_deletion(camera_id) or (camera['manually_disabled'] and not reactivate):
+                abort(409)
+            result, saved = credential_ui.check_connection(state, camera, activate=not setup, reactivate=reactivate)
         if request.form.get('setup') == '1':
             if not saved:
                 flash('setup_changed', 'warning')

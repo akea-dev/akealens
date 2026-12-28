@@ -279,6 +279,25 @@ class IntegrityTest(unittest.TestCase):
         windows = self.db._all('SELECT start,end FROM detection_windows WHERE camera=? ORDER BY id', (cid,))
         self.assertEqual([(w['start']-self.now,w['end']-self.now) for w in windows], [(-2,93),(95,111)])
 
+    def test_deliberate_deactivation_ends_coverage_obligation_at_cutoff(self):
+        first = int(self.now + 20)
+        _, samples = recording_segments(self.settings.data_dir / 'fixture', duration=2)
+        cid = self.cameras[0]
+        ctx = self.ctx(cid, queued=True)
+        self.emit(ctx, first, 'IsMotion', True)
+        self.emit(ctx, first+1, 'IsMotion', False)
+        self.db.deactivate(cid)
+        self.monitor.checkpoint(self.monitor.interrupt_camera(cid, 'reconfigure', first+2))
+        self.video_segments(ctx, first, (-2, 0), samples[0])
+        self.assertTrue(save_clip(ctx, Event(first, first+2)))
+        self.assertTrue(save_pending(ctx))
+        self.now = first + 300
+        self.monitor.reconcile()
+        result = self.monitor.report(cid, 1, 0, False)
+        self.assertEqual(result['episodes']['covered'], 1)
+        self.assertEqual(result['rows'][0]['end'], first+2)
+        self.assertFalse(self.monitor.report(cid, 1, 0, True, overview=True)['confirmed'])
+
     def test_planned_stop_preserves_expected_postroll_and_rechecks_after_restart(self):
         first = int(self.now+20)
         _, samples = recording_segments(self.settings.data_dir/'fixture', duration=2)

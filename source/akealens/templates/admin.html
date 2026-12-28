@@ -20,10 +20,7 @@
 {% endcall %}
 {% endblock %}
 {% block content %}
-<nav class="nvr-button-group" aria-label="{{ t('security') }}">
-  <a class="btn btn-primary btn-sm" aria-current="page" href="{{ url_for('admin') }}">{{ t('Users') }}</a>
-  <a class="btn btn-neutral btn-sm" href="{{ url_for('admin_roles') }}">{{ t('roles') }}</a>
-</nav>
+{% set security_tab='admin' %}{% include 'security/nav.html' %}
 <section class="nvr-page users-page">
   {% if selected %}
   <div id="manage-detail" class="manage-detail">

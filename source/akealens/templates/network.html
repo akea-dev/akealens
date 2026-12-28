@@ -1,6 +1,10 @@
 {% if network_storage is defined %}
 {% set nas = network_storage() %}
 {% set modes = {'local':'Deaktiviert','primary':'nas_primary','backup':'nas_backup','archive':'nas_archive'} %}
+{% set overflow = {
+    'backup': (t('nas_overflow_backup'), t('nas_overflow_backup_help')),
+    'archive': (t('nas_overflow_archive'), t('nas_overflow_archive_help'))
+} %}
 {% if edit_nas and not nas.host %}<p class="page-intro text-muted">{{ t("Alle Aufnahmen bleiben auf deinem lokalen System.") }}</p>{% endif %}
 {% if edit_nas or nas.host %}
 <section class="card app-card" id="nas">
@@ -17,7 +21,7 @@
     <p class="{{ 'text-muted' if nas.security.encrypted else 'alert alert-warning' }}">SMB {{ nas.security.dialect }} · {{ t('nas_secure' if nas.security.encrypted else 'nas_clear') }}</p>
   {% endif %}
   {% if nas.error %}<p role="alert" class="alert alert-warning">{{ t(nas.error) }}</p>{% endif %}
-  {% if nas.pressure %}<p class="alert alert-warning">{{ t('nas_overflow') }} · {{ t('Aktiv') }}</p>{% endif %}
+  {% if nas.pressure and nas.mode in overflow %}<p class="alert alert-warning">{{ overflow[nas.mode][0] }} · {{ t('Aktiv') }}</p>{% endif %}
   {% endif %}
   {% if edit_nas %}
   <form method="post" action="{{ url_for('storage_smb') }}" id="nas-form">
@@ -25,7 +29,7 @@
     <select class="form-control mb-3" name="mode" aria-label="{{ t('nas_title') }}">
       {% for key,label in modes.items() %}<option value="{{ key }}"{% if nas.mode == key %} selected{% endif %}>{{ t(label) }}</option>{% endfor %}
     </select>
-    <div data-nas-fields>
+    <div data-nas-fields{% if nas.mode == 'local' %} hidden{% endif %}>
       <div class="storage-details-grid">
         {% for key,label in [('host','nas_host'),('share','nas_share'),('folder','nas_folder'),('days','nas_days')] %}
         <label>{{ t(label) }}<input class="form-control" name="{{ key }}" value="{{ nas[key]|default('') }}" {% if key == 'days' %}type="number" min="1" max="36500"{% elif nas.total %}readonly{% endif %}></label>
@@ -36,7 +40,19 @@
       {% if nas.host %}<p class="text-muted">{{ t('Username') }} / {{ t('Passwort:') }} {{ t('Leave empty to keep the current one') }}</p>{% endif %}
       <div><label><input type="checkbox" name="require_encryption" value="1" {% if nas.require_encryption %}checked{% endif %}> {{ t('nas_require') }}</label>
       <input type="hidden" name="encryption_control" value="1"></div>
-      <label class="my-3"><input type="checkbox" name="overflow" {% if nas.overflow %}checked{% endif %}> {{ t('nas_overflow') }}</label>
+      <div class="my-3" data-nas-overflow{% if nas.mode not in overflow %} hidden{% endif %}>
+        <label>
+          <input type="checkbox" name="overflow" aria-describedby="nas-overflow-help"{% if nas.overflow %} checked{% endif %}>
+          {% for mode, texts in overflow.items() %}
+          <span data-overflow-mode="{{ mode }}"{% if nas.mode != mode %} hidden{% endif %}>{{ texts[0] }}</span>
+          {% endfor %}
+        </label>
+        <p class="text-muted" id="nas-overflow-help">
+          {% for mode, texts in overflow.items() %}
+          <span data-overflow-mode="{{ mode }}"{% if nas.mode != mode %} hidden{% endif %}>{{ texts[1] }}</span>
+          {% endfor %}
+        </p>
+      </div>
       <p><button class="btn btn-neutral" name="action" value="test">{{ t('nas_test') }}</button> <output role="status" data-error="{{ t('nas_offline') }}"></output></p>
     </div>
     <p class="text-muted">{{ t('nas_info') }}</p>

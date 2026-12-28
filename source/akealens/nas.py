@@ -512,6 +512,9 @@ class NetworkArchive:
             target.open('xb') as f,
         ):
             for chunk in chunks:
+                # download() checks while waiting. Also stop a continuously flowing transfer.
+                if check is not None:
+                    check()
                 if shutil.disk_usage(target.parent).free < reserve() + len(chunk):
                     raise OSError('nas_full')
                 digest.update(chunk)

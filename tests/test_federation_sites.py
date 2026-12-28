@@ -354,7 +354,7 @@ class FederationTest(unittest.TestCase):
                 "csrf_token": "test",
                 "operation": "issue",
                 "name": "Thailand",
-                "camera-1": ["archive", "live"],
+                "camera-1": ["archive", "live", "delete", "purge"],
             },
         )
         code = self.remote.pairing[0]
@@ -380,6 +380,11 @@ class FederationTest(unittest.TestCase):
         self.assertEqual(self.client.post("/settings/federation",
                                          data={"csrf_token": "test", "operation": "users"}).status_code, 400)
         self.assertEqual(self.fed.inventory(self.regular)[0]["grants"], ["archive", "live"])
+        self.assertEqual(self.fed.inventory(self.admin)[0]["grants"], ["archive", "live"])
+        site = self.remote.config["site"]
+        self.fed.db.save_role("user", "user", {site + ".1": ["live", "archive", "delete", "purge"]})
+        for role in ("user", "admin"):
+            self.assertFalse({"purge", "delete"}.intersection(self.fed.db.rights(role, 1, site)))
         self.assertEqual(self.viewer.get(self.timeline).status_code, 200)
         main = self.viewer.get("/")
         self.assertIn((self.remote.config["site"] + ".1").encode(), main.data)
@@ -447,7 +452,7 @@ class FederationTest(unittest.TestCase):
         self.assertEqual(signed(auth, raw + b" ").status_code, 403)
         self.assertEqual(signed(auth).status_code, 200)
         self.assertEqual(signed(auth).status_code, 403)
-        for cid, action in [(2, "archive"), (1, "talk"), (1, "delete"), (1, "admin")]:
+        for cid, action in [(2, "archive"), (1, "talk"), (1, "delete"), (1, "purge"), (1, "admin")]:
             with self.assertRaises(FederationError):
                 self.fed.post(peer, cid, action, {})
         self.assertNotIn(secret, json.dumps(self.fed.config))
@@ -498,6 +503,31 @@ class FederationTest(unittest.TestCase):
             self.assertFalse(self.fed.inventory(self.admin))
         self.fed.refresh(peer)
         self.assertEqual(len(self.fed.inventory(self.admin)), 1)
+
+    def test_manual_deactivation_keeps_archive_and_export_only(self):
+        self.remote.db.set_talk_secret(1, self.remote.vault.encrypt("speaker-password"))
+        peer = self.pair(("live", "talk", "archive", "ptz", "export"))
+        grant = self.remote.config["in"][self.fed.config["site"]]
+        self.clip.write_bytes(b"abcdefghijkl")
+        self.assertTrue(self.remote.edge_allowed(grant, 1, "talk"))
+        self.assertEqual(self.issuer.post("/cameras/1/deactivate", data={
+            "csrf_token": "test", "confirm": "yes"
+        }).status_code, 303)
+        # The edge must enforce the new state even before the next inventory refresh.
+        for action in ("live", "talk", "ptz", "hls"):
+            self.assertFalse(self.remote.edge_allowed(grant, 1, action))
+        with patch("akealens.live.move_camera") as move:
+            self.assertEqual(self.viewer.post(self.prefix + "/cameras/1/live/ptz", data={
+                "direction": "up", "csrf_token": "test"
+            }).status_code, 403)
+            move.assert_not_called()
+        self.fed.refresh(peer)
+        self.assertFalse(self.fed.inventory(self.admin)[0]["enabled"])
+        self.assertNotIn("speaker-password", json.dumps(self.remote.describe(grant)))
+        for suffix in ("", "?download=1"):
+            with self.client.get(self.media + suffix, headers={"Range": "bytes=1-3"}) as res:
+                self.assertEqual(res.status_code, 206)
+                self.assertEqual(res.data, b"bcd")
 
     def test_directional_control_ceiling_and_role_after_refresh(self):
         peer = self.pair()

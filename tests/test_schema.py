@@ -71,6 +71,52 @@ class SchemaTests(unittest.TestCase):
         self.assertFalse(self.store._one("SELECT 1 FROM sqlite_master WHERE name='user_camera_exclusions'"))
         self.assertFalse(self.store._all("PRAGMA foreign_key_check"))
 
+    def test_beta15_archive_viewers_keep_hide_only_and_exclusions(self):
+        with patch.object(db, 'SCHEMA_VERSION', 25):
+            self.store.migrate()
+        site = 'c' * 32
+        role = 'd' * 32
+        self.store._run('INSERT INTO camera_roles VALUES (?,?,?)', (role, 'Restricted', json.dumps({
+            'local.1': ['archive', 'export'], 'local.2': ['live'], site+'.1': ['archive']})))
+        self.store._run("UPDATE camera_roles SET policy=? WHERE role='user'", (json.dumps({
+            'local.1': ['archive'], 'local.2': [], site+'.1': ['archive']}),))
+        self.store.migrate()
+        self.store.migrate()
+        self.assertEqual(set(self.store.rights(role, 1)), {'archive', 'export', 'delete'})
+        self.assertEqual(set(self.store.rights('user', 1)), {'archive', 'delete'})
+        self.assertEqual(self.store.rights(role, 2), ('live',))
+        self.assertFalse(self.store.rights('user', 2))
+        self.assertFalse(self.store.rights(role, 3))
+        self.assertIn('delete', self.store.rights('user', 3))
+        self.assertNotIn('purge', self.store.rights('user', 3))
+        for name in ('admin', 'user', role):
+            self.assertFalse({'delete', 'purge'}.intersection(self.store.rights(name, 1, site)))
+        self.assertFalse(self.store._all('PRAGMA foreign_key_check'))
+        # A policy edit is fetched at most once, even across cameras.
+        trace = []
+        self.conn.set_trace_callback(trace.append)
+        for _ in range(5):
+            self.store.rights('user', 1)
+            self.store.rights(role, 2)
+            self.store.rights('admin', 1)
+        self.assertEqual(trace, [])
+
+    def test_legacy_snapshot_cannot_supply_new_or_remote_delete_permissions(self):
+        from akealens.roles import validate_roles
+        with patch.object(db, 'SCHEMA_VERSION', 25):
+            self.store.migrate()
+        self.store._run("UPDATE camera_roles SET policy=? WHERE role='user'", (json.dumps({
+            'local.1': ['archive', 'purge']}),))
+        with self.assertRaises(ValueError):
+            validate_roles(self.conn, 25)
+        with self.assertRaises(ValueError):
+            self.store.migrate()
+        self.assertEqual(self.versions(), [25])
+        self.store._run("UPDATE camera_roles SET policy=? WHERE role='user'", (json.dumps({
+            'f'*32+'.1': ['archive', 'delete']}),))
+        with self.assertRaises(ValueError):
+            validate_roles(self.conn, 26)
+
     def test_malformed_federation_data_rolls_back_role_upgrade(self):
         with patch.object(db, "SCHEMA_VERSION", 23):
             self.store.migrate()
@@ -133,6 +179,34 @@ class SchemaTests(unittest.TestCase):
                          motion_post_seconds=45, motion_events='IsPeople', native_audio=0))
         with self.assertRaises(sqlite3.IntegrityError):
             self.store.save_recording_options(cameras[1], {'native_audio': 2})
+
+    def test_beta15_credentials_are_independently_preserved(self):
+        from akealens.crypto import Vault
+        vault = Vault(Vault.generate_key())
+        with patch.object(db, 'SCHEMA_VERSION', 25):
+            self.store.migrate()
+        self.store._run("INSERT INTO camera_credential_defaults VALUES ('local',?,?)",
+                        (vault.encrypt('account'), vault.encrypt('original')))
+        self.store._run("INSERT INTO camera_credential_defaults VALUES ('tapo',NULL,?)",
+                        (vault.encrypt('speaker'),))
+        local = self.store.add_camera(0, 'West', 'localhost', 554, 2020, 'stream1', '', '')
+        talk = self.store.add_camera(0, 'East', 'localhost', 554, 2020, 'stream1',
+                                     vault.encrypt('other'), vault.encrypt('individual'))
+        self.store._run("UPDATE cameras SET inherit_local=1,enabled=1,status='online' WHERE id=?", (local,))
+        self.store._run("INSERT INTO camera_talk VALUES (?,?)", (local, vault.encrypt('private')))
+        self.store._run("UPDATE cameras SET inherit_tapo=1,status='stopped' WHERE id=?", (talk,))
+        self.store.migrate()
+        self.store.migrate()
+        a, b = self.store.all_cameras()
+        self.assertEqual([a['enabled'], b['enabled']], [1, 0])
+        self.assertEqual([a['status'], b['status']], ['online', 'stopped'])
+        self.assertFalse(a['manually_disabled'] or b['manually_disabled'])
+        self.assertEqual([vault.decrypt(c['password_enc']) for c in (a, b)], ['original', 'individual'])
+        self.assertEqual([vault.decrypt(self.store.talk_secret(cid)) for cid in (local, talk)], ['private', 'speaker'])
+        self.assertEqual([a['inherit_local'], b['inherit_local'], a['inherit_tapo'], b['inherit_tapo']], [1, 0, 0, 1])
+        self.assertEqual(self.store.credential_default('local')['name'], 'Default')
+        self.assertEqual(self.store.credential_default('tapo')['name'], 'Default')
+        self.assertFalse(self.store._all("PRAGMA foreign_key_check"))
 
     def test_ordered_upgrade_and_rollback(self):
         self.store.migrate()

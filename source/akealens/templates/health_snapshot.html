@@ -1,4 +1,4 @@
-{% from 'diagnostic_widgets.html' import result_icon, local_time with context %}
+{% from 'diagnostic_widgets.html' import result_icon, local_time, audio_status with context %}
 {% macro ping_rows(id, ping) %}
   <p>{{ t(ping.status) }}
     {% if ping.status == 'Deaktiviert' %}<a href="{{ url_for('setup_checks',tab='tools',_anchor='ping_history') }}">{{ t('setting_ping_history') }}</a>{% endif %}</p>
@@ -42,13 +42,7 @@
   {{ checks(health.cameras.get(id, {}).items()) }}
   {% set audio = (health.audio|default({})).get(id) %}
   {% if audio %}
-    <p><strong>{{ t('recording_audio') }}</strong> ·
-      {% if audio.format == 'native' %}MOV / G.711 A-law
-      {% elif audio.format == 'aac' %}MP4 / AAC
-      {% elif audio.format == 'missing' %}{{ t('audio_no_samples') }}
-      {% else %}{{ t('health_state_unverified') }}{% endif %}
-      {% if audio.reason %} · {{ t({'unsupported':'audio_unsupported','probe':'audio_unconfirmed','unreliable':'audio_unreliable'}[audio.reason]) }}{% endif %}
-    </p>
+    {{ audio_status(audio) }}
   {% endif %}
 {% endmacro %}
 {% macro health_block(group) %}

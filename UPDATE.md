@@ -1,23 +1,24 @@
 # Updating Akealens
 
-## Before upgrading to Beta 15
+## Before upgrading to RC1
 
-Build `26Q4.1-beta.15` migrates databases from schemas 20–24 to 25. Preserve a stopped snapshot before first start. Existing camera audio opt-ins survive, and unset preferences follow the system default of compatible AAC. See [Recording audio](docs/INSTALLATION.md#recording-audio). Older images cannot read the new schema or discover new MOV recordings. Keep newer footage separately for rollback.
+Akealens 1.0.0 build `26Q4.1-rc.1` establishes the new compatibility baseline. Use the versioned image `ghcr.io/akea-dev/akealens:v1.0.0-rc.1`. The supported transition into RC1 is from Beta 15. For Beta 7–14, prefer a fresh RC1 setup and retain the original stopped snapshot, keys and archives. If needed, rehearse an intermediate upgrade using the [Beta 15 instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.15/UPDATE.md) on an isolated copy. Recovery from those releases is not guaranteed.
 
-Review **Security → Users / Roles** after migration. Users with individual restrictions or existing site assignments may receive a custom role to preserve their access. Custom roles need explicit grants on new cameras. Review shares on the source site as well. Upgrade both ends of a federation, verify the remote inventory and check playback with a restricted account. Advanced diagnostics start off for every administrator.
+RC1 imports [configuration backups](docs/BACKUPS.md#compatible-configuration-backups) from Beta 15 (schema 25) through schema 27. Older backup files require a separate recovery attempt in Beta 15. Check roles, camera assignments and credentials before creating a replacement backup.
 
-## Before upgrading to Beta 14
+Preserve a stopped snapshot with all keys before first start. The [configuration backup](docs/BACKUPS.md) excludes videos, deployment files and proxy certificates. Store it separately and test recovery. An in-place update keeps existing identities. A configuration restore invalidates prior sessions and integration grants.
 
-Keep the stopped snapshot described below. The [configuration backup](docs/BACKUPS.md) introduced in Beta 14 excludes videos, deployment files and proxy certificates. It cannot roll an installation back to an older image. Store a copy away from the host and test recovery before relying on it.
-
-The new integrations are opt-in. Upgrade both sites before [pairing them](docs/FEDERATION.md). Install the matching [Home Assistant component](docs/HOME-ASSISTANT.md) separately and restart Home Assistant. Verify the recording profile, playback and optional controls with a non-administrator viewer. An Akealens upgrade preserves existing keys. A backup restore invalidates prior sessions and integration grants.
+- Schema 26 maps each existing local archive entitlement to the right to hide footage. Permanent deletion stays with administrators until granted explicitly. Verify custom exclusions and site limits in **Security → Roles**.
+- Schema 27 converts saved defaults into named, encrypted profiles. Individual credentials and inheritance remain independent for local access and talkback. Check **Security → Credentials** and the status of every camera. Previously stopped cameras stay stopped. Manually disabled cameras require explicit reactivation.
+- Verify the audio path, a newly published clip, archive playback and a restricted account. Repeat the capacity test if you rely on an earlier estimate. Advanced diagnostics retains each administrator's choice under **Diagnostics → Diagnostic settings**.
+- Upgrade both ends of a [Federation connection](docs/FEDERATION.md), check inventory and grants, and install the matching [Home Assistant component](docs/HOME-ASSISTANT.md).
 
 ## Independent restore check
 
-Use this checklist for Beta 7 through Beta 14 before changing the live service. Keep a protected, untouched stopped snapshot. Restore a second copy on an isolated host, including the entire data mount with SQLite sidecars, saved overrides, camera namespaces, pending clips, installation key or original external keys, and any separate archive. Restore the matching environment, time zone, Compose files and proxy configuration. Keep the copy disconnected from production cameras and SMB shares. Use an isolated copy of the SMB archive with matching encryption requirements for remote playback tests.
+Use this checklist before changing the live service. Keep a protected, untouched stopped snapshot. Restore a second copy on an isolated host, including the entire data mount with SQLite sidecars, saved overrides, camera namespaces, pending clips, installation key or original external keys, and any separate archive. Restore the matching environment, time zone, Compose files and proxy configuration. Keep the copy disconnected from production cameras and SMB shares. Use an isolated copy of the SMB archive with matching encryption requirements for remote playback tests.
 
 1. Verify the restored database with SQLite `PRAGMA quick_check`. Start the matching previous image against the working copy. Check sign-in, restricted access with a second account, settings and playback of an older clip.
-2. Stop it and repeat with a copy of the same snapshot and the candidate. Verify schema 25, credentials, restrictions and older playback. On a dedicated test camera check a newly published clip with sound. For [continuous recording](docs/INSTALLATION.md#continuous-recording), also check quiet video and a motion marker. Keep archive paths unchanged inside the container. Verify deleted recordings remain inaccessible from a regular test account after reindexing. Review ambiguous replacements as an administrator before restoring access. A replacement of the same length, or one with a pre-Beta 12 deletion marker, can stay restricted until explicitly restored.
+2. Stop it and repeat with a copy of the same snapshot and the candidate. Verify schema 27, credentials, restrictions and older playback. On a dedicated test camera check a newly published clip with sound. For [continuous recording](docs/INSTALLATION.md#continuous-recording), also check quiet video and a motion marker. Keep archive paths unchanged inside the container. Verify deleted recordings remain inaccessible from a regular test account after reindexing. Review ambiguous replacements as an administrator before restoring access. A replacement of the same length, or one with a pre-Beta 12 deletion marker, can stay restricted until explicitly restored.
 3. Stop the candidate. Preserve newly recorded media separately. Rehearse rollback with the previous image, its keys and another fresh copy of the pre-upgrade snapshot. Repeat login, permissions and playback checks. Never start an older image against a newer database as a rollback test.
 
 ## Updating a published image
@@ -26,7 +27,7 @@ Use the existing deployment directory and check the [release notes](https://gith
 
 1. Save the current Compose file, overrides, any environment files and the running image ID in a protected backup location. Keep a local copy of the old image. Confirm the actual host path mounted at `/data` and any external archive paths.
 2. Run `docker compose stop --timeout 60 akealens`. Back up the **entire stopped data directory**, including SQLite sidecars, recordings, pending files and `installation.key` if present. Include separate archive mounts. Verify that the backup can be restored before continuing.
-3. For the LAN or Traefik template, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. The target prerelease is [Beta 15](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.15).
+3. For the LAN or Traefik template, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. The target prerelease is [RC1](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1).
 4. Run the following commands and verify login, camera status, an older recording and a new event.
 
 ```sh
@@ -34,15 +35,17 @@ docker compose config --quiet && docker compose pull && docker compose up -d
 docker compose ps
 ```
 
-Beta 15 requires schema 25. Never regenerate keys to recover credentials. To roll back, stop the new service and save any newer footage separately. Restore the previous Compose files, keys, complete stopped data snapshot and matching image together. Beta 8 requires external keys and cannot read the generated key file directly.
+RC1 requires schema 27. Never regenerate keys to recover credentials. To roll back, stop the new service and save any newer footage separately. Restore the previous Compose files, keys, complete stopped data snapshot and matching image together. Beta 8 requires external keys and cannot read the generated key file directly.
 
 ## Updating the local image
 
-The independent image uses the existing Compose build context, service, ports, proxy, keys and storage. The [first public beta](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.7) already uses schema 20. Fresh installs and upgrades apply the necessary migrations atomically. Restore the stopped pre-update snapshot before starting beta.7 again. Existing schema 20 installations keep their camera namespaces, metadata, credentials and media. No manual database conversion is required. The rebuildable recording index retains existing duration entries and adds stream signatures lazily. Background indexing and the first export of older recordings may perform extra validation. A rebuilt index never changes the original media. The manual maintenance procedure also preserves files outside the scope of a configuration backup.
+Keep the existing Compose build context, service, ports, proxy, keys and storage. Migrations run atomically. Keep camera namespaces and archive mounts unchanged.
+
+The rebuildable recording index retains existing duration entries and adds stream signatures lazily. Background indexing and the first export of older recordings may perform extra validation. A rebuilt index never changes the original media. The manual maintenance procedure also preserves files outside the scope of a configuration backup.
 
 ## Supported installations
 
-Compatibility starts with Akealens 1.0.0 build 26Q4.1-beta.7 in this repository. Use the [stopped snapshot procedure](#before-changing-the-running-service) before updating. If startup reports an unsupported or unversioned database, verify the data mount and the version that created it. Keep the original database and archive together. Never change the schema number by hand. Internal pre-import schemas have no direct upgrade path here.
+Ongoing compatibility starts at 1.0.0 RC1, including accounts, archives, permissions, profiles and pending work. Use the [stopped snapshot procedure](#before-changing-the-running-service) before updating. If startup reports an unsupported or unversioned database, verify the data mount and the version that created it. Keep the original database and archive together. Never change the schema number by hand. Internal pre-import schemas have no direct upgrade path here.
 
 ## Settings and storage
 
@@ -143,7 +146,7 @@ cp -a "$data" "$post/data"
 docker tag "$(cat "$backup/rollback-tag")" akealens:local
 ```
 
-For a rollback from Beta 14, use the matching stopped pre-upgrade snapshot even when the schema number is unchanged. Releases before Beta 12 cannot interpret the new recording policy, active recording journals and deletion identities reliably. Copy the snapshot into a **new** working directory. Point the production Compose mounts at those working copies, restore matching environment files and keys, and recreate the single service with the tagged old image. Keep the original post-upgrade tree intact. Reconcile newer recordings separately before retiring either copy. Check pending camera deletions before rollback.
+For a rollback from RC1, use the matching stopped pre-upgrade snapshot even when the schema number is unchanged. Releases before Beta 12 cannot interpret the new recording policy, active recording journals and deletion identities reliably. Copy the snapshot into a **new** working directory. Point the production Compose mounts at those working copies, restore matching environment files and keys, and recreate the single service with the tagged old image. Keep the original post-upgrade tree intact. Reconcile newer recordings separately before retiring either copy. Check pending camera deletions before rollback.
 
 **Privacy on rollback:** verify previously deleted clips with a regular account after reindexing, including direct media access, previews and exports. An older snapshot can predate a deletion. Earlier images can lose deletion state on file-level restores. Keep access restricted until the archive is reconciled. Shared-host configuration also needs the matching version, proxy files and secrets. Close WAN forwards before reverting the application or proxies.
 

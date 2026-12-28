@@ -36,6 +36,7 @@
     el('rows').replaceChildren();
     el('page').textContent=el('total').textContent='';
     el('visible').checked=el('visible').indeterminate=false;
+    el('manage').hidden=el('mixed').hidden=true;
     for(const id of ['manage','prev','next','visible','all','none','sort'])el(id).disabled=true;
   }
   function render(data) {
@@ -45,6 +46,9 @@
     el('prev').disabled=!page;
     el('next').disabled=(page+1)*limit>=count;
     el('manage').disabled=el('none').disabled=!data.count;
+    el('manage').hidden=!data.actions.length;
+    el('mixed').hidden=!data.count || !!data.actions.length;
+    el('manage').textContent=data.actions.length>1?window.akealensT('recording_actions'):root.dataset.manage;
     el('visible').disabled=el('all').disabled=!rows.length;
     el('sort').disabled=false;
     el('page').textContent=(count?page*limit+1:0)+'–'+(page*limit+rows.length)+' / '+number(count);
@@ -67,7 +71,7 @@
       const trash=element('button','','btn btn-sm btn-neutral');
       trash.append(element('span',form.elements.deleted?.checked?'restore':'delete','mi'));
       trash.setAttribute('aria-label',root.dataset.manage+' · '+row.name);
-      trash.onclick=()=>manage(row.id);
+      trash.onclick=()=>manage(row.id,row.actions);
       buttons.append(play);
       if(row.export!==false)buttons.append(link);
       if (row.export!==false && row.url.endsWith('.mov')) {
@@ -77,7 +81,7 @@
         mp4.download='';
         buttons.append(mp4);
       }
-      buttons.append(trash);
+      if(row.actions.length)buttons.append(trash);
       card.append(label,buttons);entry.append(check,card);el('rows').append(entry);
     }
   }
@@ -106,41 +110,48 @@
   el('visible').onchange=e=>select(state.rows.map(r=>r.id),e.target.checked);
   el('all').onclick=()=>select('all',true);
   el('none').onclick=()=>select('all',false);
-  el('manage').onclick=()=>manage();
-  function manage(id){
+  el('manage').onclick=()=>manage(undefined,state.actions);
+  function manage(id,methods){
+    if(!methods.length || busy)return;
     single=id;ticket=null;
+    const choice=methods.length>1;
+    el('title').textContent=choice?window.akealensT('recording_actions'):root.dataset.manage;
+    el('scope-help').hidden=!choice;
     el('apply').hidden=true;
-    el('choices').hidden=false;
+    el('choices').hidden=!choice;
     el('warning').textContent=el('summary').textContent='';
     el('scope').replaceChildren();
-    if(el('danger')){
-      el('danger').hidden=true;
-      el('danger').querySelector('input').checked=false;
-    }
+    el('danger').hidden=true;
+    el('danger').querySelector('input').checked=false;
     for(const b of dialog.querySelectorAll('[data-choice]')){
-      b.hidden=b.dataset.choice===(form.elements.deleted?.checked?'delete':'restore');
+      b.hidden=!methods.includes(b.dataset.choice);
     }
     dialog.showModal();
+    if(!choice)prepare(methods[0],false);
   }
   el('cancel').onclick=()=>dialog.close();
   dialog.onclose=()=>{if(ticket&&!busy)run(async()=>render(await api('cancel')));ticket=null;};
-  for(const b of dialog.querySelectorAll('[data-choice]'))b.onclick=()=>run(async()=>{
-    action=b.dataset.choice;
+  for(const b of dialog.querySelectorAll('[data-choice]'))b.onclick=()=>prepare(b.dataset.choice,true);
+  function prepare(method,choice){return run(async()=>{
+    action=method;
     const preview=await api('prepare',{action,id:single});
+    if(!dialog.open)return;
     ticket=preview.ticket;
     el('choices').hidden=true;
     el('summary').textContent=total(preview);
-    el('warning').textContent=b.dataset.warning;
+    const softOnly=action==='delete'&&!choice;
+    const warning=softOnly?(preview.count>1?'files_confirm_delete':'recording_user_confirm'):'recording_confirm_'+action;
+    el('warning').textContent=action==='purge'?'':window.akealensT(warning);
     for(const s of preview.scope)el('scope').append(element('li',s.camera+' · '+s.count+' · '+s.start+' – '+s.end));
-    if(el('danger'))el('danger').hidden=action!=='purge';
+    el('danger').hidden=action!=='purge';
     el('apply').hidden=false;
-    el('apply').textContent=b.textContent;
+    el('apply').textContent=window.akealensT(softOnly?'recording_user_delete':'recording_'+action);
     el('apply').disabled=action==='purge';
     requestAnimationFrame(()=>el('cancel').focus());
-  });
-  if(el('danger'))el('danger').onchange=e=>{el('apply').disabled=!e.target.checked;};
+  });}
+  el('danger').onchange=e=>{el('apply').disabled=!e.target.checked;};
   el('apply').onclick=()=>run(async()=>{
-    const permanent=!!el('danger')?.querySelector('input').checked;
+    const permanent=el('danger').querySelector('input').checked;
     let next=ticket;ticket=null;
     dialog.close();
     while(next){

@@ -11,7 +11,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .roles import RoleStore, migrate as _camera_roles
+from .credential_profiles import CredentialStore, PROFILE_VERSION, migrate as _camera_profiles
+from .roles import RoleStore, migrate as _camera_roles, migrate_deletion_rights
 
 BASE_VERSION = 20
 # Each key is the target version. Steps use execute(), never commit or executescript.
@@ -42,7 +43,7 @@ def _advanced_diagnostics(conn):
 
 
 MIGRATIONS = {21: _camera_recording, 22: _native_audio, 23: _audio_preferences, 24: _camera_roles,
-              25: _advanced_diagnostics}
+              25: _advanced_diagnostics, 26: migrate_deletion_rights, PROFILE_VERSION: _camera_profiles}
 SCHEMA_VERSION = BASE_VERSION + len(MIGRATIONS)
 
 SCHEMA = """
@@ -243,7 +244,7 @@ class MediaAccess:
         return not self.cancelled.is_set() and time.time() < self.expires
 
 
-class Database(RoleStore):
+class Database(RoleStore, CredentialStore):
     def __init__(self, path):
         self.path = str(path)
         if self.path != ":memory:":
@@ -478,17 +479,26 @@ class Database(RoleStore):
     # ----- cameras -----
 
     def add_camera(self, user_id, name, host, port, onvif_port, stream, username_enc, password_enc, *,
-                   inherit_local=False, inherit_tapo=False, tapo_secret=None):
-        with self._lock, self._conn:
-            self._conn.execute('BEGIN IMMEDIATE')
-            if (inherit_local and not self.credential_default('local')) or (inherit_tapo and not self.credential_default('tapo')):
-                raise ValueError('credential_defaults_missing')
+                   inherit_local=False, inherit_tapo=False, tapo_secret=None, local_profile=None,
+                   tapo_profile=None, save_local_default=False, save_tapo_default=False):
+        with self.profile_transaction():
+            if save_local_default:
+                self._first_default('local', username_enc, password_enc)
+                inherit_local = True
+            if save_tapo_default:
+                self._first_default('tapo', None, tapo_secret)
+                inherit_tapo = True
+            local = self.profile('local', inherit_local, local_profile)
+            tapo = self.profile('tapo', inherit_tapo, tapo_profile)
             cursor = self._conn.execute(
                 "INSERT INTO cameras (user_id, name, host, port, onvif_port, stream, username_enc, password_enc, "
                 "created_at, inherit_local, inherit_tapo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (user_id, name, host, port, onvif_port, stream, '' if inherit_local else username_enc,
-                 '' if inherit_local else password_enc, time.time(), int(inherit_local), int(inherit_tapo)))
-            if tapo_secret and not inherit_tapo:
+                (user_id, name, host, port, onvif_port, stream, '' if local else username_enc,
+                 '' if local else password_enc, time.time(), int(inherit_local), int(inherit_tapo)))
+            if local_profile or tapo_profile:
+                self._conn.execute("UPDATE cameras SET local_profile=?,tapo_profile=? WHERE id=?",
+                                   (local_profile, tapo_profile, cursor.lastrowid))
+            if tapo_secret and not tapo:
                 self._conn.execute('INSERT INTO camera_talk VALUES (?,?)', (cursor.lastrowid, tapo_secret))
             return cursor.lastrowid
 
@@ -504,57 +514,6 @@ class Database(RoleStore):
 
     def clear_tapo_auth_state(self, host):
         self._run('DELETE FROM tapo_auth_state WHERE host=?', (host,))
-
-    def credential_default(self, kind):
-        return self._one('SELECT username_enc,password_enc FROM camera_credential_defaults WHERE kind=?', (kind,))
-
-    def inherited_camera_names(self, kind):
-        if kind not in ('local', 'tapo'):
-            raise ValueError('invalid credentials kind')
-        return self._all(f'SELECT id,name FROM cameras WHERE inherit_{kind}=1 ORDER BY name,id')
-
-    def change_credential_default(self, kind, username_enc, secret, source, expected, *, vault=None):
-        if kind not in ('local', 'tapo'):
-            raise ValueError('invalid credentials kind')
-        with self._lock, self._conn:
-            self._conn.execute('BEGIN IMMEDIATE')
-            if {row['id'] for row in self.inherited_camera_names(kind)} != expected:
-                raise ValueError('credential_defaults_affected_changed')
-            previous = self.credential_default(kind) or {}
-            if source is not None:
-                camera = self.camera_by_id(source)
-                if not camera or camera[f'inherit_{kind}'] or self.camera_deletion(source):
-                    raise ValueError('credential_defaults_missing')
-                username_enc = camera['username_enc'] if kind == 'local' else None
-                secret = camera['password_enc'] if kind == 'local' else self.talk_secret(source)
-                if not secret or (kind == 'local' and not username_enc):
-                    raise ValueError('credential_defaults_missing')
-            else:
-                username_enc = username_enc or previous.get('username_enc')
-                secret = secret or previous.get('password_enc')
-            if not secret or (kind == 'local' and not username_enc):
-                raise ValueError('credential_defaults_missing')
-            # Fernet tokens are randomized. Compare effective credentials inside
-            # the same transaction, including credentials copied from a camera.
-            if previous and vault is not None:
-                from .crypto import VaultError
-                try:
-                    if ((kind == 'tapo' or vault.decrypt(username_enc) == vault.decrypt(previous['username_enc']))
-                            and vault.decrypt(secret) == vault.decrypt(previous['password_enc'])):
-                        return False
-                except VaultError:
-                    # Allow replacement of damaged defaults, requiring a fresh test.
-                    pass
-            self._conn.execute('INSERT INTO camera_credential_defaults VALUES (?,?,?) '
-                               'ON CONFLICT(kind) DO UPDATE SET username_enc=excluded.username_enc, '
-                               'password_enc=excluded.password_enc', (kind, username_enc, secret))
-
-            if kind == 'local' and (username_enc, secret) != (
-                    previous.get('username_enc'), previous.get('password_enc')):
-                self._conn.execute("""UPDATE cameras SET enabled=0, status='changed'
-                                      WHERE inherit_local=1 AND id NOT IN (SELECT camera_id FROM camera_deletions)""")
-
-            return True
 
     def recording_options(self, camera_id):
         # Publish a new dictionary only after commit. No SQL on the ONVIF path.
@@ -579,12 +538,10 @@ class Database(RoleStore):
     def _effective_cameras(self, sql, params=()):
         with self._lock:
             cameras = self._all(sql, params)
-            if any(camera['inherit_local'] for camera in cameras):
-                local = self.credential_default('local') or {'username_enc': '', 'password_enc': ''}
-                for camera in cameras:
-                    if camera['inherit_local']:
-                        camera.update(local)
             for camera in cameras:
+                local = self.profile('local', camera['inherit_local'], camera['local_profile'])
+                if local:
+                    camera.update(username_enc=local['username_enc'], password_enc=local['password_enc'])
                 camera['recording'] = self.recording_options(camera['id'])
             return cameras
 
@@ -617,9 +574,9 @@ class Database(RoleStore):
         row = self._one('SELECT s.expires,u.role ' + self._CAMERA_USER + '''
             JOIN login_sessions s ON s.user_id=u.id AND s.auth_version=u.auth_version
             ''' + self._CAMERA_ACCESS + '''
-            AND c.id=? AND s.id=? AND s.expires>?
+            AND c.id=? AND s.id=? AND s.expires>? AND (? OR c.manually_disabled=0)
             AND NOT EXISTS (SELECT 1 FROM camera_deletions d WHERE d.camera_id=c.id)''',
-            (user_id, camera_id, session_id, time.time()))
+            (user_id, camera_id, session_id, time.time(), action in ('archive', 'export')))
         return row['expires'] if row and action in self.rights(row['role'], camera_id) else None
 
     def session_can_view_camera(self, user_id, camera_id, session_id):
@@ -707,7 +664,9 @@ class Database(RoleStore):
         if unknown or not fields:
             raise ValueError(f"cannot set camera fields: {sorted(unknown) or 'none given'}")
         assignments = ", ".join(f"{name} = ?" for name in fields)
-        self._run(f"UPDATE cameras SET {assignments} WHERE id = ? AND id NOT IN (SELECT camera_id FROM camera_deletions)", (*fields.values(), camera_id))
+        guard = " AND manually_disabled=0" if "status" in fields or "enabled" in fields else ""
+        self._run(f"UPDATE cameras SET {assignments} WHERE id = ? AND id NOT IN (SELECT camera_id FROM camera_deletions){guard}",
+                  (*fields.values(), camera_id))
 
     def read_turn_checks(self):
         row = self._one("SELECT value FROM application_meta WHERE key='turn_checks'")
@@ -718,22 +677,37 @@ class Database(RoleStore):
                   (json.dumps(record),))
 
     def talk_secret(self, camera_id):
-        row = self._one("""
-            SELECT CASE WHEN c.inherit_tapo=1 THEN d.password_enc ELSE t.secret_enc END AS secret_enc
-            FROM cameras c LEFT JOIN camera_talk t ON t.camera_id=c.id
-            LEFT JOIN camera_credential_defaults d ON d.kind='tapo' WHERE c.id=?
-            """, (camera_id,))
-        return row['secret_enc'] if row else None
+        with self._lock:
+            row = self._one("""SELECT inherit_tapo,tapo_profile,secret_enc FROM cameras
+                               LEFT JOIN camera_talk ON camera_id=id WHERE id=?""", (camera_id,))
+            if row:
+                p = self.profile('tapo', row['inherit_tapo'], row['tapo_profile'])
+                return p['password_enc'] if p else row['secret_enc']
 
-    def _set_talk_secret(self, camera_id, secret, inherit=False):
-        if inherit and not self.credential_default('tapo'):
-            raise ValueError('credential_defaults_missing')
-        self._conn.execute('UPDATE cameras SET inherit_tapo=? WHERE id=?', (int(inherit), camera_id))
-        if inherit or secret is None:
+    def _set_talk_secret(self, camera_id, secret, inherit=False, profile_id=None):
+        p = self.profile('tapo', inherit, profile_id)
+        self._conn.execute('UPDATE cameras SET inherit_tapo=?,tapo_profile=? WHERE id=?',
+                           (int(inherit), profile_id, camera_id))
+        if p or secret is None:
             self._conn.execute('DELETE FROM camera_talk WHERE camera_id=?', (camera_id,))
         else:
             self._conn.execute('INSERT INTO camera_talk(camera_id,secret_enc) VALUES (?,?) '
                                'ON CONFLICT(camera_id) DO UPDATE SET secret_enc=excluded.secret_enc', (camera_id, secret))
+
+    def save_connection(self, camera_id, data, require_check):
+        with self._lock, self._conn:
+            self._conn.execute('BEGIN IMMEDIATE')
+            if self.camera_deletion(camera_id):
+                raise ValueError('deletion_pending')
+            inherit = data['local_mode'] == 'default'
+            shared = self.profile('local', inherit, data['local_profile'])
+            self._conn.execute("""UPDATE cameras SET name=?,host=?,stream=?,inherit_local=?,local_profile=?,
+                                username_enc=?,password_enc=? WHERE id=?""",
+                               (data['name'], data['host'], data['stream'], int(inherit), data['local_profile'],
+                                '' if shared else data['username_enc'], '' if shared else data['password_enc'], camera_id))
+            self._set_talk_secret(camera_id, data['tapo_secret'], data['tapo_mode'] == 'default', data['tapo_profile'])
+            if require_check:
+                self.require_check(camera_id)
 
     def set_talk_secret(self, camera_id, secret, inherit=False):
         with self._lock, self._conn:
@@ -762,13 +736,15 @@ class Database(RoleStore):
                 stale[kind] = row['tested_at']
         return checks
 
-    def save_camera_check(self, camera, secret, kind, ok, data, replacement=None, *, activation_error=None):
+    def save_camera_check(self, camera, secret, kind, ok, data, replacement=None, *, activation_error=None, reactivate=False):
         camera_id = camera['id']
         fingerprint = self.check_fingerprint(camera, secret, kind)
         with self._lock, self._conn:
             self._conn.execute('BEGIN IMMEDIATE')
             current = self.camera_by_id(camera_id)
-            if not current or self.camera_deletion(camera_id):
+            if (not current or self.camera_deletion(camera_id)
+                    or current['manually_disabled'] != camera['manually_disabled']
+                    or (current['manually_disabled'] and not reactivate)):
                 return False
             if self.check_fingerprint(current, self.talk_secret(camera_id), kind) != fingerprint:
                 return False
@@ -779,10 +755,14 @@ class Database(RoleStore):
                 fingerprint = self.check_fingerprint(camera, replacement, kind)
             self._conn.execute('INSERT OR REPLACE INTO camera_checks VALUES (?,?,?,?,?,?)',
                                (camera_id, kind, fingerprint, time.time(), int(ok), json.dumps(data)))
-            # Only the explicit connection test can activate a previously inactive camera.
             if kind == 'stream' and activation_error is not None and not current['enabled'] and not camera['enabled']:
-                self.set_camera_status(camera_id, enabled=int(ok), status='ready' if ok else 'unreachable',
-                                       last_error=None if ok else activation_error[:300])
+                if ok:
+                    self._conn.execute("""UPDATE cameras SET enabled=1,manually_disabled=0,resume_after_check=0,
+                                         status='ready',last_error=NULL WHERE id=?""", (camera_id,))
+                else:
+                    self._conn.execute("""UPDATE cameras SET status=CASE WHEN manually_disabled=1 THEN 'disabled'
+                                         ELSE 'unreachable' END,last_error=? WHERE id=?""",
+                                       (activation_error[:300], camera_id))
             return True
 
     def camera_count(self):

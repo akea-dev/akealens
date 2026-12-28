@@ -2,12 +2,17 @@
   const form = document.getElementById('nas-form');
   const fields = form.elements;
   const output = form.querySelector('output');
+  const overflow = form.querySelector('[data-nas-overflow]');
+  const descriptions = overflow.querySelectorAll('[data-overflow-mode]');
   function update() {
-    form.querySelector('[data-nas-fields]').hidden = fields.mode.value === 'local';
-    fields.overflow.parentElement.hidden = fields.mode.value === 'primary';
+    const mode = fields.mode.value;
+    form.querySelector('[data-nas-fields]').hidden = mode === 'local';
+    overflow.hidden = mode !== 'backup' && mode !== 'archive';
+    for (const text of descriptions) text.hidden = text.dataset.overflowMode !== mode;
     output.textContent = '';
   }
-  form.addEventListener('input', update);
+  fields.mode.addEventListener('change', update);
+  form.addEventListener('input', () => { output.textContent = ''; });
   update();
   form.addEventListener('submit', async event => {
     if (event.submitter?.value !== 'test') return;

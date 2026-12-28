@@ -11,6 +11,21 @@ from recording_buffer import MIB, MemoryBudget, benchmark_headroom, memory_const
 
 
 class AdaptiveMemoryTest(unittest.TestCase):
+    def test_sizing_is_explicit_and_preserves_production_and_cgroup_reserves(self):
+        settings = SimpleNamespace(ram_buffer_enabled=True, ram_buffer_mib=250, size_ram=True)
+        stats = SimpleNamespace(f_flag=0, f_blocks=2048, f_bavail=2000, f_bfree=2000, f_frsize=MIB)
+        with TemporaryDirectory() as folder, patch("recording_buffer.os.statvfs", return_value=stats):
+            budget = MemoryBudget(settings, Path(folder), mounted=lambda _: True, benchmark=True,
+                                  constraints=lambda: [('linux', 4096*MIB, 3072*MIB),
+                                                       ('cgroup', 1024*MIB, 800*MIB)])
+            budget.register('simulated')
+            self.assertEqual(budget.snapshot()['effective'], (800-160-250-32)*MIB)
+            self.assertIsNone(budget.allocate('simulated', 300*MIB))
+            self.assertEqual(budget.allocate('simulated', 60*MIB), 'memory_pressure')
+            self.assertEqual(settings.ram_buffer_mib, 250)
+            settings.ram_buffer_enabled = False
+            self.assertEqual(budget.allocate('simulated', MIB), 'disabled')
+
     def test_host_and_cgroup_reserves_are_applied_separately(self):
         room, evidence = benchmark_headroom([("linux", 8192*MIB, 800*MIB),
                                               ("cgroup", 1024*MIB, 700*MIB)])
@@ -27,18 +42,22 @@ class AdaptiveMemoryTest(unittest.TestCase):
         with TemporaryDirectory() as folder:
             budget = MemoryBudget(settings, Path(folder), mounted=lambda _: True,
                                   benchmark=True, constraints=lambda: sources)
-            stats = SimpleNamespace(f_flag=0, f_blocks=731, f_bavail=210, f_bfree=210, f_frsize=MIB)
+            stats = SimpleNamespace(f_flag=0, f_blocks=230, f_bavail=210, f_bfree=210, f_frsize=MIB)
             budget.register("test")
             with patch("recording_buffer.os.statvfs", return_value=stats):
                 self.assertIsNone(budget.allocate("test", 64*MIB))
-                self.assertEqual(budget.allocate("test", 50*MIB), "mount_full")
-                self.assertEqual(budget.snapshot()["mount_capacity"], 731*MIB)
-                budget.fallback("mount_full")
+                self.assertEqual(budget.allocate("test", 50*MIB), "budget")
+                self.assertEqual(budget.snapshot()["mount_capacity"], 230*MIB)
+                self.assertEqual(budget.snapshot()["effective"], 80*MIB)
+                budget.fallback("budget")
                 budget.release("test", 48*MIB)
                 budget.reset_observation()
                 fresh = budget.snapshot()
                 self.assertEqual((fresh["used"], fresh["peak"], fresh["fallbacks"]), (16*MIB, 16*MIB, 0))
                 self.assertEqual(budget.owners["test"], 16*MIB)
+                stats.f_bavail = 110
+                budget.last_sample = float("-inf")
+                self.assertEqual(budget.allocate("test", 12*MIB), "mount_full")
                 sources.clear()
                 budget.last_sample = float("-inf")
                 self.assertEqual(budget.allocate("test", MIB), "memory_unknown")

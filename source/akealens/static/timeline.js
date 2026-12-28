@@ -348,6 +348,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   const selection = () => $('camera').selectedOptions[0].dataset;
   const permitted = key => !selection().grants || selection().grants.split(' ').includes(key);
+  const playbackGrants = value => (value || '').split(' ').filter(k=>k!=='delete' && k!=='purge').join(' ');
   let localQuality=$('quality').value;
   function cameraTools(){
     const selected=selection();
@@ -387,10 +388,14 @@ document.addEventListener('DOMContentLoaded', () => {
   function selectedOffline(){
     return disabledCamera() || $('camera').selectedOptions[0].dataset.offline==='1';
   }
+  function inactiveLabel(){
+    const status = $('camera').selectedOptions[0].dataset.status;
+    return {disabled:'camera_disabled', changed:'camera_changed', new:'camera_unconfigured'}[status] || 'Nicht aktiv';
+  }
   function waitForCamera(){
     stopLive();
     waitingForCamera=true;
-    placeholder(window.akealensT(disabledCamera()?'Nicht aktiv':'camera_offline'),$('camera-title').textContent);
+    placeholder(window.akealensT(disabledCamera()?inactiveLabel():'camera_offline'),$('camera-title').textContent);
     $('live-stop').disabled=false;
     message('');
   }
@@ -408,6 +413,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if(mode!=='live'||!liveWanted||document.hidden)return;
     if(selectedOffline()){
       if(liveActive && (disabledCamera() || !['webrtc','hls'].includes(liveTransport)))waitForCamera();
+      else if(waitingForCamera && disabledCamera())$('empty-title').textContent=window.akealensT(inactiveLabel());
     }else if(waitingForCamera)startLive(false);
   }
   // A blocked audible autoplay should still leave a usable picture.
@@ -946,8 +952,14 @@ document.addEventListener('DOMContentLoaded', () => {
   function playableEvents() { return currentEvents().filter(e=>!e.sequence_duplicate&&!e.deleted&&!failedClips.has(e.url)); }
   const actionDialog=$('recording-dialog');
   let actionBusy=false, actionItem=null;
+  function recordingMethods(item) {
+    if(selection().site)return [];
+    if(item.deleted)return admin?['restore','purge']:[];
+    const grants=selection().grants?.split(' ') || [];
+    return ['delete','purge'].filter(action=>grants.includes(action));
+  }
   function actionable(item) {
-    return !selection().site && !!(item?.action_url && (!item.episode || item.closed) && item.identity && (admin || !item.deleted));
+    return !!(item?.action_url && (!item.episode || item.closed) && item.identity && recordingMethods(item).length);
   }
   function updateRecordingActions(item) {
     $('recording-trash').hidden=mode!=='archive'||!actionable(item);
@@ -958,19 +970,21 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   async function openRecordingActions(item, player=false) {
     if(actionBusy||!actionable(item)||actionDialog.open)return;
-    actionItem={recording:item,player};
+    const methods=recordingMethods(item);
+    actionItem={recording:item,player,methods};
     if(player)video.pause();
-    $('recording-dialog-title').textContent=window.akealensT(admin?'recording_actions':'recording_user_delete');
-    $('recording-dialog-note').textContent=window.akealensT(admin?(item.deleted?'recording_confirm_restore':'recording_confirm_delete'):'recording_user_confirm');
-    $('recording-delete').hidden=!!item.deleted;
-    if(admin){
-      $('recording-restore').hidden=!item.deleted;
-      $('recording-purge').hidden=false;
-      $('recording-purge-confirm').hidden=true;
-    }
+    const choice=methods.length>1;
+    $('recording-dialog-title').textContent=window.akealensT(choice?'recording_actions':'recording_user_delete');
+    $('recording-dialog-note').textContent=window.akealensT(choice?(item.deleted?'recording_confirm_restore':'recording_confirm_delete'):'recording_user_confirm');
+    $('recording-delete').textContent=window.akealensT(choice?'recording_delete':'recording_user_delete');
+    $('recording-delete').hidden=!methods.includes('delete');
+    if(admin)$('recording-restore').hidden=!methods.includes('restore');
+    $('recording-purge').hidden=!methods.includes('purge');
+    $('recording-purge-confirm').hidden=true;
     const selection=actionItem;
-    const buttons=['delete','restore','purge'].map(key=>$('recording-'+key)).filter(Boolean);
+    const buttons=['delete','restore','purge','purge-confirm'].map(key=>$('recording-'+key)).filter(Boolean);
     buttons.forEach(button=>button.disabled=true);
+    if(!choice && methods.includes('purge'))confirmPurge();
     const scope=$('recording-scope');
     scope.textContent='…';
     actionDialog.showModal();
@@ -981,23 +995,24 @@ document.addEventListener('DOMContentLoaded', () => {
         body:JSON.stringify({action:'scope',identity:item.identity,episode:item.episode})});
       if(!response.ok || response.redirected)throw Error();
       const details=await response.json();
-      if(!details.token)throw Error();
+      if(!details.token || !Array.isArray(details.actions) || details.actions.length!==methods.length ||
+         !methods.every(method=>details.actions.includes(method)))throw Error();
       if(actionItem!==selection || !actionDialog.open)return;
       selection.token=details.token;
       const range=details.start?(details.approximate?'≈ ':'')+details.start+' – '+details.end:
         details.title+' · '+window.akealensT('integrity_unknown');
-      scope.textContent=details.camera+' · '+range+(admin?' · '+details.count+' × MP4':'');
+      scope.textContent=details.camera+' · '+range+' · × '+details.count;
       buttons.forEach(button=>button.disabled=false);
     } catch {
       if(actionItem===selection)scope.textContent=window.akealensT('recording_action_failed');
     }
   }
   function confirmPurge() {
-    if(!admin||!actionItem)return;
+    if(!actionItem?.methods.includes('purge'))return;
     $('recording-dialog-title').textContent=window.akealensT('recording_purge');
     $('recording-dialog-note').textContent=window.akealensT('recording_confirm_purge');
     $('recording-delete').hidden=true;
-    $('recording-restore').hidden=true;
+    if(admin)$('recording-restore').hidden=true;
     $('recording-purge').hidden=true;
     $('recording-purge-confirm').hidden=false;
     $('recording-cancel').focus();
@@ -1006,7 +1021,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const item=actionItem?.recording;
     if(actionBusy||!actionItem?.token||!actionable(item)||!actionDialog.open)return;
     const token=actionItem.token;
-    if(action==='purge'&&(!admin||$('recording-purge-confirm').hidden))return;
+    if(!actionItem.methods.includes(action) || !recordingMethods(item).includes(action))return;
+    if(action==='purge'&&$('recording-purge-confirm').hidden)return;
     if(action==='restore'&&(!admin||!item.deleted))return;
     if(action==='delete'&&item.deleted)return;
     actionBusy=true;actionDialog.close();
@@ -1386,7 +1402,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('calendar').replaceChildren(frag);
   }
   function renderCameraStatus() {
-    $('camera-title').textContent=data.camera.name;const online=data.camera.status==='online'&&data.camera.enabled;$('camera-status').textContent=online?window.akealensT('Online'):data.camera.enabled?window.akealensT(data.camera.status):window.akealensT('Nicht aktiv');$('camera-status').classList.toggle('online',online);
+    $('camera-title').textContent=data.camera.name;const online=data.camera.status==='online'&&data.camera.enabled;$('camera-status').textContent=online?window.akealensT('Online'):data.camera.enabled?window.akealensT(data.camera.status):window.akealensT(inactiveLabel());$('camera-status').classList.toggle('online',online);
     const recorder = data.camera.recorder;
     const badge = $('recorder-status');
     if (badge) {
@@ -1463,13 +1479,22 @@ document.addEventListener('DOMContentLoaded', () => {
       if(!selection().site && Array.isArray(fresh.camera.grants)){
         const grants=fresh.camera.grants.join(' ');
         if(selection().grants!==grants){
+          const changedPlayback=playbackGrants(selection().grants)!==playbackGrants(grants);
           selection().grants=grants;
-          $('camera').dispatchEvent(new Event('change'));
-          return;
+          if(changedPlayback){
+            $('camera').dispatchEvent(new Event('change'));
+            return;
+          }
+          // A deletion-only change invalidates confirmations but must not
+          // disconnect a live viewer or move the archive playhead.
+          if(actionDialog.open)actionDialog.close();
+          updateRecordingActions(selected||unplacedSelected);
+          if(data)renderEvents();
         }
       }
       if(typeof fresh.camera.enabled==='boolean'){
         $('camera').selectedOptions[0].dataset.enabled=fresh.camera.enabled?'1':'0';
+        $('camera').selectedOptions[0].dataset.status=fresh.camera.status || '';
       }
       updateOutages(fresh.camera.offline_ids||[]);
       pathChanged(fresh.remote_access,revision);

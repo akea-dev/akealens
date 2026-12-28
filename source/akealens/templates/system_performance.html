@@ -6,7 +6,8 @@
 {% set recommended = run.recommended if valid else none %}
 {% set overview = t('capacity_stale') if run and run.stale and not capacity.active else (recommended if recommended is not none else outcome) %}
 {% set lower = valid and run.bound == 'lower' %}
-{% set ram_dependency = valid and run.ram_recommendation is defined and run.ram_recommendation.depends_on_ram %}
+{% set ram_dependency = run and not capacity.active and not run.stale and run.status in ('completed', 'capacity_reached')
+                         and run.ram_recommendation and run.ram_recommendation.depends_on_ram %}
 {% if capacity.active %}
   {% set headline, tone, icon, note = 'ui_capacity_running', 'neutral', 'timelapse', none %}
 {% elif not run %}
@@ -42,6 +43,15 @@
         {% from 'setting_help.html' import info with context %}
         {{ t(headline, count=assessment.additional) }} {{ info('capacity',t('capacity_how')) }}
       </h2>
+      {% if run and run.size_ram %}<strong>{{ t('capacity_sizing_run') }}</strong>{% endif %}
+      {% if ram_dependency %}
+        <div class="alert alert-warning mb-0" role="note">
+          {{ t('capacity_ram_dependency') }}
+          {% if run.ram_recommendation.suggested is number %}
+            {{ t('capacity_ram_suggestion', current=run.ram_recommendation.configured, suggested=run.ram_recommendation.suggested) }}
+          {% endif %}
+        </div>
+      {% endif %}
       {% if note %}<p>{{ t(note) }}</p>{% endif %}
       {% if run and run.stale and not capacity.active and run.legacy %}<p class="diagnostic-note">{{ t('capacity_legacy') }}</p>{% endif %}
       {% if run and run.bound == 'range' and valid %}<p>{{ t('capacity_untested_range', first=run.highest+1, last=run.first_unsuccessful-1) }}</p>{% endif %}
@@ -77,7 +87,6 @@
       {% endif %}
     </dl>
   </div>
-  {% if ram_dependency %}<p class="diagnostic-note">{{ t('capacity_ram_dependency') }}</p>{% endif %}
   {% if run and not capacity.active and not run.stale and run.status in ('failed', 'capacity_reached') and run.reasons %}
     <p class="diagnostic-note">{{ t('capacity_limiter') }} · {% for reason in run.reasons %}{{ t('capacity_reason_'+reason) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
   {% endif %}
@@ -96,6 +105,7 @@
   {% endif %}
 
   <div class="capacity-controls">
+    {% set sizing_blocked = capacity.buffer and capacity.buffer.reason in ('disabled', 'mount_unavailable') %}
     {% if not capacity.active %}
     <p>{{ t('ui_capacity_simulation') }}</p>
     <p class="diagnostic-note">{{ t('capacity_profiles_explain') }}</p>
@@ -109,10 +119,19 @@
           <option value="1080p" {% if capacity.quality != '2k' %}selected{% endif %}>1080p</option>
           <option value="2k" {% if capacity.quality == '2k' %}selected{% endif %}>1440p (2K)</option>
         </select>
+        <label class="settings-check">
+          <input type="checkbox" name="size_ram" value="1" autocomplete="off" aria-describedby="capacity-sizing-note"{% if sizing_blocked %} disabled{% endif %}>
+          {{ t('capacity_size_ram') }}
+        </label>
         <button class="btn btn-neutral btn-sm" name="action" value="quick">{{ t('capacity_quick') }}</button>
         <button class="btn btn-primary btn-sm" name="action" value="full">{{ t('capacity_full') }}</button>
       {% endif %}
     </form>
+    {% if not capacity.active %}
+      <p class="diagnostic-note" id="capacity-sizing-note">
+        {{ t('capacity_buffer_reason_' ~ capacity.buffer.reason) if sizing_blocked else t('capacity_sizing_note') }}
+      </p>
+    {% endif %}
   </div>
 
   <details class="check-details" data-capacity-details="benchmark">
@@ -137,9 +156,6 @@
     {% endif %}
     {% if run and run.bound == 'partial' %}<p>{{ t('capacity_preliminary') }}</p>{% endif %}
     {% if run and run.cpu_recovered and valid %}<p>{{ t('capacity_cpu_recovered_summary') }}</p>{% endif %}
-    {% if ram_dependency and run.ram_recommendation.suggested is not none %}
-      <p>{{ t('capacity_buffer_configured') }} {{ run.ram_recommendation.configured }} MiB → {{ run.ram_recommendation.suggested }} MiB</p>
-    {% endif %}
     <p class="text-muted">{{ t('capacity_metrics_explain') }}</p>
     {% if run and run.assumptions is defined %}
       {% set a = run.assumptions %}
@@ -169,6 +185,18 @@
           {% endif %}
           {% if stage.recovery == 'passed' %}<p>{{ t('capacity_recovery_passed') }}</p>
           {% elif stage.recovery == 'failed' %}<p>{{ t('capacity_recovery_failed') }}</p>{% endif %}
+          {% if stage.storage or stage.drain_seconds is number %}
+            <dl class="capacity-values">
+              {% if stage.storage %}
+                {% for name, usage in stage.storage.items() %}
+                  <div><dt>{{ t('capacity_path_'+name) }} · {{ t('capacity_test_space') }}</dt><dd>{{ usage.peak_mib }} / {{ usage.limit_mib }} MiB</dd></div>
+                {% endfor %}
+              {% endif %}
+              {% if stage.drain_seconds is number %}
+                <div><dt>{{ t('capacity_drain_time') }}</dt><dd>{{ stage.drain_seconds }} s</dd></div>
+              {% endif %}
+            </dl>
+          {% endif %}
           {% if stats %}
             <dl class="capacity-values">
               {% for key, label, unit in [('cpu','CPU','%'),('container_cpu','CPU (container)','%'),('cpu_throttle','CPU throttling','%'),
@@ -207,6 +235,11 @@
               <div><dt>{{ t('capacity_segments') }}</dt><dd>{{ stage.recording|sum(attribute='segments') }}</dd></div>
               <div><dt>{{ t('capacity_archives') }}</dt><dd>{{ stage.recording|sum(attribute='archives') }}</dd></div>
               <div><dt>{{ t('capacity_buffer_failures') }}</dt><dd>{{ stage.recording|sum(attribute='errors') }}</dd></div>
+              {% if stage.publication %}
+                <div><dt>{{ t('capacity_reason_archive_delay') }} (max)</dt><dd>{{ stage.publication.max_seconds }} / {{ stage.publication.limit }} s</dd></div>
+                <div><dt>{{ t('capacity_reason_archive_backlog') }} (max)</dt><dd>{{ stage.publication.pending }} ({{ stage.publication.peak }})</dd></div>
+                <div><dt>CPU &gt; 95 %</dt><dd>{{ stage.seconds_over_95 }} s</dd></div>
+              {% endif %}
               <div><dt>{{ t('capacity_buffer_backlog') }}</dt><dd>{{ stage.recording|sum(attribute='backlog') }}</dd></div>
             </dl>
             {% for name, device in stats.disks.items() %}

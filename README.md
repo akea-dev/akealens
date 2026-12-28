@@ -5,11 +5,13 @@
 
 Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras. It saves event-triggered or continuous video to local storage and brings live view, camera controls and archive playback together in a browser. Normal recording keeps the camera's H.264 video without re-encoding it.
 
-**[Akealens 1.0.0 Beta 15](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.15)** (public beta) · Build [26Q4.1-beta.15](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.15/BUILD) · [Changelog](CHANGELOG.md)
+**[Akealens 1.0.0 RC1](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1)** (pre-release) · Build [26Q4.1-rc.1](https://github.com/akea-dev/akealens/blob/v1.0.0-rc.1/BUILD) · [Changelog](CHANGELOG.md)
 
 **New to Akealens?** [Make your first recording at home](docs/QUICKSTART.md) with one file and two settings. Already running a reverse proxy? [Use the Traefik guide](docs/TRAEFIK.md).
 
-The [product version](VERSION) follows MAJOR.MINOR.PATCH. The beta number identifies a pre-release of that version. Beta builds use YYQq.n-beta.b, where the year and quarter identify the series, n counts releases in that quarter and b counts beta builds for that release. The page footer and live diagnostic reports show both values. Frontend refreshes use a separate content hash.
+The [product version](VERSION) follows MAJOR.MINOR.PATCH. The build identifies a release within its calendar quarter. RC1 is `1.0.0`, build `26Q4.1-rc.1`. Both values appear in the footer and live diagnostic reports. The [upgrade guide](UPDATE.md) covers the transition from Beta 15 and rollback.
+
+- Open **Cameras** to check a recorder, update its connection, change recording policy or pause a camera while keeping its archive. Manage reusable camera accounts under **Security → Credentials**.
 
 - [Connect another Akealens site](docs/FEDERATION.md) over a private network. Group cameras by site and share live video, talkback, PTZ, playback and export selectively.
 - [Back up configuration and SQLite](docs/BACKUPS.md) from Settings. Download a password-protected file or schedule copies to SMB. Keep a separate backup of the videos.
@@ -19,7 +21,7 @@ The [product version](VERSION) follows MAJOR.MINOR.PATCH. The beta number identi
   The export can start earlier or end later to keep selected footage. Check the reported source times before sharing.
 - Watch HD/SD live video with WebRTC or use the HLS fallback. Use pan, tilt and two-way audio on supported cameras.
 - Record ONVIF motion with configurable pre-roll, post-roll and retention. Optionally keep only motion episodes with camera-detected people. The shared RAM buffer reduces idle writes and saves motion segments to persistent storage as they close.
-- Manage local and federated camera access under **Security → Users / Roles**. Administrators can restore hidden clips or confirm permanent deletion.
+- Manage local and federated camera access under **Security → Users / Roles**. Assign hiding and permanent deletion separately for each local camera. Only administrators can restore hidden clips.
 - Use the interface in English, German, French, Italian, Spanish, Russian, Thai or Simplified Chinese.
 
 [Image installation and migration](docs/IMAGES.md) · [Release notes](https://github.com/akea-dev/akealens/releases) · [Distribution review](docs/DISTRIBUTION.md)
@@ -40,7 +42,8 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 
 | Task | Guide |
 | --- | --- |
-| Set up the recorder | [Single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-beta-15) / [HTTPS setup](docs/INSTALLATION.md#new-lan-installation) · [First recording](docs/INSTALLATION.md#3-start-and-record-an-event) · [Factory settings](docs/INSTALLATION.md#factory-settings) |
+| Set up the recorder | [Single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-rc1) / [HTTPS setup](docs/INSTALLATION.md#new-lan-installation) · [First recording](docs/INSTALLATION.md#3-start-and-record-an-event) · [Factory settings](docs/INSTALLATION.md#factory-settings) |
+| Review recorder changes and capacity limits | [RC1 recorder design](docs/RECORDER-RC1.md) |
 | Understand the architecture | [Camera connections and ports](docs/INSTALLATION.md#camera-connectivity) · [Streaming and recording](docs/LIVE-STREAMING.md#streaming-and-recording) |
 | Find, save or delete footage | [File view](docs/INSTALLATION.md#file-view) · [Time-range export](docs/INSTALLATION.md#recording-duration-and-export) · [SMB storage](docs/SMB.md) |
 | Manage access | [Camera permissions](docs/INSTALLATION.md#camera-permissions-and-default-credentials) · [Optional remote access](TURN-SETUP.md) |
@@ -51,7 +54,7 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 
 Docker Compose pulls the official Akealens image from the GitHub Container Registry (GHCR) for 64-bit Linux (AMD64 or ARM64). You can install it without a GitHub account, a Git checkout or a local build.
 
-The templates pin `ghcr.io/akea-dev/akealens:v1.0.0-beta.15` by default so you control when to upgrade. The `beta` tag tracks the most recently promoted beta.
+The templates pin `ghcr.io/akea-dev/akealens:v1.0.0-rc.1` by default so you control when to upgrade. The `rc` channel follows release candidates. The `beta` and `latest` channels are reserved for beta and stable releases respectively.
 
 Pick **one** setup. Save the chosen template as `compose.yaml` in an empty private folder.
 
@@ -63,15 +66,15 @@ Pick **one** setup. Save the chosen template as `compose.yaml` in an empty priva
 
 Already installed? Follow the [update guide](UPDATE.md) to keep your settings, camera passwords and recordings.
 
-The [single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-beta-15) needs only the Docker host's private IPv4 address and an initial password. No separate environment file is required. Use this option only on a trusted network because HTTP is unencrypted.
+The [single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-rc1) needs only the Docker host's private IPv4 address and an initial password. No separate environment file is required. Use this option only on a trusted network because HTTP is unencrypted.
 
 1. Save [compose.lan.yaml](compose.lan.yaml) as `compose.yaml` in a private directory and edit `x-lan-ip` and `ADMIN_PASSWORD`.
 2. Run `docker compose up -d` and sign in as `admin` at `http://<host-ip>:8080`.
-3. Remove both ADMIN entries and run `docker compose up -d` again. Back up the entire data directory, including `installation.key`.
+3. Remove both ADMIN entries and run `docker compose up -d` again. [Back up the entire data directory](UPDATE.md#updating-a-published-image) with the service stopped, including `installation.key`.
 
 See [optional settings](docs/IMAGES.md#optional-settings) for timezone, storage, camera networking and trusted proxy options.
 
-After signing in, choose **Cameras > Add camera**, enter the local camera account and select **Continue**. Run **Test connection** to enable recording. Trigger motion, wait for post-roll and play the finished recording.
+Choose **Cameras → Add camera**, enter the name, address and local account (or use a saved default) and select **Save camera**. Review access under **Security → Roles**. On the camera’s **Overview** tab, select **Test connection and enable recording**. Trigger motion, wait for post-roll and play the finished recording.
 
 [Local build and HTTPS setup](docs/INSTALLATION.md) / [Update and rollback](UPDATE.md) / [Remote access with HTTPS and TURN](TURN-SETUP.md)
 
@@ -79,7 +82,9 @@ After signing in, choose **Cameras > Add camera**, enter the local camera accoun
 
 ![Akealens live player with camera controls, timeline and calendar](docs/screenshots/timeline.webp)
 
-These screenshots show version 1.0.0, build 26Q4.1-beta.7, with simulated events and an AI-generated garden scene in the player.
+RC1 examples use synthetic cameras and accounts. Browse [Overview](docs/screenshots/camera-overview.png), [Recording](docs/screenshots/camera-recording.png), [Credentials](docs/screenshots/camera-credentials.png), [Roles](docs/screenshots/camera-roles.png) and [Add camera](docs/screenshots/camera-new.png). Personal live diagnostics are in [Diagnostic settings](docs/screenshots/diagnostic-tools.png).
+
+The player and the following examples show version 1.0.0, build 26Q4.1-beta.7, with simulated events and an AI-generated garden scene in the player.
 
 - [Mobile timeline](docs/screenshots/mobile.webp) and [navigation menu](docs/screenshots/menu.webp)
 - [Recording clip rotation interval](docs/screenshots/clip-rotation.png) and [range export](docs/screenshots/export-range.png)
@@ -114,6 +119,6 @@ For suspected vulnerabilities, follow the [private reporting instructions](SECUR
 
 Copyright © 2026 Akealens contributors. Akealens is free software under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). You may use, modify and redistribute it under those terms. It is provided without warranty to the extent permitted by law.
 
-Akealens is a modified version of [Tapo Uploader by Luigi Elle Balotta](https://github.com/LuigiElleBalotta/tapo-uploader). Changes in 2026 include local recording, camera control, storage and the web interface. The [original MIT notice](source/licenses/tapo-uploader-MIT.txt) and [third-party terms](THIRD_PARTY_NOTICES.md) remain in effect. The [Beta 15 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.15) includes the image digests and a corresponding source archive with its SHA-256 checksum. No codec patent clearance is implied.
+Akealens is a modified version of [Tapo Uploader by Luigi Elle Balotta](https://github.com/LuigiElleBalotta/tapo-uploader). Changes in 2026 include local recording, camera control, storage and the web interface. The [original MIT notice](source/licenses/tapo-uploader-MIT.txt) and [third-party terms](THIRD_PARTY_NOTICES.md) remain in effect. The [RC1 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1) includes the image digests and a corresponding source archive with its SHA-256 checksum. No codec patent clearance is implied.
 
 TP-Link and Tapo are third-party trademarks. Akealens is an independent project with no affiliation or endorsement.

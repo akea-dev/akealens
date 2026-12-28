@@ -180,16 +180,26 @@ def network_response(manager, path, uid, cid, attachment=False):
         if partial:
             response.headers['Content-Range'] = f'bytes {start}-{end-1}/{size}'
         if request.method != 'HEAD':
-            chunks = download(cfg, job['object'], size, start, end-start)
+            disconnected = request.environ.get('waitress.client_disconnected')
+
+            def check():
+                if not access.allowed() or (disconnected and disconnected()):
+                    raise ConnectionAbortedError('cancelled')
+
+            chunks = download(cfg, job['object'], size, start, end-start, check=check)
             first = next(chunks)
 
             def stream():
                 if access.allowed():
                     yield first
-                for block in chunks:
-                    if not access.allowed():
-                        break
-                    yield block
+                try:
+                    for block in chunks:
+                        if not access.allowed():
+                            break
+                        yield block
+                except ConnectionAbortedError:
+                    # Disconnected or revoked while waiting for a stalled reader.
+                    return
             response.response = stream()
         response.call_on_close(cleanup)
         return response

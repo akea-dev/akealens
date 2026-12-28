@@ -6,6 +6,8 @@ A viewer signs in to Site A. Site A requests the selected camera's data from Sit
 
 Open the [editable network diagram](diagrams/federation.drawio) in diagrams.net. Its three pages show the network paths, the live and talkback sequence, and a two-Raspberry-Pi test plan.
 
+RC1 enforces each role within the source site's grants. A remote archive grant never authorizes hiding or deleting recordings. Manually disabling a source camera ends live access and controls while preserving authorized archive access. Recheck grants on both sides after upgrades. Revoking an active WebRTC session can cause other viewers to reconnect when the shared gateway restarts.
+
 ## Network checklist
 
 Provide private routing, for example through a VPN managed by the operator. Check reachability from the controller container, including any Docker subnet overlaps. Synchronize the clocks on both hosts. Assign each installation its own local IANA time zone using `TZ`, for example `Europe/Paris` and `Asia/Tokyo`.
@@ -34,7 +36,7 @@ Site B sets the maximum available rights. The same selection controls work when 
 
 - Live access includes incoming audio. PTZ and microphone access each require live access plus their own grant. The camera must support the requested control. Set up the talkback secret locally in Site B first. Microphone permission is requested at the browser's Site A origin.
 - Archive access allows playback. Anyone with playback access can save the original video bytes. The separate export grant enables the download controls and lets Akealens assemble a new clip. Enable exports at Site B and grant both privileges. A job belongs to the initiating viewer session and pairing. Existing export limits, checks and temporary storage apply at Site B.
-- Open **Live View** in Site A, select the Site B group and choose a camera. Live media starts on demand. HLS is receive-only. The calendar and export selection use the recording site's local day. The edge resolves local disk or [SMB](SMB.md) footage, with previews and HTTP range requests proxied through Site A.
+- Open **Live & Archive** in Site A, select the Site B group and choose a camera. Live media starts on demand. HLS is receive-only. The calendar and export selection use the recording site's local day. The edge resolves local disk or [SMB](SMB.md) footage, with previews and HTTP range requests proxied through Site A.
 - The receiving site rechecks its grant on each operation. The controller checks the signed-in user's session and permissions. Removing a grant blocks subsequent requests using a previously copied URL. In-flight streams recheck authorization. Revoking an active WebRTC session can restart the shared gateway and briefly interrupt other live viewers. Video already delivered to a browser cannot be recalled.
 - Camera administration and recording deletion remain local. Federation does not run a second recorder or mirror the archive.
 
@@ -42,7 +44,7 @@ Site B sets the maximum available rights. The same selection controls work when 
 
 Use **Refresh** to check HTTPS, API v1, authentication and camera discovery. The panel shows last successful contact in UTC, response time, software version, time zone, free local storage, camera states and recording segment health. It does not certify the audio path. Check live video, HLS fallback, microphone with an actual listener, archive seek and export separately.
 
-Live View loads local cameras immediately. It updates remote choices in the background when opened, when returning to a tab and normally every 30 seconds while visible. Cached grants expire after 75 seconds. A failed inventory refresh hides the affected cameras and retries back off to five minutes. Use **Refresh** under **Settings → Federation** to retry sooner. The controller supports up to 12 remote sites with up to 256 discovered cameras per site. API v1 rejects incompatible versions. A failed request never triggers a recording deletion or a scan of the other site's disk.
+**Live & Archive** loads local cameras immediately. It updates remote choices in the background when opened, when returning to a tab and normally every 30 seconds while visible. Cached grants expire after 75 seconds. A failed inventory refresh hides the affected cameras and retries back off to five minutes. Use **Refresh** under **Settings → Federation** to retry sooner. The controller supports up to 12 remote sites with up to 256 discovered cameras per site. API v1 rejects incompatible versions. A failed request never triggers a recording deletion or a scan of the other site's disk.
 
 - **403** — Check HTTPS proxy trust, certificate pin, clock synchronization, the sharing administrator's active role and both sets of grants. Signed requests allow up to 60 seconds of clock skew.
 - **409** — Check API compatibility, camera state and media availability.

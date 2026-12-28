@@ -79,6 +79,7 @@ def camera_cards(db, supervisor, user_id, now=None):
         live = supervisor.status(camera["id"]) if supervisor else {"running": False, "pending_clips": 0}
         cards.append({
             "id": camera["id"], "name": camera["name"], "grants": camera["grants"], "enabled": bool(camera["enabled"]),
+            "manually_disabled": bool(camera.get("manually_disabled")),
             "offline": bool(camera["enabled"] and getattr(supervisor, "offline", lambda _: False)(camera)),
             "status": camera["status"], "running": live["running"],
             "online": camera["status"] == "online" and live["running"],

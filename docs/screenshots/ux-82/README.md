@@ -2,6 +2,8 @@
 
 Version 1.0.0 · Build 26Q4.1-beta.7 · [Project overview](../../../README.md)
 
+The linked desktop Add camera and Diagnostic settings images show RC1. Other examples in this gallery are historical.
+
 These Chromium captures use the application templates, styles, scripts and icon font. Camera names, accounts, storage, events and diagnostic results are test data. The player uses an AI-generated garden scene with simulated media and signalling. Capacity figures illustrate the interface and do not predict performance on your hardware.
 
 ## Live view and archive

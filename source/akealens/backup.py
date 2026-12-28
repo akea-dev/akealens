@@ -19,11 +19,13 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from . import __build__, __version__
+from .auth_local import valid_password_hash
 from .crypto import Vault
 from .db import BASE_VERSION, Database, SCHEMA_VERSION
 from .runtime_settings import BY_KEY, validate
 
 MAGIC = b"AKEABK1"
+MIN_IMPORT_SCHEMA = 25  # Beta 15, including explicit role policies
 MAX_UPLOAD = 512 * 1024**2
 BLOCK = 128 * 1024
 MAX_DATA = 2 * 1024**3 - 1
@@ -210,21 +212,40 @@ def _check_db(path, vault, *, imported=False):
                                    "OR length(sql)>65536 LIMIT 1").fetchone(), "backup_incompatible")
             _require(c.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] < 512)
         version, = c.execute("SELECT version FROM schema_version LIMIT 2").fetchall()
-        _require(BASE_VERSION <= version[0] <= SCHEMA_VERSION, "backup_incompatible")
+        minimum = MIN_IMPORT_SCHEMA if imported else BASE_VERSION
+        _require(minimum <= version[0] <= SCHEMA_VERSION, "backup_incompatible")
         # Disallow foreign schema objects before migration or the first write.
         _check_schema(c, version[0])
         from .roles import validate_roles
         _require(validate_roles(c, version[0]), "backup_incompatible")
         _require(c.execute("PRAGMA quick_check").fetchone() == ("ok",))
         _require(not c.execute("PRAGMA foreign_key_check").fetchone())
-        _require(c.execute("SELECT 1 FROM users WHERE active=1 AND role='admin' AND origin='local' "
-                           "AND password_hash IS NOT NULL LIMIT 1").fetchone())
+        # Do not replace a working installation with accounts that cannot
+        # authenticate, particularly the admin needed to finish review.
+        _require(c.execute("SELECT 1 FROM users WHERE active=1 AND role='admin' AND origin='local' LIMIT 1").fetchone())
+        for username, active, hashed in c.execute("SELECT username,active,password_hash FROM users WHERE origin='local'"):
+            _require(isinstance(username, str) and username.strip() and username == username.strip()
+                     and active in (0, 1) and valid_password_hash(hashed))
         _require(not c.execute("SELECT 1 FROM camera_deletions LIMIT 1").fetchone(), "backup_busy")
         _require(not c.execute("SELECT 1 FROM cameras WHERE typeof(user_id) != 'integer' OR user_id < 0 OR id <= 0 "
                                "OR inherit_local NOT IN (0,1) OR inherit_tapo NOT IN (0,1) LIMIT 1").fetchone())
-        for kind in ("local", "tapo"):
-            if c.execute(f"SELECT 1 FROM cameras WHERE inherit_{kind}=1 LIMIT 1").fetchone():
-                _require(c.execute("SELECT 1 FROM camera_credential_defaults WHERE kind=?", (kind,)).fetchone())
+        from .credential_profiles import PROFILE_VERSION, check_profiles
+        if version[0] >= PROFILE_VERSION:
+            _require(check_profiles(c))
+            profiles = 'credential_profiles'
+            individual = 'inherit_local=0 AND local_profile IS NULL'
+        else:
+            profiles = 'camera_credential_defaults'
+            individual = 'inherit_local=0'
+            _require(not c.execute("SELECT 1 FROM cameras c JOIN camera_talk t ON t.camera_id=c.id "
+                                   "WHERE c.inherit_tapo=1 LIMIT 1").fetchone())
+            for kind in ("local", "tapo"):
+                if c.execute(f"SELECT 1 FROM cameras WHERE inherit_{kind}=1 LIMIT 1").fetchone():
+                    _require(c.execute("SELECT 1 FROM camera_credential_defaults WHERE kind=?", (kind,)).fetchone())
+        # Shared local credentials replace both encrypted camera fields.
+        # Reject stale, unvalidated secrets hidden behind an assignment.
+        _require(not c.execute(f"SELECT 1 FROM cameras WHERE NOT ({individual}) "
+                               "AND (username_enc<>'' OR password_enc<>'') LIMIT 1").fetchone())
         if version[0] >= 22:
             _require(not c.execute("SELECT 1 FROM camera_recording WHERE native_audio IS NOT NULL "
                                    "AND (typeof(native_audio) != 'integer' OR native_audio NOT IN (?,1)) LIMIT 1",
@@ -235,9 +256,9 @@ def _check_db(path, vault, *, imported=False):
                 for name, value in zip(fields, row):
                     if value is not None:
                         _require(validate(BY_KEY[name], value) == value)
-        for sql in ("SELECT username_enc,password_enc FROM cameras WHERE inherit_local=0",
+        for sql in (f"SELECT username_enc,password_enc FROM cameras WHERE {individual}",
                     "SELECT secret_enc FROM camera_talk",
-                    "SELECT username_enc,password_enc FROM camera_credential_defaults"):
+                    f"SELECT username_enc,password_enc FROM {profiles}"):
             for row in c.execute(sql):
                 for v in row:
                     if v is not None:

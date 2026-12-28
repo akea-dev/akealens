@@ -113,6 +113,34 @@ class BackupTests(TestCase):
         self.assertEqual(vault.decrypt(db.credential_default("local")["password_enc"]), "pw")
         db.close()
 
+    def test_profiles_and_manual_deactivation_survive_encrypted_restore(self):
+        vault = Vault(self.src.encryption_key)
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            db.change_credential_default('local', None, None, self.cid, set())
+            db.edit_profile('tapo', 'save', None, set(), vault,
+                            name='Talk', password_enc=vault.encrypt('speaker-secret'))
+            pid = next(iter(db.profiles('tapo')))
+            cid = db.add_camera(0, 'Linked', 'other.test', 554, 2020, 'stream1', '', '',
+                                inherit_local=True, tapo_profile=pid)
+            db.set_camera_status(cid, enabled=1)
+            db.set_camera_status(self.cid, enabled=1)
+            db.deactivate(cid)
+        self.assertEqual(bk.create_backup(self.src, self.archive, 'secure')['cameras'], 2)
+        self.validate('secure')
+        self.restore()
+        with closing(Database(self.dst.data_dir / bk.DB)) as db:
+            camera = db.camera_by_id(cid)
+            self.assertTrue(camera['manually_disabled'])
+            self.assertFalse(camera['enabled'])
+            self.assertTrue(camera['inherit_local'])
+            self.assertFalse(camera['inherit_tapo'])
+            self.assertEqual(camera['tapo_profile'], pid)
+            self.assertEqual(vault.decrypt(camera['password_enc']), 'testpassword')
+            self.assertEqual(vault.decrypt(db.talk_secret(cid)), 'speaker-secret')
+            self.assertTrue(db.camera_by_id(self.cid)['enabled'])
+            self.assertEqual(vault.decrypt(db.talk_secret(self.cid)), 'talk')
+            self.assertFalse(db._all('PRAGMA foreign_key_check'))
+
     def test_upgraded_public_and_legacy_schema_round_trip(self):
         # Recreate Beta 7's ALTER TABLE layout and older renamed cameras.
         # Keep the fixture independent of access to a Git working tree.
@@ -149,7 +177,7 @@ class BackupTests(TestCase):
             db._run("INSERT INTO user_settings VALUES (?,90,10)", (uid,))
             cid = db.add_camera(uid, "Camera", "old.test", 554, 2020, "stream1",
                                 vault.encrypt("legacy-user"), vault.encrypt("legacy-password"))
-            db.set_talk_secret(cid, vault.encrypt("legacy-talk"))
+            db._run("INSERT INTO camera_talk VALUES (?,?)", (cid, vault.encrypt("legacy-talk")))
             retired = ("quota", "storage_configs", "storage_sources", "youtube_links")
             for name in retired:
                 db._run(f"CREATE TABLE {name} (token TEXT)")
@@ -177,6 +205,41 @@ class BackupTests(TestCase):
             self.assertEqual(vault.decrypt(db.talk_secret(cid)), "legacy-talk")
             self.assertEqual(db.recording_options(cid), {"motion_events": "Continuous", "native_audio": 1})
             self.assertEqual(db._one("PRAGMA quick_check")["quick_check"], "ok")
+
+    def test_backup_import_starts_at_beta_15(self):
+        from akealens.db import BASE_VERSION, MIGRATIONS, SCHEMA
+
+        # Use actual earlier table layouts. Editing just schema_version would
+        # also fail the schema comparison, masking a missing version guard.
+        vault = Vault(self.src.encryption_key)
+        path = self.base / "previous.db"
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.executescript(SCHEMA)
+            for step in range(BASE_VERSION + 1, 25):
+                MIGRATIONS[step](conn)
+            conn.execute("INSERT INTO schema_version VALUES (24)")
+        with closing(Database(path)) as db:
+            db.add_user('local', 'owner', 'Owner', 'admin', hash_password('secure-test'))
+            db.add_user('local', 'viewer', 'Viewer', 'user', hash_password('viewer-test'))
+            db.save_role('user', 'user', {'local.1': ['archive']})
+            db._run("INSERT INTO camera_credential_defaults VALUES ('local',?,?)",
+                    (vault.encrypt('local'), vault.encrypt('inherited')))
+            db._run("""INSERT INTO cameras
+                       (user_id,name,host,port,onvif_port,stream,username_enc,password_enc,created_at,inherit_local)
+                       VALUES (0,'First','example.test',554,2020,'stream1','','',1,1)""")
+        with self.assertRaisesRegex(bk.BackupError, 'backup_incompatible'):
+            bk._check_db(path, vault, imported=True)
+        with closing(sqlite3.connect(path)) as conn, conn:
+            MIGRATIONS[25](conn)
+            conn.execute("UPDATE schema_version SET version=25")
+        path.replace(self.src.data_dir / bk.DB)
+        self.assertEqual(bk.create_backup(self.src, self.archive, "test")["schema"], 25)
+        self.assertEqual(self.validate("test")["schema"], 25)
+        self.restore()
+        with closing(Database(self.dst.data_dir / bk.DB)) as db:
+            self.assertEqual(db._one('SELECT version FROM schema_version')['version'], SCHEMA_VERSION)
+            self.assertEqual(set(db.rights('user', 1)), {'archive', 'delete'})
+            self.assertEqual(vault.decrypt(db.camera_by_id(1)['password_enc']), 'inherited')
 
     def test_plain_no_reusable_schedule_secret(self):
         vault = Vault(self.src.encryption_key)
@@ -219,6 +282,19 @@ class BackupTests(TestCase):
             self.assertEqual(db.rights(role, 2, site), ("live",))
             self.assertFalse(db.rights(role, 3, site))
             self.assertNotIn(role, ("admin", "user"))
+
+    def test_saved_purge_grant_cannot_override_newer_restriction(self):
+        self.dst = self.src
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            db.save_role("user", "user", {"local.1": ["archive", "purge", "delete"]})
+        self.make_backup()
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            db.save_role("user", "user", {"local.1": ["archive", "delete"]})
+        self.validate()
+        self.restore()
+        with closing(Database(self.dst.data_dir / bk.DB)) as db:
+            role = db.user_by_id(self.uid)["role"]
+            self.assertEqual(set(db.rights(role, self.cid)), {"archive", "delete"})
 
     def test_existing_restrictions_and_newer_recordings_survive(self):
         self.make_backup()
@@ -369,10 +445,16 @@ class BackupTests(TestCase):
         import hashlib
 
         self.src.save({"motion_pre_seconds": 25})
+        vault = Vault(self.src.encryption_key)
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            db.change_credential_default('local', vault.encrypt('local'), vault.encrypt('test'), None, set())
+            db.change_credential_default('tapo', None, vault.encrypt('talk'), None, set())
         self.make_backup()
         with zipfile.ZipFile(self.archive) as z:
             original = {key: z.read(key) for key in z.namelist()}
-        for change in ("manifest", "settings", "version", "table", "camera", "trigger", "missing", "builtin", "role", "policy", "dependency", "duplicate"):
+        for change in ("manifest", "settings", "version", "table", "camera", "trigger", "missing", "builtin",
+                       "role", "policy", "dependency", "duplicate", "peer_delete", "purge_without_archive",
+                       "missing_hash", "empty_hash", "malformed_hash", "wrong_kind", "stale_local", "stale_talk"):
             with self.subTest(change=change):
                 files = original.copy()
                 manifest = json.loads(original[bk.MANIFEST])
@@ -390,6 +472,18 @@ class BackupTests(TestCase):
                         "missing": "DELETE FROM camera_roles WHERE role='user'",
                         "builtin": "UPDATE camera_roles SET name='Guest' WHERE role='admin'",
                         "role": "UPDATE users SET role='unknown' WHERE role='user'",
+                        "missing_hash": "UPDATE users SET password_hash=NULL WHERE role='user'",
+                        "empty_hash": "UPDATE users SET password_hash='' WHERE role='admin'",
+                        "malformed_hash": "UPDATE users SET password_hash='invalid' WHERE role='admin'",
+                        "wrong_kind": """UPDATE cameras SET username_enc='', password_enc='',
+                                         local_profile=(SELECT id FROM credential_profiles WHERE kind='tapo')""",
+                        "stale_local": "UPDATE cameras SET inherit_local=1",
+                        "stale_talk": "UPDATE cameras SET inherit_tapo=1",
+                        "peer_delete": """UPDATE camera_roles SET
+                                          policy='{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.1":["archive","delete"]}'
+                                          WHERE role='user'""",
+                        "purge_without_archive": """UPDATE camera_roles SET policy='{"local.1":["purge"]}'
+                                                    WHERE role='user'""",
                         "policy": "UPDATE camera_roles SET policy='invalid' WHERE role='user'",
                         "dependency": """UPDATE camera_roles SET policy='{"local.1":["ptz"]}' WHERE role='user'""",
                         "duplicate": """UPDATE camera_roles SET policy='{"local.1":[],"local.1":["live"]}'

@@ -164,7 +164,7 @@ def register(app):
                 item = row["latest"]
                 item["id"] = signer.dumps([cfg["id"], row["id"], item["day"], item.pop("name")])
             gateway = state.get("gateway")
-            feed = diagnostics(f"camera-{row['id']}") if "media" in rights else {}
+            feed = diagnostics(f"camera-{row['id']}") if row["enabled"] and "media" in rights else {}
             row.update(
                 control="control" in rights,
                 media="media" in rights,

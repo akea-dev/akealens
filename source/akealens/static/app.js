@@ -275,28 +275,8 @@ document.querySelectorAll('[data-camera-auth]').forEach(form => {
     selectMethod();
 });
 
-document.addEventListener('DOMContentLoaded', () => {
-  const defaults = document.getElementById('camera-credentials');
-  if (!defaults) return;
-
-  // The credential form redirects back to the existing settings fragment.
-  const syncDefaultsNavigation = () => {
-    const shown = location.hash === '#' + defaults.id || defaults.classList.contains('is-selected');
-    for (const [href, current] of [[defaults.dataset.camerasUrl, shown], [defaults.dataset.settingsUrl, !shown]]) {
-      const link = document.querySelector('.drawer-links > a[href="' + CSS.escape(href) + '"]');
-      if (link && current) link.setAttribute('aria-current', 'page');
-      else link?.removeAttribute('aria-current');
-    }
-    const next = document.querySelector('.language-form input[name="next"]');
-    if (next) {
-      const target = new URL(location.href);
-      if (shown) target.searchParams.set('view', 'camera-credentials');
-      next.value = target.pathname + target.search + target.hash;
-    }
-  };
-  syncDefaultsNavigation();
-  window.addEventListener('hashchange', syncDefaultsNavigation);
-});
+const legacyCredentials = document.getElementById('legacy-credentials');
+if (legacyCredentials && location.hash === '#camera-credentials') location.replace(legacyCredentials.href);
 
 window.akealensLocalTimes = (root = document) => {
   const dates = root.querySelectorAll('time[data-local-time]');
@@ -312,23 +292,3 @@ window.akealensLocalTimes = (root = document) => {
   }
 };
 document.addEventListener('DOMContentLoaded', () => window.akealensLocalTimes());
-
-document.addEventListener('submit', async event => {
-  const form = event.target;
-  if (!form.matches('[data-connection-review]')) return;
-  event.preventDefault();
-  const data = new FormData(form);
-  const send = async () => {
-    const response = await fetch(form.action, {method:'POST', body:data, headers:{'X-Review':'camera'}});
-    if (!response.ok || response.redirected) throw Error();
-    return response.json();
-  };
-  try {
-    let result = await send();
-    if (result.review && confirm(result.warning)) {
-      data.set('review',result.review);
-      result = await send();
-    }
-    if (result.saved) location.assign(form.action);
-  } catch { alert(window.akealensT('settings_invalid')); }
-});

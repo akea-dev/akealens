@@ -21,7 +21,7 @@
   {% if restarting %}
   <section class="card app-card">
     <h2 class="h5">{{ bt('restart') }}</h2>
-    <a class="btn btn-primary" href="{{ url_for('login') }}">{{ t('Anmelden') }}</a>
+    <a class="btn btn-primary" href="{{ url_for('login') }}">{{ t('Sign in') }}</a>
   </section>
   {% elif preview %}
   <section class="card app-card">
@@ -119,7 +119,7 @@
     <form method="post" action="{{ url_for('backup_validate') }}" id="backup-restore" data-upload="{{ url_for('backup_upload') }}" data-limit="{{ limit }}">
       {{ csrf() }}
       <input type="hidden" name="upload">
-      <label>{{ bt('file') }} · {{ limit // 1048576 }} MiB
+      <label>{{ bt('file') }} (≤ {{ limit // 1048576 }} MiB)
         <input class="form-control" type="file" accept=".akeabackup" required>
       </label>
       <div class="backup-passwords" hidden>

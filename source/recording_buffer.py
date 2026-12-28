@@ -178,11 +178,18 @@ class MemoryBudget:
         if self.benchmark and not self.memory_details:
             return 0, "memory_unknown"
         ceiling = self.used + self.headroom
-        if not self.benchmark:
-            ceiling = min(ceiling, self.settings.ram_buffer_mib * MIB)
+        # The normal benchmark shares the configured limit with real cameras.
+        # An explicit sizing run may try a larger configurable total. Both
+        # modes keep the full production growth reserve above and share one
+        # pool across simulated streams. Never change the running recorder.
+        limit = self.settings.ram_buffer_mib * MIB
+        if self.benchmark:
+            if getattr(self.settings, 'size_ram', False):
+                limit = 4096 * MIB
+            limit = max(0, limit - self.other_mount_peak)
+        if ceiling >= limit:
+            return limit, "budget"
         reason = "memory_pressure" if self.memory_limited else "mount_full"
-        if not self.benchmark and ceiling == self.settings.ram_buffer_mib * MIB:
-            reason = "budget"
         return ceiling, reason
 
     def allocate(self, token, amount, *, fresh=False):

@@ -45,14 +45,14 @@ class NetworkStorage(unittest.TestCase):
             )
         )
 
-    def clip(self, age=0):
+    def clip(self, age=0, media=None):
         day = (date.today() - timedelta(days=age)).isoformat()
         path = self.storage._folder(day) / f'Tapo {day} event 12-00-00.mp4'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(self.data)
         self.key = current_key(path)
         self.assertTrue(
-            store_duration(self.index, path, self.key, Media(10, ()), None, media_identity(path.stat()))
+            store_duration(self.index, path, self.key, media or Media(10, ()), None, media_identity(path.stat()))
         )
         self.nas.enqueue(path)
         self.url = f'/media/{self.cid}/{day}/{path.name}'
@@ -172,7 +172,7 @@ class NetworkStorage(unittest.TestCase):
             self.assertEqual(self.viewer.get(self.url).status_code, 404)
             self.assertEqual(self.admin.get(self.url).status_code, 503)
 
-        def get(cfg, key, size, start, length):
+        def get(cfg, key, size, start, length, *, check=None):
             yield self.data[start : start + length]
 
         with patch('akealens.nas.download', get):
@@ -253,6 +253,149 @@ class NetworkStorage(unittest.TestCase):
         self.assertFalse(self.nas.step())
         self.assertTrue(path.exists())
 
+    def test_pressure_outage_preserves_backlog_and_recovers_after_journal_reopen(self):
+        import time
+        from types import SimpleNamespace
+
+        self.enable(mode='backup', overflow='on', require_encryption='1')
+        path = self.clip(age=1)
+        remote = self.root / 'simulated-share'
+        partial = remote.with_suffix('.part')
+
+        def upload(cfg, op, *, source, **job):
+            self.assertEqual(op, 'upload')
+            self.assertTrue(cfg['require_encryption'])
+            self.assertEqual(cfg['password'], self.cfg['password'])
+            data = Path(source).read_bytes()
+            if not partial.exists():
+                partial.write_bytes(data[:3])
+                raise OSError('nas_offline')
+            partial.write_bytes(data)
+            partial.replace(remote)
+            return hashlib.sha256(remote.read_bytes()).hexdigest()
+
+        self.op.side_effect = upload
+        reserve = max(1, self.settings.disk_min_free_gb) * 1024**3
+        with patch('akealens.nas.shutil.disk_usage', return_value=SimpleNamespace(free=reserve-1)):
+            now = time.time()
+            self.assertFalse(self.nas.step())
+            job = self.nas.row(path)
+            self.assertEqual((job['attempts'], job['error']), (1, 'nas_offline'))
+            self.assertGreaterEqual(job['retry'], now + 15)
+            self.assertGreaterEqual(self.nas.backoff, now + 30)
+            self.assertTrue(self.nas.pressure)
+            self.assertEqual(partial.read_bytes(), self.data[:3])
+            self.assertEqual(path.read_bytes(), self.data)
+            self.assertFalse(receipt_path(path).exists())
+            db = fixture.Database(self.db.path)
+            self.addCleanup(db.close)
+            db.migrate()
+            resumed = NetworkArchive(dict(self.state, db=db))
+            self.assertEqual(resumed.config['secret'], self.nas.config['secret'])
+            self.assertTrue(resumed.config['require_encryption'])
+            snapshot = resumed.snapshot()
+            self.assertEqual((snapshot['pending'], snapshot['failed'], snapshot['oldest']),
+                             (1, 1, path.parent.name[5:]))
+            self.assertFalse(resumed.step())
+            self.assertEqual(resumed.row(path)['attempts'], 1)
+            with patch('akealens.nas.time.time', return_value=self.nas.backoff + 1):
+                self.assertTrue(resumed.step())
+            self.assertEqual(remote.read_bytes(), self.data)
+            self.assertFalse(path.exists())
+            self.assertEqual(resumed.row(path)['checksum'], self.hash)
+            self.assertEqual(resumed.snapshot()['pending'], 0)
+            self.assertIsNone(resumed.snapshot()['oldest'])
+
+    def test_interrupted_or_corrupt_remote_range_fails_before_publication_then_recovers(self):
+        from dataclasses import replace
+        from types import SimpleNamespace
+        from akealens.export_range import source_ranges
+        from recording_fixture import recording_segments
+        from recording_validation import validated_media
+
+        source, _ = recording_segments(self.root / 'fixture', duration=4, audio=True)
+        self.data = source.read_bytes()
+        self.hash = hashlib.sha256(self.data).hexdigest()
+        self.enable()
+        media = validated_media(source, None)
+        path = self.clip(age=1, media=media)
+        self.assertTrue(self.nas.step())
+        start = source_ranges(path, media.seconds, self.settings.legacy_pre_seconds, None)[0][0]
+        clip = replace(Recording.select(path), requested=(start, start + media.seconds))
+        manager = self.state['exports']
+        work = self.root / 'output'
+
+        def run(mode, error=None):
+            def read(*args, **kwargs):
+                yield self.data[:4]
+                if mode == 'offline':
+                    raise OSError('nas_offline')
+                yield self.data[4:] if mode != 'corrupt' else bytes(len(self.data)-4)
+
+            work.mkdir()
+            manager.jobs['test'] = dict(status='running', progress={})
+            with patch('akealens.nas.download', read):
+                manager.run('test', [clip], work, self.index)
+            job = manager.jobs['test']
+            if error:
+                self.assertEqual((job['status'], job['error']), ('error', error))
+                self.assertFalse(work.exists())
+            return job
+
+        run('offline', 'nas_offline')
+        run('corrupt', 'nas_invalid')
+        free = manager.reserve_bytes() + 4
+        with patch('akealens.nas.shutil.disk_usage', return_value=SimpleNamespace(free=free)):
+            run('low-space', 'export_staging')
+        receipt = receipt_path(path)
+        proof = receipt.read_bytes()
+        receipt.unlink()
+        run('missing', 'recording_export_changed')
+        receipt.write_bytes(proof)
+        job = run('recovered')
+        self.assertEqual(job['status'], 'ready', job)
+        self.assertEqual((job['skipped'], job['coverage']['missing']), (0, 0))
+        self.assertAlmostEqual(validated_media(work / 'day.mp4', None).seconds, media.seconds, delta=.1)
+
+    def test_disconnect_and_revocation_release_stalled_smb_reads(self):
+        import sys
+        import time
+        from threading import Event
+
+        self.enable()
+        path = self.clip(age=1)
+        self.assertTrue(self.nas.step())
+        slow = [sys.executable, '-c',
+                'import sys,time; sys.stdin.read(); sys.stdout.buffer.write(b"012"); '
+                'sys.stdout.flush(); time.sleep(10)']
+        manager = self.state['exports']
+        disconnected = Event()
+        with patch('akealens.nas.CHILD', slow):
+            env = {'waitress.client_disconnected': disconnected.is_set}
+            with self.admin.get(self.url, environ_overrides=env) as reply:
+                self.assertEqual(reply.content_length, len(self.data))
+                chunks = iter(reply.response)
+                self.assertEqual(next(chunks), self.data[:3])
+                disconnected.set()
+                start = time.monotonic()
+                self.assertEqual(list(chunks), [])
+                self.assertLess(time.monotonic() - start, 3)
+            self.assertFalse(self.db._media_access)
+            jid = manager.start((self.admin_id, 'fixture'), self.cid, 'test', [Recording.select(path)], self.index)
+            work = manager.root / jid
+            target = work / 'clip-00001.mp4'
+            until = time.monotonic() + 3
+            while not target.exists() and time.monotonic() < until:
+                time.sleep(.02)
+            self.assertTrue(target.exists())
+            manager.invalidate(camera_id=self.cid)
+            until = time.monotonic() + 3
+            while work.exists() and time.monotonic() < until:
+                time.sleep(.02)
+            self.assertFalse(work.exists())
+            self.assertNotIn(jid, manager.jobs)
+            self.assertEqual(self.nas.row(path)['checksum'], self.hash)
+
     def test_mobile_network_form(self):
         import os
         from threading import Thread
@@ -278,8 +421,26 @@ class NetworkStorage(unittest.TestCase):
                 page.goto(origin + '/settings/storage')
                 form = page.locator('#nas-form')
                 expect(form.locator('[name=host]')).to_be_hidden()
-                form.locator('select').select_option('backup')
-                expect(form.locator('[name=overflow]')).to_be_visible()
+                option = form.locator('[name=overflow]')
+                help_text = form.locator('#nas-overflow-help')
+                for lang in (*[code for code in fixture.LANGUAGES if code != 'en'], 'en'):
+                    self.db.save_preferences(self.admin_id, language=lang)
+                    page.reload()
+                    catalog = fixture.CATALOGS[lang]
+                    expect(option).to_be_hidden()
+                    for mode in ('backup', 'archive', 'primary', 'local', 'backup'):
+                        form.locator('select').select_option(mode)
+                        if mode in ('primary', 'local'):
+                            expect(option).to_be_hidden()
+                            expect(help_text).to_be_hidden()
+                            continue
+                        label = catalog['nas_overflow_' + mode]
+                        expect(form.get_by_role('checkbox', name=label, exact=True)).to_be_visible()
+                        expect(help_text.locator('span:visible')).to_have_text(catalog['nas_overflow_' + mode + '_help'])
+                        if mode == 'backup' and not option.is_checked():
+                            option.check()
+                        expect(option).to_be_checked()
+                        self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), 360)
                 for key in ('host', 'share', 'user', 'password'):
                     form.locator(f'[name={key}]').fill(self.cfg[key])
                 form.locator('button[value=test]').click()
@@ -288,6 +449,8 @@ class NetworkStorage(unittest.TestCase):
                 form.locator('button[value=save]').click()
                 expect(form.locator('[name=password]')).to_have_value('')
                 self.assertEqual(self.nas.config['mode'], 'backup')
+                self.assertTrue(self.nas.config['overflow'])
+                expect(option).to_be_checked()
                 self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), 360)
                 form.locator('select').select_option('primary')
                 expect(form.locator('[name=overflow]')).to_be_hidden()

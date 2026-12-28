@@ -11,12 +11,14 @@ from .runtime_settings import FIELDS, RESTART_KEYS, validate
 
 def register(app):
     state = app.extensions['akealens']
-    settings, db, vault = state['settings'], state['db'], state['vault']
+    settings, db = state['settings'], state['db']
 
     @app.get('/settings')
     @app.admin_required
     def settings_page():
         state = app.extensions['akealens']
+        if request.args.get('view') == 'camera-credentials':
+            return redirect(url_for('admin_credentials'))
         tab = request.args.get('tab') or 'normal'
         legacy = {'cameras': 'cameras_index', 'storage': 'storage_page',
                   'users': 'admin', 'checks': 'setup_checks'}
@@ -30,9 +32,6 @@ def register(app):
                                now=time.time(), group=group, fields=[f for f in FIELDS if f.group==group],
                                values=values, explicit_env=settings.explicit_env, defaults=settings.defaults, load_error=settings.load_error,
                                recorder_state=supervisor.configuration_state() if supervisor else None,
-                               credential_states={kind: (bool(db.credential_default(kind)), db.inherited_camera_names(kind))
-                                                  for kind in ('local', 'tapo')},
-                               credential_sources=db.all_cameras(), talk_secret=db.talk_secret,
                                separate_turn_host=bool(state['turn'] and state['turn'].separate_turn_host),
                                turn_configured=bool(state["turn"]), turn_host=state["turn"].turn_host if state["turn"] else None,
                                restart_pending=any(values[k]!=settings.startup[k] for k in RESTART_KEYS))
@@ -201,43 +200,6 @@ def register(app):
             abort(400)
         return redirect(url_for('setup_checks', tab='recorder', collecting=int(action=='snapshot'),
                                 _anchor='recorder-diagnostics'))
-
-    @app.post('/settings/camera-credentials/<kind>')
-    @app.admin_required
-    def camera_defaults_save(kind):
-        if kind not in ('local', 'tapo') or request.form.get('confirm') != 'yes':
-            abort(400)
-        source = request.form.get('source', '')
-        username = request.form.get('username', '').strip()
-        password = request.form.get('password', '')
-        if password == '••••••••':
-            password = ''
-        affected = request.form.getlist('affected', type=int)
-        if (source and (not source.isascii() or not source.isdecimal() or len(source) > 18)
-                or len(username) > 512 or len(password) > 512 or (kind == 'tapo' and username)
-                or len(affected) != len(request.form.getlist('affected'))):
-            abort(400)
-        if source and (username or password):
-            abort(400)
-        try:
-            if not (source or username or password):
-                raise ValueError('credential_defaults_missing')
-            with state['camera_access_lock']:
-                changed = db.change_credential_default(
-                    kind, vault.encrypt(username) if username else None, vault.encrypt(password) if password else None,
-                    int(source) if source else None, set(affected), vault=vault)
-                if changed and (gateway := state.get('gateway')):
-                    for cid in set(affected):
-                        gateway.revoke(camera_id=cid)
-        except ValueError as exc:
-            flash(str(exc), 'danger')
-        else:
-            if changed and kind == 'local':
-                state['live_manager'].invalidate(affected)
-                if supervisor := state.get('supervisor'):
-                    supervisor.credentials_changed(affected)
-            flash('credential_defaults_saved', 'success')
-        return redirect(url_for('settings_page', _anchor='camera-credentials'))
 
     @app.post('/settings')
     @app.admin_required

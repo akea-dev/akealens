@@ -319,7 +319,7 @@ def register(app):
     def advanced_diagnostics():
         from .i18n import save_preferences
         save_preferences(app.current_user()['id'], advanced_diagnostics=int(request.form.get('enabled') == '1'))
-        return redirect(url_for('setup_checks', _anchor='advanced-diagnostics'), code=303)
+        return redirect(url_for('setup_checks', tab='tools', _anchor='advanced-diagnostics'), code=303)
 
     @app.post('/diagnostics/recording/acknowledge')
     @app.admin_required
@@ -432,6 +432,8 @@ def register(app):
         data = {}
         status = 200
         if request.method == 'POST':
+            if camera['manually_disabled']:
+                abort(409)
             from_checks = request.form.get('setup') == '1'
             mode = request.form.get('auth', mode)
             action = request.form.get('action')

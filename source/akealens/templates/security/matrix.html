@@ -1,5 +1,5 @@
 {% macro matrix(sites, selected, readonly=false, share=false) %}
-<div class="rights" data-rights>
+<div class="rights{% if 'purge' in actions %} rights-local{% endif %}" data-rights>
   <div class="rights-row rights-head">
     <label class="settings-check"><input type="checkbox" data-bulk="all" disabled>{{ t('camera_permissions_all') }}</label>
     {% for action in actions %}

@@ -16,6 +16,7 @@ import time
 from flask import abort, jsonify, redirect, render_template, request, url_for
 
 from durable_files import sync_dir, write_json
+from recorder import finalization
 from recording_buffer import MIB, RAM_PATH, is_tmpfs, memory_constraints
 
 from .capacity_metrics import CPU_REASONS, cgroup, cpu_capacity
@@ -33,12 +34,12 @@ STREAMS = {
 }
 RUN_LIMIT = {'quick': 15 * 60, 'full': 35 * 60}
 TELEMETRY_TIMEOUT = 14  # The worker publishes a checkpoint about every six seconds.
-BUILD = 6  # increment when workload/threshold definitions change
+BUILD = 9  # increment when workload/threshold definitions change
 WORK = '.akealens-capacity-work'
 WORK_MARKER = '.akealens-capacity-test'
 FIXTURE_DIR = Path(__file__).resolve().parent.parent
 TERMINAL = {'completed', 'capacity_reached', 'failed', 'cancelled'}
-CAPACITY_REASONS = set(CPU_REASONS) | {'memory', 'storage_io', 'temperature', 'web'}
+CAPACITY_REASONS = set(CPU_REASONS) | {'memory', 'storage_io', 'temperature', 'web', 'archive_delay', 'archive_backlog'}
 
 
 def results(path):
@@ -237,12 +238,15 @@ class Benchmark:
             worker = entry['worker']
             spool = worker.ctx.segment_spool
             snapshot = spool.snapshot() if spool else {}
+            activity = worker.ctx.recording_activity
+            _, age = activity.backlog(time.time()) if activity else (0, 0)
+            archive = 'error' if age > 2 * worker.ctx.segment + 15 else worker.archive_state
             readings[cid] = (worker.alive, worker.video_at, worker.ctx.segment,
                              snapshot.get('last_completed'), snapshot.get('pending', 0),
-                             snapshot.get('failures', 0), worker.archive_state)
+                             snapshot.get('failures', 0), archive)
         return readings
 
-    def start(self, profile, quality='1080p'):
+    def start(self, profile, quality='1080p', *, size_ram=False):
         if profile not in PROFILES or quality not in STREAMS:
             raise ValueError('invalid profile')
         with self.lock:
@@ -255,6 +259,7 @@ class Benchmark:
                 return False
             try:
                 self.parent_run = dict(schema=1, build=BUILD, profile=profile, quality=quality,
+                                       size_ram=bool(size_ram and self.settings.ram_buffer_enabled),
                                        signature=signature, real=count, workload=workload,
                                        configured=self.state['db'].camera_count(), started=time.time(),
                                        status='running', stages=[], simulated=0, stage=0, phase='baseline')
@@ -358,8 +363,9 @@ class Benchmark:
                     make_work(ram)
                 except OSError:
                     log.warning('Benchmark RAM workspace unavailable; using disk')
-            config = dict(source=str(source), archive=str(archive), ram=str(ram),
+            config = dict(finalization_dir=finalization.directory(), source=str(source), archive=str(archive), ram=str(ram),
                           ram_enabled=settings.ram_buffer_enabled, ram_mib=settings.ram_buffer_mib,
+                          size_ram=summary.get('size_ram', False),
                           fixture=str(fixture), width=width, height=height, bitrate=bitrate,
                           go2rtc=go2rtc, result=str(self.path),
                           reserve=reserve, disk_min_free_gb=settings.disk_min_free_gb,
@@ -507,7 +513,7 @@ def register(app):
             quality = quality or '1080p'
             if quality not in STREAMS:
                 abort(400)
-            accepted = manager.start(action, quality)
+            accepted = manager.start(action, quality, size_ram=request.form.get('size_ram') == '1')
         else:
             abort(400)
         if request.accept_mimetypes.best == 'application/json':

@@ -24,7 +24,9 @@ def environment(lang):
         csrf_token=lambda:'test',current_user=lambda:user,preferences=lambda:{},get_flashed_messages=lambda **kw:[],
         ui_language=lambda:lang,ui_languages=i18n.LANGUAGE_OPTIONS,ui_locale=i18n.browser_locale,ui_messages=i18n.ui_messages,t=i18n.t,pending_title=i18n.pending_title,pending_group=i18n.pending_group,
         request=SimpleNamespace(full_path='/?view=list',form={},args={}),
-        management_cameras=lambda:[], has_credential_default=lambda kind:False, camera_account_username=lambda camera:'',
+        management_cameras=lambda:[], camera_account_username=lambda camera:'',
+        credential_mode=lambda camera,kind:'individual' if kind=='local' else 'none',
+        credential_profiles=lambda kind:[], camera_audio_state=lambda cid:{},
         permissions_context=lambda:([],[],set(),{}), users_losing_last_camera=lambda _:[])
     env.globals["remember_available"]=lambda:True
     env.filters.update(session_date=str, audit_date=str)
@@ -43,7 +45,7 @@ def render_all():
         with patch.object(i18n,'language',return_value=lang):
             env=environment(lang)
             for file in sorted((base/'templates').glob('*.html')):
-                if file.name in ("network.html", "file_browser.html", "settings_nav.html", "setting_help.html", "camera_info.html", "manage_widgets.html", "camera_credential_defaults.html",
+                if file.name in ("network.html", "file_browser.html", "settings_nav.html", "setting_help.html", "camera_info.html", "manage_widgets.html",
                                   "camera_picker.html", "diagnostic_widgets.html", "health_snapshot.html",
                                   "tools.html","recorder_panel.html","recording_integrity.html", "system_performance.html"): continue
                 context = dict(common)

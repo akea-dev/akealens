@@ -36,7 +36,9 @@ class OptimizationTests(unittest.TestCase):
                 before = db._all('SELECT * FROM cameras'), db.list_users(), db.events_for_camera(cid)
                 for _ in range(2):
                     db.migrate()
-                self.assertEqual(before, (db._all('SELECT * FROM cameras'), db.list_users(), db.events_for_camera(cid)))
+                legacy_fields = ','.join(before[0][0])
+                self.assertEqual(before, (db._all(f'SELECT {legacy_fields} FROM cameras'),
+                                          db.list_users(), db.events_for_camera(cid)))
                 self.assertFalse(db._all('PRAGMA foreign_key_check'))
                 self.assertEqual(db._one('SELECT token_enc FROM legacy_provider')['token_enc'], 'encrypted-placeholder')
                 self.assertEqual([e['detail'] for e in db.events_for_camera(cid)], ['new event', 'old event'])

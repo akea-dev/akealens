@@ -18,7 +18,9 @@ with patch.object(i18n,'language',return_value=lang):
  if remote:e.globals['turn_remote']=lambda:True
  if os.environ.get('TEST_ROLE')=='user':
   e.globals['current_user']=lambda:dict(id=2,role='user',display_name='Viewer')
- html=e.get_template('timeline.html').render(cameras=[{'id':1,'name':'Test Camera'}],can_add_camera=False,settings=FACTORY)
+ grants=['archive','delete','export','live','ptz','talk']
+ if os.environ.get('TEST_ROLE')!='user':grants.append('purge')
+ html=e.get_template('timeline.html').render(cameras=[{'id':1,'name':'Test Camera','grants':grants}],can_add_camera=False,settings=FACTORY)
 # Load the real rendered asset URLs; only the media stack is simulated.
 setup=r'''
 const nativeInterval = window.setInterval;
@@ -60,15 +62,18 @@ window.fetch=async(url,opts={})=>{
  if(u.includes('/webrtc_offer/')){const p=new URLSearchParams(opts.body);window.testOffers.push({quality:p.get('quality'),offer:p.get('sdp')});return ((window.rejectRTC&&p.get('quality')!=='talk')||(window.rejectTalk&&p.get('quality')==='talk'))?new Response(JSON.stringify({error:'test fallback'}),{status:503}):ok({sdp:'v=0\r\n'});}
  if(u.startsWith('/api/recordings/')){
    const id=u.split('/').pop(), request=JSON.parse(opts.body);
-   if(request.action==='scope')return ok({token:'scope-'+id,camera:'Test Camera',count:1,start:'2026-12-05 02:00',end:'2026-12-05 02:01'});
+   const grants=document.getElementById('nvr-camera').selectedOptions[0].dataset.grants.split(' ');
+   const actions=window.recordingStates[id]==='hidden'?['restore','purge']:['delete','purge'].filter(m=>grants.includes(m));
+   if(request.action==='scope')return ok({token:'scope-'+id,camera:'Test Camera',actions,count:1,start:'2026-12-05 02:00',end:'2026-12-05 02:01'});
    window.recordingRequests.push({id,...request,csrf:opts.headers['X-CSRF-Token']});
    if(request.action==='delete')window.recordingStates[id]='hidden';
    if(request.action==='restore')delete window.recordingStates[id];
    if(request.action==='purge')window.recordingStates[id]='purged';
    return ok({ok:true});
  }
- if(u.startsWith('/api/timeline/')){const response={day:'2026-12-05',today:'2026-12-05',days:['2026-12-05'],timezone:'Europe/Zurich',camera:{id:1,name:'Test Camera',status:'online',enabled:window.fixtureEnabled??true},start:1796425200,end:1796511600,now:1796450000,events:[{id:"a",start:1796428800,end:1796428860,duration:60,offset:0,url:"/media/test-a.mp4",preview:"/media/test-a.jpg",approx:false},{id:"b",start:1796432400,end:1796432460,duration:60,offset:0,url:"/media/test-b.mp4",preview:"/media/test-b.jpg",approx:false}],unplaced:[],indexing:0,errors:0};
+ if(u.startsWith('/api/timeline/')){const response={day:'2026-12-05',today:'2026-12-05',days:['2026-12-05'],timezone:'Europe/Zurich',camera:{id:1,name:'Test Camera',status:window.fixtureStatus??'online',enabled:window.fixtureEnabled??true},start:1796425200,end:1796511600,now:1796450000,events:[{id:"a",start:1796428800,end:1796428860,duration:60,offset:0,url:"/media/test-a.mp4",preview:"/media/test-a.jpg",approx:false},{id:"b",start:1796432400,end:1796432460,duration:60,offset:0,url:"/media/test-b.mp4",preview:"/media/test-b.jpg",approx:false}],unplaced:[],indexing:0,errors:0};
    response.camera.offline_ids=window.offlineIds||[];
+   response.camera.grants=window.updatedGrants;
    response.remote_access=window.testPath;
    if(window.testContinuous){
      response.events[0].continuous=true;
@@ -447,6 +452,26 @@ with sync_playwright() as p:
   page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-b.mp4?download=1' && !document.querySelector('#nvr-recording-trash').hidden")
  open_trash();page.locator('#nvr-recording-cancel').click()
  assert not dialog.is_visible() and page.evaluate('window.recordingRequests.length===0')
+ if not is_admin:
+  def set_methods(*methods):
+   rights=[g for g in grants if g!='delete']+list(methods)
+   page.evaluate('(value)=>{window.updatedGrants=value;testTimelinePoll()}',rights)
+   page.wait_for_function("document.querySelector('#nvr-camera').selectedOptions[0].dataset.grants===updatedGrants.join(' ')")
+   assert page.locator('#nvr-video').get_attribute('src')=='/media/test-b.mp4'
+  open_trash()
+  set_methods()
+  assert not dialog.is_visible() and not trash.is_visible()
+  for methods in [('purge',),('delete','purge')]:
+   set_methods(*methods)
+   open_trash()
+   assert page.locator('#nvr-recording-delete').is_visible()==('delete' in methods)
+   if len(methods)==2:
+    page.locator('#nvr-recording-purge').click()
+   assert page.locator('#nvr-recording-purge-confirm').is_visible()
+   assert page.locator('#nvr-recording-dialog-note').text_content()==page.evaluate("window.akealensT('recording_confirm_purge')")
+   page.locator('#nvr-recording-cancel').click()
+   assert page.evaluate('window.recordingRequests.length===0')
+  set_methods('delete')
  open_trash()
  if is_admin:
   assert page.locator('#nvr-recording-purge').is_visible()
@@ -456,7 +481,8 @@ with sync_playwright() as p:
   page.locator('#nvr-recording-cancel').click()
   open_trash()
  else:
-  assert not page.locator('#nvr-recording-purge, #nvr-recording-restore').count()
+  assert not page.locator('#nvr-recording-restore').count()
+  assert not page.locator('#nvr-recording-purge, #nvr-recording-purge-confirm').evaluate_all('buttons=>buttons.some(b=>!b.hidden)')
   assert page.locator('#nvr-recording-dialog-note').text_content()==page.evaluate("window.akealensT('recording_user_confirm')")
   assert page.locator('#nvr-recording-delete').text_content()==page.evaluate("window.akealensT('recording_user_delete')")
  page.locator('#nvr-recording-delete').click()
@@ -499,6 +525,10 @@ with sync_playwright() as p:
   else:page.locator('#nvr-live').click()
  activate_live()
  page.wait_for_function("document.querySelector('#nvr-transport').textContent===expected".replace('===expected','==='+json.dumps('WebRTC · HD'+(' · TURN/UDP' if remote else ' · '+i18n.CATALOGS[lang]['rtc_direct']))),timeout=5000)
+ if not is_admin:
+  page.evaluate("window.currentPeer=peers.at(-1);updatedGrants.push('purge');testTimelinePoll()")
+  page.wait_for_function("document.querySelector('#nvr-camera').selectedOptions[0].dataset.grants.includes('purge')")
+  assert page.evaluate("peers.at(-1)===currentPeer && currentPeer.connectionState==='connected'")
  assert not trash.is_visible()
  print('Return to live at 320px')
  assert_audio(False)
@@ -770,10 +800,12 @@ with sync_playwright() as p:
   page.evaluate('window.fixtureEnabled=false;testTimelinePoll()')
   page.wait_for_function("document.querySelector('#nvr-empty-title').textContent===akealensT('Nicht aktiv')")
   before=page.evaluate('[testOffers.length,hlsStarts]')
+  page.evaluate('window.fixtureStatus="disabled";testTimelinePoll()')
+  page.wait_for_function("document.querySelector('#nvr-empty-title').textContent===akealensT('camera_disabled')")
   page.locator('#nvr-live').evaluate('e=>e.click()')
   page.evaluate('testTimelinePoll()')
   assert page.evaluate('[testOffers.length,hlsStarts]')==before
-  page.evaluate('window.fixtureEnabled=true;testTimelinePoll()')
+  page.evaluate("window.fixtureStatus='online';window.fixtureEnabled=true;testTimelinePoll()")
   page.wait_for_function('n=>testOffers.length>n',arg=before[0])
   html=html.replace('data-offline="0"', 'data-offline="1"').replace(
       'Test Camera</option>', 'Test Camera</option><option value="2">Second</option>', 1)

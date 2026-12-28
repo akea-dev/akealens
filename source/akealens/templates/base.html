@@ -40,8 +40,7 @@
       <a href="{{ url_for(endpoint) }}" {% if active %}aria-current="page"{% endif %}><span class="mi" aria-hidden="true">{{ icon }}</span><span>{{ t(label) }}</span></a>
       {% endmacro %}
       {% set endpoint = request.endpoint|default('home') %}
-      {% set credential_view = endpoint == 'settings_page' and request.args.get('view') == 'camera-credentials' and group == 'normal' %}
-      {% set camera_page = credential_view or ((endpoint.startswith('camera_') or endpoint in ('cameras_index', 'talk_settings_save')) and not (endpoint in ('camera_info','camera_test') and request.form.get('setup')=='1')) %}
+      {% set camera_page = ((endpoint.startswith('camera_') or endpoint in ('cameras_index', 'talk_settings_save')) and not (endpoint in ('camera_info','camera_test') and request.form.get('setup')=='1')) %}
       {% if current_user() %}
       <span class="drawer-user">{{ current_user().display_name }}</span>
       <span class="drawer-section" id="drawer-operation">{{ t('nav_operation') }}</span>
@@ -50,7 +49,7 @@
       <span class="drawer-section" id="drawer-administration">{{ t('nav_administration') }}</span>
       {{ nav_link('cameras_index', 'videocam', 'Kameras', camera_page) }}
       {{ nav_link('admin', 'people', 'security', endpoint=='admin' or endpoint.startswith('admin_')) }}
-      {{ nav_link('settings_page', 'tune', 'Einstellungen', not credential_view and endpoint in ('settings_page','settings_save')) }}
+      {{ nav_link('settings_page', 'tune', 'Einstellungen', endpoint in ('settings_page','settings_save')) }}
       <span class="drawer-section" id="drawer-system">{{ t('nav_system') }}</span>
       {{ nav_link('storage_page', 'storage', 'Speicher', endpoint=='storage_page') }}
       {{ nav_link('setup_checks', 'show_chart', 'diagnostics', endpoint=='setup_checks' or (endpoint in ('camera_info','camera_test') and request.form.get('setup')=='1')) }}

@@ -177,6 +177,27 @@ class HomeAssistantTest(unittest.TestCase):
         self.assertFalse(gateway.site_checks)
         self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 403)
 
+    def test_deactivate_revokes_active_peer_and_blocks_all_camera_traffic(self):
+        gateway = self.mock_gateway()
+        self.configure("monitor-1", "media-1", "ptz-1", "control-1")
+        with patch("akealens.federation_live.api", return_value=ANSWER) as signal:
+            self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 200)
+            self.assertTrue(gateway.site_checks)
+            self.assertEqual(self.client.post("/cameras/1/deactivate", data={
+                "csrf_token": "test", "confirm": "yes"
+            }).status_code, 303)
+            gateway._terminate.assert_called_once()
+            self.assertFalse(gateway.site_checks)
+            self.assertFalse(self.get().json["cameras"][0]["webrtc"])
+            self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 409)
+            self.assertEqual(self.get(CAM + "/snapshot").status_code, 409)
+            self.assertEqual(self.command("trigger", label="Door").status_code, 409)
+            self.assertEqual(self.command("mode", mode="continuous").status_code, 409)
+            with patch("akealens.live.move_camera") as move:
+                self.assertEqual(self.command("ptz", direction="up").status_code, 409)
+                move.assert_not_called()
+            signal.assert_called_once()
+
     def test_webrtc_rechecks_owner_after_signaling(self):
         gateway = self.mock_gateway()
         self.configure("monitor-1", "media-1")

@@ -129,8 +129,12 @@ class CameraRecording(unittest.TestCase):
             page.goto(origin + '/cameras/1#recording')
             expect(audio).to_have_value('inherit')
             audio.select_option('0')
-            page.tap('form[action$="/audio"] button')
+            expect(page.locator('[data-audio-change]')).to_be_visible()
+            with page.expect_response(lambda response: response.url.endswith('/cameras/1/audio')) as saved:
+                page.tap('form[action$="/audio"] button[type=submit]')
+            self.assertEqual(saved.value.status, 302)
             expect(audio).to_have_value('0')
+            self.assertEqual(self.db.recording_options(1)['native_audio'], 0)
             page.goto(origin + '/settings?tab=advanced')
             audio.select_option('1')
             page.tap('button[name=action][value=save]')

@@ -32,22 +32,23 @@
     <button class="btn btn-neutral" id="file-all">{{ t('files_all') }}</button>
     <button class="btn btn-neutral" id="file-none">{{ t('files_clear') }}</button>
     <output id="file-total"></output>
-    <button class="btn btn-primary" id="file-manage">{{ t('recording_actions' if can_add_camera else 'recording_user_delete') }}</button>
+    <button class="btn btn-primary" id="file-manage" hidden>{{ t('recording_actions' if can_add_camera else 'recording_user_delete') }}</button>
+    <span id="file-mixed" role="status" hidden>{{ t('files_no_common_method') }}</span>
   </div>
   <p role="status" id="file-result" data-done="{{ t('files_done') }}" data-failed="{{ t('files_failed') }}" data-skipped="{{ t('files_skipped') }}"></p>
   <div id="file-rows" class="archive-file-list"></div>
   <dialog id="file-confirm" class="recording-dialog" aria-labelledby="file-title">
     <h2 id="file-title">{{ t('recording_actions' if can_add_camera else 'recording_user_delete') }}</h2>
-    {% if can_add_camera %}<p>{{ t('files_scope') }}</p>{% endif %}
+    <p id="file-scope-help" hidden>{{ t('files_scope') }}</p>
     <div id="file-choices" class="file-line">
-      {% for act in ['delete','restore','purge'] if can_add_camera or act=='delete' %}
-        <button class="btn btn-neutral" data-choice="{{ act }}" data-warning="{{ t('recording_confirm_'+act if can_add_camera else 'recording_user_confirm') }}">{{ t('recording_'+act if can_add_camera else 'recording_user_delete') }}</button>
+      {% for act in ['delete','restore','purge'] if can_add_camera or act!='restore' %}
+        <button class="btn btn-{{ 'danger' if act=='purge' else 'neutral' }}" data-choice="{{ act }}" hidden>{{ t('recording_'+act) }}</button>
       {% endfor %}
     </div>
     <p id="file-warning"></p>
     <strong id="file-summary"></strong>
     <ul id="file-scope"></ul>
-    {% if can_add_camera %}<label hidden id="file-danger"><input type="checkbox"> {{ t('recording_confirm_purge') }}</label>{% endif %}
+    <label hidden id="file-danger"><input type="checkbox"> {{ t('files_confirm_purge') }}</label>
     <div class="file-line">
       <button class="btn btn-neutral" id="file-cancel" autofocus>{{ t('recording_cancel') }}</button>
       <button class="btn btn-danger" id="file-apply" hidden></button>

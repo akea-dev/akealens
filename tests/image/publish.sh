@@ -2,9 +2,13 @@
 set -euo pipefail
 repo=akea-dev/akealens
 image=ghcr.io/$repo
+channel=$(python3 tests/image/release.py --channel)
 tag=$(cat RELEASE_TAG)
-channel=latest
-if [[ "$tag" == *-beta.* ]]; then channel=beta; fi
+if [[ "${1:-}" == --dry-run ]]; then
+    printf '%s %s\n' "$image:$tag" "$image:$channel"
+    exit 0
+fi
+[[ $# == 0 ]]
 echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 trap 'docker logout ghcr.io >/dev/null' EXIT
 token=$(curl -fsS -u "$GITHUB_ACTOR:$GH_TOKEN" "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull,push" | jq -er .token)

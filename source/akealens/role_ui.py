@@ -8,13 +8,13 @@ from flask import abort, flash, redirect, render_template, request, url_for
 
 from .federation_labels import labels
 from .i18n import CATALOGS, t
-from .roles import ACTIONS, BUILTINS, actions, grant
+from .roles import LOCAL_ACTIONS, BUILTINS, actions, grant
 
 
 def _sites(state):
     fed = state["federation"]
     sites = [dict(id="local", name=t("local_cameras"), cameras=[
-        dict(c, grants=ACTIONS) for c in state["db"].permission_cameras()])]
+        dict(c, grants=LOCAL_ACTIONS) for c in state["db"].permission_cameras()])]
     with fed.lock:
         for site, peer in fed.config["out"].items():
             sites.append(dict(id=site, name=peer["name"], cameras=list(fed._snapshot(peer).values())))
@@ -26,7 +26,8 @@ def _review(state, role, names):
     if role != "new" and role not in names:
         abort(404)
     sites = _sites(state)
-    members = [u["username"] for u in db.list_users() if u["role"] == role]
+    members = [(u["id"], u["created_at"], u["username"], u["active"])
+               for u in db.list_users() if u["role"] == role]
     policy = db.role_policy(role)
     # Ignore volatile stream status, but detect changes in membership, grants and inventory.
     catalog = []
@@ -35,11 +36,14 @@ def _review(state, role, names):
         for camera in site["cameras"]:
             key = f"{site['id']}.{camera['id']}"
             catalog.append((key, camera["name"], camera["grants"]))
-            selected[key] = (camera["grants"] if role == "new" else
-                             grant(policy, role, site["id"], camera["id"]))
+            if role == "new":
+                selected[key] = [right for right in camera["grants"] if right != "purge"]
+            else:
+                selected[key] = grant(policy, role, site["id"], camera["id"])
     revision = hashlib.sha256(json.dumps([role, names.get(role), members, policy, catalog],
                                           sort_keys=True).encode()).hexdigest()
-    return dict(role=role, sites=sites, members=members, selected=selected, revision=revision)
+    return dict(role=role, sites=sites, members=[(name, active) for _, _, name, active in members],
+                selected=selected, revision=revision)
 
 
 def register_roles(app, role_names):
@@ -52,8 +56,14 @@ def register_roles(app, role_names):
         role = request.args.get("role", "user")
         names = role_names()
         duplicate = request.args.get("copy") == "1" and role not in BUILTINS and role != "new"
+        review = _review(state, role, names)
+        if duplicate:
+            # Do not preselect irreversible access when creating a copy.
+            for key, rights in review["selected"].items():
+                review["selected"][key] = [right for right in rights if right != "purge"]
         return render_template("security/roles.html", names=names, duplicate=duplicate,
-                               f=labels(), actions=ACTIONS, **_review(state, role, names))
+                               f=dict(labels(), delete=t("recording_delete"), purge=t("recording_purge")),
+                               actions=LOCAL_ACTIONS, **review)
 
     @app.post("/settings/roles")
     @app.admin_required
@@ -91,8 +101,8 @@ def register_roles(app, role_names):
                         values = set(request.form.getlist("camera-" + key)) & available
                         if operation != "copy":
                             values |= set(review["selected"][key]) - available
-                        chosen = actions(values)
-                        if set(chosen) == set(ACTIONS if role == "user" else ()):
+                        chosen = actions(values, local=site["id"] == "local")
+                        if set(chosen) == set(grant({}, role, site["id"], camera["id"])):
                             policy.pop(key, None)
                         else:
                             policy[key] = chosen

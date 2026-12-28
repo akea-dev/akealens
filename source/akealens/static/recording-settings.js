@@ -31,7 +31,15 @@
     const continuous = policy.value === 'Continuous';
     const hint = form.querySelector('[data-motion-hint]');
     if (hint) hint.hidden = continuous;
+    for (const timing of form.querySelectorAll('[data-motion-timing]')) timing.hidden = continuous;
   }
+  form.querySelector('[data-inherit-recording]')?.addEventListener('click', () => {
+    policy.value = '';
+    policy.dispatchEvent(new Event('change', {bubbles:true}));
+    for (const inherit of form.querySelectorAll('[name^="inherit_"]')) {
+      if (!inherit.checked) inherit.click();
+    }
+  });
   policy.addEventListener('change', showPolicy);
   showPolicy();
   for (const key of ['motion_pre_seconds', 'motion_post_seconds']) {

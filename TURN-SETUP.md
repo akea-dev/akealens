@@ -120,7 +120,9 @@ the local profile revokes a stolen copy. Shorter expiry limits exposure.
 
 ## Generate TURN and proxy configuration
 
-Use a Linux host with Docker Compose v2, Python 3 and iproute2 (`ip` and `ss`). Choose a host LAN IPv4 address with free UDP 443, plus a free private /29 for the media bridge. Check overlaps with LAN, Docker and VPN routes. For separate HTTPS names:
+Use a Linux host with Docker Compose v2, Python 3 and iproute2 (`ip` and `ss`). Run `prepare-turn.py` beside the active `compose.yaml`. For image-only installations, copy `prepare-turn.py`, `source/akealens/__init__.py` and `source/akealens/turn.py` from the matching release, preserving these relative paths. The script reads the deployment relative to its own location and imports the local TURN module. Set `TRUSTED_PROXY_HOPS=1` explicitly in the service environment, even when the application would infer one hop.
+
+Choose a host LAN IPv4 address with free UDP 443, plus a free private /29 for the media bridge. Check overlaps with LAN, Docker and VPN routes. For separate HTTPS names:
 
 ```bash
 python3 prepare-turn.py \

@@ -239,10 +239,42 @@ class AdminOverview(unittest.TestCase):
             self.assertEqual(self.admin.post(user_form, data={**form, 'role': role,
                                                              'operation': 'delete'}).status_code, 400)
 
+    def test_role_review_detects_activation_before_permanent_access_is_granted(self):
+        url = '/settings/roles'
+        user = self.db.add_user('local', 'visitor', 'Visitor', 'user')
+        self.db.manage_user(user, active=False)
+        self.assertIn('visitor (Deactivated)', self.admin.get(url).text)
+        self.assertIsNone(self.db.camera_for_user(user, self.cid))
+        form = self.role_form(**{f'camera-local.{self.cid}': ['archive','purge']})
+        self.db.manage_user(user, active=True)
+        self.assertNotIn('visitor (Deactivated)', self.admin.get(url).text)
+        self.admin.post(url, data=form)
+        grants = self.db.camera_for_user(user, self.cid)['grants']
+        self.assertIn('delete', grants)
+        self.assertNotIn('purge', grants)
+
+    def test_local_deletion_permissions_require_archive_and_explicit_permanent_grant(self):
+        url = '/settings/roles'
+        key = f'camera-local.{self.cid}'
+        for rights in [[], ['delete'], ['purge'], ['delete','purge']]:
+            self.admin.post(url, data=self.role_form(**{key: ['archive', *rights]}))
+            self.assertEqual(set(self.db.rights('user', self.cid)), {'archive', *rights})
+        self.admin.post(url, data=self.role_form(**{key: ['live', 'delete', 'purge', 'export']}))
+        self.assertEqual(self.db.rights('user', self.cid), ('live',))
+        self.admin.post(url, data=self.role_form(operation='reset'))
+        self.assertIn('delete', self.db.rights('user', self.cid))
+        self.assertNotIn('purge', self.db.rights('user', self.cid))
+        role, _, _ = self.db.save_role(None, 'Review', {f'local.{self.cid}': ['archive', 'purge']})
+        html = self.admin.get(url + '?role=' + role + '&copy=1').text
+        self.assertNotRegex(html, r'value="purge" data-right[^>]*checked')
+        new = self.db.add_camera(0, 'Other', 'localhost', 554, 2020, 'stream2', 'u', 'p')
+        self.assertFalse(self.db.rights(role, new))
+        self.assertNotIn('purge', self.db.rights('user', new))
+
     def test_create_edit_duplicate_reassign_and_delete_role(self):
         url = '/settings/roles'
         key = f'camera-local.{self.cid}'
-        self.assertEqual(self.admin.get(url + '?role=new').text.split('data-rights>')[1].count('checked'), 5)
+        self.assertEqual(self.admin.get(url + '?role=new').text.split('data-rights>')[1].count('checked'), 6)
         new = self.role_form('new', name='Lobby', **{key: ['live', 'export']})
         self.admin.post(url, data=new)
         role = next(key for key, name in self.db.role_names().items() if name == 'Lobby')
@@ -314,20 +346,34 @@ class AdminOverview(unittest.TestCase):
                             page.set_viewport_size(dict(width=width, height=720))
                             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
                         all_rights = page.locator('[data-bulk=all]')
+                        local = path.startswith('/settings/roles')
+                        if local:
+                            self.assertEqual(page.locator('[data-right][value=purge]:checked').count(), 0)
+                            self.assertEqual(page.locator('[data-right][value=delete]:checked').count(), 2)
+                        else:
+                            self.assertFalse(page.locator('[data-right][value=purge],[data-right][value=delete]').count())
+                        per_camera = 6 if local else 5
                         if not all_rights.is_checked():
                             all_rights.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 10)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera)
                         page.locator('[data-bulk=function][value=live]').press('Space')
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 4)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera-6)
                         self.assertTrue(all_rights.evaluate('el=>el.indeterminate'))
                         page.locator('[data-right][value=talk]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 6)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera-4)
                         page.locator('[data-bulk=site]').tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 10)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera)
                         page.locator('[data-bulk=camera]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 5)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), per_camera)
                         page.locator('[data-right][value=export]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 7)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), per_camera+2)
+                        if local:
+                            page.locator('[data-bulk=function][value=purge]').tap()
+                            self.assertEqual(page.locator('[data-right][value=purge]:checked').count(), 2)
+                            page.locator('[data-bulk=function][value=archive]').tap()
+                            self.assertFalse(page.locator('[data-right][value=purge]:checked,[data-right][value=delete]:checked').count())
+                            page.locator('[data-right][value=purge]').first.tap()
+                            self.assertTrue(page.locator('[data-right][value=archive]').first.is_checked())
             self.assertFalse(errors)
             browser.close()
 
@@ -391,7 +437,16 @@ class AdminOverview(unittest.TestCase):
         other = self.db.add_user('local', 'second', 'Second', 'admin', hash_password('second-fixture'))
         form = dict(csrf_token='test', enabled='1')
         self.assertEqual(self.viewer.post('/diagnostics/advanced', data=form).status_code, 403)
-        self.assertEqual(self.admin.post('/diagnostics/advanced', data=form).status_code, 303)
+        tools = '/diagnostics?tab=tools'
+        self.assertNotIn('id="advanced-diagnostics"', self.admin.get('/diagnostics').text)
+        settings = self.admin.get(tools).text
+        self.assertEqual(settings.count('id="advanced-diagnostics"'), 1)
+        self.assertIn('data-help-key="advanced_diagnostics"', settings)
+        self.assertNotIn('id="advanced-hint"', settings)
+        saved = self.admin.post('/diagnostics/advanced', data=form)
+        self.assertEqual(saved.status_code, 303)
+        self.assertTrue(saved.location.endswith('?tab=tools#advanced-diagnostics'))
+        self.assertIn('data-enabled="1" data-viewer=', self.admin.get(tools).text)
         self.assertFalse(self.db.preferences(other).get('advanced_diagnostics'))
         self.assertIn('id="nvr-report"', self.admin.get('/', follow_redirects=True).text)
         self.assertIn('id="live-history"', self.admin.get('/diagnostics').text)
@@ -409,10 +464,15 @@ class AdminOverview(unittest.TestCase):
         def resolve(host, port):
             self.db.set_camera_status(self.cid, host='192.168.1.99')
             return [(2, 1, 6, '', (host, 0))]
-        self.state['resolver'] = resolve
+        resolver = self.state['resolver'] = Mock(side_effect=resolve)
         with patch.object(manager, 'start') as start:
             url = f'/cameras/{self.cid}/live/start'
+            self.assertEqual(self.admin.post(url, data={'csrf_token':'test'}).status_code, 503)
+            resolver.assert_not_called()
+            start.assert_not_called()
+            self.db.set_camera_status(self.cid, enabled=1)
             self.assertEqual(self.admin.post(url, data={'csrf_token':'test'}).status_code, 409)
+            resolver.assert_called_once()
             start.assert_not_called()
             self.db.add_camera(0, 'Second', '192.168.1.98', 554, 2020, 'stream1', 'u', 'p')
             self.db.save_role('user', 'user', {f'local.{self.cid}': []})
@@ -551,7 +611,7 @@ class AdminOverview(unittest.TestCase):
             for path in ('/cameras/new', f'/cameras/{other}'):
                 html = self.admin.get(path).text.split('<body', 1)[1]
                 self.assertIn(CATALOGS[lang]['camera_sharing'], html)
-            self.assertIn('href="#permissions"', html)
+            self.assertIn('href="/settings/roles"', html)
         for enabled in (0, 1):
             db.set_camera_status(other, enabled=enabled)
             self.assertTrue(db.camera_for_user(self.viewer_id, other))
@@ -945,7 +1005,13 @@ class AdminOverview(unittest.TestCase):
             response = self.admin.post(action, data={'csrf_token':'test', 'action':'quick'},
                                        headers={'Accept':'application/json'})
             self.assertEqual(response.status_code, 202)
-            start.assert_called_once_with('quick', '1080p')
+            start.assert_called_once_with('quick', '1080p', size_ram=False)
+            start.reset_mock()
+            response = self.admin.post(action, data={'csrf_token':'test', 'action':'quick',
+                                                      'quality':'2k', 'size_ram':'1'},
+                                       headers={'Accept':'application/json'})
+            self.assertEqual(response.status_code, 202)
+            start.assert_called_once_with('quick', '2k', size_ram=True)
 
     def test_integrity_tab_admin_only_and_localized_empty_state(self):
         self.state['integrity'].set_enabled(True)
@@ -1094,9 +1160,9 @@ class AdminOverview(unittest.TestCase):
                 if not report['enabled']:
                     self.assertIn(CATALOGS['en']['ui_integrity_historical'], html)
 
-    def test_camera_credentials_subview_uses_the_original_forms_and_redirect(self):
+    def camera_browser(self):
         from threading import Thread
-        from playwright.sync_api import sync_playwright, expect
+        from playwright.sync_api import sync_playwright
         from werkzeug.serving import make_server
 
         server = make_server('127.0.0.1', 0, self.app)
@@ -1108,32 +1174,169 @@ class AdminOverview(unittest.TestCase):
         origin = f'http://127.0.0.1:{server.server_port}'
         session_name = self.app.config['SESSION_COOKIE_NAME']
         cookie = self.admin.get_cookie(session_name)
-        with sync_playwright() as p:
-            browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'), args=['--no-sandbox'])
-            try:
-                page = browser.new_page(viewport={'width': 768, 'height': 900})
-                page.context.add_cookies([{'name': session_name, 'value': cookie.value, 'url': origin}])
-                page.goto(f'{origin}/cameras/{self.cid}')
-                page.locator('a[href="/settings?view=camera-credentials"]').click()
-                defaults = page.locator('#camera-credentials')
-                expect(defaults).to_be_visible()
-                expect(page.locator('.settings-form')).to_be_hidden()
-                expect(page.locator('.drawer-links a[aria-current=page]')).to_have_attribute('href', '/cameras')
-                local = defaults.locator('form[action$="/local"]')
-                defaults.locator('details > summary').first.click()
-                local.locator('select[name=source]').select_option(str(self.cid))
-                local.locator('input[name=confirm]').check()
-                local.locator('button[type=submit]').click()
-                expect(page).to_have_url(origin + '/settings#camera-credentials')
-                expect(defaults).to_be_visible()
-                expect(page.locator('.settings-form')).to_be_hidden()
-                expect(page.locator('.drawer-links a[aria-current=page]')).to_have_attribute('href', '/cameras')
-                self.assertIsNotNone(self.db.credential_default('local'))
-                page.goto(origin + '/settings')
-                expect(defaults).to_be_hidden()
-                expect(page.locator('.settings-form')).to_be_visible()
-            finally:
-                browser.close()
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'), args=['--no-sandbox'])
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={'width': 768, 'height': 900}, has_touch=True)
+        page.context.add_cookies([{'name': session_name, 'value': cookie.value, 'url': origin}])
+        page.set_default_timeout(5000)
+        return page, origin
+
+    def test_camera_credentials_security_tab_and_legacy_links(self):
+        from playwright.sync_api import expect
+
+        page, origin = self.camera_browser()
+        page.goto(f'{origin}/cameras/{self.cid}')
+        page.locator('.camera-toolbar a[href="/admin/credentials"]').click()
+        defaults = page.locator('#camera-credentials')
+        expect(defaults).to_be_visible()
+        expect(page.locator('.drawer-links a[aria-current=page]')).to_have_attribute('href', '/settings/users')
+        local = defaults.locator('#new-local')
+        local.locator('summary').click()
+        local.locator('input[name=name]').fill('Office profile')
+        local.locator('select[name=source]').select_option(str(self.cid))
+        expect(local.locator('input[name=password]')).to_be_hidden()
+        local.locator('input[name=confirm]').check()
+        local.locator('button[type=submit]').click()
+        expect(page).to_have_url(origin + '/admin/credentials')
+        profile = page.locator('[id^=profile-local-]')
+        expect(profile.locator('summary').first).to_contain_text('Office profile')
+        self.assertIsNone(self.db.credential_default('local'))
+        profile.locator('summary').first.click()
+        expect(profile.locator('input[name=password]')).to_have_value('')
+        choose = profile.locator('details').filter(has=page.locator('button[value=default]'))
+        choose.locator('summary').click()
+        choose.locator('input[name=confirm]').check()
+        choose.locator('button').click()
+        expect(profile.locator('.badge-ok')).to_be_visible()
+        self.assertIsNotNone(self.db.credential_default('local'))
+        for legacy in ('/settings#camera-credentials', '/settings?view=camera-credentials'):
+            page.goto(origin + legacy)
+            expect(page).to_have_url(origin + '/admin/credentials')
+            expect(defaults).to_be_visible()
+        page.goto(origin + '/settings')
+        expect(defaults).to_have_count(0)
+        expect(page.locator('.settings-form')).to_be_visible()
+
+    def test_camera_tabs_retain_edits_and_only_probe_on_request(self):
+        from playwright.sync_api import expect
+
+        page, origin = self.camera_browser()
+        page.set_viewport_size({'width': 360, 'height': 740})
+        vault = self.state['vault']
+        second = self.db.add_camera(0, 'Second', '192.168.1.5', 554, 2020, 'stream1',
+                                    vault.encrypt('u'), vault.encrypt('p'))
+        requests = []
+        page.on('request', lambda req: requests.append(req.url) if not req.url.endswith('/api/frontend-build') else None)
+        page.goto(f'{origin}/cameras/{self.cid}#talk')
+        expect(page.locator('#features')).to_be_visible()
+        requests.clear()
+        page.locator('#tab-features').press('Home')
+        expect(page.locator('#overview')).to_be_visible()
+        page.keyboard.press('ArrowRight')
+        expect(page.locator('#connection')).to_be_visible()
+        page.fill('#name', 'New entrance')
+        page.tap('#tab-recording')
+        page.tap('#tab-connection')
+        expect(page.locator('#name')).to_have_value('New entrance')
+        self.assertFalse(requests)
+        picker = page.locator('.camera-picker')
+        picker.locator('summary').tap()
+        other = picker.locator(f'a[href="/cameras/{second}#connection"]')
+        discarded = []
+        def keep_edits(dialog):
+            discarded.append(dialog.message)
+            dialog.dismiss()
+        page.once('dialog', keep_edits)
+        other.tap()
+        self.assertEqual(discarded, [CATALOGS['en']['camera_discard']])
+        expect(page.locator('#name')).to_have_value('New entrance')
+        if picker.evaluate('e=>e.open'):
+            picker.locator('summary').tap()
+        page.tap('#connection button[type=submit]')
+        expect(picker.locator('summary strong')).to_have_text('New entrance')
+        expect(page.locator('#connection')).to_be_visible()
+        picker.locator('summary').tap()
+        other.tap()
+        expect(page.locator('#name')).to_have_value('Second')
+        expect(page.locator('#connection')).to_be_visible()
+        expect(picker.locator('summary')).to_be_in_viewport()
+        expect(page.locator('.camera-tabs')).to_be_in_viewport(ratio=1)
+        page.tap('#tab-recording')
+        page.select_option('#motion_events', 'Continuous')
+        expect(page.locator('#motion_pre_seconds')).to_be_hidden()
+        page.tap('[data-inherit-recording]')
+        expect(page.locator('#motion_events')).to_have_value('')
+        expect(page.locator('#motion_pre_seconds')).to_be_visible()
+        expect(page.locator('[name=inherit_motion_post_seconds]')).to_be_checked()
+        page.goto(f'{origin}/cameras/{second}#network')
+        expect(page.locator('#network ol')).to_be_visible()
+        self.state['probe'].assert_not_called()
+        self.state['tapo_control'].assert_not_called()
+
+    def test_camera_credential_inheritance_and_manual_deactivation(self):
+        from playwright.sync_api import expect
+
+        page, origin = self.camera_browser()
+        page.goto(origin + '/cameras/new')
+        page.fill('#name', 'Front')
+        page.fill('#host', '192.168.1.7')
+        page.fill('#camera_user', 'account')
+        page.fill('#camera_password', 'account-password')
+        page.check('[name=save_local_default]')
+        page.select_option('#tapo-mode', 'individual')
+        page.fill('#tapo_password', 'talk-password')
+        page.check('[name=save_tapo_default]')
+        page.click('main button[type=submit]')
+        expect(page.locator('#overview h2')).to_have_text('Front')
+        page.goto(origin + '/cameras/new')
+        for kind in ('local', 'tapo'):
+            expect(page.locator(f'#{kind}-mode')).to_have_value('default')
+            expect(page.locator(f'#{kind}-fields')).to_be_hidden()
+        page.fill('#name', 'West')
+        page.fill('#host', '192.168.1.8')
+        page.click('main button[type=submit]')
+        expect(page.locator('#overview h2')).to_have_text('West')
+        cid = int(urlsplit(page.url).path.split('/')[-1])
+        self.db.set_camera_status(cid, enabled=1)
+        page.reload()
+        page.click('.camera-deactivation summary')
+        page.check('.camera-deactivation input[name=confirm]')
+        page.click('.camera-deactivation button')
+        expect(page.locator('.camera-state')).to_contain_text(CATALOGS['en']['camera_disabled'])
+        page.goto(origin + '/admin/credentials')
+        profile = page.locator('#profiles-local [data-profile-edit]').first
+        page.locator('#profiles-local summary').first.click()
+        expect(profile).to_contain_text('West')
+        expect(profile).to_contain_text('Front')
+        page.fill('#profiles-local details[open] input[name=password]', 'replacement-password')
+        profile.locator('input[name=confirm]').check()
+        profile.locator('button').click()
+        expect(page.locator('.alert-success')).to_be_visible()
+        page.goto(f'{origin}/cameras/{cid}#connection')
+        for secret in ('account-password', 'talk-password', 'replacement-password'):
+            self.assertNotIn(secret, page.content())
+        page.select_option('#tapo-mode', 'none')
+        page.click('#connection button[type=submit]')
+        expect(page.locator('.alert-info')).to_be_visible()
+        self.assertIsNone(self.db.talk_secret(cid))
+        self.assertTrue(self.db.camera_by_id(cid)['inherit_local'])
+        page.click('#tab-features')
+        expect(page.locator('#camera-controls')).to_have_count(0)
+        page.goto(origin + '/diagnostics')
+        expect(page.locator(f'#camera-{cid} form')).to_have_count(0)
+        page.goto(f'{origin}/cameras/{cid}')
+        self.state['probe'].assert_not_called()
+        page.click('#overview form[action$="/test"] button[type=submit]')
+        expect(page.locator('.alert-danger')).to_be_visible()
+        self.assertTrue(self.db.camera_by_id(cid)['manually_disabled'])
+        self.state['probe'].return_value = ProbeResult(True, True, True, 'mock success')
+        page.click('#overview form[action$="/test"] button[type=submit]')
+        expect(page.locator('.alert-success')).to_be_visible()
+        self.assertEqual(self.state['probe'].call_count, 2)
+        self.assertTrue(self.db.camera_by_id(cid)['enabled'])
+        self.assertFalse(self.db.camera_by_id(cid)['manually_disabled'])
 
     def test_recording_monitoring_switch_is_csrf_protected_and_persists(self):
         url = '/settings/checks/recording'
@@ -1241,13 +1444,17 @@ class AdminOverview(unittest.TestCase):
                 self.db.save_preferences(self.admin_id,language=lang)
                 self.db.save_preferences(self.viewer_id,language=lang)
                 for path in (*ADMIN_PATHS, '/diagnostics?tab=logs', '/diagnostics?tab=recorder', '/diagnostics?tab=tools', '/diagnostics?tab=recording', '/settings?tab=advanced',
-                             '/cameras/new', f'/cameras/{self.cid}', '/settings?view=camera-credentials',
-                             '/settings#camera-credentials', '/diagnostics?tab=performance', '/profile', '/?view=list'):
+                             '/cameras/new', f'/cameras/{self.cid}', '/admin/credentials', '/diagnostics?tab=performance', '/profile', '/?view=list'):
                     with self.subTest(lang=lang,path=path):
                         render(self.admin,path)
                         if path == '/diagnostics?tab=recording':
                             self.assertTrue(page.locator('a[href*="tools#integrity-monitoring-note"]').is_visible())
                         if path == '/diagnostics?tab=tools':
+                            advanced = page.locator('#advanced-diagnostics')
+                            advanced.locator('.setting-help-trigger').click()
+                            self.assertEqual(page.locator('#setting-help-text').text_content(), CATALOGS[lang]['help_advanced_diagnostics'])
+                            self.assertFalse(advanced.locator('input[type=checkbox]').is_checked())
+                            page.keyboard.press('Escape')
                             form = page.locator('form.settings-form')
                             self.assertEqual(form.locator('details.settings-category').count(), 2)
                             self.assertEqual(form.locator('input[type=checkbox]').count(), 4)
@@ -1305,12 +1512,24 @@ class AdminOverview(unittest.TestCase):
                             page.keyboard.press('Enter')
                             self.assertTrue(picker.locator('a[aria-current=page]').is_visible())
                             page.keyboard.press('Enter')
-                        if 'camera-credentials' in path:
+                            tabs = page.locator('.camera-tabs [role=tab]')
+                            self.assertEqual(tabs.count(), 5)
+                            for tab in tabs.all():
+                                tab.tap()
+                                panel_id = tab.get_attribute('aria-controls')
+                                self.assertEqual(page.locator('[role=tabpanel]:visible').get_attribute('id'), panel_id)
+                                for width in (320, 768, 1280):
+                                    page.set_viewport_size({'width':width,'height':720})
+                                    no_overflow()
+                                    self.assertTrue(page.locator('#'+panel_id).evaluate(
+                                        'p => p.scrollWidth <= p.clientWidth+1'), (lang, width, panel_id))
+                            page.set_viewport_size({'width':320,'height':720})
+                        if path == '/admin/credentials':
                             self.assertTrue(page.locator('#camera-credentials').is_visible())
                             self.assertFalse(page.locator('.settings-form').is_visible())
-                            page.wait_for_function("document.querySelector('.drawer-links a[aria-current=page]').getAttribute('href')==='/cameras'")
+                            page.wait_for_function("document.querySelector('.drawer-links a[aria-current=page]').getAttribute('href')==='/settings/users'")
                             page.locator('#camera-credentials details > summary').first.click()
-                            self.assertTrue(page.locator('form[action="/settings/camera-credentials/local"] input[type=password]').is_visible())
+                            self.assertTrue(page.locator('form[action="/admin/credentials/local"] input[type=password]').is_visible())
                             no_overflow()
                         if path=='/settings/checks':
                             detail = page.locator(f'#camera-{self.cid}')

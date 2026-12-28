@@ -20,7 +20,7 @@ mashumaro==3.23
 multidict==7.3.0
 propcache==0.5.4
 pycparser==3.12
-pycryptodome==4.8.0
+pycryptodome==4.8.1
 python-kasa==0.13.0
 requests==2.34.2
 typing_extensions==4.16.0

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
+python3 tests/image/release.py
 tag=$(cat RELEASE_TAG)
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
-[[ "$(cat VERSION)" == "${tag#v}" || "$tag" == "v$(cat VERSION)-beta.${tag##*.}" ]]
 [[ "$(gh api repos/akea-dev/akealens/commits/main --jq .sha)" == "$GITHUB_SHA" ]]
 # Require an actual release tag. A branch with the same name cannot authorize a push.
 gh api "repos/akea-dev/akealens/git/ref/tags/$tag" --silent
 [[ "$(gh api "repos/akea-dev/akealens/commits/refs%2Ftags%2F$tag" --jq .sha)" == "$GITHUB_SHA" ]]
+# The public source bundle is already attached to the pending release.
+expected=$(python3 tests/image/release.py --github-type)
+[[ "$(gh api "repos/akea-dev/akealens/releases/tags/$tag" --jq '.prerelease | tostring')" == "$expected" ]]
 test -n "$KEY"
 # A protected environment reviewer supplies a receipt bound to this exact run.
 jq -e --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" '
@@ -26,7 +28,10 @@ for arch in X64 ARM64; do
         --decrypt "artifacts/sealed-$arch/candidate.tar.gpg" <<< "$KEY"
     actual=$(skopeo inspect --raw "oci-archive:$arch.tar" | sha256sum)
     [[ "$digest" == "sha256:${actual%% *}" ]]
-    skopeo inspect --config "oci-archive:$arch.tar" | jq -e --arg tag "${tag#v}" --arg sha "$GITHUB_SHA" '
+    platform=amd64
+    if [[ "$arch" == ARM64 ]]; then platform=arm64; fi
+    skopeo inspect --config "oci-archive:$arch.tar" | jq -e --arg platform "$platform" --arg tag "${tag#v}" --arg sha "$GITHUB_SHA" '
+      .os=="linux" and .architecture==$platform and
       .config.Labels["org.opencontainers.image.version"]==$tag and
       .config.Labels["org.opencontainers.image.revision"]==$sha' >/dev/null
 done
