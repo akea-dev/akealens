@@ -8,6 +8,7 @@
 .rights .rights-site { padding:.4rem; font-weight:700; margin-top:.4rem }
 .rights .rights-missing { opacity:.6; text-decoration:line-through; cursor:default }
 @media (min-width:900px) {
+  .rights-local .rights-row { grid-template-columns:minmax(0,1.6fr) repeat(7,minmax(0,1fr)) }
   .rights-row:not(.rights-head) span { display:none }
   .rights-row .settings-check:not(:first-child) { justify-content:center; flex-direction:column; text-align:center }
 }

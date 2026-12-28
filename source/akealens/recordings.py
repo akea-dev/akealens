@@ -20,6 +20,14 @@ from .integrity import mark_removal, restore_removal
 log = logging.getLogger('akealens.archive')
 
 
+def recording_actions(grants, role, hidden):
+    if 'archive' not in grants:
+        return ()
+    if hidden:
+        return ('restore', 'purge') if role == 'admin' else ()
+    return tuple(action for action in ('delete', 'purge') if action in grants)
+
+
 def recording_identity(path, key=None):
     return hashlib.sha256((key if key is not None else file_key(path)).encode()).hexdigest()
 
@@ -149,15 +157,12 @@ def register(app):
         return apply_action(camera_id, day, name, request.get_json(silent=True))
 
     def apply_action(camera_id, day, name, raw, expected=None, hidden=False):
-        user = app.current_user()
         completed = 0
         if not isinstance(raw, dict):
             abort(400)
         action = raw.get('action')
         if action != 'scope' and (action not in ('delete', 'restore', 'purge') or raw.get('confirm') is not True):
             abort(400)
-        if action in ('restore', 'purge') and user['role'] != 'admin':
-            abort(403)
         try:
             if date.fromisoformat(day).isoformat() != day or not NAME_RE.fullmatch(name):
                 abort(404)
@@ -165,11 +170,14 @@ def register(app):
             abort(404)
         with state['archive_lifecycle_lock']:
             user = app.current_user(refresh=True)
-            if not user or (action in ('restore', 'purge') and user['role'] != 'admin'):
+            if not user or (action == 'restore' and user['role'] != 'admin'):
                 abort(403)
             camera = db.camera_for_user(user['id'], camera_id, 'archive')
             if not camera or db.camera_deletion(camera_id):
                 abort(404)
+            methods = recording_actions(camera['grants'], user['role'], False)
+            if not methods or (action in ('delete', 'purge') and action not in methods):
+                abort(403)
             storage = build(resolve(settings, db, vault, camera['user_id']), settings,
                             SimpleNamespace(data_dir=camera_data_dir(settings, camera), playlist_prefix='Tapo'))
             path = storage._folder(day) / name
@@ -192,11 +200,14 @@ def register(app):
                 else:
                     files = [(day, path, key)]
                 markers = deletion_rows(db, camera_id)
+                # A previous identity is not a license to purge hidden footage.
+                if user['role'] != 'admin' and any(is_deleted(markers, p, k) for _, p, k in files):
+                    abort(404)
                 if action == 'scope' or 'scope_token' in raw:
-                    if user['role'] != 'admin' and any(is_deleted(markers, p, k) for _, p, k in files):
-                        abort(404)
                     scope = action_scope(camera, index, files, settings)
                     if action == 'scope':
+                        scope['actions'] = recording_actions(camera['grants'], user['role'],
+                                                             is_deleted(markers, path, key))
                         return jsonify(scope)
                     if raw['scope_token'] != scope['token']:
                         abort(409)
@@ -220,6 +231,13 @@ def register(app):
                             return jsonify(error='recording_action_failed'), 409
                 # Commit visibility for the entire selection before irreversible I/O.
                 with db._lock, db._conn:
+                    # A session can be revoked while reading episode metadata.
+                    # Check it before the commit, under the same lock as role writes.
+                    actor = app.current_user(refresh=True)
+                    if not actor or actor['id'] != user['id'] or actor['role'] != user['role']:
+                        abort(403)
+                    if action != 'restore' and action not in db.rights(actor['role'], camera_id):
+                        abort(403)
                     for _, path, key in files:
                         identity = deletion_identity(path, key)
                         if action == 'restore':

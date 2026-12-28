@@ -377,6 +377,55 @@ class RecordingDeletion(unittest.TestCase):
             result.write_bytes(response.data)
         self.assertEqual(frames(result),original[40:]+original+original[:80])
 
+    def test_independent_local_methods_and_stale_confirmation(self):
+        event, second = self.get(self.u_client)['events']
+        key = f'local.{self.cid}'
+        def allow(*rights):
+            self.db.save_role('user', 'user', {key: ['archive', *rights]})
+        allow()
+        for action in ('scope', 'delete', 'purge', 'restore'):
+            self.assertEqual(self.action(self.u_client, event, action).status_code, 403)
+        allow('delete')
+        self.assertEqual(self.action(self.u_client, event, 'purge').status_code, 403)
+        self.assertEqual(self.action(self.u_client, event, 'delete').status_code, 200)
+        self.assertTrue(self.a.exists())
+        allow('purge')
+        self.assertEqual(self.action(self.u_client, event, 'purge').status_code, 404)
+        self.assertEqual(self.action(self.u_client, event, 'restore').status_code, 403)
+        self.assertEqual(self.action(self.u_client, second, 'delete').status_code, 403)
+        self.assertEqual(self.action(self.a_client, event, 'restore').status_code, 200)
+        preview = self.action(self.u_client, event, 'scope').json
+        self.assertEqual(preview['actions'], ['purge'])
+        allow('delete')
+        stale = dict(action='purge', scope_token=preview['token'], identity=event['identity'], confirm=True)
+        headers = {'X-CSRF-Token':'test'}
+        self.assertEqual(self.u_client.post(event['action_url'], json=stale, headers=headers).status_code, 403)
+        self.assertTrue(self.a.exists() and self.b.exists())
+        self.assertEqual(len(self.get(self.u_client)['events']), 2)
+        allow('purge')
+        self.assertEqual(self.action(self.u_client, event, 'purge').status_code, 200)
+        self.assertFalse(self.a.exists())
+        allow('delete', 'purge')
+        self.assertEqual(self.action(self.u_client, second, 'scope').json['actions'], ['delete', 'purge'])
+        self.assertEqual(self.action(self.u_client, second, 'delete').status_code, 200)
+        self.assertTrue(self.b.exists())
+        self.assertEqual(self.action(self.a_client, second, 'restore').status_code, 200)
+        self.assertEqual(self.action(self.u_client, second, 'purge').status_code, 200)
+        self.assertFalse(self.b.exists())
+
+    def test_deactivation_during_episode_check_prevents_purge(self):
+        from akealens.recordings import deletion_rows
+        self.db.save_role('user', 'user', {f'local.{self.cid}': ['archive', 'purge']})
+        event = self.get(self.u_client)['events'][0]
+        def revoke(*args):
+            self.db.manage_user(self.user, active=False)
+            return deletion_rows(*args)
+        with patch('akealens.recordings.deletion_rows', side_effect=revoke) as called:
+            self.assertEqual(self.action(self.u_client, event, 'purge').status_code, 403)
+            called.assert_called_once()
+        self.assertTrue(self.a.exists())
+        self.assertFalse(deletion_rows(self.db, self.cid))
+
     def test_role_cache_persistence_restore_and_purge(self):
         u=self.get(self.u_client);a=self.get(self.a_client)
         self.assertEqual(len(u['events']),2);self.assertNotEqual(u['revision'],a['revision'])

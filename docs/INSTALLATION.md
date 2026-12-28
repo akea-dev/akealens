@@ -162,7 +162,11 @@ Camera settings and talkback use separate local Tapo services. Availability depe
 
 In **Live & Archive**, open **Events → Open in File View**. The current camera and day are preselected. Check the archive time zone, adjust the range and refresh. A date alone covers the whole day. With explicit times, the start is included and the end excluded. Matching clips appear in full even when only part overlaps. Use the read-only recent list for pending, unindexed or older files.
 
-**This page** selects the visible rows. **Select all matches** includes other pages of the current result. Review the count and file size before choosing **Manage recording**. Check which parts of a multi-file event the confirmation includes. Refresh after changes or if a selection expires. A user deletion hides the recording for all regular users. Administrators can filter for deleted clips and restore or permanently remove them. [Desktop](screenshots/files-1180.png) · [Mobile](screenshots/files-390.png).
+**This page** selects the visible rows. **Select all matches** includes other pages of the current result. Review the count, size, cameras and time range before confirming. The preview includes matching parts of multi-file events. Incomplete sets are skipped. Refresh after changes or if a selection expires. [Desktop](screenshots/files-1180.png) · [Mobile](screenshots/files-390.png).
+
+The timeline and File View use the same [camera permissions](#camera-permissions-and-default-credentials). **Delete recording** normally hides footage from all regular users. Hidden files still occupy space and follow retention rules. Only administrators can view or restore them. **Delete permanently** removes the selected footage and metadata after an explicit warning. This cannot be undone.
+
+File View offers only methods allowed for **every** camera in the selection. For example, if one camera allows only hiding and another allows only permanent deletion, select their recordings separately. A rights change can invalidate the confirmation or stop a multi-batch operation. Check the completed count before retrying.
 
 ## Controlled stops and recorder changes
 
@@ -271,10 +275,19 @@ Open **Security → Users** to create an account or change its role. Every accou
 | Role | Current cameras | New local and newly shared cameras |
 | --- | --- | --- |
 | Administrator | All available rights and system administration | All available rights |
-| User | All available rights by default. Editors can restrict each camera or reset the role. | All available rights |
-| Custom | Starts with the current rights selected for review when creating a role | No rights until granted |
+| User | All available rights except permanent deletion by default. Administrators can restrict each camera or reset the role. | All available rights except permanent deletion |
+| Custom | A new role preselects available rights except permanent deletion for review | No rights until granted |
 
 Under **Security → Roles**, select or clear all cameras, a site, a camera or one function across cameras. A dash means only part of a group is selected. Unavailable rights are disabled. Talkback and camera control require live video and sound. Export requires archive access. Anyone allowed to play a recording can save the delivered bytes. The export right controls explicit downloads and assembled exports.
+
+For each local camera, **Hide recording** and **Delete permanently** are independent. Both require archive access. Clearing **Archive** clears both permissions. Selecting a camera, site or all cameras leaves permanent deletion unchecked unless you have already granted it. Enable that right explicitly in its own column. A copied role also starts with permanent deletion unchecked. Remote cameras never allow deletion. An upgrade from Beta 15 preserves the ability to hide recordings for existing local archive viewers and leaves permanent deletion with administrators.
+
+| Hide | Delete permanently | Regular user experience |
+| --- | --- | --- |
+| No | No | No deletion action |
+| Yes | No | Delete with the usual confirmation |
+| No | Yes | Delete with an irreversible deletion warning |
+| Yes | Yes | Choose a method and confirm the result |
 
 Check **Affected accounts**, enter your administrator password and save. Changing an account's role signs it out. Changing a role's rights invalidates existing media grants and can interrupt active streams. Refresh an open tab to see newly available cameras. Reassign every account before deleting a custom role. The two built-in roles cannot be renamed or deleted. Keep at least one active local administrator.
 

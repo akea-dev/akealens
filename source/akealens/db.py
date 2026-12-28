@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .roles import RoleStore, migrate as _camera_roles
+from .roles import RoleStore, migrate as _camera_roles, migrate_deletion_rights
 
 BASE_VERSION = 20
 # Each key is the target version. Steps use execute(), never commit or executescript.
@@ -42,7 +42,7 @@ def _advanced_diagnostics(conn):
 
 
 MIGRATIONS = {21: _camera_recording, 22: _native_audio, 23: _audio_preferences, 24: _camera_roles,
-              25: _advanced_diagnostics}
+              25: _advanced_diagnostics, 26: migrate_deletion_rights}
 SCHEMA_VERSION = BASE_VERSION + len(MIGRATIONS)
 
 SCHEMA = """

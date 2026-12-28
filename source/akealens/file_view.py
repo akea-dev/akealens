@@ -21,7 +21,7 @@ from timeline_index import connect_index, current_key, indexed_media, metadata_v
 from timeline_metadata import archive_stat, read_metadata
 from .cameras import camera_data_dir
 from .media import NAME_RE
-from .recordings import deletion_rows, is_deleted, recording_identity
+from .recordings import deletion_rows, is_deleted, recording_actions, recording_identity
 from .timeline import archive_zone
 
 PAGE = 40
@@ -183,7 +183,7 @@ class Snapshot:
         return dict(self.sql.execute(f'SELECT count(*) AS count,coalesce(sum(bytes),0) AS bytes '
                                      f'FROM clips WHERE {column}=1').fetchone())
 
-    def page(self, page, order, names, exportable):
+    def page(self, page, order, names, exportable, methods):
         if type(page) is not int or not 0 <= page <= 3750 or order not in tuple(SORT):
             abort(400)
         rows = []
@@ -192,11 +192,19 @@ class Snapshot:
             path = Path(row['key'].rsplit('|', 3)[0])
             day = date.fromisoformat(path.parent.name[-10:])
             cid = row['cid']
-            rows.append(dict(id=row['id'], camera=names[cid], export=cid in exportable, name=path.name, size=row['bytes'],
+            rows.append(dict(id=row['id'], camera=names[cid], export=cid in exportable, actions=methods[cid],
+                             name=path.name, size=row['bytes'],
                              start=stamp(row['start']), selected=bool(row['selected']),
                              url=f'/media/{cid}/{day}/{quote(path.name)}'))
+        # Intersect the permissions of the entire selection, including other
+        # pages. Never split a mixed selection into different operations.
+        selected = self.totals()
+        common = set()
+        if selected['count']:
+            common = set.intersection(*(set(methods[cid]) for cid, in self.sql.execute(
+                'SELECT DISTINCT cid FROM clips WHERE selected=1')))
         return dict(rows=rows, total=self.sql.execute('SELECT count(*) FROM clips').fetchone()[0],
-                    page=page, limit=PAGE, version=self.version, **self.totals())
+                    page=page, limit=PAGE, version=self.version, actions=sorted(common), **selected)
 
 
     def select(self, body):
@@ -213,12 +221,10 @@ class Snapshot:
         self.version += 1
         self.ticket = None
 
-    def prepare(self, body, names):
+    def prepare(self, body, names, methods):
         action = body.get('action')
         if action not in (('restore' if self.hidden else 'delete'), 'purge'):
             abort(400)
-        if action != 'delete' and self.owner[1] != 'admin':
-            abort(403)
         self.ticket = None
         self.sql.execute('UPDATE clips SET queued=0 WHERE queued=1')
         if 'id' in body:
@@ -233,9 +239,12 @@ class Snapshot:
         summary = self.totals('queued')
         if not summary['count']:
             abort(400)
-        scope = [dict(camera=names[cid], start=stamp(start), end=stamp(stop), count=n)
-                 for cid, start, stop, n in self.sql.execute(
-                     'SELECT cid,min(start),max(stop),count(*) FROM clips WHERE queued=1 GROUP BY cid')]
+        scope = []
+        for cid, start, stop, n in self.sql.execute(
+                'SELECT cid,min(start),max(stop),count(*) FROM clips WHERE queued=1 GROUP BY cid'):
+            if action not in methods[cid]:
+                abort(403)
+            scope.append(dict(camera=names[cid], start=stamp(start), end=stamp(stop), count=n))
         self.ticket = secrets.token_urlsafe()
         self.action = action
         self.results = dict(done=0, skipped=0, failed=0)
@@ -317,7 +326,10 @@ def register_files(app, apply):
         cameras = db.cameras_for_user(user['id'], 'archive')
         names = {c['id']: c['name'] for c in cameras}
         exportable = {c['id'] for c in cameras if 'export' in c['grants']}
-        owner = (user['id'], user['role'], session['sid'], sorted(names.items()))
+        # Bind previews and continuation tickets to the rights already loaded
+        # by cameras_for_user. A permission edit invalidates stale selections.
+        owner = (user['id'], user['role'], session['sid'],
+                 [(c['id'], c['name'], c['grants']) for c in cameras])
         op, key = body.get('op'), body.get('key')
         if op == 'open':
             camera = body.get('camera')
@@ -364,6 +376,7 @@ def register_files(app, apply):
             if not snap or snap.owner != owner or snap.expiry < time.monotonic():
                 abort(409)
         with snap.lock, snap.sql:
+            methods = {c['id']: recording_actions(c['grants'], user['role'], snap.hidden) for c in cameras}
             if op != 'open' and snap.version != body.get('version'):
                 abort(409)
             if op in ('select', 'prepare', 'execute'):
@@ -371,11 +384,11 @@ def register_files(app, apply):
             if op == 'select':
                 snap.select(body)
             elif op == 'prepare':
-                return snap.prepare(body, names)
+                return snap.prepare(body, names, methods)
             elif op == 'execute':
                 return snap.execute(body, apply)
             elif op == 'cancel':
                 snap.ticket = None
             elif op not in ('open','page'):
                 abort(400)
-            return jsonify(key=key, **snap.page(body.get('page',0), body.get('sort','new'), names, exportable))
+            return jsonify(key=key, **snap.page(body.get('page',0), body.get('sort','new'), names, exportable, methods))

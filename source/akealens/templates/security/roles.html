@@ -34,10 +34,15 @@
     </label>
     {% endif %}
     {% if not duplicate and role != 'new' %}
-    <p><strong>{{ t('role_members') }}</strong> · {{ members|join(', ') or '–' }}</p>
+    <p><strong>{{ t('role_members') }}</strong> ·
+      {% for name, active in members %}{{ name }}{% if not active %} ({{ t('deactivated') }}){% endif %}{{ ', ' if not loop.last }}{% else %}–{% endfor %}
+    </p>
     {% endif %}
     <p class="settings-hint">{{ t('help_role') }}</p>
-    {% if role != 'admin' %}<p class="settings-hint">{{ f.choose }}</p>{% endif %}
+    {% if role != 'admin' %}
+    <p class="settings-hint">{{ f.choose }}</p>
+    <p class="settings-hint">{{ t('role_delete_help') }}</p>
+    {% endif %}
     {{ matrix(sites, selected, role == 'admin') }}
     {% if role != 'admin' %}
     {{ admin_password() }}

@@ -76,9 +76,9 @@
             <button id="nvr-recording-delete" type="button" class="btn {{ 'btn-neutral' if current_user().role=='admin' else 'btn-danger' }}" hidden>{{ t('recording_delete' if current_user().role=='admin' else 'recording_user_delete') }}</button>
             {% if current_user().role=='admin' %}
             <button id="nvr-recording-restore" type="button" class="btn btn-neutral" hidden>{{ t('recording_restore') }}</button>
+            {% endif %}
             <button id="nvr-recording-purge" type="button" class="btn btn-danger" hidden>{{ t('recording_purge') }}</button>
             <button id="nvr-recording-purge-confirm" type="button" class="btn btn-danger" hidden>{{ t('recording_purge') }}</button>
-            {% endif %}
             <button id="nvr-recording-cancel" type="button" class="btn btn-neutral" autofocus>{{ t('recording_cancel') }}</button>
           </div>
         </dialog>

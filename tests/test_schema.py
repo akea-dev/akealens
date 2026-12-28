@@ -71,6 +71,52 @@ class SchemaTests(unittest.TestCase):
         self.assertFalse(self.store._one("SELECT 1 FROM sqlite_master WHERE name='user_camera_exclusions'"))
         self.assertFalse(self.store._all("PRAGMA foreign_key_check"))
 
+    def test_beta15_archive_viewers_keep_hide_only_and_exclusions(self):
+        with patch.object(db, 'SCHEMA_VERSION', 25):
+            self.store.migrate()
+        site = 'c' * 32
+        role = 'd' * 32
+        self.store._run('INSERT INTO camera_roles VALUES (?,?,?)', (role, 'Restricted', json.dumps({
+            'local.1': ['archive', 'export'], 'local.2': ['live'], site+'.1': ['archive']})))
+        self.store._run("UPDATE camera_roles SET policy=? WHERE role='user'", (json.dumps({
+            'local.1': ['archive'], 'local.2': [], site+'.1': ['archive']}),))
+        self.store.migrate()
+        self.store.migrate()
+        self.assertEqual(set(self.store.rights(role, 1)), {'archive', 'export', 'delete'})
+        self.assertEqual(set(self.store.rights('user', 1)), {'archive', 'delete'})
+        self.assertEqual(self.store.rights(role, 2), ('live',))
+        self.assertFalse(self.store.rights('user', 2))
+        self.assertFalse(self.store.rights(role, 3))
+        self.assertIn('delete', self.store.rights('user', 3))
+        self.assertNotIn('purge', self.store.rights('user', 3))
+        for name in ('admin', 'user', role):
+            self.assertFalse({'delete', 'purge'}.intersection(self.store.rights(name, 1, site)))
+        self.assertFalse(self.store._all('PRAGMA foreign_key_check'))
+        # A policy edit is fetched at most once, even across cameras.
+        trace = []
+        self.conn.set_trace_callback(trace.append)
+        for _ in range(5):
+            self.store.rights('user', 1)
+            self.store.rights(role, 2)
+            self.store.rights('admin', 1)
+        self.assertEqual(trace, [])
+
+    def test_legacy_snapshot_cannot_supply_new_or_remote_delete_permissions(self):
+        from akealens.roles import validate_roles
+        with patch.object(db, 'SCHEMA_VERSION', 25):
+            self.store.migrate()
+        self.store._run("UPDATE camera_roles SET policy=? WHERE role='user'", (json.dumps({
+            'local.1': ['archive', 'purge']}),))
+        with self.assertRaises(ValueError):
+            validate_roles(self.conn, 25)
+        with self.assertRaises(ValueError):
+            self.store.migrate()
+        self.assertEqual(self.versions(), [25])
+        self.store._run("UPDATE camera_roles SET policy=? WHERE role='user'", (json.dumps({
+            'f'*32+'.1': ['archive', 'delete']}),))
+        with self.assertRaises(ValueError):
+            validate_roles(self.conn, 26)
+
     def test_malformed_federation_data_rolls_back_role_upgrade(self):
         with patch.object(db, "SCHEMA_VERSION", 23):
             self.store.migrate()

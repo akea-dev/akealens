@@ -49,8 +49,9 @@ class FileView(unittest.TestCase):
         self.db.save_preferences(self.user, language='en')
         html = self.u_client.get('/?view=list').text.split('<body', 1)[1]
         self.assertIn(CATALOGS['en']['recording_user_delete'], html)
-        self.assertIn(CATALOGS['en']['recording_user_confirm'], html)
-        self.assertNotIn(CATALOGS['en']['files_scope'], html)
+        self.assertIn('id="file-scope-help" hidden', html)
+        self.assertIn('id="file-manage" hidden', html)
+        self.assertNotIn('data-choice="restore"', html)
         self.assertNotIn(CATALOGS['en']['recording_confirm_delete'], html)
 
     def test_concurrent_tabs_and_low_space_before_execution(self):
@@ -106,6 +107,81 @@ class FileView(unittest.TestCase):
         self.assertEqual([r['name'] for r in hidden],[row['name']])
         ticket=self.send('prepare',id=hidden[0]['id'],action='restore')['ticket']
         self.assertEqual(self.send('execute',ticket=ticket,action='restore',confirm=True)['done'],1)
+
+    def test_bulk_intersection_covers_other_pages_and_stale_grants(self):
+        from akealens.cameras import camera_data_dir
+        from unittest.mock import patch
+        from akealens.file_view import PAGE
+        user = self.u_client
+        other = self.db.add_camera(0, 'Second', 'localhost', 555, 2020, 'stream2', 'u', 'p')
+        work = camera_data_dir(self.settings, self.db.camera_by_id(other))
+        work.mkdir(parents=True)
+        path = self.a.parents[2] / f'camera-{other}' / self.a.parent.name / self.a.name
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'another camera')
+        with patch.object(self, 'index', work/'timeline-index.sqlite3'):
+            self.publish(path)
+        for offset in range(PAGE):
+            clip = self.a.with_name(f'Tapo {self.day} event 10-00-00_{offset}.mp4')
+            clip.write_bytes(b'fixture')
+            self.publish(clip, offset+1)
+
+        def grant(first, second):
+            self.db.save_role('user', 'user', {f'local.{self.cid}': ['archive', *first],
+                                               f'local.{other}': ['archive', *second]})
+
+        grant(['delete'], ['purge'])
+        view = self.send('open', client=user)
+        self.assertEqual(view['total'], PAGE+1)
+        self.assertTrue(all(row['actions'] == ['delete'] for row in view['rows']))
+        self.assertEqual(self.send('page', client=user, page=1)['rows'][0]['actions'], ['purge'])
+        self.assertEqual(self.send('select', client=user, ids='all', value=True)['actions'], [])
+        for method in ('purge', 'delete'):
+            self.send('prepare', 403, user, action=method)
+        self.assertTrue(path.exists() and clip.exists())
+        grant(['delete', 'purge'], ['purge'])
+        self.send('open', client=user)
+        self.assertEqual(self.send('select', client=user, ids='all', value=True)['actions'], ['purge'])
+        self.send('prepare', 403, user, action='delete')
+        preview = self.send('prepare', client=user, action='purge')
+        self.assertEqual(len(preview['scope']), 2)
+        self.assertEqual(preview['count'], PAGE+1)
+        self.send('execute', 409, user, ticket=preview['ticket'], action='purge', confirm=True)
+        grant(['delete', 'purge'], ['delete'])
+        self.send('execute', 409, user, ticket=preview['ticket'], action='purge', confirm=True, permanent=True)
+        self.assertTrue(path.exists() and clip.exists())
+        self.send('open', client=user)
+        self.assertEqual(self.send('select', client=user, ids='all', value=True)['actions'], ['delete'])
+        ticket = self.send('prepare', client=user, action='delete')['ticket']
+        while ticket:
+            result = self.send('execute', client=user, ticket=ticket, action='delete', confirm=True)
+            ticket = result['ticket']
+        self.assertEqual(result['done'], PAGE+1)
+        self.assertTrue(path.exists() and clip.exists())
+        self.assertEqual(self.send('open', client=user)['total'], 0)
+
+    def test_file_delete_methods_and_revocation_between_batches(self):
+        from akealens.file_view import BATCH
+        user = self.u_client
+        for n in range(BATCH+1):
+            path = self.a.with_name(f'Tapo {self.day} event 10-00-00_{n}.mp4')
+            path.write_bytes(b'fixture')
+            self.publish(path, n)
+        self.db.save_role('user', 'user', {f'local.{self.cid}': ['archive']})
+        row = self.send('open', client=user)['rows'][0]
+        self.assertFalse(row['actions'])
+        for method in ('delete', 'purge'):
+            self.send('prepare', 403, user, id=row['id'], action=method)
+        self.db.save_role('user', 'user', {f'local.{self.cid}': ['archive', 'delete', 'purge']})
+        self.send('open', client=user)
+        self.assertEqual(self.send('select', client=user, ids='all', value=True)['actions'], ['delete', 'purge'])
+        ticket = self.send('prepare', client=user, action='purge')['ticket']
+        first = self.send('execute', client=user, ticket=ticket, action='purge', confirm=True, permanent=True)
+        self.assertEqual(first['done'], BATCH)
+        self.db.save_role('user', 'user', {})
+        self.send('execute', 409, user, ticket=first['ticket'], action='purge', confirm=True, permanent=True)
+        self.assertEqual(self.send('open', client=user)['total'], 1)
+        self.assertEqual(self.send('open', hidden=True)['total'], 0)
 
     def test_purge_replacement_pending_and_retry(self):
         self.publish(self.a)
@@ -199,6 +275,48 @@ class FileView(unittest.TestCase):
                 page.locator('#file-confirm').wait_for(state='hidden')
                 self.assertTrue(self.a.exists() and self.b.exists())
                 page.close()
+            # Exercise each regular-user flow with the actual endpoint,
+            # including revocation from another session before confirmation.
+            from akealens.i18n import CATALOGS
+            cookie = self.u_client.get_cookie(self.app.config['SESSION_COOKIE_NAME'])
+            page = browser.new_page(viewport=dict(width=320, height=800), has_touch=True)
+            page.set_default_timeout(5000)
+            page.context.add_cookies([dict(url=url, name=cookie.key, value=cookie.value)])
+            for rights in [(), ('delete',), ('purge',), ('delete','purge')]:
+                self.db.save_role('user', 'user', {f'local.{self.cid}': ['archive', *rights]})
+                page.goto(url+f'/?view=list&camera={self.cid}&day={self.day}')
+                page.locator('.file-entry').first.wait_for()
+                messages = CATALOGS[page.locator('html').get_attribute('lang')]
+                page.locator('#file-visible').tap()
+                page.locator('#file-total', has_text='2 ·').wait_for()
+                if not rights:
+                    self.assertFalse(page.locator('#file-manage').is_visible())
+                    self.assertFalse(page.locator('.file-entry button[aria-label]').count())
+                    self.assertTrue(page.locator('#file-mixed').is_visible())
+                    continue
+                page.locator('#file-manage').tap()
+                if len(rights) == 2:
+                    self.assertTrue(page.locator('[data-choice=delete]').is_visible())
+                    page.locator('[data-choice=purge]').tap()
+                page.locator('#file-apply').wait_for()
+                self.assertFalse(page.locator('#file-choices').is_visible())
+                self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
+                if 'purge' in rights:
+                    self.assertTrue(page.locator('#file-apply').is_disabled())
+                    self.assertIn(messages['files_confirm_purge'], page.locator('#file-danger').text_content())
+                    page.locator('#file-danger input').check()
+                    self.assertTrue(page.locator('#file-apply').is_enabled())
+                else:
+                    self.assertEqual(page.locator('#file-warning').text_content(), messages['files_confirm_delete'])
+                    self.assertFalse(page.locator('#file-danger').is_visible())
+                if len(rights) == 2:
+                    self.db.save_role('user', 'user', {})
+                    page.locator('#file-apply').tap()
+                    page.locator('#file-result', has_text=messages['recording_action_failed']).wait_for()
+                else:
+                    page.locator('#file-cancel').tap()
+            self.assertTrue(self.a.exists() and self.b.exists())
+            page.close()
             browser.close()
 
 

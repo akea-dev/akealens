@@ -239,10 +239,42 @@ class AdminOverview(unittest.TestCase):
             self.assertEqual(self.admin.post(user_form, data={**form, 'role': role,
                                                              'operation': 'delete'}).status_code, 400)
 
+    def test_role_review_detects_activation_before_permanent_access_is_granted(self):
+        url = '/settings/roles'
+        user = self.db.add_user('local', 'visitor', 'Visitor', 'user')
+        self.db.manage_user(user, active=False)
+        self.assertIn('visitor (Deactivated)', self.admin.get(url).text)
+        self.assertIsNone(self.db.camera_for_user(user, self.cid))
+        form = self.role_form(**{f'camera-local.{self.cid}': ['archive','purge']})
+        self.db.manage_user(user, active=True)
+        self.assertNotIn('visitor (Deactivated)', self.admin.get(url).text)
+        self.admin.post(url, data=form)
+        grants = self.db.camera_for_user(user, self.cid)['grants']
+        self.assertIn('delete', grants)
+        self.assertNotIn('purge', grants)
+
+    def test_local_deletion_permissions_require_archive_and_explicit_permanent_grant(self):
+        url = '/settings/roles'
+        key = f'camera-local.{self.cid}'
+        for rights in [[], ['delete'], ['purge'], ['delete','purge']]:
+            self.admin.post(url, data=self.role_form(**{key: ['archive', *rights]}))
+            self.assertEqual(set(self.db.rights('user', self.cid)), {'archive', *rights})
+        self.admin.post(url, data=self.role_form(**{key: ['live', 'delete', 'purge', 'export']}))
+        self.assertEqual(self.db.rights('user', self.cid), ('live',))
+        self.admin.post(url, data=self.role_form(operation='reset'))
+        self.assertIn('delete', self.db.rights('user', self.cid))
+        self.assertNotIn('purge', self.db.rights('user', self.cid))
+        role, _, _ = self.db.save_role(None, 'Review', {f'local.{self.cid}': ['archive', 'purge']})
+        html = self.admin.get(url + '?role=' + role + '&copy=1').text
+        self.assertNotRegex(html, r'value="purge" data-right[^>]*checked')
+        new = self.db.add_camera(0, 'Other', 'localhost', 554, 2020, 'stream2', 'u', 'p')
+        self.assertFalse(self.db.rights(role, new))
+        self.assertNotIn('purge', self.db.rights('user', new))
+
     def test_create_edit_duplicate_reassign_and_delete_role(self):
         url = '/settings/roles'
         key = f'camera-local.{self.cid}'
-        self.assertEqual(self.admin.get(url + '?role=new').text.split('data-rights>')[1].count('checked'), 5)
+        self.assertEqual(self.admin.get(url + '?role=new').text.split('data-rights>')[1].count('checked'), 6)
         new = self.role_form('new', name='Lobby', **{key: ['live', 'export']})
         self.admin.post(url, data=new)
         role = next(key for key, name in self.db.role_names().items() if name == 'Lobby')
@@ -314,20 +346,34 @@ class AdminOverview(unittest.TestCase):
                             page.set_viewport_size(dict(width=width, height=720))
                             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
                         all_rights = page.locator('[data-bulk=all]')
+                        local = path.startswith('/settings/roles')
+                        if local:
+                            self.assertEqual(page.locator('[data-right][value=purge]:checked').count(), 0)
+                            self.assertEqual(page.locator('[data-right][value=delete]:checked').count(), 2)
+                        else:
+                            self.assertFalse(page.locator('[data-right][value=purge],[data-right][value=delete]').count())
+                        per_camera = 6 if local else 5
                         if not all_rights.is_checked():
                             all_rights.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 10)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera)
                         page.locator('[data-bulk=function][value=live]').press('Space')
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 4)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera-6)
                         self.assertTrue(all_rights.evaluate('el=>el.indeterminate'))
                         page.locator('[data-right][value=talk]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 6)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera-4)
                         page.locator('[data-bulk=site]').tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 10)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera)
                         page.locator('[data-bulk=camera]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 5)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), per_camera)
                         page.locator('[data-right][value=export]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 7)
+                        self.assertEqual(page.locator('[data-right]:checked').count(), per_camera+2)
+                        if local:
+                            page.locator('[data-bulk=function][value=purge]').tap()
+                            self.assertEqual(page.locator('[data-right][value=purge]:checked').count(), 2)
+                            page.locator('[data-bulk=function][value=archive]').tap()
+                            self.assertFalse(page.locator('[data-right][value=purge]:checked,[data-right][value=delete]:checked').count())
+                            page.locator('[data-right][value=purge]').first.tap()
+                            self.assertTrue(page.locator('[data-right][value=archive]').first.is_checked())
             self.assertFalse(errors)
             browser.close()
 

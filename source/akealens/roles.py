@@ -4,20 +4,24 @@ import json
 import re
 import uuid
 
+# The Federation protocol accepts only these five actions. Local archive
+# mutations must never be inferred from, or sent with, a peer grant.
 ACTIONS = ("live", "talk", "ptz", "archive", "export")
+LOCAL_DEFAULT = ACTIONS + ("delete",)
+LOCAL_ACTIONS = LOCAL_DEFAULT + ("purge",)
 BUILTINS = ("user", "admin")
 
 
-def actions(requested):
-    allowed = set(requested).intersection(ACTIONS)
+def actions(requested, *, local=False):
+    allowed = set(requested).intersection(LOCAL_ACTIONS if local else ACTIONS)
     if "archive" not in allowed:
-        allowed.discard("export")
+        allowed.difference_update(("export", "delete", "purge"))
     if "live" not in allowed:
         allowed.difference_update(("talk", "ptz"))
     return sorted(allowed)
 
 
-def parse_policy(value):
+def parse_policy(value, *, deletion_rights=True):
     """Reject ambiguous, malformed or dependency-breaking backup grants."""
     def unique(pairs):
         parsed = dict(pairs)
@@ -32,7 +36,7 @@ def parse_policy(value):
         if (not re.fullmatch(r"(?:local|[a-f0-9]{32})[.][1-9][0-9]{0,18}", key)
                 or int(key.partition(".")[2]) >= 2**63 or not isinstance(rights, list)
                 or not all(isinstance(v, str) for v in rights)
-                or sorted(rights) != actions(rights)):
+                or sorted(rights) != actions(rights, local=deletion_rights and key.startswith("local."))):
             raise ValueError("invalid rights")
     return {key: tuple(rights) for key, rights in policy.items()}
 
@@ -44,7 +48,7 @@ def validate_roles(conn, version):
     for role, name, raw in conn.execute("SELECT role,name,policy FROM camera_roles"):
         if not all(isinstance(v, str) for v in (role, name, raw)):
             return False
-        policy = parse_policy(raw)
+        policy = parse_policy(raw, deletion_rights=version >= 26)
         if role in BUILTINS:
             if name != role or (role == "admin" and policy):
                 return False
@@ -58,8 +62,22 @@ def validate_roles(conn, version):
 
 def grant(policy, role, site, cid):
     if role == "admin":
-        return ACTIONS
-    return policy.get(f"{site}.{cid}", ACTIONS if role == "user" else ())
+        return LOCAL_ACTIONS if site == "local" else ACTIONS
+    default = LOCAL_DEFAULT if site == "local" else ACTIONS
+    return policy.get(f"{site}.{cid}", default if role == "user" else ())
+
+
+def migrate_deletion_rights(conn):
+    """Before schema 26 every local archive viewer could hide recordings."""
+    for role, raw in conn.execute("SELECT role,policy FROM camera_roles").fetchall():
+        policy = parse_policy(raw, deletion_rights=False)
+        changed = False
+        for key, rights in policy.items():
+            if key.startswith("local.") and "archive" in rights:
+                policy[key] = (*rights, "delete")
+                changed = True
+        if changed:
+            conn.execute("UPDATE camera_roles SET policy=? WHERE role=?", (json.dumps(policy), role))
 
 
 def _import_role(conn, uid, username, policy):
@@ -136,7 +154,7 @@ def protect_restored_roles(out, old, *, legacy=False):
             if before != allowed:
                 changed = True
             if allowed:
-                merged[key] = actions(allowed)
+                merged[key] = actions(allowed, local=site == "local")
         if changed:
             _import_role(out, uid, username, merged)
 
@@ -167,7 +185,8 @@ class RoleStore:
             raise ValueError("fixed role")
         if not delete and (not 1 <= len(name) <= 80 or not name.isprintable() or not name.strip()):
             raise ValueError("invalid role")
-        content = json.dumps({k: actions(v) for k, v in policy.items()}, separators=(",", ":"))
+        content = json.dumps({k: actions(v, local=k.startswith("local.")) for k, v in policy.items()},
+                             separators=(",", ":"))
         replacement = parse_policy(content)
         with self._lock:
             before = self.role_policy(role) if role else {}

@@ -220,6 +220,19 @@ class BackupTests(TestCase):
             self.assertFalse(db.rights(role, 3, site))
             self.assertNotIn(role, ("admin", "user"))
 
+    def test_saved_purge_grant_cannot_override_newer_restriction(self):
+        self.dst = self.src
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            db.save_role("user", "user", {"local.1": ["archive", "purge", "delete"]})
+        self.make_backup()
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            db.save_role("user", "user", {"local.1": ["archive", "delete"]})
+        self.validate()
+        self.restore()
+        with closing(Database(self.dst.data_dir / bk.DB)) as db:
+            role = db.user_by_id(self.uid)["role"]
+            self.assertEqual(set(db.rights(role, self.cid)), {"archive", "delete"})
+
     def test_existing_restrictions_and_newer_recordings_survive(self):
         self.make_backup()
         self.dst = self.src
