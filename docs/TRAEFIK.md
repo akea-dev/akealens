@@ -1,6 +1,6 @@
 # Akealens behind an existing Traefik proxy
 
-Use [compose.traefik.yaml](../compose.traefik.yaml) for a **new Beta 14 installation** on the same Docker host as Traefik. You need Docker Compose v2, a shared Docker network, an HTTPS entry point, a certificate and a DNS name that points to Traefik. The example uses the Traefik file provider. No Docker socket is required in Akealens.
+Use [compose.traefik.yaml](../compose.traefik.yaml) for a **new Beta 15 installation** on the same Docker host as Traefik. You need Docker Compose v2, a shared Docker network, an HTTPS entry point, a certificate and a DNS name that points to Traefik. The example uses the Traefik file provider. No Docker socket is required in Akealens.
 
 For direct HTTP on a trusted LAN use [compose.lan.yaml](../compose.lan.yaml). For existing installations [back up the stopped service](../UPDATE.md) and keep your keys, data mount, network aliases and project name. Do not run a second instance on the same data directory.
 
@@ -22,11 +22,11 @@ Run `docker network ls` and `docker network inspect traefik` on the Docker host.
 
 ## 2. Configure Akealens
 
-Download the [Beta 14](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.14) template in a new directory.
+Download the [Beta 15](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.15) template in a new directory.
 
 ```sh
 umask 077
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.14/compose.traefik.yaml -o compose.yaml
+curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.15/compose.traefik.yaml -o compose.yaml
 ```
 
 | Field | Enter |

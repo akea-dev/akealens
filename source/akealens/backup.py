@@ -213,6 +213,8 @@ def _check_db(path, vault, *, imported=False):
         _require(BASE_VERSION <= version[0] <= SCHEMA_VERSION, "backup_incompatible")
         # Disallow foreign schema objects before migration or the first write.
         _check_schema(c, version[0])
+        from .roles import validate_roles
+        _require(validate_roles(c, version[0]), "backup_incompatible")
         _require(c.execute("PRAGMA quick_check").fetchone() == ("ok",))
         _require(not c.execute("PRAGMA foreign_key_check").fetchone())
         _require(c.execute("SELECT 1 FROM users WHERE active=1 AND role='admin' AND origin='local' "
@@ -225,7 +227,8 @@ def _check_db(path, vault, *, imported=False):
                 _require(c.execute("SELECT 1 FROM camera_credential_defaults WHERE kind=?", (kind,)).fetchone())
         if version[0] >= 22:
             _require(not c.execute("SELECT 1 FROM camera_recording WHERE native_audio IS NOT NULL "
-                                   "AND (typeof(native_audio) != 'integer' OR native_audio != 1) LIMIT 1").fetchone())
+                                   "AND (typeof(native_audio) != 'integer' OR native_audio NOT IN (?,1)) LIMIT 1",
+                                   (0 if version[0] >= 23 else 1,)).fetchone())
         if version[0] >= 21:
             fields = ("motion_events", "motion_pre_seconds", "motion_post_seconds")
             for row in c.execute("SELECT motion_events,motion_pre_seconds,motion_post_seconds FROM camera_recording"):

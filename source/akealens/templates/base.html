@@ -49,7 +49,7 @@
       {% if current_user().role == 'admin' %}
       <span class="drawer-section" id="drawer-administration">{{ t('nav_administration') }}</span>
       {{ nav_link('cameras_index', 'videocam', 'Kameras', camera_page) }}
-      {{ nav_link('admin', 'people', 'Users', endpoint=='admin' or endpoint.startswith('admin_')) }}
+      {{ nav_link('admin', 'people', 'security', endpoint=='admin' or endpoint.startswith('admin_')) }}
       {{ nav_link('settings_page', 'tune', 'Einstellungen', not credential_view and endpoint in ('settings_page','settings_save')) }}
       <span class="drawer-section" id="drawer-system">{{ t('nav_system') }}</span>
       {{ nav_link('storage_page', 'storage', 'Speicher', endpoint=='storage_page') }}

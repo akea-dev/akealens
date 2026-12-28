@@ -1,0 +1,202 @@
+"""Camera rights shared by the local HTTP views, Federation and the role editor."""
+
+import json
+import re
+import uuid
+
+ACTIONS = ("live", "talk", "ptz", "archive", "export")
+BUILTINS = ("user", "admin")
+
+
+def actions(requested):
+    allowed = set(requested).intersection(ACTIONS)
+    if "archive" not in allowed:
+        allowed.discard("export")
+    if "live" not in allowed:
+        allowed.difference_update(("talk", "ptz"))
+    return sorted(allowed)
+
+
+def parse_policy(value):
+    """Reject ambiguous, malformed or dependency-breaking backup grants."""
+    def unique(pairs):
+        parsed = dict(pairs)
+        if len(parsed) != len(pairs):
+            raise ValueError("duplicate camera")
+        return parsed
+
+    policy = json.loads(value, object_pairs_hook=unique)
+    if not isinstance(policy, dict):
+        raise ValueError("invalid policy")
+    for key, rights in policy.items():
+        if (not re.fullmatch(r"(?:local|[a-f0-9]{32})[.][1-9][0-9]{0,18}", key)
+                or int(key.partition(".")[2]) >= 2**63 or not isinstance(rights, list)
+                or not all(isinstance(v, str) for v in rights)
+                or sorted(rights) != actions(rights)):
+            raise ValueError("invalid rights")
+    return {key: tuple(rights) for key, rights in policy.items()}
+
+
+def validate_roles(conn, version):
+    if version < 24:
+        return not conn.execute("SELECT 1 FROM users WHERE role NOT IN ('user','admin')").fetchone()
+    builtins = set()
+    for role, name, raw in conn.execute("SELECT role,name,policy FROM camera_roles"):
+        if not all(isinstance(v, str) for v in (role, name, raw)):
+            return False
+        policy = parse_policy(raw)
+        if role in BUILTINS:
+            if name != role or (role == "admin" and policy):
+                return False
+            builtins.add(role)
+        elif (not re.fullmatch("[a-f0-9]{32}", role) or not 1 <= len(name) <= 80
+              or not name.strip() or not name.isprintable()):
+            return False
+    return builtins == set(BUILTINS) and not conn.execute(
+        "SELECT 1 FROM users WHERE role NOT IN (SELECT role FROM camera_roles)").fetchone()
+
+
+def grant(policy, role, site, cid):
+    if role == "admin":
+        return ACTIONS
+    return policy.get(f"{site}.{cid}", ACTIONS if role == "user" else ())
+
+
+def _import_role(conn, uid, username, policy):
+    role = uuid.uuid4().hex
+    # Use a stable account number to distinguish similar account names.
+    username = "".join(c for c in username if c.isprintable())
+    name = f"{username[:46]} · #{uid}"
+    while conn.execute("SELECT 1 FROM camera_roles WHERE name=?", (name,)).fetchone():
+        name = f"{username[:40]} · {uuid.uuid4().hex[:12]}"
+    content = json.dumps(policy)
+    parse_policy(content)
+    conn.execute("INSERT INTO camera_roles VALUES (?,?,?)", (role, name, content))
+    conn.execute("UPDATE users SET role=? WHERE id=?", (role, uid))
+
+
+def migrate(conn):
+    """Preserve old opt-outs and opt-in peer scopes, including offline sites."""
+    conn.execute("""CREATE TABLE camera_roles (
+        role TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        policy TEXT NOT NULL
+    )""")
+    conn.execute("INSERT INTO camera_roles VALUES ('user','user','{}'),('admin','admin','{}')")
+    row = conn.execute("SELECT value FROM application_meta WHERE key='federation_v1'").fetchone()
+    config = json.loads(row[0]) if row else {}
+    peers = config.get("out", {})
+    cameras = {r[0] for r in conn.execute("SELECT id FROM cameras")}
+    for uid, username, created in conn.execute(
+            "SELECT id,username,created_at FROM users WHERE role='user'").fetchall():
+        excluded = {r[0] for r in conn.execute(
+            "SELECT camera_id FROM user_camera_exclusions WHERE user_id=?", (uid,))}
+        if not excluded and not peers:
+            continue
+        policy = {f"local.{cid}": ACTIONS for cid in cameras - excluded}
+        for site, peer in peers.items():
+            for cid, rights in peer["grants"].get(f"{uid}@{created}", {}).items():
+                policy[f"{site}.{cid}"] = actions(rights)
+        _import_role(conn, uid, username, policy)
+    conn.execute("DROP TABLE user_camera_exclusions")
+    if peers:
+        for peer in peers.values():
+            peer["grants"] = {}
+        conn.execute("UPDATE application_meta SET value=? WHERE key='federation_v1'",
+                     (json.dumps(config, separators=(",", ":")),))
+
+
+def protect_restored_roles(out, old, *, legacy=False):
+    """A restored account must not gain camera rights over a more restrictive current policy."""
+    def policies(conn):
+        return {role: parse_policy(raw) for role, raw in conn.execute(
+            "SELECT role,policy FROM camera_roles")}
+
+    restored = policies(out)
+    current = policies(old)
+    existing = {(origin, name): role for origin, name, role in old.execute(
+        "SELECT origin,username,role FROM users")}
+    local = {f"local.{r[0]}" for r in out.execute("SELECT id FROM cameras")}
+    for uid, origin, username, role in out.execute(
+            "SELECT id,origin,username,role FROM users WHERE role<>'admin'").fetchall():
+        previous = existing.get((origin, username), "admin")
+        if previous == "admin" and not legacy:
+            continue
+        saved, active = restored[role], current[previous]
+        # Before roles, backups omitted all Federation grants. Do not infer access
+        # to any remote site when a pre-24 backup is paired after restoration.
+        changed = legacy or (role == "user" and previous not in BUILTINS)
+        merged = {}
+        for key in local | saved.keys() | active.keys():
+            site, _, cid = key.partition(".")
+            before = set(grant(saved, role, site, cid))
+            allowed = before.intersection(grant(active, previous, site, cid))
+            if legacy and site != "local":
+                allowed.clear()
+            if before != allowed:
+                changed = True
+            if allowed:
+                merged[key] = actions(allowed)
+        if changed:
+            _import_role(out, uid, username, merged)
+
+
+class RoleStore:
+    """Cache immutable policy snapshots. Writes and lease revocation share the database lock."""
+
+    def role_names(self):
+        return {r["role"]: r["name"] for r in self._all("SELECT role,name FROM camera_roles ORDER BY name")}
+
+    def role_policy(self, role):
+        if role == "admin":
+            return {}
+        with self._lock:
+            if role not in self._policies:
+                row = self._one("SELECT policy FROM camera_roles WHERE role=?", (role,))
+                if not row:
+                    return {}
+                self._policies[role] = parse_policy(row["policy"])
+            return self._policies[role]
+
+    def rights(self, role, cid, site="local"):
+        return grant(self.role_policy(role), role, site, cid)
+
+    def save_role(self, role, name, policy, *, delete=False):
+        """Create (role=None), replace or remove a role and invalidate affected streams."""
+        if role == "admin" or (role == "user" and (delete or name != "user")):
+            raise ValueError("fixed role")
+        if not delete and (not 1 <= len(name) <= 80 or not name.isprintable() or not name.strip()):
+            raise ValueError("invalid role")
+        content = json.dumps({k: actions(v) for k, v in policy.items()}, separators=(",", ":"))
+        replacement = parse_policy(content)
+        with self._lock:
+            before = self.role_policy(role) if role else {}
+            losses = {}
+            for key in before.keys() | replacement.keys():
+                site, _, cid = key.partition(".")
+                removed = set(grant(before, role, site, cid)) - set(grant(replacement, role, site, cid))
+                if removed:
+                    losses[site, int(cid)] = removed
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                members = [u["id"] for u in self._all("SELECT id FROM users WHERE role=?", (role,))]
+                if role is None:
+                    role = uuid.uuid4().hex
+                    self._conn.execute("INSERT INTO camera_roles VALUES (?,?,?)", (role, name, content))
+                elif delete:
+                    if members:
+                        raise ValueError("assigned role")
+                    if not self._conn.execute("DELETE FROM camera_roles WHERE role=?", (role,)).rowcount:
+                        raise ValueError("unknown role")
+                elif not self._conn.execute("UPDATE camera_roles SET name=?,policy=? WHERE role=?",
+                                            (name, content, role)).rowcount:
+                    raise ValueError("unknown role")
+            self._policies.pop(role, None)
+            # A rename or additional grant must not interrupt existing streams.
+            if losses:
+                self._media_grants.clear()
+                for (site, cid), removed in losses.items():
+                    if site == "local" and removed.intersection(("archive", "export")):
+                        for uid in members:
+                            self._cancel_media_access(user_id=uid, camera_id=cid)
+            return role, members, losses

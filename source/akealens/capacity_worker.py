@@ -17,6 +17,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+from akealens_storage.base import VIDEO_SUFFIXES
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
 from camera_worker import CameraWorker
@@ -27,7 +28,8 @@ from timeline_metadata import read_metadata
 from .capacity import CAPACITY_REASONS, PROFILES, finish, results
 from .capacity_metrics import (CPU_REASONS, CPU_THRESHOLDS, SYNTHETIC_CPU_THRESHOLDS, Metrics, bottlenecks,
                                emergency, recovery_healthy, summarize, warnings)
-from .export_core import concat_files
+from .export_core import ExportError, compatible_mp4, concat_files, conversion_slot
+from .stream_diagnostics import Stream, collect
 
 
 log = logging.getLogger('akealens.benchmark.worker')
@@ -47,13 +49,17 @@ def rtsp_server(config, source, parent):
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]
+    # One shared producer per input type. A Tapo-like 8 kHz A-law source
+    # exercises either AAC encoding or the recorder's real native path.
     command = ('exec:ffmpeg -nostdin -hide_banner -loglevel error -re -stream_loop -1 -i '
-               + shlex.quote(config['fixture']) + ' -map 0:v:0 -map 0:a:0 -c copy '
-               '-rtsp_transport tcp -f rtsp {output}')
+               + shlex.quote(config['fixture']) + ' -map 0:v:0 -c:v copy ')
+    output = ' -rtsp_transport tcp -f rtsp {output}'
+    streams = {'bench': command + '-map 0:a:0 -c:a pcm_alaw -ar 8000 -ac 1' + output,
+               'silent': command + '-an' + output}
     server_config = source / 'rtsp.json'
     write_json(server_config, dict(api={'listen': ''}, webrtc={'listen': ''},
                                    rtsp={'listen': f'127.0.0.1:{port}'},
-                                   streams={'bench': command}, log={'level': 'warn'}))
+                                   streams=streams, log={'level': 'warn'}))
     proc = subprocess.Popen([config['go2rtc'], '-config', str(server_config)], cwd=source)
     try:
         for _ in range(30):
@@ -69,6 +75,22 @@ def rtsp_server(config, source, parent):
         raise
 
 
+def scenarios(config, full):
+    """Repeat a stable mix, interleaving modes and audio paths even at low loads."""
+    profiles = config.get('cameras') or [config['reference']]
+    # Preserve the configured rotation up to a practical test length.
+    # Continuous streams must publish twice within a bounded stage.
+    cap = config['segment'] * (10 if full else 5)
+    rotation = config['rotation']
+    groups = {}
+    for item in profiles:
+        key = (item['mode'], item['audio'])
+        seconds = min(rotation, cap) if item['mode'] == 'Continuous' else rotation
+        groups.setdefault(key, []).append(dict(item, rotation=seconds))
+    ordered = sorted(groups.values(), key=len, reverse=True)
+    return [group[i] for i in range(len(ordered[0])) for group in ordered if i < len(group)]
+
+
 class VirtualCamera:
     def __init__(self, number, port, config, source, archive, receiver, budget):
         self.receiver = receiver
@@ -76,12 +98,21 @@ class VirtualCamera:
         self.uploads = 0
         self.errors = 0
         name = f'virtual-{number:02d}'
-        ctx = CameraContext(name, '127.0.0.1', port=port, stream='bench', data_dir=source / name,
-                            pre=config['pre'], post=config['post'],
+        profiles = config.get('profiles') or scenarios(config, full=True)
+        self.profile = profile = profiles[(number - 1) % len(profiles)]
+        stream = 'silent' if profile['audio'] == 'missing' else 'bench'
+        ctx = CameraContext(name, '127.0.0.1', port=port, stream=stream, data_dir=source / name,
+                            pre=profile['pre'], post=profile['post'], rotation_default=profile['rotation'],
+                            native_audio=profile['audio'] == 'native',
+                            motion_events=frozenset([profile['mode'].lower()]),
                             segment=config['segment'], disk_min_free_gb=config['disk_min_free_gb'],
                             playlist_prefix='Capacity', storage=LocalStorage(archive / name, 'Capacity'))
         ctx.ensure_dirs()
         self.spool = SegmentSpool(ctx, budget)
+        if config.get('integrity'):
+            monitor = config['monitor']
+            self.spool.diagnostics = Stream(monitor, number, ctx.segment, self.spool.clocks)
+            monitor.streams[number] = self.spool.diagnostics
         ctx = dataclasses.replace(ctx, segment_spool=self.spool, segment_url=receiver.register(self.spool))
         self.worker = CameraWorker(ctx, self.report)
         self.worker.start(motion_events=self.motion, archive_interval=4)
@@ -94,14 +125,18 @@ class VirtualCamera:
             log.warning('synthetic recorder: %s', detail)
 
     def trigger(self, active):
-        self.motion.put((time.time(), 'IsMotion', active))
+        now = time.time()
+        self.motion.put((now, 'IsMotion', active))
+        if self.profile['mode'] in ('IsPeople', 'Continuous'):
+            self.motion.put((now, 'IsPeople', active))
 
     def clips(self, since=None):
-        paths = sorted(self.worker.ctx.storage.root.rglob('*.mp4'))
+        paths = sorted(p for p in self.worker.ctx.storage.root.rglob('*') if p.suffix in VIDEO_SUFFIXES)
         if since is None:
             return paths
         return [path for path in paths
-                if (metadata := read_metadata(path)) and metadata['motion'] >= since]
+                if (metadata := read_metadata(path)) and
+                (metadata['requested_end'] if metadata.get('continuous') else metadata['motion']) >= since]
 
     def trim(self):
         for path in self.clips()[:-2]:
@@ -117,33 +152,43 @@ SETTLE_SAMPLES = 3
 
 
 def motion_plan(count, config, full):
-    """Rotate cohorts with offset starts, then overlap two briefly in Full."""
-    segment, pre, post = (config[key] for key in ('segment', 'pre', 'post'))
+    """Quiet warm-up, then overlapping activity and aligned clip completions."""
+    profiles = config.get('profiles') or scenarios(config, full)
+    active = [profiles[i % len(profiles)] for i in range(count)]
+    segment = config['segment']
+    pre = max(p['pre'] for p in active)
+    post = max(p['post'] for p in active)
     warm = max(pre + segment, 2 * segment) + 4
-    cohort = max(1, (count + 2) // 4)
+    cohort = min(count, max(2, (count + 2) // 4))
     gap = min(16 if full else 12, post + MOTION_SECONDS + 4)
-    waves = []
+    events = []
+    archive_at = 0
+    latest = warm
     for index in range(count):
         wave, offset = divmod(index, cohort)
-        waves.append((warm + wave * gap + offset * .5, index))
-    latest = waves[-1][0]
-    if full and count > 1:
-        # Pressure from a second cohort during a brief live session. Avoid
-        # repeating the same camera if there was only one cohort.
-        waves.extend((latest + offset * .5, index) for offset, index in
-                     enumerate(range(min(cohort, count - cohort))))
-    events = sorted((at + delay, index, active) for at, index in waves
-                    for delay, active in ((0, True), (MOTION_SECONDS, False)))
+        latest = warm + wave * gap + offset * .5
+        # Each cohort ends together. Equal post-roll values then place
+        # pressure on the same segment close and archive cycle.
+        stop = warm + wave * gap + MOTION_SECONDS + (cohort - 1) * .5
+        events.extend(((latest, index, True), (stop, index, False)))
+        item = active[index]
+        archive_at = max(archive_at, stop + item['post'] + segment + 10)
+        if item['mode'] == 'Continuous':
+            archive_at = max(archive_at, 2 * item['rotation'] + 2 * segment + 10)
+    if full and count > cohort:
+        for index in range(min(cohort, count - cohort)):
+            events.extend(((latest, index, True), (stop, index, False)))
+            archive_at = max(archive_at, stop + active[index]['post'] + segment + 10)
     # Keep the steady-state evaluation separate from the planned live/burst interval.
     live_at = latest if full else warm
-    last_event = events[-1][0]
-    return warm, live_at, last_event + post + segment + 10, events
+    return warm, live_at, archive_at, sorted(events)
 
 
 class UserLoad:
     """One short live session, then archive playback and a bounded export."""
-    def __init__(self, port, archive, reserve):
+    def __init__(self, port, archive, reserve, stream):
         self.port = port
+        self.stream = stream
         self.work = archive / 'export'
         self.reserve = reserve
         self.live = self.viewer = self.merger = None
@@ -154,7 +199,7 @@ class UserLoad:
 
     def start_live(self):
         self.live = subprocess.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-rtsp_transport', 'tcp',
-                                      '-timeout', '3000000', '-i', f'rtsp://127.0.0.1:{self.port}/bench',
+                                      '-timeout', '3000000', '-i', f'rtsp://127.0.0.1:{self.port}/{self.stream}',
                                       '-t', str(LIVE_SECONDS), '-c', 'copy', '-f', 'null', '-'],
                                      stdout=subprocess.DEVNULL)
 
@@ -170,9 +215,20 @@ class UserLoad:
             self.merger = threading.Thread(target=self.export, args=(clip,), daemon=True)
             self.merger.start()
 
+    def cancel(self):
+        if STOP.is_set() or self.stop.is_set():
+            raise ExportError('benchmark cancelled')
+
     def play(self, clip):
-        ending = time.monotonic() + PLAYBACK_SECONDS
+        preview = self.work / 'preview.mp4'
         try:
+            if clip.suffix == '.mov':
+                self.work.mkdir(exist_ok=True)
+                deadline = time.monotonic() + EXPORT_SECONDS
+                with conversion_slot(deadline, self.cancel):
+                    compatible_mp4(clip, preview, round(self.reserve * 1024**3), deadline, self.cancel)
+                clip = preview
+            ending = time.monotonic() + PLAYBACK_SECONDS
             with clip.open('rb') as stream:
                 while time.monotonic() < ending and not self.stop.is_set():
                     data = stream.read(64 * 1024)
@@ -180,21 +236,17 @@ class UserLoad:
                         break
                     self.playback_bytes += len(data)
                     self.stop.wait(len(data) / (320 * 1024))
-        except OSError as err:
+        except Exception as err:
             self.error = type(err).__name__
+        finally:
+            preview.unlink(missing_ok=True)
 
     def export(self, clip):
-        from .export_core import ExportError
-
-        def cancel():
-            if STOP.is_set() or self.stop.is_set():
-                raise ExportError('benchmark cancelled')
-
         try:
             self.work.mkdir(exist_ok=True)
             copies = min(6, max(1, (96 * MIB) // clip.stat().st_size))
             concat_files([clip] * copies, self.work, round(self.reserve * 1024**3), timeout=EXPORT_SECONDS,
-                         check_cancelled=cancel)
+                         check_cancelled=self.cancel)
             self.export_bytes = (self.work / 'day.mp4').stat().st_size
         except Exception as err:
             log.exception('synthetic export failed')
@@ -309,7 +361,9 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
     initial_bytes = sum(cam.spool.accepted_bytes for cam in cameras)
     initial_sync = sum(cam.spool.sync_seconds for cam in cameras)
     initial_synced = sum(cam.spool.persisted for cam in cameras)
-    workload = UserLoad(port, archive, config['reserve']) if cameras else None
+    workload = UserLoad(port, archive, config['reserve'], cameras[0].worker.ctx.stream) if cameras else None
+    required_clips = [2 if cam.worker.ctx.continuous else 1 for cam in cameras]
+    monitor = config.get('monitor')
     clip = None
     settled = 0
     last_live_active = False
@@ -336,6 +390,8 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
             elapsed = time.monotonic() - state
             if elapsed >= next_sample:
                 sample = metrics.sample()
+                if monitor:
+                    collect(monitor)
                 samples.append(sample)
                 next_sample = elapsed + SAMPLE_SECONDS
                 live_active = bool(workload and workload.live and workload.live.poll() is None)
@@ -389,7 +445,7 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
                     break
                 if (elapsed >= warm + duration and elapsed >= archive_at - 5 and settled >= SETTLE_SAMPLES
                         and len(steady) >= required
-                        and all(archived)):
+                        and all(len(paths) >= n for paths, n in zip(archived, required_clips))):
                     break
             if elapsed >= end:
                 break
@@ -398,6 +454,15 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
         health = [dict(segments=cam.spool.completed - count, archives=len(clips),
                        errors=cam.errors - errors + cam.spool.failures - failures, backlog=cam.spool.pending)
                   for cam, (count, errors, failures), clips in zip(cameras, counts, archived)]
+        if plan and not reasons:
+            for row, camera, clips, minimum in zip(health, cameras, archived, required_clips):
+                profile = camera.profile
+                row.update(mode=profile['mode'], rotation=profile['rotation'],
+                           audio=camera.spool.audio.snapshot()['format'], required_archives=minimum)
+                native = profile['audio'] == 'native'
+                if (len(clips) < minimum or row['audio'] != profile['audio']
+                        or any((p.suffix == '.mov') != native for p in clips)):
+                    row['errors'] += 1
         if not reasons:
             reasons = bottlenecks(info, steady)
             cpu_samples = max(sum(sample[key] is not None for sample in steady) for key in ('cpu', 'container_cpu'))
@@ -530,10 +595,15 @@ def execute(config):
                           benchmark=True)
     metrics = Metrics({'recorder': source, 'archive': archive}, config['port'] if config['probe_web'] else None,
                       config['parent'])
+    profiles = config['profiles'] = scenarios(config, profile == 'full')
+    if config.get('integrity'):
+        # Run the recorder's bounded media inspections. Never flush synthetic
+        # observations to the application's database.
+        config['monitor'] = SimpleNamespace(enabled=True, clock=time.time, wake=lambda: None,
+                                            streams={}, next_stream_flush=math.inf)
     run['assumptions'] = dict(width=config.get('width', 1920), height=config.get('height', 1080),
-                              fps=20, video='H.264', audio='AAC', nominal_mbit_s=config.get('bitrate', 2.4),
-                              pre_seconds=config['pre'], post_seconds=config['post'],
-                              segment_seconds=config['segment'])
+                              fps=20, video='H.264', nominal_mbit_s=config.get('bitrate', 2.4),
+                              profiles=profiles, segment_seconds=config['segment'])
     cameras = []
     receiver = server = None
     baseline = None
@@ -594,6 +664,8 @@ def execute(config):
                         stage['recovery'] = 'failed'
                         return finish(run, 'failed', [*last_limit, 'cleanup'])
                     cameras, receiver, server = [], None, None
+                    if config.get('monitor'):
+                        config['monitor'].streams.clear()
                     if reasons := recover(run, config, metrics, result_path, baseline):
                         stage['recovery'] = 'failed'
                         return finish(run, 'failed', [*last_limit, *reasons])

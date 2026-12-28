@@ -155,7 +155,8 @@ class BackupTests(TestCase):
                 db._run(f"CREATE TABLE {name} (token TEXT)")
                 db._run(f"INSERT INTO {name} VALUES ('obsolete-secret')")
             for key in ("federation_v1", "home_assistant_v1"):
-                db._run("INSERT INTO application_meta VALUES (?, 'live-grant')", (key,))
+                value = '{"out":{},"in":{},"marker":"live-grant"}' if key == "federation_v1" else "live-grant"
+                db._run("INSERT INTO application_meta VALUES (?,?)", (key, value))
             db.migrate()
             db.initialize_shared_limits(self.src)
             db.save_recording_options(cid, {"motion_events": "Continuous", "native_audio": 1})
@@ -204,6 +205,21 @@ class BackupTests(TestCase):
             self.assertRaises(bk.BackupError, self.make_backup, "a")
         self.assertFalse(self.archive.exists())
 
+    def test_current_role_limits_survive_restore(self):
+        self.make_backup()
+        self.dst = self.src
+        site = "a" * 32
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            db.save_role("user", "user", {"local.1": ["archive"], site + ".2": ["live"]})
+        self.validate()
+        self.restore()
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            role = db.user_by_id(self.uid)["role"]
+            self.assertEqual(db.rights(role, self.cid), ("archive",))
+            self.assertEqual(db.rights(role, 2, site), ("live",))
+            self.assertFalse(db.rights(role, 3, site))
+            self.assertNotIn(role, ("admin", "user"))
+
     def test_existing_restrictions_and_newer_recordings_survive(self):
         self.make_backup()
         self.dst = self.src
@@ -213,7 +229,7 @@ class BackupTests(TestCase):
         media.write_bytes(b"newer video")
         db = Database(self.dst.data_dir / bk.DB)
         db._run("INSERT INTO recording_deletions VALUES (?,?,?,0,1,NULL)", (self.cid,str(media),"marker"))
-        db._run("INSERT INTO user_camera_exclusions VALUES (?,?)", (self.uid, self.cid))
+        db.save_role("user", "user", {f"local.{self.cid}": []})
         db.close()
         self.validate()
         self.restore()
@@ -221,7 +237,7 @@ class BackupTests(TestCase):
         self.assertEqual(media.read_bytes(), b"newer video")
         db = Database(self.dst.data_dir / bk.DB)
         self.assertIsNotNone(db._one("SELECT 1 FROM recording_deletions"))
-        self.assertIsNotNone(db._one("SELECT 1 FROM user_camera_exclusions"))
+        self.assertIsNone(db.camera_for_user(self.uid, self.cid))
         db.close()
         bk.finish_review(self.dst)
         self.assertEqual(media.read_bytes(), b"newer video")
@@ -356,7 +372,7 @@ class BackupTests(TestCase):
         self.make_backup()
         with zipfile.ZipFile(self.archive) as z:
             original = {key: z.read(key) for key in z.namelist()}
-        for change in ("manifest", "settings", "version", "table", "camera", "trigger"):
+        for change in ("manifest", "settings", "version", "table", "camera", "trigger", "missing", "builtin", "role", "policy", "dependency", "duplicate"):
             with self.subTest(change=change):
                 files = original.copy()
                 manifest = json.loads(original[bk.MANIFEST])
@@ -371,6 +387,13 @@ class BackupTests(TestCase):
                         "version": "UPDATE schema_version SET version=99999",
                         "table": "CREATE TABLE unexpected (n INTEGER)",
                         "camera": "INSERT INTO camera_recording(camera_id, motion_post_seconds) VALUES (1,-9)",
+                        "missing": "DELETE FROM camera_roles WHERE role='user'",
+                        "builtin": "UPDATE camera_roles SET name='Guest' WHERE role='admin'",
+                        "role": "UPDATE users SET role='unknown' WHERE role='user'",
+                        "policy": "UPDATE camera_roles SET policy='invalid' WHERE role='user'",
+                        "dependency": """UPDATE camera_roles SET policy='{"local.1":["ptz"]}' WHERE role='user'""",
+                        "duplicate": """UPDATE camera_roles SET policy='{"local.1":[],"local.1":["live"]}'
+                                        WHERE role='user'""",
                         "trigger": "CREATE TRIGGER extra AFTER UPDATE ON users BEGIN SELECT 1; END",
                     }[change]
                     with closing(sqlite3.connect(dest)) as c, c:

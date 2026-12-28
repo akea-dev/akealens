@@ -208,7 +208,7 @@ class FileView(unittest.TestCase):
         user=self.u_client
         row=self.send('open',client=user)['rows'][0]
         ticket=self.send('prepare',client=user,action='delete',id=row['id'])['ticket']
-        self.db.update_camera_permissions({(self.user,self.cid):False})
+        self.db.save_role('user', 'user', {f'local.{self.cid}': []})
         self.send('execute',409,user,ticket=ticket,action='delete',confirm=True)
         self.send('open',404,user,camera=self.cid)
         self.assertEqual(self.send('open',client=user)['total'],0)

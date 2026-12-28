@@ -14,7 +14,8 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from akealens.capacity import BUILD, Benchmark, ProductionRecovery, WORK, assessment, finish, make_work, results
 from akealens.capacity_metrics import bottlenecks, classify_process, recovery_healthy, summarize, warnings
-from akealens.capacity_worker import SafetyChecks, VirtualCamera, execute, growth_step, recover, motion_plan, run_stage
+from akealens.capacity_worker import (SafetyChecks, VirtualCamera, execute, growth_step, recover, motion_plan,
+                                      run_stage, scenarios)
 from akealens.config import Settings
 from akealens.runtime_settings import RuntimeSettings
 from durable_files import write_json
@@ -95,6 +96,57 @@ class CapacityTest(unittest.TestCase):
                 state = manager.status('1080p')
                 self.assertTrue(state['run']['stale'])
                 self.assertIsNone(state['assessment']['additional'])
+
+    def test_reference_inherits_global_settings_and_caps_only_test_rotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self.state(Path(tmp))
+            manager = Benchmark(state)
+            before, cfg = manager.workload()
+            self.assertEqual(scenarios(cfg, False), [dict(id=None, mode='IsMotion', preferred='aac',
+                                                         pre=10, post=25, audio='aac', rotation=120)])
+            state['settings'].save(dict(motion_events='Continuous', native_audio=True))
+            after, cfg = manager.workload()
+            self.assertNotEqual(before, after)
+            self.assertEqual(scenarios(cfg, False), [dict(id=None, mode='Continuous', preferred='native',
+                                                         pre=0, post=0, audio='native', rotation=30)])
+            self.assertEqual(scenarios(cfg, True)[0]['rotation'], 60)
+            self.assertEqual(state['settings'].max_clip_seconds, 120)
+            self.assertEqual(manager.camera_signature(), (after, 0))
+
+    def test_profiles_mix_modes_and_use_actual_audio_after_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = self.state(Path(tmp))
+            state['settings'].save(dict(native_audio=True))
+            base = dict(host='private', port=554, stream='main')
+            state['db'].all_enabled_cameras = lambda: [
+                dict(base, id=1, recording=dict(motion_events='Continuous')),
+                dict(base, id=2, recording=dict(motion_events='Continuous')),
+                dict(base, id=3, recording=dict(motion_events='IsPeople', motion_pre_seconds=18,
+                                               motion_post_seconds=31, native_audio=0)),
+                dict(base, id=4, recording={})]
+            formats = {1: 'native', 2: 'native', 3: 'pending', 4: 'missing'}
+            state['supervisor'] = SimpleNamespace(recording_audio=lambda cid: {'format': formats[cid]},
+                                                  buffer_status=lambda: {})
+            manager = Benchmark(state)
+            signature, cfg = manager.workload()
+            profiles = scenarios(cfg, True)
+            self.assertEqual([p['id'] for p in profiles], [1, 3, 4, 2])
+            self.assertEqual([(p['mode'], p['audio'], p['pre'], p['post']) for p in profiles], [
+                ('Continuous', 'native', 0, 0), ('IsPeople', 'aac', 18, 31),
+                ('IsMotion', 'missing', 10, 25), ('Continuous', 'native', 0, 0)])
+            self.assertNotIn('private', json.dumps(cfg))
+            warm, _, end, events = motion_plan(4, cfg, True)
+            self.assertGreaterEqual(warm, 18 + cfg['segment'])
+            self.assertGreaterEqual(end, 2 * profiles[0]['rotation'])
+            self.assertEqual(len({at for at, _, on in events if not on}), 2)
+            write_json(manager.result_path('1080p'), finish(dict(run(), signature=signature), 'completed'))
+            self.assertFalse(manager.status()['run']['stale'])
+            formats[2] = 'aac'
+            self.assertTrue(manager.status()['run']['stale'])
+            changed, cfg = manager.workload()
+            self.assertEqual((cfg['cameras'][1]['preferred'], cfg['cameras'][1]['audio']), ('native', 'aac'))
+            state['integrity'] = SimpleNamespace(enabled=True)
+            self.assertNotEqual(changed, manager.workload()[0])
 
     def test_stage_growth_uses_tightest_resource(self):
         def step(cpu, **metrics):
@@ -263,7 +315,7 @@ class CapacityTest(unittest.TestCase):
             self.assertEqual(classify_process(args, simulated), label)
 
     def test_motion_rotates_cohorts_and_uses_actual_roll_times(self):
-        cfg = dict(segment=5, pre=15, post=7)
+        cfg = dict(segment=5, rotation=120, reference=dict(mode='IsMotion', pre=15, post=7, audio='aac'))
         warm, _, archive, quick = motion_plan(8, cfg, full=False)
         self.assertGreaterEqual(warm, 20)
         self.assertEqual([index for _, index, on in quick if on], list(range(8)))
@@ -279,7 +331,8 @@ class CapacityTest(unittest.TestCase):
         self.assertEqual(peak(quick), 2)
         _, _, _, full = motion_plan(8, cfg, full=True)
         self.assertEqual(peak(full), 4)
-        _, _, long_archive, long_plan = motion_plan(8, dict(cfg, post=600), full=True)
+        cfg['reference']['post'] = 600
+        _, _, long_archive, long_plan = motion_plan(8, cfg, full=True)
         self.assertGreaterEqual(long_archive, long_plan[-1][0] + 605)
 
     def test_archive_proof_must_belong_to_the_current_stage(self):
@@ -551,7 +604,8 @@ class CapacityTest(unittest.TestCase):
                 path = source / 'result.json'
                 write_json(path, dict(run(), stages=[], real=real, profile=profile))
                 config = dict(result=str(path), source=tmp, archive=tmp, ram=tmp, ram_enabled=False,
-                              ram_mib=16, probe_web=False, parent=os.getpid(), pre=0, post=5,
+                              ram_mib=16, probe_web=False, parent=os.getpid(), rotation=120,
+                              reference=dict(mode='IsMotion', pre=0, post=5, audio='aac'),
                               segment=5, reserve=1.75, deadline=time.monotonic() + 600)
                 targets = []
 
@@ -607,7 +661,8 @@ class CapacityTest(unittest.TestCase):
             path = Path(tmp) / 'result.json'
             write_json(path, dict(run(), real=2, stages=[]))
             config = dict(result=str(path), source=tmp, archive=tmp, ram=tmp, ram_enabled=False,
-                              ram_mib=16, parent=os.getppid(), probe_web=False, pre=0, post=5, segment=5,
+                          ram_mib=16, parent=os.getppid(), probe_web=False, segment=5, rotation=120,
+                          reference=dict(mode='IsMotion', pre=0, post=5, audio='aac'),
                           reserve=1.75, deadline=time.monotonic() + 1)
             with patch('akealens.capacity_worker.Metrics'), patch('akealens.capacity_worker.run_stage') as stage:
                 report = execute(config)

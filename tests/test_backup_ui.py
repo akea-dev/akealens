@@ -28,6 +28,8 @@ class BackupUI(unittest.TestCase):
         self.op = self.enterContext(patch('akealens.nas.operation', return_value='0' * 64))
 
     def post(self, route, **kwargs):
+        if route == '/download':
+            kwargs.setdefault('admin_confirm_password', 'admin-fixture')
         return self.admin.post(BASE + route, data=dict(csrf_token='test', **kwargs))
 
     def send_file(self, data):
@@ -70,6 +72,23 @@ class BackupUI(unittest.TestCase):
                 self.assertIn(response.status_code, {302, 403})
                 self.assertNotIn('id="backup-restore"', response.text)
 
+    def test_password_required_for_each_download(self):
+        fields = dict(csrf_token='test', confirm_clear='1')
+        with patch('akealens.backup.create_backup') as create:
+            self.assertEqual(self.admin.post(BASE + '/download', data=fields).status_code, 302)
+            self.assertEqual(self.post('/download', admin_confirm_password='wrong', backup_password='x',
+                                       confirmation='x').status_code, 302)
+            create.assert_not_called()
+            self.assertFalse(self.jobs.record)
+        with self.post('/download', confirm_clear='1') as response:
+            self.assertEqual(response.status_code, 200)
+        with patch('akealens.backup.create_backup') as create:
+            self.assertEqual(self.admin.post(BASE + '/download', data=fields).status_code, 302)
+            for _ in range(4):
+                self.post('/download', admin_confirm_password='wrong', confirm_clear='1')
+            self.assertEqual(self.post('/download', confirm_clear='1').status_code, 302)
+            create.assert_not_called()
+
     def test_guard_blank_password_mismatch_and_disabled(self):
         for fields in ({}, dict(backup_password='z'), dict(confirmation='z'),
                        dict(backup_password='x', confirmation='y', confirm_clear='1')):
@@ -107,11 +126,15 @@ class BackupUI(unittest.TestCase):
             page.goto(origin + BASE)
             manual = page.locator('form[action$="/download"]')
             warning = page.locator('#backup-warning')
+            identity = manual.locator('[name=admin_confirm_password]')
+            identity.fill('admin-fixture')
             manual.locator('button').click()
             expect(warning).to_be_visible()
             warning.locator('[value=cancel]').click()
             self.assertFalse(self.jobs.record)
+            expect(identity).to_have_value('')
             for password in ('', 'x'):
+                identity.fill('admin-fixture')
                 if password:
                     manual.locator('[name=backup_password]').fill(password)
                     manual.locator('[name=confirmation]').fill(password)
@@ -121,6 +144,7 @@ class BackupUI(unittest.TestCase):
                     manual.locator('button').click()
                     if not password:
                         warning.locator('[value=accept]').click()
+                expect(identity).to_have_value('')
                 path = self.root / received.value.suggested_filename
                 received.value.save_as(path)
                 expect(manual.locator('[name=backup_password]')).to_have_attribute('type', 'password')

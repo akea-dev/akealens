@@ -2,6 +2,15 @@
   const health = document.querySelector('[data-diagnostics-health]');
   if (!health) return;
   const historyPanel = document.getElementById('live-history');
+  const preference = document.getElementById('advanced-diagnostics');
+  if (preference && !historyPanel) {
+    try { sessionStorage.removeItem('live-path-' + preference.dataset.viewer); } catch {}
+    if ('BroadcastChannel' in window) {
+      const channel = new BroadcastChannel('akealens-diagnostics-' + preference.dataset.viewer);
+      channel.postMessage('off');
+      channel.close();
+    }
+  }
   if (historyPanel) {
     try {
       const rows = JSON.parse(sessionStorage.getItem('live-path-' + historyPanel.dataset.viewer) || '[]');

@@ -34,10 +34,11 @@ def _description(reader, movie):
         if entry[4:8] != b'\x00\x00\x00\x01' or ident in tracks:
             raise ValueError('ambiguous native track')
         tracks[ident] = (scale, entry)
-    # The recorder maps a single H.264 stream followed by mono PCMA.
-    # Even a stop before the first audio packet has a track declaration.
-    if ([entry[12:16] for _, entry in tracks.values()] != [b'avc1', b'alaw']
-            or list(tracks.values())[1][0] != 8000):
+    # A camera can lose its microphone or change codec between the probe
+    # and the recorder connection. Preserve those segments too. Their
+    # different description still forces a split before the next format.
+    kinds = [entry[12:16] for _, entry in tracks.values()]
+    if kinds not in ([b'avc1'], [b'avc1', b'alaw'], [b'avc1', b'ulaw'], [b'avc1', b'mp4a']):
         raise ValueError('unexpected native recording format')
     return tuple(tracks.items())
 

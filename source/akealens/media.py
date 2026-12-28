@@ -19,7 +19,8 @@ def _access(db, user_id, camera_id):
     lease = g.get('federation_media_lease')
     if lease is not None:
         return lease if lease.camera_id == camera_id and lease.allowed() else None
-    return db.open_media_access(user_id, camera_id, session.get('sid'))
+    action = 'export' if request.args.get('download') == '1' or request.endpoint == 'export_download' else 'archive'
+    return db.open_media_access(user_id, camera_id, session.get('sid'), action)
 
 
 def media_type(path):
@@ -115,7 +116,8 @@ def register(app):
 
     def media_locked(camera_id, day, name):
         from .recordings import deletion_rows, is_deleted
-        camera = db.camera_for_user(app.current_user()['id'], camera_id)
+        camera = db.camera_for_user(app.current_user()['id'], camera_id,
+                                    'export' if request.args.get('download') == '1' else 'archive')
         if camera is None or db.camera_deletion(camera_id):
             abort(404)
         if not DAY_RE.fullmatch(day) or not NAME_RE.fullmatch(name):

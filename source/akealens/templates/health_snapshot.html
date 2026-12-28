@@ -38,7 +38,19 @@
     {% else %}<li>{{ t('health_state_initializing') }}</li>{% endfor %}
   </ul>
 {% endmacro %}
-{% macro camera_runtime(id) %}{{ checks(health.cameras.get(id, {}).items()) }}{% endmacro %}
+{% macro camera_runtime(id) %}
+  {{ checks(health.cameras.get(id, {}).items()) }}
+  {% set audio = (health.audio|default({})).get(id) %}
+  {% if audio %}
+    <p><strong>{{ t('recording_audio') }}</strong> ·
+      {% if audio.format == 'native' %}MOV / G.711 A-law
+      {% elif audio.format == 'aac' %}MP4 / AAC
+      {% elif audio.format == 'missing' %}{{ t('audio_no_samples') }}
+      {% else %}{{ t('health_state_unverified') }}{% endif %}
+      {% if audio.reason %} · {{ t({'unsupported':'audio_unsupported','probe':'audio_unconfirmed','unreliable':'audio_unreliable'}[audio.reason]) }}{% endif %}
+    </p>
+  {% endif %}
+{% endmacro %}
 {% macro health_block(group) %}
   {% if group == 'overview' %}
     {% set failed = namespace(any=health.checks.values()|selectattr('state', 'equalto', 'failed')|list|length > 0) %}

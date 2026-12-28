@@ -299,9 +299,16 @@ def register(app):
     metrics_lock = threading.Lock()
     metrics = dict(signals=0, busy=0, active=0, errors=0, lock_ms=None, upstream_ms=None, last_rejection=None)
 
+    def diagnostics_enabled():
+        from .i18n import request_preferences
+        who = app.current_user()
+        return who and who['role'] == 'admin' and request_preferences(who['id']).get('advanced_diagnostics')
+
     @app.get('/api/live/diagnostics/<int:camera_id>')
     @app.admin_required
     def live_diagnostics(camera_id):
+        if not diagnostics_enabled():
+            abort(403)
         owned(camera_id)
         with metrics_lock:
             snapshot = metrics.copy()
@@ -317,11 +324,11 @@ def register(app):
             gateway.revoke(user_id, camera_id, **scope)
     state['revoke_webrtc'] = revoke
 
-    def owned(cid, *, refresh=False):
+    def owned(cid, *, refresh=False, action='live'):
         user = app.current_user(refresh=refresh)
         if user is None:
             abort(401)
-        camera = db.camera_for_user(user['id'], cid)
+        camera = db.camera_for_user(user['id'], cid, action)
         if not camera or db.camera_deletion(cid):
             abort(404)
         return camera
@@ -391,7 +398,7 @@ def register(app):
                     metrics['active'] += 1
                 acquired = time.monotonic()
                 result = offer_locked(camera_id)
-                if request.form.get('diagnostics') == '1' and app.current_user() and app.current_user()['role'] == 'admin':
+                if request.form.get('diagnostics') == '1' and diagnostics_enabled():
                     result.headers['X-Live-Wait-Ms'] = str(round((acquired-began)*1000))
                     result.headers['X-Live-Work-Ms'] = str(round((time.monotonic()-acquired)*1000))
                 if result.status_code >= 400:
@@ -415,8 +422,9 @@ def register(app):
             lock.acquire()
 
     def offer_locked(camera_id):
-        camera = owned(camera_id, refresh=True)
         quality = request.form.get('quality', 'hd')
+        action = 'talk' if quality == 'talk' else 'live'
+        camera = owned(camera_id, refresh=True, action=action)
         offer = request.form.get('sdp', '')
         remote = state['turn_remote']()
         if quality not in ('hd', 'sd', 'talk') or not validate_offer(offer, quality == 'talk'):
@@ -446,13 +454,13 @@ def register(app):
             current = app.current_user(refresh=True)
             if not current or current['id'] != key[0]:
                 return None
-            now = db.camera_for_user(key[0], camera_id)
+            now = db.camera_for_user(key[0], camera_id, action)
             if (not now or not now['enabled'] or state.get('gateway') is not active
                     or db.check_fingerprint(now, None, 'stream') != fingerprint
                     or (quality == 'talk' and db.talk_secret(camera_id) != secret)
                     or (quality != 'talk' and diagnostics(f'camera-{camera_id}').get('copy_generation') != generation)):
                 return None
-            return db.camera_session_expiry(*key)
+            return db.camera_session_expiry(*key, action)
 
         try:
             ctx = safe_context(camera, vault, state['settings'], resolver=state['resolver'])

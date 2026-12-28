@@ -1,9 +1,14 @@
-# Unreleased · Build 26Q4.1-beta.15-dev
+# Akealens 1.0.0 - Build 26Q4.1-beta.15
 
-- Add optional per-camera [original audio](docs/INSTALLATION.md#recording-audio) for H.264 and mono 8 kHz G.711 A-law, with direct MOV playback, compatible MP4 downloads and mixed archive export. Keep MP4/AAC as the default and migrate existing databases to schema 22.
+- Manage live video and sound, talkback, camera control, archives and exports under **Security → Users / Roles**. Use bulk selection for roles and site shares. Existing restrictions migrate to individual roles where needed. A remote site's share always sets the ceiling.
+- Choose a default [recording audio format](docs/INSTALLATION.md#recording-audio) in Advanced settings. Override individual cameras, including under 24/7 recording. Compatible MP4/AAC remains the default. Supported H.264 and mono 8 kHz G.711 A-law sources can retain original audio in MOV. Check the effective format and fallback reason in System health. Play mixed archives and export compatible MP4.
+- Test camera capacity with a mix of recording policies, actual audio paths, rotating clips, playback and export. Review the recommended total, headroom, limiting factors and assumptions. Results are estimates and can become stale.
+- Confirm each manual [backup download](docs/BACKUPS.md) with the signed-in administrator's password. Choose file encryption separately. Scheduled backups remain unattended.
+- Open the recording policy help to see a compact daily storage estimate and approximate time remaining when available. Personal [advanced diagnostics](docs/LIVE-STREAMING.md) keep the five-minute live report and tab history off by default.
 - Group motion bursts during continuous recording through 35 seconds of quiet without merging person detections or bridging missing footage.
 - Retry direct WebRTC after a change of network during TURN authorization. Preserve authorization failures and HLS recovery.
 - [Reduce repeated integrity reads and unnecessary retention sorting](docs/measurements/archive-worker.md). Defer premature integrity verdicts while matching clips await publication.
+- [Back up the stopped installation](UPDATE.md) before upgrading to SQLite schema 25. Rollback requires the matching earlier snapshot.
 
 # Akealens 1.0.0 - Build 26Q4.1-beta.14
 

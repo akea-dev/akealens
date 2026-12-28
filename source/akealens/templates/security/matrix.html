@@ -1,0 +1,31 @@
+{% macro matrix(sites, selected, readonly=false, share=false) %}
+<div class="rights" data-rights>
+  <div class="rights-row rights-head">
+    <label class="settings-check"><input type="checkbox" data-bulk="all" disabled>{{ t('camera_permissions_all') }}</label>
+    {% for action in actions %}
+      <label class="settings-check"><input type="checkbox" data-bulk="function" value="{{ action }}" disabled>{{ f[action] }}</label>
+    {% endfor %}
+  </div>
+  {% for site in sites %}
+    <div data-site-group>
+      <label class="settings-check rights-site"><input type="checkbox" data-bulk="site" disabled>{{ site.name }}</label>
+      {% for camera in site.cameras %}
+        {% set key = camera.id|string if share else site.id ~ '.' ~ camera.id %}
+        {% set available = camera.grants|default(actions) %}
+        <div class="rights-row" data-camera-row>
+          <label class="settings-check"><input type="checkbox" data-bulk="camera" disabled><strong>{{ camera.name }}</strong></label>
+          {% for action in actions %}
+            <label class="settings-check{% if action not in available %} rights-missing{% endif %}">
+              <input type="checkbox" name="camera-{{ key }}" value="{{ action }}" data-right
+                aria-label="{{ camera.name }} · {{ f[action] }}{% if action not in available %} · {{ t('role_unavailable') }}{% endif %}"
+                {% if action in available and action in selected.get(key,[]) %}checked{% endif %}
+                {% if readonly or action not in available %}disabled{% endif %}>
+              <span>{{ f[action] }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      {% else %}<p>{{ t('Keine Kamera vorhanden.') if site.id == 'local' else t('role_unavailable') }}</p>{% endfor %}
+    </div>
+  {% endfor %}
+</div>
+{% endmacro %}

@@ -258,8 +258,10 @@ def register(app):
                 if action == 'reset':
                     overrides.pop(f.key, None)
                     continue
-                if f.key in ('max_clip_seconds', 'max_export_hours', 'hls_profile', 'hls_max_cameras') and f.key not in request.form:
+                if f.key in ('max_clip_seconds', 'max_export_hours', 'hls_profile', 'hls_max_cameras', 'native_audio') and f.key not in request.form:
                     continue
+                if f.key == 'native_audio' and len(request.form.getlist(f.key)) != 1:
+                    abort(400)
                 raw = ','.join(request.form.getlist(f.key)) if f.kind=='events' else request.form.get(f.key, '')
                 if f.kind == 'bool' and not raw:
                     raw = '0'

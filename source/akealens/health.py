@@ -209,6 +209,8 @@ class SystemHealth:
         issues += sum(any(c['state'] in ACTIONABLE for c in items.values()) for items in cameras.values())
         online = sum(items.get('frame', {}).get('state') == 'healthy' for items in cameras.values())
         self.current = dict(checks=checks, cameras=cameras, issues=issues,
+                            audio={row['id']: supervisor.recording_audio(row['id']) for row in rows
+                                   if row['enabled'] and hasattr(supervisor, 'recording_audio')},
                             qualified=any(item['state'] in {'initializing', 'unverified'} for item in checks.values())
                             or online != enabled,
                             events=self.db._all('SELECT * FROM system_health_events ORDER BY at DESC, id DESC LIMIT 50'),

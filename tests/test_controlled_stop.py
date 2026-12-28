@@ -200,6 +200,12 @@ class ControlledStop(unittest.TestCase):
         sup.worker_factory.return_value.start.assert_called_once()
 
     def test_audio_change_only_drains_the_affected_recorder(self):
+        self.check_audio_drain(system=False)
+
+    def test_audio_default_only_drains_inheriting_recorders(self):
+        self.check_audio_drain(system=True)
+
+    def check_audio_drain(self, *, system):
         sup = self.supervisor
         self.addCleanup(sup.stop_all)
         cameras = [dict(id=i, user_id=0, host='localhost', port=554, onvif_port=2020,
@@ -212,7 +218,15 @@ class ControlledStop(unittest.TestCase):
                 storage=Resolved(str(self.root)).signature(), recording=sup._recording_signature())
         first = sup.running[1]['worker']
         other = sup.running[2]['worker']
-        cameras[0]['recording'] = {'native_audio': 1}
+        if system:
+            # Choosing explicit AAC while the default is AAC is a no-op
+            # until the system preference changes.
+            cameras[1]['recording'] = {'native_audio': 0}
+            sup.sync()
+            self.assertFalse(sup.stopping)
+            self.settings.save({'native_audio': True, 'motion_events': 'Continuous'})
+        else:
+            cameras[0]['recording'] = {'native_audio': 1}
         sup.sync()
         wait_for(lambda: 1 not in sup.running)
         self.assertTrue(first.drain.durable)

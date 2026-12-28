@@ -188,8 +188,13 @@ class CapacityBrowser(unittest.TestCase):
                     with patch.object(i18n, 'language', return_value=language):
                         template = environment(language).get_template('system_performance.html')
                         panel = template.render(capacity=state)
+                        profiles = [dict(id=1, mode='Continuous', audio='native', rotation=60),
+                                    dict(id=2, mode='IsPeople', audio='missing', pre=12, post=30)]
                         current = dict(report, legacy=False, stale=False, highest=3, recommended=2, cpu_recovered=True,
-                                       first_unsuccessful=5, bound='range')
+                                       first_unsuccessful=5, bound='range',
+                                       workload=dict(cameras=profiles, segment=6, rotation=120, integrity=True),
+                                       assumptions=dict(width=2560, height=1440, fps=20, video='H.264',
+                                                        nominal_mbit_s=4, profiles=profiles))
                         above = template.render(capacity=dict(state, run=current, enabled=3,
                                                              assessment=assessment(current, 3)))
                         for width in (320, 1280):
@@ -212,6 +217,11 @@ class CapacityBrowser(unittest.TestCase):
                                                      f'<style>{css}</style><section class="card" data-capacity>'
                                                      f'{above}</section></html>')
                                     expect(page.get_by_text(i18n.t('capacity_cpu_recovered_summary'), exact=True)).to_be_hidden()
+                                    page.locator('[data-capacity-details=profiles] > summary').click()
+                                    expect(page.locator('[data-capacity-details=profiles]')).to_contain_text(
+                                        i18n.t('capacity_short_rotation', seconds=60))
+                                    expect(page.locator('[data-capacity-details=profiles]')).to_contain_text(
+                                        i18n.t('capacity_video_only'))
                                     page.locator('[data-capacity-details=benchmark] > summary').click()
                                     expect(page.get_by_text(i18n.t('capacity_cpu_recovered_summary'), exact=True)).to_be_visible()
                                     expect(page.locator('[data-assessment]')).to_have_attribute('data-assessment', 'above')

@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 from akealens_recorder import record_loop
 from camera_context import CameraContext
 from camera_recovery import Recovery
+from recorder.audio import RecordingAudio
 
 
 def exited(*errors, frames=()):
@@ -138,7 +139,7 @@ class RecorderFaults(unittest.TestCase):
         incidents.extended.side_effect = RuntimeError("telemetry unavailable")
         incidents.emit.side_effect = RuntimeError("telemetry unavailable")
         stream = Stream(SimpleNamespace(state={"incidents": incidents}), 1, 5)
-        spool = Mock(spec=SegmentSpool, diagnostics=stream, clocks={}, latest_segment=None)
+        spool = Mock(spec=SegmentSpool, diagnostics=stream, clocks={}, latest_segment=None, audio=RecordingAudio())
         self.ctx = replace(self.ctx, segment_spool=spool)
         video = Mock()
         self.record(exited("[error] Connection reset", frames=("frame=1",)), video=video)
@@ -149,7 +150,7 @@ class RecorderFaults(unittest.TestCase):
     def test_verified_segment_prevents_startup_fallback_when_frames_are_missing(self):
         from recording_buffer import SegmentSpool
 
-        spool = Mock(spec=SegmentSpool, diagnostics=None, clocks={}, last_write=None,
+        spool = Mock(spec=SegmentSpool, diagnostics=None, clocks={}, last_write=None, audio=RecordingAudio(),
                      latest_segment=(self.root / "video.mp4", 100., 100.))
         self.ctx = replace(self.ctx, segment_spool=spool)
         first = exited("[warning] timestamps are unset", "[error] Connection reset")
@@ -161,6 +162,19 @@ class RecorderFaults(unittest.TestCase):
         video.assert_any_call(100.)
         command = self.launch.call_args.args[0]
         self.assertEqual(command[command.index("-use_wallclock_as_timestamps") + 1], "0")
+
+    def test_native_mux_failure_falls_back_once_without_a_restart_loop(self):
+        from recording_buffer import SegmentSpool
+
+        spool = Mock(spec=SegmentSpool, diagnostics=None, clocks={}, latest_segment=None, audio=RecordingAudio())
+        self.ctx = replace(self.ctx, native_audio=True, segment_spool=spool)
+        with patch('recorder.command.native_fallback_reason', return_value='') as probe:
+            self.record(exited("Could not find tag for codec"), exited("Could not find tag for codec"))
+            probe.assert_called_once()
+        commands = [c.args[0] for c in self.launch.call_args_list]
+        self.assertEqual([cmd[cmd.index('-c:a')+1] for cmd in commands], ['copy', 'aac'])
+        self.assertEqual(self.waits, [10])
+        self.assertEqual(spool.audio.snapshot()['reason'], 'unreliable')
 
     def test_disk_pressure_while_running_reaps_before_pause(self):
         self.disk.side_effect = [SimpleNamespace(free=gb * 1024**3) for gb in (2, 0, 0, 0)]

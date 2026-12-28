@@ -12,6 +12,8 @@ log = logging.getLogger("akealens")
 
 def classify_error(line: str) -> str:
     text = line.lower()
+    if 'could not find tag for codec' in text or 'codec not currently supported in container' in text:
+        return 'mux_codec'
     for phrase, category in (('timed out', 'timeout'), ('timeout', 'timeout'),
                              ('end of file', 'eof'), ('connection refused', 'refused'),
                              ('connection reset', 'reset'), ('unauthorized', 'auth'),

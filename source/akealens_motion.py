@@ -33,7 +33,8 @@ from event_receipt import Receipt, local_receipt
 from motion_policy import Episode, PERSON, MotionPolicy, MotionReceipt, MOTION_SOURCES, people_only, property_name
 from coverage_map import tolerance
 from join_evidence import annotate, correct_tails, JoinEvidence, partition
-from mp4_coverage import GAP_TOLERANCE, MAX_COVERAGE_RANGES, segment_coverage, segment_intervals, segment_profile
+from mp4_coverage import (GAP_TOLERANCE, MAX_COVERAGE_RANGES, audio_boundary,
+                          segment_coverage, segment_intervals, segment_profile)
 from recording_activity import recording_id
 from recording_validation import (media_identity, plausible_duration, take_validation, validate_and_publish,
                                   validated_duration, validated_media, verification_key)
@@ -747,7 +748,7 @@ def join(parts, out, drain=None, *, expected=None):
         # Annex B headers at every file would change the stored packets.
         command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
                    *(["-auto_convert", "0"] if native else []), "-i", str(list_file),
-                   *(["-map", "0:v:0", "-map", "0:a:0"] if native else []), "-c", "copy",
+                   *(["-map", "0:v:0", "-map", "0:a:0?"] if native else []), "-c", "copy",
                    "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
                    "-f", "mov" if native else "mp4", str(part)]
         if drain is None:
@@ -947,8 +948,14 @@ def save_clip(ctx, event):
         measured = measured_segments(ctx.segment_spool, excerpts, event.end, observations)
         timed, clock = measured if measured else (excerpts, None)
         skips = []
-        profiles = [] if clock else None
+        profiles = []
         coverage = segment_coverage(timed, counts, skips=skips, profiles=profiles)
+        # FFmpeg concat maps streams from the first file. After a silent
+        # reconnect it would silently discard AAC when the microphone returns.
+        if target.suffix == '.mp4' and len(paths) > 1:
+            boundary = audio_boundary(paths, profiles)
+            if boundary is not None:
+                raise SplitRecording(event, excerpts[0][0], excerpts[boundary][0])
         if coverage is not None:
             if clock:
                 metadata.update(clock=clock, start=coverage[0][0])

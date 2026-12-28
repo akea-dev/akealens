@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 import logging
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -87,12 +88,18 @@ def fixture(stack, config):
         admin = app.test_client()
         with admin.session_transaction(base_url="https://" + config.external_host) as session:
             authenticate_fixture(db, session, owner)
-        response = admin.post(f'/admin/cameras/{cid}/user-permissions',
-                              base_url='https://' + config.external_host,
-                              headers={LOCAL_HEADER: config.local_token},
-                              data=dict(shown=uid, previously_allowed=uid,
-                                        csrf_token='test', admin_confirm_password=password))
+        options = dict(base_url='https://' + config.external_host, headers={LOCAL_HEADER: config.local_token})
+        page = admin.get('/settings/roles?role=user', **options)
+        assert page.status_code == 200
+        revision = re.search('name="revision" value="([a-f0-9]+)"', page.text).group(1)
+        form = dict(role='user', operation='save', revision=revision,
+                    csrf_token='test', admin_confirm_password=password)
+        for camera_row in db.cameras_for_user(uid):
+            if camera_row['id'] != cid:
+                form[f"camera-local.{camera_row['id']}"] = camera_row['grants']
+        response = admin.post('/settings/roles', data=form, **options)
         assert response.status_code == 302 and not gateway.viewers
+        assert not db.camera_for_user(uid, cid)
 
     return url, cid, cookie, access, revoke
 

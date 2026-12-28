@@ -135,9 +135,18 @@ def preview_compatibility(settings, source):
 
 def _protect_archive(settings, staged, rollback):
     """An older snapshot may not remove newer restrictions or recycle camera IDs."""
+    from .db import Database
+    from .roles import protect_restored_roles
+
+    # Migrate only the already validated, staged database. The rollback snapshot
+    # and the live installation must remain untouched until activation.
+    with closing(Database(staged / DB)) as staged_db:
+        legacy = staged_db._one("SELECT version FROM schema_version")["version"] < 24
+        staged_db.migrate()
     with closing(sqlite3.connect(staged / DB)) as out, closing(sqlite3.connect(rollback / DB)) as old:
         cameras, has_nas_jobs = _compatible(settings, out, old)
         with out:
+            protect_restored_roles(out, old, legacy=legacy)
             old_seq = old.execute("SELECT seq FROM sqlite_sequence WHERE name='cameras'").fetchone()
             if old_seq:
                 if not out.execute("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='cameras'", old_seq).rowcount:
@@ -145,12 +154,6 @@ def _protect_archive(settings, staged, rollback):
             for row in old.execute("SELECT * FROM recording_deletions"):
                 if row[0] in cameras:
                     out.execute("INSERT OR REPLACE INTO recording_deletions VALUES (?,?,?,?,?,?)", row)
-            for origin, user, camera in old.execute(
-                    "SELECT origin,username,camera_id FROM user_camera_exclusions JOIN users ON user_id=id"):
-                if camera in cameras:
-                    out.execute("INSERT OR IGNORE INTO user_camera_exclusions SELECT id,? FROM users "
-                                "WHERE origin=? AND username=?", (camera, origin, user))
-
             # Never replay an older remote-delete request or send stale local
             # files to the NAS. The normal indexer rediscovers pending uploads.
             out.execute("DELETE FROM nas_jobs WHERE status IN ('delete','waiting')")

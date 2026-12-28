@@ -15,7 +15,7 @@
           <h1 id="nvr-camera-title" class="sr-only">{{ cameras[0].name if cameras else remote_cameras[0].name }}</h1>
           <label for="nvr-camera" class="sr-only">{{ t('Kamera') }}</label><select id="nvr-camera" class="form-control">
           {% if federation_active and cameras %}<optgroup label="{{ local_site or t('local_cameras') }}">{% endif %}
-          {% for camera in cameras %}<option value="{{ camera.id }}" data-offline="{{ 1 if camera.offline else 0 }}"{% if camera.enabled is defined %} data-enabled="{{ 1 if camera.enabled else 0 }}"{% endif %} data-start="{{ url_for('live_start', camera_id=camera.id) }}" data-webrtc="{{ url_for('webrtc_offer', camera_id=camera.id) }}" data-ptz="{{ url_for('live_ptz', camera_id=camera.id) }}">{{ camera.name }}</option>{% endfor %}
+          {% for camera in cameras %}<option value="{{ camera.id }}"{% if camera.grants is defined %} data-grants="{{ camera.grants|join(' ') }}"{% endif %} data-offline="{{ 1 if camera.offline else 0 }}"{% if camera.enabled is defined %} data-enabled="{{ 1 if camera.enabled else 0 }}"{% endif %} data-start="{{ url_for('live_start', camera_id=camera.id) }}" data-webrtc="{{ url_for('webrtc_offer', camera_id=camera.id) }}" data-ptz="{{ url_for('live_ptz', camera_id=camera.id) }}">{{ camera.name }}</option>{% endfor %}
           {% if federation_active and cameras %}</optgroup>{% endif %}
           {% for site, group in remote_cameras|default([])|groupby('site') %}
             <optgroup data-site="{{ site }}" label="{{ group[0].site_name }}">
@@ -84,7 +84,7 @@
         </dialog>
         <div class="nvr-status-line"><div class="nvr-compact-status"><span id="nvr-transport" role="status"></span><span id="nvr-turn-state" role="status"></span><span id="nvr-talk-state" role="status"></span><span id="nvr-ptz-state" role="status"></span><span id="nvr-fullscreen-state" role="status"></span></div>
         <p id="nvr-message" role="status" class="nvr-message">{{ t('Die Zeitachse wird geladen.') }}</p></div>
-      {% if current_user().role=='admin' %}
+      {% if current_user().role=='admin' and preferences().advanced_diagnostics %}
       <div class="nvr-button-group">
         <button type="button" class="btn btn-neutral btn-sm" id="nvr-report">{{ t("live_report") }}</button>
         <button type="button" class="btn btn-neutral btn-sm" id="nvr-save-report" hidden>{{ t("Download") }} JSON</button>

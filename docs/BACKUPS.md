@@ -6,9 +6,10 @@ Use **Settings → Backup & Restore** as a local administrator. You can download
 
 ## Download a backup
 
-1. Enter a password twice. We recommend **at least 12 characters**. Any matching nonempty password works, including a single character, spaces or a passphrase. Use the visibility toggle to check what you entered. Keep the exact password in a separate password manager.
-2. To make an unencrypted backup, leave both fields empty and confirm the warning. You can go back without creating the file. A mismatch, one empty field or an encryption failure stops the operation.
-3. Download the timestamped `akealens-backup-YYYY-MM-DD_HH-MM-SS.akeabackup` file. Check that the browser saved it, copy it off the Pi and test it on an isolated installation.
+1. Confirm your identity with your current administrator password for each download. Five failed attempts within a minute temporarily block downloads for your account. Scheduled backups and restore do not use this confirmation.
+2. To encrypt the file, enter a separate backup password twice. We recommend **at least 12 characters**. Any matching nonempty password works, including a single character, spaces or a passphrase. Use the visibility toggle to check what you entered. Keep the exact password in a separate password manager.
+3. To make an unencrypted backup, leave both encryption fields empty and confirm the warning. You can go back without creating the file. A mismatch, one empty field or an encryption failure stops the operation.
+4. Download the timestamped `akealens-backup-YYYY-MM-DD_HH-MM-SS.akeabackup` file. Check that the browser saved it, copy it off the Pi and test it on an isolated installation.
 
 The manual password is used for this download only. A forgotten backup password cannot be recovered from the file. Changing a scheduled password affects future backups only. Keep the old password until the last backup made with it has expired.
 
@@ -41,6 +42,7 @@ For a test restore, keep the copy isolated from real cameras and production SMB 
 ## Coverage and limitations
 
 - The file includes an online SQLite snapshot of `tapo.db`, users and permissions, preferences, cameras, recording policies, storage configuration, saved application overrides, installation key material, and the disabled backup schedule with its SMB credentials. The manifest records relevant defaults. Destination environment defaults still apply where no override was saved. The scheduled backup password stays encrypted in the running installation's vault and is omitted from the exported schedule.
+- Role permissions are checked before import. When restoring over an existing installation, matching non-administrator accounts keep the more restrictive camera rights from both snapshots. This can create a custom role. Backups made before role support have no transferable remote grants. Restored regular accounts from those backups receive explicit local access only. Review roles before reconnecting sites.
 - Upgraded installations can still have the original per-user retention table (`user_settings`). The backup preserves it. The export omits four retired tables from earlier development versions (`storage_configs`, `storage_sources`, `youtube_links` and `quota`) that can contain obsolete credentials. This cleanup applies only to the exported copy. The live database and local rollback copy retain their original data.
 - For SMB recordings, the database preserves object references and the backup carries remote receipts and available timeline metadata. A fresh host needs the corresponding objects on the same share, folder and namespace. Existing catalog entries on a populated destination take precedence. Missing receipts can be recreated after review. Incompatible paths, conflicting camera assignments and pending camera deletions can block restoration. Verify the archive independently, especially if it is newer than the backup.
 - No videos, pending or quarantined media, buffers, exports, rebuildable indexes, separate diagnostic databases, Docker images, Compose files or reverse proxy files are included. The application backup cannot recover lost video or recreate remote objects. Use a complete stopped snapshot for deployment rollback, pending clips and a point-in-time copy of the full installation.

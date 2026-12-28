@@ -19,7 +19,22 @@ window.liveMonitor=function(video,root,context){
     running=false;clearTimeout(expiry);
     start.textContent=window.akealensT('live_report');
   }
-  if(start && save && root.dataset.admin==='1'){
+  let advanced=!!(start && save && root.dataset.admin==='1');
+  function disable(){
+    if(!advanced)return;
+    advanced=false;
+    finish();
+    cameras.clear();
+    report=null;
+    start.parentElement.hidden=true;
+    start.onclick=save.onclick=null;
+    try{sessionStorage.removeItem('live-path-'+root.dataset.viewer);}catch{}
+  }
+  if(advanced && 'BroadcastChannel' in window){
+    const channel=new BroadcastChannel('akealens-diagnostics-'+root.dataset.viewer);
+    channel.onmessage=event=>{if(event.data==='off'){disable();channel.close();}};
+  }
+  if(advanced){
     start.onclick=()=>{
       if(running){finish();return;}
       cameras.clear();
@@ -43,6 +58,7 @@ window.liveMonitor=function(video,root,context){
     try{
       const camera=context().camera, session=report;
       const res=await fetch('/api/live/diagnostics/'+encodeURIComponent(camera),{signal:ctrl.signal,cache:'no-store',redirect:'error'});
+      if(res.status===403)disable();
       if(!res.ok)return;
       const stats=await res.json(), fields={};
       for(const k of ['signals','busy','active','errors','lock_ms','upstream_ms','hls_slots','copy_generation','queue_warnings','writer_errors'])
@@ -51,7 +67,8 @@ window.liveMonitor=function(video,root,context){
       if(session===report&&context().camera===camera)record('server',fields);
     }catch{}finally{fetching=false;clearTimeout(timer);}
   }
-  function watch(pc,onStall,onStable){
+  function watch(pc,onStall,onStable,onPath){
+    let lastPath=now();
     let stopped=false,pending=false,frames=0,callback,previous,prevStats,stable=false;
     let last=now(),since=last,tickAt=last,lastPacket=last,lastDecode=last;
     function frame(_,meta){
@@ -66,6 +83,10 @@ window.liveMonitor=function(video,root,context){
       try{
         const stats=await pc.getStats();
         if(stopped)return;
+        if(onPath && now()-lastPath>=4500){
+          lastPath=now();
+          onPath(stats);
+        }
         const inbound=[...stats.values()].find(v=>v.type==='inbound-rtp'&&(v.kind||v.mediaType)==='video');
         if(!inbound)return;
         const t=now(), prior=prevStats?.inbound, dt=t-prevStats?.t;
@@ -88,7 +109,11 @@ window.liveMonitor=function(video,root,context){
     const timer=setInterval(()=>{
       const t=now(), suspended=document.hidden||video.paused||video.seeking||t-tickAt>4500;
       tickAt=t;
-      if(suspended&&!video.ended){since=last=lastPacket=lastDecode=t;previous=undefined;return;}
+      if(suspended&&!video.ended){
+        // The visible transport may change even while autoplay is blocked.
+        if(!document.hidden && onPath && t-lastPath>=4500){lastPath=t;onPath();}
+        since=last=lastPacket=lastDecode=t;previous=undefined;return;
+      }
       const count=video.requestVideoFrameCallback?frames:video.getVideoPlaybackQuality?.().totalVideoFrames||video.currentTime;
       if(count!==previous&&previous!==undefined){
         last=t;
@@ -119,5 +144,5 @@ window.liveMonitor=function(video,root,context){
     }
     return stop;
   }
-  return {watch,record,enabled:()=>running&&now()<until};
+  return {watch,record,advanced:()=>advanced,enabled:()=>running&&now()<until};
 };

@@ -183,7 +183,7 @@ class Snapshot:
         return dict(self.sql.execute(f'SELECT count(*) AS count,coalesce(sum(bytes),0) AS bytes '
                                      f'FROM clips WHERE {column}=1').fetchone())
 
-    def page(self, page, order, names):
+    def page(self, page, order, names, exportable):
         if type(page) is not int or not 0 <= page <= 3750 or order not in tuple(SORT):
             abort(400)
         rows = []
@@ -192,7 +192,7 @@ class Snapshot:
             path = Path(row['key'].rsplit('|', 3)[0])
             day = date.fromisoformat(path.parent.name[-10:])
             cid = row['cid']
-            rows.append(dict(id=row['id'], camera=names[cid], name=path.name, size=row['bytes'],
+            rows.append(dict(id=row['id'], camera=names[cid], export=cid in exportable, name=path.name, size=row['bytes'],
                              start=stamp(row['start']), selected=bool(row['selected']),
                              url=f'/media/{cid}/{day}/{quote(path.name)}'))
         return dict(rows=rows, total=self.sql.execute('SELECT count(*) FROM clips').fetchone()[0],
@@ -314,7 +314,9 @@ def register_files(app, apply):
         if not isinstance(body, dict):
             abort(400)
         user = app.current_user()
-        names = {c['id']: c['name'] for c in db.cameras_for_user(user['id'])}
+        cameras = db.cameras_for_user(user['id'], 'archive')
+        names = {c['id']: c['name'] for c in cameras}
+        exportable = {c['id'] for c in cameras if 'export' in c['grants']}
         owner = (user['id'], user['role'], session['sid'], sorted(names.items()))
         op, key = body.get('op'), body.get('key')
         if op == 'open':
@@ -336,7 +338,7 @@ def register_files(app, apply):
             with snap.sql:
                 for cid in sorted(names):
                     if camera in (None, cid):
-                        current = db.camera_for_user(user['id'], cid)
+                        current = db.camera_for_user(user['id'], cid, 'archive')
                         if not current:
                             abort(403)
                         from types import SimpleNamespace
@@ -376,4 +378,4 @@ def register_files(app, apply):
                 snap.ticket = None
             elif op not in ('open','page'):
                 abort(400)
-            return jsonify(key=key, **snap.page(body.get('page',0), body.get('sort','new'), names))
+            return jsonify(key=key, **snap.page(body.get('page',0), body.get('sort','new'), names, exportable))

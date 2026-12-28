@@ -11,6 +11,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .roles import RoleStore, migrate as _camera_roles
+
 BASE_VERSION = 20
 # Each key is the target version. Steps use execute(), never commit or executescript.
 def _camera_recording(conn):
@@ -24,7 +26,23 @@ def _native_audio(conn):
     conn.execute('ALTER TABLE camera_recording ADD COLUMN native_audio INTEGER CHECK(native_audio = 1)')
 
 
-MIGRATIONS = {21: _camera_recording, 22: _native_audio}
+def _audio_preferences(conn):
+    # Schema 22 allowed only 1 (explicit native) or NULL (no preference).
+    # Rebuild just this small table to allow explicit AAC on older SQLite too.
+    conn.execute('ALTER TABLE camera_recording RENAME TO camera_recording_22')
+    _camera_recording(conn)
+    conn.execute('ALTER TABLE camera_recording ADD COLUMN native_audio INTEGER CHECK(native_audio IN (0,1))')
+    conn.execute('INSERT INTO camera_recording SELECT * FROM camera_recording_22')
+    conn.execute('DROP TABLE camera_recording_22')
+
+
+def _advanced_diagnostics(conn):
+    conn.execute('ALTER TABLE account_preferences ADD COLUMN advanced_diagnostics INTEGER NOT NULL DEFAULT 0 '
+                 'CHECK(advanced_diagnostics IN (0,1))')
+
+
+MIGRATIONS = {21: _camera_recording, 22: _native_audio, 23: _audio_preferences, 24: _camera_roles,
+              25: _advanced_diagnostics}
 SCHEMA_VERSION = BASE_VERSION + len(MIGRATIONS)
 
 SCHEMA = """
@@ -225,7 +243,7 @@ class MediaAccess:
         return not self.cancelled.is_set() and time.time() < self.expires
 
 
-class Database:
+class Database(RoleStore):
     def __init__(self, path):
         self.path = str(path)
         if self.path != ":memory:":
@@ -235,7 +253,9 @@ class Database:
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._lock = threading.RLock()
         self._media_access = set()
-        self._hls_grants = {}
+        self._media_grants = {}
+        self._viewer_sessions = {}
+        self._policies = {}
         self._recording = {}
 
     def close(self):
@@ -334,10 +354,10 @@ class Database:
         return self._effective_cameras('SELECT * FROM cameras ORDER BY id')
 
     def preferences(self, user_id):
-        return self._one('SELECT language, theme, camera_id, quality, zoom, play_audio FROM account_preferences WHERE user_id=?', (user_id,)) or {}
+        return self._one('SELECT language, theme, camera_id, quality, zoom, play_audio, advanced_diagnostics FROM account_preferences WHERE user_id=?', (user_id,)) or {}
 
     def save_preferences(self, user_id, **values):
-        allowed = {'language','theme','camera_id','quality','zoom','play_audio'}
+        allowed = {'language','theme','camera_id','quality','zoom','play_audio','advanced_diagnostics'}
         if not values or not set(values) <= allowed:
             raise ValueError('invalid preferences')
         columns = ','.join(values)
@@ -360,7 +380,7 @@ class Database:
                 user = self.user_by_id(user_id)
                 if not user or user['origin'] != 'local':
                     raise ValueError('account unavailable')
-                if user['role'] == 'admin' and user['active'] and (delete or active is False or role == 'user'):
+                if user['role'] == 'admin' and user['active'] and (delete or active is False or (role is not None and role != 'admin')):
                     if self._one("SELECT count(*) AS n FROM users WHERE role='admin' AND active=1 AND origin='local'")['n'] <= 1:
                         raise ValueError('last administrator')
                 if delete:
@@ -388,14 +408,15 @@ class Database:
 
     def authenticate_session(self, sid, token_hash, now):
         with self._lock:
-            row = self._one('SELECT s.user_id,s.last_seen,s.persistent FROM login_sessions s JOIN users u ON u.id=s.user_id '
+            row = self._one('SELECT u.*,s.last_seen,s.persistent FROM login_sessions s JOIN users u ON u.id=s.user_id '
                             'WHERE s.id=? AND s.token_hash=? AND s.expires>? AND u.active=1 AND s.auth_version=u.auth_version',
                             (sid, token_hash, now))
             if not row:
                 return None
-            if now - row['last_seen'] >= 300:
+            if now - row.pop('last_seen') >= 300:
                 self._run('UPDATE login_sessions SET last_seen=? WHERE id=?', (now,sid))
-            return self.user_by_id(row['user_id']), bool(row['persistent'])
+            persistent = bool(row.pop('persistent'))
+            return row, persistent
 
     def login_sessions(self, uid, now):
         return self._all('SELECT s.id,s.device,s.created,s.last_seen,s.expires,s.persistent FROM login_sessions s '
@@ -420,10 +441,13 @@ class Database:
     # ----- users -----
 
     def add_user(self, origin, username, display_name, role, password_hash=None):
-        cursor = self._run("INSERT INTO users (origin, username, display_name, role, password_hash, created_at, auth_version) "
-                           "VALUES (?, ?, ?, ?, ?, ?, lower(hex(randomblob(16))))",
-                           (origin, username, display_name, role, password_hash, time.time()))
-        return cursor.lastrowid
+        with self._lock:
+            if role not in ('admin','user') and role not in self.role_names():
+                raise ValueError('unknown role')
+            cursor = self._run("INSERT INTO users (origin, username, display_name, role, password_hash, created_at, auth_version) "
+                               "VALUES (?, ?, ?, ?, ?, ?, lower(hex(randomblob(16))))",
+                               (origin, username, display_name, role, password_hash, time.time()))
+            return cursor.lastrowid
 
     def user_by_username(self, origin, username):
         return self._one("SELECT * FROM users WHERE origin = ? AND username = ?", (origin, username))
@@ -442,11 +466,12 @@ class Database:
             self._conn.execute('DELETE FROM login_sessions WHERE user_id=?', (user_id,))
 
     def _set_user_role(self, user_id, role):
+        if role not in self.role_names():
+            raise ValueError("unknown role")
         changed = self._conn.execute(
             "UPDATE users SET role=?, auth_version=lower(hex(randomblob(16))) WHERE id=? AND role<>?",
             (role, user_id, role)).rowcount
         if changed:
-            self._conn.execute('DELETE FROM user_camera_exclusions WHERE user_id=?', (user_id,))
             self._conn.execute('DELETE FROM login_sessions WHERE user_id=?', (user_id,))
         return changed
 
@@ -568,49 +593,81 @@ class Database:
         return next(iter(self._effective_cameras('SELECT * FROM cameras WHERE id=?', (camera_id,))), None)
 
     _CAMERA_USER = "FROM cameras c JOIN users u ON u.id=?"
-    _CAMERA_ACCESS = """WHERE u.active=1 AND (u.role='admin' OR NOT EXISTS (
-            SELECT 1 FROM user_camera_exclusions e WHERE e.user_id=u.id AND e.camera_id=c.id))"""
+    _CAMERA_ACCESS = "WHERE u.active=1"
 
-    def camera_for_user(self, user_id, camera_id):
-        return next(iter(self._effective_cameras('SELECT c.* ' + self._CAMERA_USER + ' ' + self._CAMERA_ACCESS + ' AND c.id=?', (user_id, camera_id))), None)
+    def _authorized_cameras(self, user_id, camera_id=None, action=None):
+        sql = 'SELECT c.*,u.role AS viewer_role ' + self._CAMERA_USER + ' ' + self._CAMERA_ACCESS
+        suffix, args = (' ORDER BY c.id', (user_id,)) if camera_id is None else (' AND c.id=?', (user_id, camera_id))
+        with self._lock:
+            result = []
+            for camera in self._effective_cameras(sql + suffix, args):
+                rights = self.rights(camera.pop('viewer_role'), camera['id'])
+                if rights and (action is None or action in rights):
+                    camera['grants'] = sorted(rights)
+                    result.append(camera)
+            return result
 
-    def cameras_for_user(self, user_id):
-        return self._effective_cameras('SELECT c.* ' + self._CAMERA_USER + ' ' + self._CAMERA_ACCESS + ' ORDER BY c.id', (user_id,))
+    def camera_for_user(self, user_id, camera_id, action=None):
+        return next(iter(self._authorized_cameras(user_id, camera_id, action)), None)
 
-    def camera_session_expiry(self, user_id, camera_id, session_id):
-        row = self._one('SELECT s.expires ' + self._CAMERA_USER + '''
+    def cameras_for_user(self, user_id, action=None):
+        return self._authorized_cameras(user_id, action=action)
+
+    def camera_session_expiry(self, user_id, camera_id, session_id, action="live"):
+        row = self._one('SELECT s.expires,u.role ' + self._CAMERA_USER + '''
             JOIN login_sessions s ON s.user_id=u.id AND s.auth_version=u.auth_version
             ''' + self._CAMERA_ACCESS + '''
             AND c.id=? AND s.id=? AND s.expires>?
             AND NOT EXISTS (SELECT 1 FROM camera_deletions d WHERE d.camera_id=c.id)''',
             (user_id, camera_id, session_id, time.time()))
-        return row['expires'] if row else None
+        return row['expires'] if row and action in self.rights(row['role'], camera_id) else None
 
     def session_can_view_camera(self, user_id, camera_id, session_id):
         return self.camera_session_expiry(user_id, camera_id, session_id) is not None
 
-    def hls_allowed(self, user_id, camera_id, session_id):
-        # Only cache positive camera grants for already authenticated requests.
-        # Recheck after file I/O, including on a concurrent revocation.
-        key = user_id, camera_id, session_id
+    def viewer_session(self, user_id, session_id):
+        """Revalidate an already authenticated Federation stream without polling every viewer."""
+        key = user_id, session_id
         with self._lock:
-            now = time.monotonic()
-            grant = self._hls_grants.get(key)
-            if grant and now < grant[0] and time.time() < grant[1]:
-                return True
-            self._hls_grants.pop(key, None)
-            expires = self.camera_session_expiry(*key)
-            if expires is None:
-                return False
-            if len(self._hls_grants) >= 128:
-                self._hls_grants.pop(next(iter(self._hls_grants)))
-            self._hls_grants[key] = now + 60, expires
-            return True
+            now = time.time()
+            cached = self._viewer_sessions.get(key)
+            if cached and now < cached[0]:
+                return cached[1]
+            self._viewer_sessions.pop(key, None)
+            user = self._one("""SELECT u.id,u.role,u.active,s.expires FROM login_sessions s
+                                  JOIN users u ON s.user_id=u.id AND u.auth_version=s.auth_version
+                                  WHERE u.active=1 AND u.id=? AND s.id=? AND s.expires>?""",
+                             (user_id, session_id, now))
+            if user:
+                if len(self._viewer_sessions) >= 128:
+                    self._viewer_sessions.pop(next(iter(self._viewer_sessions)))
+                self._viewer_sessions[key] = min(now + 60, user.pop("expires")), user
+            return user
 
-    def open_media_access(self, user_id, camera_id, session_id):
+    def hls_allowed(self, user_id, camera_id, session_id):
+        with self._lock:
+            return self._grant_expiry(user_id, camera_id, session_id, "live") is not None
+
+    def _grant_expiry(self, user_id, camera_id, session_id, action):
+        # Only positive grants for authenticated requests. Role, session and
+        # camera revocations synchronously flush this bounded cache.
+        key = user_id, camera_id, session_id, action
+        now = time.monotonic()
+        grant = self._media_grants.get(key)
+        if grant and now < grant[0] and time.time() < grant[1]:
+            return grant[1]
+        self._media_grants.pop(key, None)
+        expires = self.camera_session_expiry(*key)
+        if expires is not None:
+            if len(self._media_grants) >= 128:
+                self._media_grants.pop(next(iter(self._media_grants)))
+            self._media_grants[key] = now + 60, expires
+        return expires
+
+    def open_media_access(self, user_id, camera_id, session_id, action="archive"):
         # Register under the same lock used to commit and signal revocations.
         with self._lock:
-            expires = self.camera_session_expiry(user_id, camera_id, session_id)
+            expires = self._grant_expiry(user_id, camera_id, session_id, action)
             if expires is None:
                 return None
             access = MediaAccess(user_id, camera_id, session_id, expires)
@@ -624,8 +681,9 @@ class Database:
     def _cancel_media_access(self, *, user_id=None, camera_id=None, session_id=None, except_session_id=None):
         # Called with the database lock held after the access change commits.
         # Revocations are rare. Drop all grants to cover every scope including
-        # logout, password/role changes, exclusions and camera deletion.
-        self._hls_grants.clear()
+        # logout, password/role changes and camera deletion.
+        self._media_grants.clear()
+        self._viewer_sessions.clear()
         for access in self._media_access:
             if ((user_id is None or access.user_id == user_id)
                     and (camera_id is None or access.camera_id == camera_id)
@@ -633,52 +691,13 @@ class Database:
                     and access.session_id != except_session_id):
                 access.cancelled.set()
 
-    def permission_rows(self):
-        return self._all('SELECT user_id, camera_id FROM user_camera_exclusions')
-
     def permission_cameras(self):
         return self._all('SELECT id,name FROM cameras WHERE id NOT IN (SELECT camera_id FROM camera_deletions) ORDER BY name,id')
 
     def users_losing_last_camera(self, camera_id):
-        return self._all("""
-            SELECT id,username FROM users u WHERE role='user'
-            AND EXISTS (SELECT 1 FROM cameras c WHERE c.id=?
-                        AND NOT EXISTS (SELECT 1 FROM user_camera_exclusions e WHERE e.user_id=u.id AND e.camera_id=c.id))
-            AND NOT EXISTS (
-                SELECT 1 FROM cameras c WHERE c.id<>? AND c.id NOT IN (SELECT camera_id FROM camera_deletions)
-                AND NOT EXISTS (SELECT 1 FROM user_camera_exclusions e WHERE e.user_id=u.id AND e.camera_id=c.id))
-            ORDER BY username""", (camera_id, camera_id))
-
-    def update_camera_permissions(self, changes, *, allow_all=None):
-        """Change only explicitly submitted pairs and enforce the last-camera rule in the write transaction."""
-        with self._lock:
-            with self._conn:
-                self._conn.execute('BEGIN IMMEDIATE')
-                removed = set()
-                if allow_all is not None:
-                    if (self.user_by_id(allow_all) or {}).get('role') != 'user':
-                        raise PermissionError('camera_permissions_admin')
-                    self._conn.execute('DELETE FROM user_camera_exclusions WHERE user_id=?', (allow_all,))
-                    return removed
-                cameras = {c['id'] for c in self.permission_cameras()}
-                for (uid, cid), allowed in changes.items():
-                    user = self.user_by_id(uid)
-                    if not user or cid not in cameras:
-                        raise LookupError()
-                    if user['role'] != 'user':
-                        raise PermissionError('camera_permissions_admin')
-                    if allowed:
-                        self._conn.execute('DELETE FROM user_camera_exclusions WHERE user_id=? AND camera_id=?', (uid, cid))
-                    elif self._conn.execute('INSERT OR IGNORE INTO user_camera_exclusions VALUES (?,?)', (uid, cid)).rowcount:
-                        removed.add((uid, cid))
-                for uid in {uid for uid, _ in removed}:
-                    excluded = {r['camera_id'] for r in self._all(
-                        'SELECT camera_id FROM user_camera_exclusions WHERE user_id=?', (uid,))}
-                    if not cameras - excluded:
-                        raise ValueError('camera_permissions_last')
-            for uid, cid in removed:
-                self._cancel_media_access(user_id=uid, camera_id=cid)
-            return removed
+        cameras = {c['id'] for c in self.permission_cameras()}
+        return [u for u in self._all("SELECT id,username,role FROM users WHERE role<>'admin' ORDER BY username")
+                if {cid for cid in cameras if self.rights(u['role'], cid)} == {camera_id}]
 
     def all_enabled_cameras(self):
         return self._effective_cameras("SELECT * FROM cameras WHERE enabled=1 ORDER BY id")

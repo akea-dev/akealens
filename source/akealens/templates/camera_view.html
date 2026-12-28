@@ -5,7 +5,6 @@
 {% block page_actions %}{{ add_camera() }}{% endblock %}
 {% block content %}
 {% from 'setting_help.html' import info with context %}
-{% from 'manage_widgets.html' import permission_check, permission_submit with context %}
 {% set manage_cameras = management_cameras() %}
 <section class="nvr-page">
 {{ picker(manage_cameras, camera) }}
@@ -120,10 +119,8 @@
       {% endif %}
     {% endfor %}
     <p data-motion-hint>{{ t('camera_recording_hint') }} {{ t('impact_event') }}</p>
-    <p data-continuous-hint hidden>{{ t('continuous_hint') }}{% if storage_forecast is defined %}
-          {% set forecast = storage_forecast(camera) %}
-          <span data-forecast='{{ forecast|tojson }}' role="status"></span>
-        {% endif %}</p>
+    <span data-continuous-hint hidden data-summary="{{ t('continuous_hint') }}"
+          {% if storage_forecast is defined %}data-forecast='{{ storage_forecast(camera)|tojson }}'{% endif %}></span>
     <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('settings_category_recording') }}</button>
   </form>
   <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>
@@ -132,7 +129,8 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="native_audio">{{ t('recording_audio') }}</label>
     <select class="form-control" name="native_audio" id="native_audio" aria-describedby="audio-hint">
-      <option value="0"{% if not camera.recording.get('native_audio') %} selected{% endif %}>{{ t('audio_compatible') }}</option>
+      <option value="inherit"{% if 'native_audio' not in camera.recording %} selected{% endif %}>{{ t('camera_system_default') }} ({{ 'G.711' if defaults.native_audio else 'AAC' }})</option>
+      <option value="0"{% if camera.recording.get('native_audio') == 0 %} selected{% endif %}>{{ t('audio_compatible') }}</option>
       <option value="1"{% if camera.recording.get('native_audio') %} selected{% endif %}>{{ t('audio_native') }}</option>
     </select>
     <p id="audio-hint">{{ t('audio_native_hint') }}</p>
@@ -169,21 +167,8 @@
 </div>
 <section class="card app-card" id="permissions" tabindex="-1">
   <h2 class="h5">{{ t('camera_user_permissions') }}</h2>
-  <p class="text-muted">{{ t('camera_permissions_new') }}</p>
-  {% set users, cameras, excluded, counts = permissions_context() %}
-  {% if not users %}<p>{{ t('camera_permissions_no_users') }}</p>{% endif %}
-  {% if camera.status != 'deletion_pending' %}
-  <form method="post" action="{{ url_for('admin_camera_permissions', camera_id=camera.id) }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    {% for user in users %}
-      {% set allowed = user.role == 'admin' or (user.id, camera.id) not in excluded %}
-      {% set last = user.role == 'user' and allowed and counts[user.id] == 1 %}
-      {{ permission_check(user.id, user.username, allowed, user.role == 'admin' or last, t('admin' if user.role == 'admin' else 'active' if user.active else 'deactivated')) }}
-    {% endfor %}
-    {% if users_losing_last_camera(camera.id) %}<p class="text-muted">{{ t('camera_permissions_last') }}</p>{% endif %}
-    {% if users|selectattr('role', 'equalto', 'user')|list %}{{ permission_submit() }}{% endif %}
-  </form>
-  {% endif %}
+  <p>{{ t('camera_sharing') }}</p>
+  <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a>
 </section>
 <details class="card app-card" id="network"><summary>{{ t('Netzwerkhinweise') }}</summary><ol><li>{{ t("Der Kamera eine feste IP oder DHCP-Reservation zuweisen.") }}</li><li>{{ t("In der Tapo-App unter erweiterten Einstellungen ein Kamerakonto für RTSP/ONVIF anlegen.") }}</li><li>{{ t("network_ports", rtsp=camera.port, onvif=camera.onvif_port) }}</li><li>{{ t("Bei getrennten VLANs die benötigten lokalen Firewallregeln einrichten. Keine Freigabe ins Internet notwendig.") }}</li><li>{{ t("Den Verbindungstest starten.") }}</li></ol>
 </details>

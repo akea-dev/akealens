@@ -141,6 +141,9 @@ def monitor(proc: Popen[str], storage: Storage, video: VideoProgress, stop: Even
             return StopReason.DISK_LOW
 
         video.check_segment(storage.directory, started)
+        spool = storage.ctx.segment_spool
+        if spool and spool.audio.check(spool.latest_segment, storage.directory, started):
+            return StopReason.AUDIO_FALLBACK
         signature = storage.signature()
         now = time.monotonic()
         if signature and signature != last_signature and signature[2] > 0:

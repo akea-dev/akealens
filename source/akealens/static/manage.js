@@ -3,14 +3,6 @@
 document.querySelectorAll('[data-manage-open]').forEach(button => {
   button.addEventListener('click', () => {
     const dialog = document.getElementById(button.dataset.manageOpen);
-    const form = button.closest('[data-manage-last]');
-    if (form && !form.querySelector('input[name="allowed"]:checked')) {
-      const first = form.querySelector('input[name="allowed"]');
-      first.setCustomValidity(form.dataset.manageLast);
-      first.reportValidity();
-      first.setCustomValidity('');
-      return;
-    }
     dialog.showModal();
   });
 });

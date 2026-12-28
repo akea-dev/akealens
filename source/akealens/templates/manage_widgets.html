@@ -12,20 +12,3 @@
   </form>
 </dialog>
 {% endmacro %}
-{% macro permission_check(key, label, allowed, disabled=false, status='') %}
-<label class="manage-permission-row">
-  {% if not disabled %}<input type="hidden" name="shown" value="{{ key }}">
-    {% if allowed %}<input type="hidden" name="previously_allowed" value="{{ key }}">{% endif %}
-  {% endif %}
-  <input type="checkbox" name="allowed" value="{{ key }}"{% if allowed %} checked{% endif %}{% if disabled %} disabled{% endif %}>
-  <strong>{{ label }}</strong>{% if status %}<small>{{ status }}</small>{% endif %}
-</label>
-{% endmacro %}
-{% macro permission_submit() %}
-<button type="button" class="btn btn-primary btn-sm" data-manage-open="permission-confirm">{{ t('Save') }}</button>
-<dialog class="manage-dialog" id="permission-confirm" aria-labelledby="permission-confirm-title">
-  <h3 id="permission-confirm-title">{{ t('camera_permissions') }}</h3>
-  {{ admin_password() }}
-  <div class="nvr-button-group"><button type="button" class="btn btn-neutral" data-manage-close>{{ t('Close') }}</button><button class="btn btn-primary" type="submit">{{ t('Save') }}</button></div>
-</dialog>
-{% endmacro %}

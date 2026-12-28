@@ -19,7 +19,9 @@ from akealens_motion import (Event, assembly_part, clip_target, controller, join
                              recover_interrupted, save_clip, save_pending, segments)
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
+from mp4_coverage import audio_boundary, segment_profile
 from recorder.command import ffmpeg_cmd
+from recorder.audio import RecordingAudio, recorded_audio
 from recorder.native import FormatBoundary, expected_content, layout
 from recording_activity import recording_id
 from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool, recover_transfers
@@ -28,7 +30,8 @@ from timeline_metadata import read_metadata, write_metadata
 
 BASE = 1700000000
 VIDEO = dict(codec_type='video', codec_name='h264')
-AUDIO = dict(codec_type='audio', codec_name='pcm_alaw', channels=1, sample_rate='8000')
+AUDIO = dict(index=1, codec_type='audio', codec_name='pcm_alaw', channels=1, sample_rate='8000')
+PACKET = dict(stream_index=1, size='160', flags='K_')
 
 
 def filename(at, suffix='.mov'):
@@ -65,7 +68,11 @@ class NativeCommands(unittest.TestCase):
                             [dict(VIDEO, codec_name='hevc'), AUDIO], [{}]):
                 probe.return_value.stdout = json.dumps({'streams': streams})
                 self.assertEqual(ffmpeg_cmd(ctx, Path('.'), 2, url), default)
-            probe.return_value.stdout = json.dumps({'streams': [VIDEO, AUDIO]})
+            for packets in ([], [dict(PACKET, stream_index=0)], [dict(PACKET, flags='KC')],
+                            [dict(PACKET, size='0')]):
+                probe.return_value.stdout = json.dumps({'streams': [VIDEO, AUDIO], 'packets': packets})
+                self.assertEqual(ffmpeg_cmd(ctx, Path('.'), 2, url), default)
+            probe.return_value.stdout = json.dumps({'streams': [VIDEO, AUDIO], 'packets': [PACKET]})
             native = ffmpeg_cmd(ctx, Path('.'), 2, url)
             self.assertEqual(native[-1], url[:-4] + '.mov')
             self.assertEqual(native[native.index('-segment_format') + 1], 'mov')
@@ -138,7 +145,7 @@ class NativeMedia(unittest.TestCase):
             '-preset', 'ultrafast', '-bf', '0', '-g', '20', '-c:a', 'pcm_alaw', str(cls.camera))
         for native in (True, False):
             ctx = CameraContext('test', '127.0.0.1', native_audio=native)
-            with patch('recorder.command.native_source', return_value=native):
+            with patch('recorder.command.native_fallback_reason', return_value=''):
                 cmd = ffmpeg_cmd(ctx, root, 2, str(root/'segment-%02d.mp4'))
             for flag in ('-segment_atclocktime', '-strftime'):
                 cmd[cmd.index(flag)+1] = '0'
@@ -154,6 +161,47 @@ class NativeMedia(unittest.TestCase):
 
     def event(self, start, end, **options):
         return Event(BASE+start, BASE+end, episode_id='a'*32, episode_start=BASE+2, nominal=2, **options)
+
+    def test_audio_verifies_packets_and_preserves_silent_video(self):
+        for path in self.mov[:-1]:
+            self.assertEqual(recorded_audio(path), 'native')
+        for path in self.mp4[:-1]:
+            self.assertEqual(recorded_audio(path), 'aac')
+        silent = self.root/'silent.mov'
+        run('ffmpeg', '-v', 'error', '-i', str(self.mov[0]), '-an', '-c:v', 'copy',
+            '-movflags', '+frag_keyframe+empty_moov+default_base_moof', str(silent))
+        self.assertEqual(recorded_audio(silent), 'missing')
+        state = RecordingAudio()
+        state.begin(True, '')
+        for i in range(5):
+            self.assertFalse(state.check((silent, 0, 100 + i*30), self.root, 99))
+            self.assertEqual(state.snapshot()['format'], 'missing')
+        self.assertFalse(state.check((self.mov[0], 0, 300), self.root, 99))
+        self.assertEqual(state.snapshot()['format'], 'native')
+        joined = self.root/'joined.mov'
+        join([silent], joined)
+        self.assertEqual(packets(silent, 'v'), packets(joined, 'v'))
+
+    def test_mismatch_latches_aac_for_only_one_recorder_and_rechecks_on_reconnect(self):
+        first, second = RecordingAudio(), RecordingAudio()
+        ctx = CameraContext('test', '127.0.0.1', native_audio=True, segment_spool=SimpleNamespace(audio=first))
+        with patch('recorder.command.native_fallback_reason', return_value='') as probe:
+            self.assertTrue(ffmpeg_cmd(ctx, self.root, 2)[-1].endswith('.mov'))
+            self.assertFalse(first.check((self.mp4[0], 0, 8), self.root, 9))
+            self.assertFalse(first.check((self.mp4[0], 0, 10), self.root, 9))
+            self.assertFalse(first.check((self.mp4[0], 0, 10), self.root, 9))
+            self.assertTrue(first.check((self.mp4[1], 0, 12), self.root, 9))
+            self.assertTrue(ffmpeg_cmd(ctx, self.root, 2)[-1].endswith('.mp4'))
+            self.assertFalse(first.check((self.mp4[1], 0, 20), self.root, 19))
+            self.assertEqual(first.snapshot(), {'format':'aac', 'reason':'unreliable'})
+            self.assertTrue(ctx.native_audio)
+            probe.assert_called_once()
+            other = replace(ctx, segment_spool=SimpleNamespace(audio=second))
+            probe.return_value = 'unsupported'
+            self.assertTrue(ffmpeg_cmd(other, self.root, 2)[-1].endswith('.mp4'))
+            self.assertEqual(second.snapshot()['reason'], 'unsupported')
+            probe.return_value = ''
+            self.assertTrue(ffmpeg_cmd(other, self.root, 2)[-1].endswith('.mov'))
 
     def test_motion_pre_roll_rotation_retry_and_archive(self):
         self.assertEqual(len(self.mov), 5)
@@ -216,12 +264,8 @@ class NativeMedia(unittest.TestCase):
         join(self.mov[-1:], tail)
         self.assertEqual(layout(tail).frames, 2)
 
-    def test_mixed_recovery_journals_each_boundary_before_copy(self):
-        # A setting change in pre-roll followed by an unsupported reconnect.
-        for i, path in enumerate((self.mp4[0], self.mov[1], self.mov[2], self.mp4[3])):
-            shutil.copyfile(path, self.ctx.buffer_dir / filename(2*i, path.suffix))
+    def recover_episode(self, event):
         journal = self.ctx.data_dir/'motion-journal.json'
-        event = self.event(3, 8, pre=3, final=True, triggers=[[BASE+3, 'door']])
         journal.write_text(json.dumps(dict(active=None, pending=[vars(event)])))
         stop = threading.Event()
         ticks = 0
@@ -236,7 +280,41 @@ class NativeMedia(unittest.TestCase):
         with patch('akealens_motion.time.time', return_value=BASE+20):
             controller(self.ctx, SimpleNamespace(get=tick), stop)
         self.assertEqual(json.loads(journal.read_text())['pending'], [])
-        files = sorted(pending_recordings(self.ctx))
+        return sorted(pending_recordings(self.ctx))
+
+    def test_audio_loss_and_return_inside_one_mp4_episode(self):
+        # Reconnect with the microphone disabled, then restore it in the
+        # same episode. The initial video-only segment must not mask AAC.
+        for i, path in enumerate(self.mp4[:4]):
+            target = self.ctx.buffer_dir / filename(2*i, '.mp4')
+            if i in (0, 3):
+                run('ffmpeg', '-v', 'error', '-i', str(path), '-an', '-c:v', 'copy',
+                    '-movflags', '+frag_keyframe+empty_moov+default_base_moof', str(target))
+            else:
+                shutil.copyfile(path, target)
+        paths = sorted(self.ctx.buffer_dir.glob('*.mp4'))
+        profiles = [segment_profile(path) for path in paths]
+        with patch('mp4_coverage._audio_track', side_effect=AssertionError('duplicate file read')):
+            self.assertEqual(audio_boundary(paths, profiles), 1)
+        self.assertEqual(audio_boundary(paths, [None]), 1)
+        self.assertEqual(audio_boundary(paths[1:], []), 2)
+        files = self.recover_episode(replace(self.event(0, 8, pre=0, final=True), episode_start=BASE))
+        self.assertEqual([read_metadata(p)['part'] for p in files], [0, 1, 2])
+        self.assertEqual([read_metadata(p)['final'] for p in files], [False, False, True])
+        self.assertEqual([len(packets(p, 'v')) for p in files],
+                         [len(packets(self.mp4[0], 'v')),
+                          sum(len(packets(p, 'v')) for p in self.mp4[1:3]), len(packets(self.mp4[3], 'v'))])
+        self.assertEqual([packets(p, 'a') for p in files],
+                         [[], packets(self.mp4[1], 'a') + packets(self.mp4[2], 'a'), []])
+        self.assertTrue(save_pending(self.ctx))
+        self.assertEqual(len(list(self.ctx.storage.root.rglob('*.mp4'))), 3)
+
+    def test_mixed_recovery_journals_each_boundary_before_copy(self):
+        # A setting change in pre-roll followed by an unsupported reconnect.
+        for i, path in enumerate((self.mp4[0], self.mov[1], self.mov[2], self.mp4[3])):
+            shutil.copyfile(path, self.ctx.buffer_dir / filename(2*i, path.suffix))
+        event = self.event(3, 8, pre=3, final=True, triggers=[[BASE+3, 'door']])
+        files = self.recover_episode(event)
         self.assertEqual([p.suffix for p in files], ['.mp4', '.mov', '.mp4'])
         meta = [read_metadata(p) for p in files]
         self.assertEqual([m['part'] for m in meta], [0, 1, 2])

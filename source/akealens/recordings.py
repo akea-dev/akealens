@@ -164,11 +164,10 @@ def register(app):
         except ValueError:
             abort(404)
         with state['archive_lifecycle_lock']:
-            if expected is not None:
-                user = app.current_user(refresh=True)
-                if not user or (action != 'delete' and user['role'] != 'admin'):
-                    abort(403)
-            camera = db.camera_for_user(user['id'], camera_id)
+            user = app.current_user(refresh=True)
+            if not user or (action in ('restore', 'purge') and user['role'] != 'admin'):
+                abort(403)
+            camera = db.camera_for_user(user['id'], camera_id, 'archive')
             if not camera or db.camera_deletion(camera_id):
                 abort(404)
             storage = build(resolve(settings, db, vault, camera['user_id']), settings,

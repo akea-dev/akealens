@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+{% from 'security/matrix.html' import matrix with context %}
+{% from 'manage_widgets.html' import admin_password, csrf with context %}
+{% block title %}{{ t('roles') }} · Akealens{% endblock %}
+{% block page_title %}{{ t('security') }}{% endblock %}
+{% block content %}
+<section class="nvr-page settings-page role-page">
+  <link rel="stylesheet" href="{{ url_for('static', filename='rights.css') }}">
+  <nav class="nvr-button-group" aria-label="{{ t('security') }}">
+    <a class="btn btn-neutral btn-sm" href="{{ url_for('admin') }}">{{ t('Users') }}</a>
+    <a class="btn btn-primary btn-sm" aria-current="page" href="{{ url_for('admin_roles') }}">{{ t('roles') }}</a>
+  </nav>
+  <section class="card app-card">
+    <nav class="nvr-button-group" aria-label="{{ t('roles') }}">
+      {% for key, name in names.items() %}
+        <a class="btn btn-{{ 'primary' if key == role and not duplicate else 'neutral' }} btn-sm" href="{{ url_for('admin_roles', role=key) }}">{{ name }}</a>
+      {% endfor %}
+      <a class="btn btn-{{ 'primary' if role == 'new' else 'neutral' }} btn-sm" href="{{ url_for('admin_roles', role='new') }}">+ {{ t('role_new') }}</a>
+    </nav>
+  </section>
+  <form class="card app-card" method="post">
+    {{ csrf() }}
+    <input type="hidden" name="role" value="{{ role }}">
+    <input type="hidden" name="revision" value="{{ revision }}">
+    <div class="nvr-panel-heading">
+      <h2>{{ t('role_new') if role == 'new' else names[role] }}</h2>
+      {% if role not in ['admin','user','new'] and not duplicate %}
+      <a class="btn btn-neutral btn-sm" href="{{ url_for('admin_roles', role=role, copy=1) }}">{{ t('role_copy') }}</a>
+      {% endif %}
+    </div>
+    {% if role not in ['admin','user'] %}
+    <label class="settings-field">{{ t('Name') }}
+      <input class="form-control" name="name" maxlength="80" required value="{{ names[role] if role != 'new' and not duplicate else '' }}">
+    </label>
+    {% endif %}
+    {% if not duplicate and role != 'new' %}
+    <p><strong>{{ t('role_members') }}</strong> · {{ members|join(', ') or '–' }}</p>
+    {% endif %}
+    <p class="settings-hint">{{ t('help_role') }}</p>
+    {% if role != 'admin' %}<p class="settings-hint">{{ f.choose }}</p>{% endif %}
+    {{ matrix(sites, selected, role == 'admin') }}
+    {% if role != 'admin' %}
+    {{ admin_password() }}
+    <div class="nvr-button-group">
+      <button class="btn btn-primary" name="operation" value="{{ 'copy' if duplicate else 'save' }}">{{ t('Save') }}</button>
+      {% if role == 'user' %}
+        <button class="btn btn-neutral" name="operation" value="reset">{{ t('role_reset') }}</button>
+      {% elif role != 'new' and not duplicate %}
+        {% if members %}<small>{{ t('role_assigned') }}</small>{% else %}
+        <button class="btn btn-danger" name="operation" value="delete">{{ t('role_delete') }}</button>
+        {% endif %}
+      {% endif %}
+    </div>
+    {% endif %}
+  </form>
+</section>
+<script src="{{ url_for('static', filename='rights.js') }}"></script>
+{% endblock %}

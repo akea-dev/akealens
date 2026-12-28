@@ -19,6 +19,7 @@ from akealens.runtime_settings import FIELDS, FACTORY, RuntimeSettings, validate
 EXPECTED = dict(
     motion_pre_seconds=10,
     motion_post_seconds=25,
+    native_audio=False,
     motion_events='IsMotion',
     local_keep_days=30,
     local_quota_gb=0,

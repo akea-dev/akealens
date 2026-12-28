@@ -57,12 +57,13 @@ def wait_for(check, seconds, stage):
         time.sleep(.2)
 
 
-def decode(path):
+def decode(path, *, silent=False):
     streams = json.loads(subprocess.check_output([
         'ffprobe', '-v', 'error', '-count_frames', '-show_entries',
         'stream=codec_name,nb_read_frames', '-of', 'json', path], timeout=20))['streams']
     audio = 'pcm_alaw' if path.suffix == '.mov' else 'aac'
-    if not {'h264', audio} <= {s['codec_name'] for s in streams if int(s['nb_read_frames']) > 0}:
+    expected = {'h264'} if silent else {'h264', audio}
+    if expected != {s['codec_name'] for s in streams if int(s['nb_read_frames']) > 0}:
         raise ValueError('missing video or audio')
     subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', path,
                     '-f', 'null', '-'], check=True, timeout=25)
@@ -157,10 +158,20 @@ def run(stack, scenario, port, diagnostics=False, extended=False, recorder_copy=
         stop_camera(cam)
         time.sleep(5)
         count = spool.completed
-        camera(stack, port)
+        if switch_audio:
+            with patch.dict(os.environ, RTSP_TEST_AAC='1'):
+                camera(stack, port)
+        else:
+            camera(stack, port)
         wait_for(lambda: spool.completed >= count + 5, 70, 'reconnect')
+        wait_for(lambda: spool.audio.snapshot()['format'] == ('aac' if switch_audio else expected_audio),
+                 8, 'audio after reconnect')
 
     wait_for(lambda: spool.completed >= 4, 35, 'initial segments')
+    silent = os.getenv('RTSP_TEST_SILENT') == '1'
+    switch_audio = scenario == 'between' and native_audio and os.getenv('RTSP_TEST_RECONNECT_AAC') == '1'
+    expected_audio = 'missing' if silent else 'native' if native_audio and os.getenv('RTSP_TEST_AAC') != '1' else 'aac'
+    wait_for(lambda: spool.audio.snapshot()['format'] == expected_audio, 8, 'verified audio packets')
     wait_for(lambda: worker.video_at is not None, 8, 'video-specific progress')
     if full_rotation and diagnostics:
         # The startup events age out of the 120 s prehistory before shutdown.
@@ -197,9 +208,11 @@ def run(stack, scenario, port, diagnostics=False, extended=False, recorder_copy=
     worker.stop()
     check_capture(scenario, launches.call_count, worker.drain)
     before = clips()
-    suffix = '.mov' if native_audio and os.getenv('RTSP_TEST_AAC') != '1' else '.mp4'
-    if not before or any(p.suffix != suffix for p in before):
-        raise AssertionError(f'expected {suffix} output')
+    suffixes = {'.mov'} if expected_audio == 'native' else {'.mp4'}
+    if switch_audio:
+        suffixes.add('.mp4')
+    if {p.suffix for p in before} != suffixes:
+        raise AssertionError(f'expected {suffixes} output')
     save_pending(ctx)
     if worker.alive or clips() != before:
         raise AssertionError('incomplete stop or duplicate publication')
@@ -228,7 +241,7 @@ def run(stack, scenario, port, diagnostics=False, extended=False, recorder_copy=
             indexer.process(root / 'index.db', path, current_key(path), None)
         if path not in indexed:
             raise AssertionError('indexing failed')
-        decode(path)
+        decode(path, silent=silent)
     stats = resource.getrusage(resource.RUSAGE_SELF)
     print(json.dumps(dict(cpu=round(stats.ru_utime+stats.ru_stime-usage.ru_utime-usage.ru_stime, 3), rss_kib=stats.ru_maxrss,
                           blocks=stats.ru_oublock-usage.ru_oublock, latency=round(latency, 3))))

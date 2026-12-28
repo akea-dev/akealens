@@ -341,7 +341,7 @@ class FederationTest(unittest.TestCase):
         self.fed.connect("Basel", self.addr, code)
         peer = self.fed.config["out"][self.remote.config["site"]]
         self.assertEqual(self.fed.inventory(self.admin)[0]["name"], "edge camera")
-        self.assertEqual(self.fed.inventory(self.regular), [])
+        self.assertEqual(self.fed.inventory(self.regular), self.fed.inventory(self.admin))
         return peer
 
     def test_admin_settings_enroll_revoke(self):
@@ -376,17 +376,9 @@ class FederationTest(unittest.TestCase):
         self.assertIn(b"edge camera", page.data)
         self.assertNotIn(code.encode(), page.data)
         self.assertIsNone(self.remote.pairing)
-        self.assertEqual(self.viewer.get(self.timeline).status_code, 403)
-        response = self.client.post(
-            "/settings/federation",
-            data={
-                "csrf_token": "test",
-                "operation": "users",
-                "site": self.remote.config["site"],
-                "u2-camera-1": ["live", "talk", "export", "archive"],
-            },
-        )
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.viewer.get(self.timeline).status_code, 200)
+        self.assertEqual(self.client.post("/settings/federation",
+                                         data={"csrf_token": "test", "operation": "users"}).status_code, 400)
         self.assertEqual(self.fed.inventory(self.regular)[0]["grants"], ["archive", "live"])
         self.assertEqual(self.viewer.get(self.timeline).status_code, 200)
         main = self.viewer.get("/")
@@ -483,12 +475,14 @@ class FederationTest(unittest.TestCase):
         with self.client.get(compatible, headers={"Range": "bytes=20-70"}) as seek:
             self.assertEqual(seek.status_code, 206)
             self.assertEqual(seek.data, expected)
+        self.fed.db.save_role("user", "user", {self.remote.config["site"] + ".1": ["live"]})
         self.assertEqual(self.viewer.get(compatible).status_code, 403)
         self.assertEqual(self.viewer.get(media + "?download=1").status_code, 403)
 
     def test_http_range_and_local_permissions(self):
         peer = self.pair()
         self.clip.write_bytes(b"abcdefghijkl")
+        self.fed.db.save_role("user", "user", {peer["site"] + ".1": []})
         self.assertEqual(self.viewer.get(self.media).status_code, 403)
         with self.client.get(self.media, headers={"Range": "bytes=2-5"}) as res:
             self.assertEqual(res.status_code, 206)
@@ -504,6 +498,25 @@ class FederationTest(unittest.TestCase):
             self.assertFalse(self.fed.inventory(self.admin))
         self.fed.refresh(peer)
         self.assertEqual(len(self.fed.inventory(self.admin)), 1)
+
+    def test_directional_control_ceiling_and_role_after_refresh(self):
+        peer = self.pair()
+        url = self.prefix + "/cameras/1/live/ptz"
+        form = {"direction": "up", "csrf_token": "test"}
+        with patch("akealens.live.move_camera") as move:
+            self.assertEqual(self.viewer.post(url, data=form).status_code, 200)
+            self.fed.db.save_role("user", "user", {peer["site"] + ".1": ["live"]})
+            self.assertEqual(self.viewer.post(url, data=form).status_code, 403)
+            controller = self.fed.config["site"]
+            edge = self.remote.config["in"][controller]
+            self.remote.change("in", controller, dict(edge, grants={"1": ["live"]}))
+            self.fed.refresh(peer)
+            self.assertEqual(self.client.post(url, data=form).status_code, 403)
+            self.remote.change("in", controller, edge)
+            self.fed.refresh(peer)
+            self.assertTrue(self.fed.allowed(self.admin, peer["site"], 1, "ptz"))
+            self.assertEqual(self.viewer.post(url, data=form).status_code, 403)
+            move.assert_called_once()
 
     def test_live_only_status(self):
         self.pair(("live",))

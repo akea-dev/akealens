@@ -167,7 +167,7 @@ class NetworkStorage(unittest.TestCase):
         self.assertEqual(self.admin.head(self.url).content_length, 10)
         self.assertEqual(self.admin.get(self.url, headers={'Range': 'bytes=10-'}).status_code, 416)
         self.db.add_camera(0, 'Other', '192.168.1.98', 554, 2020, 'stream1', 'u', 'p')
-        self.db.update_camera_permissions({(self.viewer_id, self.cid): False})
+        self.db.save_role('user', 'user', {f'local.{self.cid}': []})
         with patch('akealens.nas.download', side_effect=OSError):
             self.assertEqual(self.viewer.get(self.url).status_code, 404)
             self.assertEqual(self.admin.get(self.url).status_code, 503)

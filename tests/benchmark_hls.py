@@ -184,7 +184,7 @@ def run(stack, count, seconds, profile, faults, cameras):
             raise AssertionError('replacement producer did not publish')
         manifests[ids[0]] = new
         print('Interrupted read, missing segment, producer exit, stale token and fresh playlist OK')
-    db.update_camera_permissions({(uid,ids[0]):False})
+    db.save_role('user', 'user', {f'local.{ids[0]}': []})
     assert all(c.get(manifests[ids[0]],timeout=5).status_code == 404 for c in clients)
     for cid in ids[1:cameras]:
         assert clients[0].get(manifests[cid],timeout=5).status_code == 200
