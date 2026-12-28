@@ -16,7 +16,7 @@ from recording_stop import StopBudget
 from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool
 
 from .application_log import history
-from .cameras import camera_data_dir, recording_snapshot, safe_context
+from .cameras import camera_data_dir, prefers_native_audio, recording_snapshot, safe_context
 from .crypto import VaultError
 from .retention import run_local_retention
 from .quarantine import prune_quarantine
@@ -33,10 +33,6 @@ EVENT_DAYS = 30
 def _signature(camera):
     return (camera["user_id"], camera["host"], camera["port"], camera["onvif_port"], camera["stream"],
             camera["username_enc"], camera["password_enc"])
-
-
-def _native_audio(camera):
-    return bool(camera.get('recording', {}).get('native_audio'))
 
 
 def count_pending_clips(events_dir):
@@ -110,7 +106,8 @@ class Supervisor:
         def current():
             latest = self.db.camera_by_id(cid)
             return (not self._stop.is_set() and cid not in self.running and latest and latest['enabled']
-                    and _signature(latest) == _signature(camera) and _native_audio(latest) == _native_audio(camera)
+                    and _signature(latest) == _signature(camera)
+                    and prefers_native_audio(latest, self.settings) == ctx.native_audio
                     and signature == self._recording_signature())
 
         with self.lock:
@@ -149,7 +146,7 @@ class Supervisor:
                 self.start_errors.discard(cid)
                 self.running[cid] = {"worker": worker, "signature": _signature(camera),
                                      "storage": resolved.signature(), "recording": signature,
-                                     "native_audio": _native_audio(camera)}
+                                     "native_audio": ctx.native_audio}
                 if spool and spool.diagnostics:
                     self.integrity.streams[cid] = spool.diagnostics
                 spool = None  # Ownership transferred to the running worker.
@@ -255,7 +252,7 @@ class Supervisor:
             for cid, entry in list(self.running.items()):
                 camera = wanted.get(cid)
                 urgent = camera is None or _signature(camera) != entry["signature"]
-                audio_change = camera and _native_audio(camera) != entry.get('native_audio', False)
+                audio_change = camera and prefers_native_audio(camera, self.settings) != entry.get('native_audio', False)
                 if audio_change or urgent or cid in self.stopping or cid in self.failed_stops or (
                         resolved[cid].signature() != entry["storage"] or signature != entry["recording"]):
                     if cid not in self.stopping:
@@ -402,6 +399,13 @@ class Supervisor:
         return bool(recovery and worker.alive and not worker.stop_event.is_set()
                     and worker.recorder[0] == "waiting" and worker.subscription[0] == "offline"
                     and recovery.offline())
+
+    def recording_audio(self, camera_id):
+        worker = self.running.get(camera_id, {}).get('worker')
+        spool = getattr(worker.ctx, 'segment_spool', None) if worker and worker.alive else None
+        if spool and worker.recorder[0] == 'recording':
+            return spool.audio.snapshot()
+        return {'format': 'pending', 'reason': ''}
 
     def recorder_status(self, camera_id):
         entry = self.running.get(camera_id)

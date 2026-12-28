@@ -2,29 +2,33 @@
   const policy = document.getElementById('motion_events');
   if (!policy) return;
   const form = policy.form;
-  const output = form.querySelector('[data-forecast]');
+  const help = form.querySelector('[data-help-key="motion_events"]');
+  const original = help?.dataset.helpText;
+  const hint = form.querySelector('[data-continuous-hint]');
+  const f = JSON.parse(hint?.dataset.forecast || '{}');
   function forecast() {
-    if (!output || policy.value !== 'Continuous') return;
-    const f = JSON.parse(output.dataset.forecast), t = window.akealensT;
-    const format = new Intl.NumberFormat(window.akealensLocale, {maximumFractionDigits:2});
-    const number = n => n == null ? t('integrity_unknown') : format.format(n);
-    const quota = form.elements.local_quota_gb?.valueAsNumber ?? f.quota;
-    const age = form.elements.local_keep_days?.valueAsNumber ?? f.age;
-    let days = null;
-    if (f.daily && !f.network && f.archive != null && f.work != null && isFinite(quota) && isFinite(age)) {
-      days = f.work > 0 ? Math.min(age || Infinity, Math.min(f.archive,quota || Infinity)/f.daily) : 0;
+    if (!help || !hint) return;
+    if (policy.value !== 'Continuous') {
+      help.dataset.helpText = original;
+      return;
     }
-    output.textContent = ' ' + t('Kameras') + ' (' + f.names.length + ') · ' + f.names.join(', ') +
-      ' · ' + t('forecast_growth',{daily:number(f.daily),days:number(days)}) +
-      ' · ' + t('forecast_space',{archive:number(f.archive),work:number(f.work),reserve:number(f.reserve)}) +
-      ' · ' + t('setting_local_quota_gb') + ' ' + (quota ? number(quota) : t('unbegrenzt')) +
-      ' · ' + t('forecast_sample',{count:f.assumed}) + (f.network ? ' · ' + t('nas_title') : '');
+    const format = new Intl.NumberFormat(window.akealensLocale, {maximumFractionDigits: 1});
+    const estimates = [];
+    if (Number.isFinite(f.daily) && f.daily > 0) {
+      estimates.push(window.akealensT('forecast_growth', {daily:format.format(f.daily)}));
+      const quota = form.elements.local_quota_gb?.valueAsNumber ?? f.quota;
+      const age = form.elements.local_keep_days?.valueAsNumber ?? f.age;
+      if (!f.network && [f.archive, f.work, quota, age].every(v => Number.isFinite(v) && v >= 0)) {
+        const days = f.work > 0 ? Math.min(age || Infinity, Math.min(f.archive, quota || Infinity)/f.daily) : 0;
+        estimates.push(window.akealensT('forecast_days', {days:format.format(days)}));
+      }
+    }
+    help.dataset.helpText = [hint.dataset.summary, estimates.join(' · ')].filter(Boolean).join('\n\n');
   }
   form.addEventListener('input', forecast);
   function showPolicy() {
     forecast();
     const continuous = policy.value === 'Continuous';
-    form.querySelector('[data-continuous-hint]').hidden = !continuous;
     const hint = form.querySelector('[data-motion-hint]');
     if (hint) hint.hidden = continuous;
   }

@@ -92,6 +92,7 @@ def clock_fields(reader, box, offsets):
 def video_clock(reader, movie, fragmented):
     found = None
     defaults = None
+    has_audio = False
     for child in reader.boxes(movie.payload, movie.end):
         if child.tag == b'mvex':
             if defaults is not None:
@@ -101,7 +102,10 @@ def video_clock(reader, movie, fragmented):
             continue
         track = reader.children(child, b'tkhd', b'mdia', b'edts')
         media = reader.children(track[b'mdia'], b'hdlr', b'mdhd', b'minf')
-        if reader.fields(media[b'hdlr'], 12)[8:] != b'vide':
+        handler = reader.fields(media[b'hdlr'], 12)[8:]
+        if handler == b'soun':
+            has_audio = True
+        if handler != b'vide':
             continue
         if found is not None:
             raise ValueError('ambiguous video track')
@@ -137,7 +141,7 @@ def video_clock(reader, movie, fragmented):
             if track == ident:
                 seen = True
                 default_duration, default_size = ticks, size
-    return ident, scale, duration, default_duration, default_size
+    return ident, scale, duration, has_audio, default_duration, default_size
 
 
 def fragment_header(data, moof, defaults):
@@ -292,6 +296,7 @@ class Profile(NamedTuple):
     duration: float
     first_sample: float | None = None
     last_sample: float | None = None
+    has_audio: bool = False
 
 
 # Only small successful parses are reusable. A RAM move, replacement, or
@@ -347,7 +352,7 @@ def _profile(path, expected, details=None):
                     payloads.append(box)
             if movie is None or not payloads:
                 return None
-            ident, scale, duration, *defaults = video_clock(reader, movie, bool(fragments))
+            ident, scale, duration, has_audio, *defaults = video_clock(reader, movie, bool(fragments))
             reader.details, reader.scale = details, scale
             spans = (fragmented_spans(reader, fragments, payloads, ident, defaults)
                      if fragments else [(0, duration)])
@@ -373,7 +378,43 @@ def _profile(path, expected, details=None):
     return Profile(intervals, MAX_SAMPLES - reader.samples_left if fragments else None,
                    reader.longest/scale, (merged[-1][1]-origin)/scale,
                    None if reader.reordered or not reader.first_sample else reader.first_sample/scale,
-                   None if reader.reordered or not reader.last_sample else reader.last_sample/scale)
+                   None if reader.reordered or not reader.last_sample else reader.last_sample/scale,
+                   has_audio)
+
+
+def _audio_track(path):
+    """Header-only fallback for files without supported video timing."""
+    try:
+        with path.open('rb', buffering=0) as stream:
+            reader = Reader(stream)
+            for box in reader.boxes(0, os.fstat(stream.fileno()).st_size):
+                if box.tag != b'moov':
+                    continue
+                for track in reader.boxes(box.payload, box.end):
+                    if track.tag != b'trak':
+                        continue
+                    media = reader.children(track, b'mdia')[b'mdia']
+                    handler = reader.children(media, b'hdlr')[b'hdlr']
+                    if reader.fields(handler, 12)[8:] == b'soun':
+                        return True
+                return False
+    except (OSError, KeyError, struct.error, ValueError):
+        pass
+    return None
+
+
+def audio_boundary(paths, profiles):
+    """Find the first track change without opening normally profiled segments again."""
+    previous = None
+    for index, path in enumerate(paths):
+        profile = profiles[index] if index < len(profiles) else None
+        present = profile.has_audio if profile else _audio_track(path)
+        if present is None:
+            continue
+        if previous is not None and present != previous:
+            return index
+        previous = present
+    return None
 
 
 def segment_coverage(excerpts, counts=None, *, skips=None, profiles=None):

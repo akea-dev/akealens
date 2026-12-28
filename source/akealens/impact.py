@@ -20,6 +20,9 @@ def effects(before, after, startup):
         if key in RECORD_KEYS:
             hint = 'impact_restart'
             warnings.add(hint)
+        elif key == 'native_audio':
+            hint = 'hint_native_audio'
+            warnings.add(hint)
         elif key in EVENT:
             hint = 'impact_event'
         elif key in STORAGE:

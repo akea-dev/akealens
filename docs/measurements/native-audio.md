@@ -27,3 +27,16 @@ All 160 segments contained both tracks and had increasing decode timestamps with
 - Synthetic RTSP tests covered a 7.729 s outage, motion rotation, reconnect and fallback. The outage was recorded as a gap. Across a PCMA to AAC change the recorder kept separate files. Offline tests compare ordered packet hashes and reject a playable truncated prefix on recovery. Run `PYTHONPATH=source:tests python -m unittest test_native_recorder test_native_archive` with FFmpeg and the project dependencies.
 - Archive playback keeps HTTP byte ranges for seeking. The earlier WebRTC bridge required a new producer for each seek and did not support independent speed control. Server-side AAC conversion uses the faster encoder only on demand. The ordinary MP4 recording profile is unchanged. Live WebRTC and HLS remain separate.
 - Physical mobile handover, Safari, talkback while recording native audio, an actual 24-hour day/night cycle, abrupt power loss and physical NAS failures remain field work. The field checklist tracks these separately.
+
+## Beta 15 preference and fallback checks
+
+These additional tests use synthetic inputs in WSL, separate from the Pi measurements above. With the system preference set to original audio, Chromium saved an explicit AAC exception and verified the inherited choice, setting help and fallback text in all eight languages at 375 CSS pixels. The loopback RTSP recorder selected MOV for PCMA and MP4 for AAC. A video-only source published and decoded one clip with a single recorder launch. Switching from PCMA to AAC during an induced disconnect between motion events produced one indexed, decodable clip in each format on two launches. The quiet interval containing the disconnect does not establish continuous coverage.
+
+Run with the project dependencies, FFmpeg and the GStreamer RTSP test server available to system Python.
+
+```sh
+python tests/rtsp/run.py normal --native-audio
+RTSP_TEST_AAC=1 python tests/rtsp/run.py normal --native-audio
+RTSP_TEST_SILENT=1 python tests/rtsp/run.py normal --native-audio
+RTSP_TEST_RECONNECT_AAC=1 python tests/rtsp/run.py between --native-audio
+```

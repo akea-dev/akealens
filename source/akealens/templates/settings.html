@@ -30,10 +30,14 @@
           <option value="IsPeople" {% if values[field.key] == 'IsPeople' %}selected{% endif %}>{{ t('recording_policy_people_only') }}</option>
           <option value="Continuous" {% if values[field.key] == 'Continuous' %}selected{% endif %}>{{ t('recording_policy_continuous') }}</option>
         </select>
-        <small class="settings-hint" data-continuous-hint hidden>{{ t('continuous_global') }} {{ t('continuous_hint') }}{% if storage_forecast is defined %}
-          {% set forecast = storage_forecast() %}
-          <span data-forecast='{{ forecast|tojson }}' role="status"></span>
-        {% endif %}</small>
+        <span data-continuous-hint hidden data-summary="{{ t('continuous_global') }}"
+          {% if storage_forecast is defined %}data-forecast='{{ storage_forecast()|tojson }}'{% endif %}></span>
+        {% elif field.key == 'native_audio' %}
+        <div class="setting-help-row"><label class="settings-label" for="native_audio">{{ t('setting_native_audio') }}</label>{{ info(field.key, t('setting_native_audio')) }}</div>
+        <select class="form-control" id="native_audio" name="native_audio">
+          <option value="0"{% if not values.native_audio %} selected{% endif %}>{{ t('audio_compatible') }}</option>
+          <option value="1"{% if values.native_audio %} selected{% endif %}>{{ t('audio_native') }}</option>
+        </select>
         {% elif field.kind == 'profile' %}
         <div class="setting-help-row"><label class="settings-label" for="hls_profile">{{ t('setting_hls_profile') }}</label>{{ info(field.key, t('setting_hls_profile')) }}</div>
         <select class="form-control" id="hls_profile" name="hls_profile">
@@ -55,7 +59,7 @@
         <small class="settings-hint" id="clip-count" role="status"></small>
         <button type="button" id="clip-suggest" class="btn btn-neutral btn-sm" hidden></button>
         {% endif %}
-        <small class="text-muted settings-hint">{{ t('default') }}{% if field.key in explicit_env %} (ENV){% endif %}: {% if field.kind=='bool' %}{{ t('Aktiv' if defaults[field.key] else 'Deaktiviert') }}{% elif field.kind=='events' %}{{ t('recording_policy_continuous' if defaults[field.key] == 'Continuous' else 'recording_policy_people_only' if defaults[field.key] == 'IsPeople' else 'recording_policy_all_motion') }}{% else %}{{ defaults[field.key] if defaults[field.key] != '' else '–' }}{% endif %}
+        <small class="text-muted settings-hint">{{ t('default') }}{% if field.key in explicit_env %} (ENV){% endif %}: {% if field.key == 'native_audio' %}{{ 'G.711' if defaults.native_audio else 'AAC' }}{% elif field.kind=='bool' %}{{ t('Aktiv' if defaults[field.key] else 'Deaktiviert') }}{% elif field.kind=='events' %}{{ t('recording_policy_continuous' if defaults[field.key] == 'Continuous' else 'recording_policy_people_only' if defaults[field.key] == 'IsPeople' else 'recording_policy_all_motion') }}{% else %}{{ defaults[field.key] if defaults[field.key] != '' else '–' }}{% endif %}
           {% if field.kind in ('int','float') %}
             · {{ t('setting_range') }} <span id="range-{{ field.key }}">{{ field.low }}–{{ field.high }} · {{ t('setting_step') }} {{ '0.001' if field.kind=='float' else 1 }}</span>
           {% elif field.kind=='ip' %} · {{ t('private_ip_format') }}

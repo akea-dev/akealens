@@ -120,10 +120,8 @@
       {% endif %}
     {% endfor %}
     <p data-motion-hint>{{ t('camera_recording_hint') }} {{ t('impact_event') }}</p>
-    <p data-continuous-hint hidden>{{ t('continuous_hint') }}{% if storage_forecast is defined %}
-          {% set forecast = storage_forecast(camera) %}
-          <span data-forecast='{{ forecast|tojson }}' role="status"></span>
-        {% endif %}</p>
+    <span data-continuous-hint hidden data-summary="{{ t('continuous_hint') }}"
+          {% if storage_forecast is defined %}data-forecast='{{ storage_forecast(camera)|tojson }}'{% endif %}></span>
     <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('settings_category_recording') }}</button>
   </form>
   <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>
@@ -132,7 +130,8 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="native_audio">{{ t('recording_audio') }}</label>
     <select class="form-control" name="native_audio" id="native_audio" aria-describedby="audio-hint">
-      <option value="0"{% if not camera.recording.get('native_audio') %} selected{% endif %}>{{ t('audio_compatible') }}</option>
+      <option value="inherit"{% if 'native_audio' not in camera.recording %} selected{% endif %}>{{ t('camera_system_default') }} ({{ 'G.711' if defaults.native_audio else 'AAC' }})</option>
+      <option value="0"{% if camera.recording.get('native_audio') == 0 %} selected{% endif %}>{{ t('audio_compatible') }}</option>
       <option value="1"{% if camera.recording.get('native_audio') %} selected{% endif %}>{{ t('audio_native') }}</option>
     </select>
     <p id="audio-hint">{{ t('audio_native_hint') }}</p>

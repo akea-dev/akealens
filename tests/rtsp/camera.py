@@ -18,7 +18,9 @@ factory.set_launch("""( videotestsrc name=numbered is-live=true pattern=ball !
     rtph264pay name=pay0 pt=96 config-interval=1
     audiotestsrc is-live=true volume=0.03 ! audioconvert ! audioresample !
     audio/x-raw,rate=8000,channels=1 ! alawenc ! rtppcmapay name=pay1 pt=8 )""")
-if os.getenv('RTSP_TEST_AAC') == '1':
+if os.getenv('RTSP_TEST_SILENT') == '1':
+    factory.set_launch(factory.get_launch().split('audiotestsrc', 1)[0] + ')')
+elif os.getenv('RTSP_TEST_AAC') == '1':
     factory.set_launch(factory.get_launch().replace(
         'audio/x-raw,rate=8000,channels=1 ! alawenc ! rtppcmapay',
         'audio/x-raw,rate=16000,channels=1 ! voaacenc ! rtpmp4gpay'))

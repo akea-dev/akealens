@@ -39,6 +39,7 @@ FIELDS = (
     Field('daily_export_enabled','DAILY_EXPORT_ENABLED','bool',True,category='settings_category_export'),
     Field('motion_state_timeout','MOTION_STATE_TIMEOUT','int',300,30,3600,'advanced',category='settings_category_recording_engine'),
     Field('motion_sync_enabled','MOTION_SYNC_ENABLED','bool',True,group='advanced',category='settings_category_recording_engine'),
+    Field('native_audio','NATIVE_AUDIO','bool',False,group='advanced',category='settings_category_recording_engine'),
     Field('buffer_segment_seconds','BUFFER_SEGMENT_SECONDS','int',6,2,30,'advanced',category='settings_category_recording_engine'),
     Field('max_clip_seconds','MAX_CLIP_SECONDS','int',120,10,1800,'advanced',category='settings_category_recording_engine'),
     Field('ping_history','PING_HISTORY','bool',True,group='tools',category='settings_category_recording_engine'),

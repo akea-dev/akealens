@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from akealens.stream_diagnostics import Stream
 
 from recorder.changes import DIRECTORY, Watch
+from recorder.audio import RecordingAudio
 from durable_files import publish, sync_dir, sync_file, write_json
 
 
@@ -370,6 +371,7 @@ class SegmentSpool:
         self.last_completed = None
         self.clocks = {}
         self.latest_segment: tuple[Path, float, float] | None = None
+        self.audio = RecordingAudio()
         self.wake = lambda: None
         self.budget.register(self.owner)
         if budget.mounted(budget.path):

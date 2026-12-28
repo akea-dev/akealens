@@ -82,6 +82,21 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(self.store.recording_options(cid), dict(motion_pre_seconds=12,
                          motion_post_seconds=45, motion_events='IsPeople'))
 
+    def test_explicit_audio_survives_upgrade_from_schema_22(self):
+        with patch.object(db, 'SCHEMA_VERSION', 22):
+            self.store.migrate()
+        cameras = [self.store.add_camera(0, name, 'localhost', 554, 2020, 'stream1', 'u', 'p')
+                   for name in ('Native', 'Default')]
+        for cid, choice in zip(cameras, [1, None]):
+            self.store._run('INSERT INTO camera_recording VALUES (?,12,45,?,?)', (cid, 'IsPeople', choice))
+        self.store.migrate()
+        self.assertEqual([self.store.recording_options(cid).get('native_audio') for cid in cameras], [1, None])
+        self.store.save_recording_options(cameras[0], {'native_audio': 0})
+        self.assertEqual(self.store.recording_options(cameras[0]), dict(motion_pre_seconds=12,
+                         motion_post_seconds=45, motion_events='IsPeople', native_audio=0))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.save_recording_options(cameras[1], {'native_audio': 2})
+
     def test_ordered_upgrade_and_rollback(self):
         self.store.migrate()
         uid = self.store.add_user('local', 'admin', 'Admin', 'admin', 'hash')

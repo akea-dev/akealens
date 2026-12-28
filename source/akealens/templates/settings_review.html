@@ -8,7 +8,9 @@
     <h2>{{ t('impact_review') }}</h2>
     {% if stale %}<p role="alert">{{ t('impact_stale') }}</p>{% endif %}
     {% for key in proposed if key in changes or (preview and key in storage) %}
-      <p>{{ t('setting_'+key) }} · {{ show(current[key]) }} → <strong>{{ show(proposed[key]) }}</strong>
+      <p>{{ t('setting_'+key) }} · {% if key == 'native_audio' %}
+        {{ t('audio_native' if current[key] else 'audio_compatible') }} → <strong>{{ t('audio_native' if proposed[key] else 'audio_compatible') }}</strong>
+      {% else %}{{ show(current[key]) }} → <strong>{{ show(proposed[key]) }}</strong>{% endif %}
       {% if key in changes and changes[key] not in warnings and key not in storage %}<br>{{ t(changes[key]) }}{% endif %}</p>
     {% endfor %}
     {% if 'impact_restart' in warnings or 'impact_remote' in warnings %}

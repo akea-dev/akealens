@@ -17,6 +17,7 @@ class StopReason(Enum):
     EXIT = "process_exit"
     DISK_LOW = "disk_low"
     WATCHDOG = "watchdog"
+    AUDIO_FALLBACK = "audio_fallback"
     STOP = "stop"
 
 

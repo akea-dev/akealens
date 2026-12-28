@@ -225,7 +225,8 @@ def _check_db(path, vault, *, imported=False):
                 _require(c.execute("SELECT 1 FROM camera_credential_defaults WHERE kind=?", (kind,)).fetchone())
         if version[0] >= 22:
             _require(not c.execute("SELECT 1 FROM camera_recording WHERE native_audio IS NOT NULL "
-                                   "AND (typeof(native_audio) != 'integer' OR native_audio != 1) LIMIT 1").fetchone())
+                                   "AND (typeof(native_audio) != 'integer' OR native_audio NOT IN (?,1)) LIMIT 1",
+                                   (0 if version[0] >= 23 else 1,)).fetchone())
         if version[0] >= 21:
             fields = ("motion_events", "motion_pre_seconds", "motion_post_seconds")
             for row in c.execute("SELECT motion_events,motion_pre_seconds,motion_post_seconds FROM camera_recording"):

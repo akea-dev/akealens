@@ -69,6 +69,15 @@ def record_loop(ctx: CameraContext, out_dir: Path, segment_seconds: int, stop: E
             continue
 
         result = _attempt(storage, segment_seconds, stop, report, video_report, policy, emit)
+        spool = ctx.segment_spool
+        if spool and spool.audio.native and not stop.is_set() and (
+                result.reason is StopReason.AUDIO_FALLBACK or
+                (result.reason is StopReason.EXIT and result.return_code and result.errors.get('mux_codec'))):
+            # One immediate retry with conversion. Keep the preference intact
+            # and never flip formats repeatedly on a noisy connection.
+            spool.audio.force_aac = True
+            log.warning("Switching this recorder to AAC after native audio failure")
+            continue
         policy.evaluate(result, emit)
         if stop.is_set():
             emit("stop", result.return_code)

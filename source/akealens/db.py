@@ -24,7 +24,17 @@ def _native_audio(conn):
     conn.execute('ALTER TABLE camera_recording ADD COLUMN native_audio INTEGER CHECK(native_audio = 1)')
 
 
-MIGRATIONS = {21: _camera_recording, 22: _native_audio}
+def _audio_preferences(conn):
+    # Schema 22 allowed only 1 (explicit native) or NULL (no preference).
+    # Rebuild just this small table to allow explicit AAC on older SQLite too.
+    conn.execute('ALTER TABLE camera_recording RENAME TO camera_recording_22')
+    _camera_recording(conn)
+    conn.execute('ALTER TABLE camera_recording ADD COLUMN native_audio INTEGER CHECK(native_audio IN (0,1))')
+    conn.execute('INSERT INTO camera_recording SELECT * FROM camera_recording_22')
+    conn.execute('DROP TABLE camera_recording_22')
+
+
+MIGRATIONS = {21: _camera_recording, 22: _native_audio, 23: _audio_preferences}
 SCHEMA_VERSION = BASE_VERSION + len(MIGRATIONS)
 
 SCHEMA = """
