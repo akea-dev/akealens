@@ -40,6 +40,10 @@ with tempfile.TemporaryDirectory(prefix='smoke-recorder-', dir='/data') as sourc
         plan = motion_plan(len(cameras), config, full=True)
         stage = run_stage(run, config, metrics, source / 'result.json', archive, budget, cameras, port, 48, plan)
         assert stage['complete'], stage
+        assert stage['drain_seconds'] > 0 and not stage['publication']['pending']
+        assert all(cam.drained and not cam.worker.alive for cam in cameras)
+        assert all(cam.worker.ctx.archive_lock is config['archive_lock'] for cam in cameras)
+        assert all(row['coverage']['complete'] for row in stage['recording'])
         assert stage['user_load']['live_exit'] == 0
         assert stage['user_load']['playback_bytes'] > 0 and stage['user_load']['export_bytes'] > 0
         assert budget.peak > 0

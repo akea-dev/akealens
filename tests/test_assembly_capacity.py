@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / 'source'
 sys.path.insert(0, str(SOURCE))
-from akealens.capacity_worker import PublicationProgress
+from akealens.capacity_worker import PublicationProgress, VirtualCamera, coverage
 from akealens_motion import controller
 from camera_context import CameraContext
 from recorder import finalization
@@ -83,3 +83,71 @@ except finalization.Busy:
         progress.sample(138)
         self.assertEqual(progress.summary(), dict(peak=1, pending=0, max_seconds=36, limit=35))
         self.assertEqual(progress.limits(), ['archive_delay'])
+
+    def test_repeated_motion_requires_every_window_including_roll_times(self):
+        camera = SimpleNamespace(worker=SimpleNamespace(ctx=SimpleNamespace(continuous=False)),
+                                 windows=[[4, 10], [22, 31]], profile=dict(pre=2))
+        first = dict(motion=4, requested_end=10, segments=[[2, 8]])
+        second = dict(motion=22, requested_end=31, segments=[[20, 11]])
+        self.assertFalse(coverage(camera, [first], 0)['complete'])
+        self.assertFalse(coverage(camera, [first, dict(second, requested_end=30)], 0)['complete'])
+        short = coverage(camera, [first, dict(second, segments=[[22, 9]])], 0)
+        self.assertFalse(short['complete'])
+        self.assertEqual(short['missing_seconds'], 2)
+        self.assertEqual(coverage(camera, [first, second], 0),
+                         dict(events=2, requested_seconds=19, missing_seconds=0, complete=True))
+        # A resumed event can legitimately share one recording.
+        camera.windows[1][0] = 9
+        self.assertTrue(coverage(camera, [dict(first, requested_end=31, segments=[[2, 29]])], 0)['complete'])
+
+    def test_continuous_requires_the_closed_tail(self):
+        worker = SimpleNamespace(ctx=SimpleNamespace(continuous=True), drain=SimpleNamespace(cutoff=30))
+        camera = SimpleNamespace(worker=worker, windows=[])
+        clips = [dict(motion=i, requested_end=i+10, segments=[[i, 10]]) for i in (0, 10, 20)]
+        self.assertFalse(coverage(camera, clips[:2], 5)['complete'])
+        self.assertTrue(coverage(camera, clips, 5)['complete'])
+
+    def test_saturated_shutdown_replays_real_controller_before_releasing_workspace(self):
+        from datetime import datetime, timezone
+        from recording_buffer import MemoryBudget
+        from recording_fixture import recording_segments
+        from recording_stop import StopBudget
+        from unittest.mock import Mock
+
+        def producer(ctx, folder, segment, stop, *_):
+            stop.wait()
+
+        def wait_for(check):
+            deadline = time.monotonic() + 6
+            while not check():
+                if time.monotonic() > deadline:
+                    self.fail('recording deadline exceeded')
+                time.sleep(.02)
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        _, parts = recording_segments(root / 'fixture', duration=2, audio=True)
+        memory = MemoryBudget(SimpleNamespace(ram_buffer_enabled=False), root/'ram', lambda _: False)
+        config = dict(segment=2, disk_min_free_gb=1, finalization_dir=str(root),
+                      profiles=[dict(mode='Continuous', rotation=60, audio='aac', pre=0, post=0)])
+        self.enterContext(patch('akealens_recorder.record_loop', producer))
+        self.enterContext(patch('os.sched_getaffinity', return_value=range(2)))
+        receiver = Mock()
+        camera = VirtualCamera(1, 1234, config, root/'source', root/'archive', receiver, memory)
+        self.addCleanup(camera.worker.stop)
+        name = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4')
+        camera.spool.receive(name, [parts[0].read_bytes()])
+        wait_for(lambda: name in camera.spool.durable)
+        journal = camera.worker.ctx.data_dir / 'motion-journal.json'
+        with finalization.slot(root):
+            camera.start_drain(StopBudget(natural=0, total=25))
+            wait_for(lambda: camera.replayed)
+            self.assertFalse(camera.drained)
+            self.assertEqual(json.loads(journal.read_text())['pending'][0]['stop_reason'], 'shutdown')
+        camera.finisher.join(12)
+        self.assertFalse(camera.finisher.is_alive())
+        self.assertTrue(camera.drained)
+        self.assertFalse(json.loads(journal.read_text())['pending'])
+        self.assertEqual((len(camera.clips()), camera.uploads, camera.errors), (1, 1, 0))
+        camera.discard()
+        self.assertFalse(memory.owners)
+        receiver.unregister.assert_called_once_with(camera.spool)

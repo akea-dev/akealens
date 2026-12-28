@@ -34,7 +34,7 @@ STREAMS = {
 }
 RUN_LIMIT = {'quick': 15 * 60, 'full': 35 * 60}
 TELEMETRY_TIMEOUT = 14  # The worker publishes a checkpoint about every six seconds.
-BUILD = 7  # increment when workload/threshold definitions change
+BUILD = 8  # increment when workload/threshold definitions change
 WORK = '.akealens-capacity-work'
 WORK_MARKER = '.akealens-capacity-test'
 FIXTURE_DIR = Path(__file__).resolve().parent.parent
