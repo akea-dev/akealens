@@ -383,6 +383,42 @@ def footprint(paths):
     return size
 
 
+class WorkspaceBudget:
+    """Bound temporary disk use separately on each recorder/archive volume."""
+    def __init__(self, config):
+        self.reserve = int(config['reserve'] * 1024**3)
+        self.volumes = {}
+        self.peak = {}
+        self.limit = {}
+        for name, key in (('recorder', 'source'), ('archive', 'archive')):
+            path = Path(config[key])
+            label, roots = self.volumes.setdefault(path.stat().st_dev, (name, []))
+            if not any(path == root or root in path.parents for root in roots):
+                roots.append(path)
+            self.peak[label] = 0
+            self.limit[label] = self.allowance(shutil.disk_usage(path).free, 0)
+
+    def allowance(self, free, used):
+        # Keep half the initial surplus for live growth and unrelated writes.
+        # Reassess when another writer consumes that surplus. Adding back our
+        # own blocks prevents the same allocation being charged twice.
+        return max(0, free + used - self.reserve) // 2
+
+    def exceeded(self):
+        for label, roots in self.volumes.values():
+            used = footprint(roots)
+            self.peak[label] = max(self.peak[label], used)
+            free = shutil.disk_usage(roots[0]).free
+            self.limit[label] = min(self.limit[label], self.allowance(free, used))
+            if used > self.limit[label]:
+                return True
+        return False
+
+    def report(self):
+        return {key: dict(peak_mib=round(self.peak[key] / MIB, 1), limit_mib=round(limit / MIB, 1))
+                for key, limit in self.limit.items()}
+
+
 def stop_recorders(cameras):
     for camera in cameras:
         camera.worker.stop_event.set()
@@ -392,7 +428,7 @@ def stop_recorders(cameras):
 class SafetyChecks:
     def __init__(self, config, synthetic=False):
         self.reserve = config['reserve'] * 1024
-        self.paths = tuple(Path(config[key]) for key in ('source', 'archive', 'ram'))
+        self.storage = WorkspaceBudget(config)
         self.synthetic = synthetic
         self.thresholds = SYNTHETIC_CPU_THRESHOLDS if synthetic else CPU_THRESHOLDS
         self.streak = {}
@@ -404,7 +440,7 @@ class SafetyChecks:
         self.tripped = []
         observed = emergency(sample, self.reserve, self.thresholds)
         critical = [reason for reason in observed if reason not in CPU_REASONS]
-        if footprint(self.paths) > 1536 * MIB:
+        if self.storage.exceeded() and 'storage_space' not in critical:
             critical.append('test_budget')
         self.streak = {key: self.streak.get(key, 0) + 1 for key in critical}
         reasons = [key for key, count in self.streak.items()
@@ -660,6 +696,7 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
                     warnings=warnings(info), metrics=info, steady_cpu={key: normal.get(key) for key in
                         ('cpu', 'container_cpu')}, steady_samples=len(steady),
                     recording=health, buffer=budget.snapshot(), publication=publication.summary(),
+                    storage=safety.storage.report(),
                     drain_seconds=round(seconds - intake, 2),
                     seconds_over_95=round(sum(s['interval'] for s in samples if (s['cpu'] or 0) > 95), 2),
                     persistence_mean_ms=round(sync_ms, 1) if sync_ms is not None else None,
@@ -759,7 +796,8 @@ def execute(config):
     profile = run['profile']
     baseline_time, duration, ceiling = PROFILES[profile]
     source, archive = Path(config['source']), Path(config['archive'])
-    ram_settings = SimpleNamespace(ram_buffer_enabled=config['ram_enabled'], ram_buffer_mib=config['ram_mib'])
+    ram_settings = SimpleNamespace(ram_buffer_enabled=config['ram_enabled'], ram_buffer_mib=config['ram_mib'],
+                                   size_ram=config.get('size_ram', False))
     budget = MemoryBudget(ram_settings, Path(config['ram']), mounted=lambda p: is_tmpfs(p.parent) and p.is_dir(),
                           benchmark=True)
     metrics = Metrics({'recorder': source, 'archive': archive}, config['port'] if config['probe_web'] else None,

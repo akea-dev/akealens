@@ -34,7 +34,7 @@ STREAMS = {
 }
 RUN_LIMIT = {'quick': 15 * 60, 'full': 35 * 60}
 TELEMETRY_TIMEOUT = 14  # The worker publishes a checkpoint about every six seconds.
-BUILD = 8  # increment when workload/threshold definitions change
+BUILD = 9  # increment when workload/threshold definitions change
 WORK = '.akealens-capacity-work'
 WORK_MARKER = '.akealens-capacity-test'
 FIXTURE_DIR = Path(__file__).resolve().parent.parent
@@ -246,7 +246,7 @@ class Benchmark:
                              snapshot.get('failures', 0), archive)
         return readings
 
-    def start(self, profile, quality='1080p'):
+    def start(self, profile, quality='1080p', *, size_ram=False):
         if profile not in PROFILES or quality not in STREAMS:
             raise ValueError('invalid profile')
         with self.lock:
@@ -259,6 +259,7 @@ class Benchmark:
                 return False
             try:
                 self.parent_run = dict(schema=1, build=BUILD, profile=profile, quality=quality,
+                                       size_ram=bool(size_ram and self.settings.ram_buffer_enabled),
                                        signature=signature, real=count, workload=workload,
                                        configured=self.state['db'].camera_count(), started=time.time(),
                                        status='running', stages=[], simulated=0, stage=0, phase='baseline')
@@ -364,6 +365,7 @@ class Benchmark:
                     log.warning('Benchmark RAM workspace unavailable; using disk')
             config = dict(finalization_dir=finalization.directory(), source=str(source), archive=str(archive), ram=str(ram),
                           ram_enabled=settings.ram_buffer_enabled, ram_mib=settings.ram_buffer_mib,
+                          size_ram=summary.get('size_ram', False),
                           fixture=str(fixture), width=width, height=height, bitrate=bitrate,
                           go2rtc=go2rtc, result=str(self.path),
                           reserve=reserve, disk_min_free_gb=settings.disk_min_free_gb,
@@ -511,7 +513,7 @@ def register(app):
             quality = quality or '1080p'
             if quality not in STREAMS:
                 abort(400)
-            accepted = manager.start(action, quality)
+            accepted = manager.start(action, quality, size_ram=request.form.get('size_ram') == '1')
         else:
             abort(400)
         if request.accept_mimetypes.best == 'application/json':

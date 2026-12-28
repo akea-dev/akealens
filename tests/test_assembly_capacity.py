@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / 'source'
 sys.path.insert(0, str(SOURCE))
-from akealens.capacity_worker import PublicationProgress, VirtualCamera, coverage
+from akealens.capacity_worker import PublicationProgress, VirtualCamera, WorkspaceBudget, coverage
 from akealens_motion import controller
 from camera_context import CameraContext
 from recorder import finalization
@@ -21,6 +21,38 @@ from recording_activity import RecordingActivity
 
 
 class AssemblyCapacity(unittest.TestCase):
+    def test_disk_limit_tracks_free_space_without_double_charging_or_counting_tmpfs(self):
+        mib = 1024**2
+        with tempfile.TemporaryDirectory() as root:
+            archive = Path(root) / 'archive'
+            archive.mkdir()
+            config = dict(source=root, archive=archive, ram='/unrelated', reserve=2)
+            stats = SimpleNamespace(free=10 * 1024 * mib)
+            with patch('akealens.capacity_worker.shutil.disk_usage', return_value=stats), \
+                    patch('akealens.capacity_worker.footprint', return_value=2048 * mib) as usage:
+                storage = WorkspaceBudget(config)
+                stats.free -= 2048 * mib
+                self.assertFalse(storage.exceeded())
+                usage.assert_called_once_with([Path(root)])
+                self.assertEqual(storage.report(), {'recorder': {'peak_mib': 2048, 'limit_mib': 4096}})
+                stats.free = 3 * 1024 * mib
+                self.assertTrue(storage.exceeded())
+                self.assertEqual(storage.report()['recorder']['limit_mib'], 1536)
+
+    def test_disk_volumes_have_independent_safety_limits(self):
+        mib = 1024**2
+        cfg = dict(source='/test/recorder', archive='/separate/videos', reserve=2)
+        def device(path):
+            return 1 if str(path) == cfg['source'] else 2
+        with patch.object(Path, 'stat', lambda p: SimpleNamespace(st_dev=device(p))), \
+                patch('akealens.capacity_worker.shutil.disk_usage',
+                      side_effect=lambda p: SimpleNamespace(free=(10000 if device(p) == 1 else 2248) * mib)), \
+                patch('akealens.capacity_worker.footprint', return_value=120 * mib):
+            budget = WorkspaceBudget(cfg)
+            self.assertTrue(budget.exceeded())
+            self.assertEqual(budget.report()['archive']['limit_mib'], 100)
+            self.assertEqual(budget.report()['recorder']['limit_mib'], 3976)
+
     def test_capacity_child_competes_with_the_real_process_and_releases_on_exit(self):
         with tempfile.TemporaryDirectory() as root, patch('os.sched_getaffinity', return_value=range(4)):
             code = """

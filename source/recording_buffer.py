@@ -178,10 +178,14 @@ class MemoryBudget:
         if self.benchmark and not self.memory_details:
             return 0, "memory_unknown"
         ceiling = self.used + self.headroom
-        # The lab is a separate process on the production tmpfs. Its free
-        # mount and memory reserves do not grant it a second camera budget.
+        # The normal benchmark shares the configured limit with real cameras.
+        # An explicit sizing run may try a larger configurable total. Both
+        # modes keep the full production growth reserve above and share one
+        # pool across simulated streams. Never change the running recorder.
         limit = self.settings.ram_buffer_mib * MIB
         if self.benchmark:
+            if getattr(self.settings, 'size_ram', False):
+                limit = 4096 * MIB
             limit = max(0, limit - self.other_mount_peak)
         if ceiling >= limit:
             return limit, "budget"
