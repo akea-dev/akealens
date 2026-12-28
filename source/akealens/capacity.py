@@ -19,6 +19,7 @@ from durable_files import sync_dir, write_json
 from recording_buffer import MIB, RAM_PATH, is_tmpfs, memory_constraints
 
 from .capacity_metrics import CPU_REASONS, cgroup, cpu_capacity
+from .cameras import prefers_native_audio, recording_snapshot
 
 
 log = logging.getLogger('akealens.benchmark')
@@ -32,7 +33,7 @@ STREAMS = {
 }
 RUN_LIMIT = {'quick': 15 * 60, 'full': 35 * 60}
 TELEMETRY_TIMEOUT = 14  # The worker publishes a checkpoint about every six seconds.
-BUILD = 5  # increment when workload/threshold definitions change
+BUILD = 6  # increment when workload/threshold definitions change
 WORK = '.akealens-capacity-work'
 WORK_MARKER = '.akealens-capacity-test'
 FIXTURE_DIR = Path(__file__).resolve().parent.parent
@@ -163,22 +164,30 @@ class Benchmark:
         current = [(c['id'], c['host'], c['port'], c['stream']) for c in cameras]
         settings = self.settings
         defaults = settings.snapshot()
-        profiles = []
-        for camera in sorted(cameras, key=lambda c: c['id']):
-            effective = defaults if defaults['motion_events'] == 'Continuous' else {
-                **defaults, **(camera.get('recording') or {})}
+        recording_audio = getattr(self.state.get('supervisor'), 'recording_audio', None)
+
+        def profile(camera):
+            effective = recording_snapshot(settings, lambda: camera.get('recording'))()
             mode = effective['motion_events']
-            profiles.append(dict(id=camera['id'], mode=mode,
-                                 pre=0 if mode == 'Continuous' else effective['motion_pre_seconds'],
-                                 post=0 if mode == 'Continuous' else effective['motion_post_seconds']))
+            preferred = 'native' if prefers_native_audio(camera, settings) else 'aac'
+            audio = recording_audio(camera['id'])['format'] if camera and recording_audio else 'pending'
+            return dict(id=camera.get('id'), mode=mode,
+                        audio=audio if audio in ('native', 'aac', 'missing') else preferred,
+                        preferred=preferred,
+                        pre=0 if mode == 'Continuous' else effective['motion_pre_seconds'],
+                        post=0 if mode == 'Continuous' else effective['motion_post_seconds'])
+
+        profiles = [profile(camera) for camera in sorted(cameras, key=lambda c: c['id'])]
         nas = self.state.get('nas')
         cfg = nas.config if nas and nas.active else {}
         workload = dict(cameras=profiles, segment=defaults['buffer_segment_seconds'],
                         rotation=defaults['max_clip_seconds'], storage=cfg.get('mode', 'local'),
-                        simulated='IsMotion', pre=defaults['motion_pre_seconds'], post=defaults['motion_post_seconds'])
+                        integrity=bool(getattr(self.state.get('integrity'), 'enabled', False)),
+                        reference=None if profiles else profile({}))
         inputs = (BUILD, sorted(current), str(settings.local_root), str(settings.data_dir), workload,
                   tuple(cfg.get(k) for k in ('host', 'share', 'folder', 'overflow', 'require_encryption')),
                   settings.disk_min_free_gb, settings.ram_buffer_enabled, settings.ram_buffer_mib,
+                  settings.go2rtc_enabled, settings.local_quota_gb,
                   resource_signature(settings))
         return hashlib.sha256(repr(inputs).encode()).hexdigest(), workload
 
@@ -204,14 +213,15 @@ class Benchmark:
                     latest = max((r for r in reports if r), key=lambda r: r.get('started', 0), default={})
                     quality = latest.get('quality') or '1080p'
                 run = self.saved_result(quality)
-            signature, real = self.camera_signature()
+            signature, current = self.workload()
+            real = len(current['cameras'])
             if run:
                 run['legacy'] = run.get('build') != BUILD
                 run['stale'] = (run['legacy'] or run.get('signature') != signature or
                                 time.time() - run.get('started', 0) > 30 * 86400)
             supervisor = self.state.get('supervisor')
             buffer = supervisor.buffer_status() if supervisor else None
-            return dict(run=run, quality=quality, active=active, enabled=real,
+            return dict(run=run, quality=quality, active=active, enabled=real, current=current,
                         configured=self.state['db'].camera_count(), buffer=buffer,
                         assessment=assessment(run, real, active),
                         cancelling=active and self.stop.is_set())
@@ -353,8 +363,7 @@ class Benchmark:
                           fixture=str(fixture), width=width, height=height, bitrate=bitrate,
                           go2rtc=go2rtc, result=str(self.path),
                           reserve=reserve, disk_min_free_gb=settings.disk_min_free_gb,
-                          pre=settings.motion_pre_seconds, post=settings.motion_post_seconds,
-                          segment=settings.buffer_segment_seconds, port=int(os.getenv('PORT', '8080')),
+                          **summary['workload'], port=int(os.getenv('PORT', '8080')),
                           probe_web=os.getenv('HOST', '0.0.0.0') in ('0.0.0.0','127.0.0.1','localhost','::'),
                           parent=os.getpid(),
                           deadline=time.monotonic() + RUN_LIMIT[summary['profile']])

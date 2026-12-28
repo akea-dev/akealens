@@ -45,13 +45,23 @@
       {% if note %}<p>{{ t(note) }}</p>{% endif %}
       {% if run and run.stale and not capacity.active and run.legacy %}<p class="diagnostic-note">{{ t('capacity_legacy') }}</p>{% endif %}
       {% if run and run.bound == 'range' and valid %}<p>{{ t('capacity_untested_range', first=run.highest+1, last=run.first_unsuccessful-1) }}</p>{% endif %}
-      {% if run and run.workload %}
-      <details class="check-details">
-        <summary>{{ t('settings_category_recording') }} · {{ run.real }} × {{ t('Kameras') }}</summary>
-        <p>{{ t('setting_buffer_segment_seconds') }} {{ run.workload.segment }} s · {{ t('setting_max_clip_seconds') }} {{ run.workload.rotation }} s</p>
-        {% for item in run.workload.cameras %}
-        <p>#{{ item.id }} · {{ t('recording_policy_continuous' if item.mode == 'Continuous' else 'recording_policy_people_only' if item.mode == 'IsPeople' else 'recording_policy_all_motion') }}{% if item.mode != 'Continuous' %} · −{{ item.pre }} s / +{{ item.post }} s{% endif %}</p>
+      {% set model = run.workload if run and run.workload and not run.legacy else capacity.current %}
+      {% if model %}
+      <details class="check-details" data-capacity-details="profiles">
+        <summary>{{ t('capacity_profiles') }}</summary>
+        <p>{{ t('setting_buffer_segment_seconds') }} · {{ model.segment }} s<br>
+          {{ t('setting_max_clip_seconds') }} · {{ model.rotation }} s<br>
+          {{ t('setting_integrity_enabled') }} · {{ t('Aktiv' if model.integrity else 'Deaktiviert') }}</p>
+        {% set profiles = run.assumptions.profiles if run and run.assumptions and run.assumptions.profiles else model.cameras or [model.reference] %}
+        {% for item in profiles %}
+        <p>{{ '#' ~ item.id if item.id else t('camera_system_default') }} ·
+          {{ t('recording_policy_continuous' if item.mode == 'Continuous' else 'recording_policy_people_only' if item.mode == 'IsPeople' else 'recording_policy_all_motion') }}
+          {% if item.mode != 'Continuous' %} · −{{ item.pre }} s / +{{ item.post }} s{% endif %}
+          · {% if item.audio == 'native' %}G.711 → MOV{% elif item.audio == 'aac' %}G.711 → AAC{% else %}{{ t('capacity_video_only') }}{% endif %}
+          {% if item.rotation is defined and item.rotation != model.rotation %} · {{ t('capacity_short_rotation', seconds=item.rotation) }}{% endif %}
+        </p>
         {% endfor %}
+        <p>{{ t('capacity_settings_profile') }}</p>
       </details>
       {% endif %}
       {% if run and run.ended is defined %}
@@ -59,6 +69,7 @@
       {% endif %}
     </div>
     <dl class="compact-facts">
+      <div><dt>{{ t('capacity_configured') }}</dt><dd>{{ capacity.configured }}</dd></div>
       <div><dt>{{ t('capacity_enabled') }}</dt><dd>{{ capacity.enabled }}</dd></div>
       {% if recommended is not none %}
         <div><dt>{{ t('ui_capacity_tested') }}</dt><dd>{{ value(run.highest) }}</dd></div>
@@ -67,7 +78,7 @@
     </dl>
   </div>
   {% if ram_dependency %}<p class="diagnostic-note">{{ t('capacity_ram_dependency') }}</p>{% endif %}
-  {% if run and not capacity.active and run.status == 'failed' and run.reasons %}
+  {% if run and not capacity.active and not run.stale and run.status in ('failed', 'capacity_reached') and run.reasons %}
     <p class="diagnostic-note">{{ t('capacity_limiter') }} · {% for reason in run.reasons %}{{ t('capacity_reason_'+reason) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
   {% endif %}
   {% if capacity.active and run and run.status == 'running' %}
@@ -110,7 +121,6 @@
     <p>{{ outcome }}</p>
     {% if run and run.ended is defined %}
       <dl class="capacity-values">
-        <div><dt>{{ t('capacity_configured') }}</dt><dd>{{ capacity.configured }}</dd></div>
         <div><dt>{{ t('capacity_highest') }}</dt><dd>{{ value(run.highest) }}</dd></div>
         <div><dt>{{ t('capacity_recommended') }}</dt><dd>{{ value(recommended) }}</dd></div>
         {% if run.first_unsuccessful is defined and run.first_unsuccessful is not none %}
@@ -133,8 +143,7 @@
     <p class="text-muted">{{ t('capacity_metrics_explain') }}</p>
     {% if run and run.assumptions is defined %}
       {% set a = run.assumptions %}
-      <p>{{ a.width }}×{{ a.height }} · {{ a.fps }} fps · {{ a.video }} / {{ a.audio }} · {{ a.nominal_mbit_s }} Mbit/s · {{ t('capacity_settings_profile') }}</p>
-      <p>{{ t('setting_motion_pre_seconds') }} {{ a.pre_seconds }} s · {{ t('setting_motion_post_seconds') }} {{ a.post_seconds }} s · {{ t('setting_buffer_segment_seconds') }} {{ a.segment_seconds }} s</p>
+      <p>{{ a.width }}×{{ a.height }} · {{ a.fps }} fps · {{ a.video }}{% if a.audio %} / {{ a.audio }}{% endif %} · {{ a.nominal_mbit_s }} Mbit/s</p>
     {% endif %}
     {% if run and run.stages %}
       {% for stage in run.stages %}

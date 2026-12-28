@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from akealens.capacity_worker import SAMPLE_SECONDS, VirtualCamera, motion_plan, rtsp_server, run_stage, unload
+from akealens.export_core import stream_signature
 from recording_buffer import MemoryBudget, RAM_PATH, SegmentReceiver, is_tmpfs
 
 assert is_tmpfs(RAM_PATH)
@@ -15,7 +16,10 @@ with tempfile.TemporaryDirectory(prefix='smoke-recorder-', dir='/data') as sourc
     archive = source / 'archive'
     archive.mkdir()
     config = dict(fixture='/app/benchmark-fixture-2k.mp4', go2rtc='/usr/local/bin/go2rtc',
-                  pre=5, post=7, segment=5, disk_min_free_gb=1, reserve=1.75,
+                  cameras=[dict(mode='Continuous', pre=0, post=0, audio='native'),
+                           dict(mode='IsPeople', pre=5, post=7, audio='aac'),
+                           dict(mode='IsMotion', pre=4, post=2, audio='missing')],
+                  rotation=20, segment=4, disk_min_free_gb=1, reserve=1.75,
                   source=str(source), archive=str(archive), ram=str(ram), parent=os.getppid())
     settings = SimpleNamespace(ram_buffer_enabled=True, ram_buffer_mib=32)
     budget = MemoryBudget(settings, ram, mounted=lambda _: True)
@@ -23,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='smoke-recorder-', dir='/data') as sourc
     receiver = SegmentReceiver()
     cameras = []
     try:
-        for index in (1, 2):
+        for index in (1, 2, 3):
             cameras.append(VirtualCamera(index, port, config, source, archive, receiver, budget))
         # Exercise real media and actual time on shared CI runners where unrelated
         # jobs can skew resource measurements. Capacity thresholds are unit tested.
@@ -39,9 +43,11 @@ with tempfile.TemporaryDirectory(prefix='smoke-recorder-', dir='/data') as sourc
         assert stage['user_load']['live_exit'] == 0
         assert stage['user_load']['playback_bytes'] > 0 and stage['user_load']['export_bytes'] > 0
         assert budget.peak > 0
-        for camera in cameras:
+        assert cameras[0].uploads >= 2
+        for camera, expected in zip(cameras, [['pcm_alaw'], ['aac'], []]):
             assert camera.uploads >= 1 and camera.errors == 0
             assert camera.clips() and all(clip.stat().st_size > 0 for clip in camera.clips())
+            assert [s[1] for s in stream_signature(camera.clips()[0]) if s[0] == 'audio'] == expected
             assert (camera.worker.ctx.data_dir / 'timeline-index.sqlite3').exists()
     finally:
         unload(cameras, receiver, go2rtc, discard=True)
