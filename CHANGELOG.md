@@ -5,6 +5,7 @@
 - Deactivate a camera while keeping the archive. Test and reactivate it explicitly. Manage shared credential profiles centrally, retain individual overrides and review affected cameras.
 - Use five camera tabs to review the overview, connection, recording, camera features and advanced settings. Find the personal advanced live diagnostic option under Diagnostic settings.
 - [Limit concurrent clip finalization](docs/RECORDER-RC1.md) and measure pending work and publication delay during the capacity test. Repeat existing tests to obtain a current recommendation.
+- Update the camera helper to PyCryptodome 4.8.1 for the [CFFI shutdown fix](https://www.pycryptodome.org/src/changelog). Reject invalid local login records and keep private camera error replies out of diagnostics.
 - Cancel stalled network archive reads on disconnect or access revocation. Reject a range export if a selected recording is missing or corrupt.
 
 ## Akealens 1.0.0 - Build 26Q4.1-beta.15
