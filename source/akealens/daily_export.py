@@ -157,7 +157,7 @@ class Exports:
             threading.Thread(target=self.run, args=(jid, clips, work, index), daemon=True, name='daily-export').start()
             return jid
 
-    def prepare(self, clip, target, day, index, validating):
+    def prepare(self, clip, target, day, index, validating, check_cancelled=None):
         try:
             with self.lifecycle_lock:
                 if not clip.matches():
@@ -168,7 +168,13 @@ class Exports:
                     if target.is_symlink() or media_identity(target.stat()) != clip.identity:
                         return None
             if remote:
-                self.nas.stage(clip.path, target, self.reserve_bytes)
+                try:
+                    self.nas.stage(clip.path, target, self.reserve_bytes, check=check_cancelled)
+                except OSError as exc:
+                    if str(exc) in ('nas_full', 'nas_offline', 'nas_invalid', 'nas_auth'):
+                        code = 'export_staging' if str(exc) == 'nas_full' else str(exc)
+                        raise ExportError(code) from exc
+                    raise
             identity = media_identity(target.stat()) if remote else clip.identity
             with validation_lock:
                 try:
@@ -213,6 +219,8 @@ class Exports:
                     job['progress'] = {'phase': phase, 'percent': percent}
 
         def check_cancelled():
+            if time.monotonic() >= deadline:
+                raise ExportError('Zeitlimit für Tagesexport erreicht.')
             with self.lock:
                 if self.jobs[jid].get('invalidated'):
                     raise ExportError('recording_export_changed')
@@ -236,8 +244,9 @@ class Exports:
         def prepare(clip, target):
             nonlocal estimated, previous, overlap, cuts, duplicates, extra
             check_cancelled()
-            result = self.prepare(clip, target, clip.path.parent.name[-10:], index, validating)
-            if not result and clip.whole_event:
+            result = self.prepare(clip, target, clip.path.parent.name[-10:], index, validating, check_cancelled)
+            # A file that changed after selection cannot silently disappear from the range.
+            if not result and (clip.requested or clip.whole_event):
                 raise ExportError('recording_export_changed')
             if not result or not clip.requested:
                 return result

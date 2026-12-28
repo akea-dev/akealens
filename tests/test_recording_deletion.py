@@ -268,7 +268,8 @@ class RecordingDeletion(unittest.TestCase):
             marker.write_text(json.dumps(dict(identity=media_identity(self.b.stat()))))
             self.b.unlink()
             staged = []
-            def stage(path, target, reserve):
+            def stage(path, target, reserve, *, check):
+                check()
                 staged.append(path)
                 shutil.copyfile(source, target)
             self.app.extensions['akealens']['exports'].nas = SimpleNamespace(stage=stage)
