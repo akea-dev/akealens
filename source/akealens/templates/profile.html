@@ -4,7 +4,7 @@
 {% block content %}
 <div class="nvr-page">
 {% from 'setting_help.html' import info with context %}
-<p class="page-intro">{{ current_user().display_name }} · {{ t(current_user().role) }}</p>
+<p class="page-intro">{{ current_user().display_name }} · {{ role_names()[current_user().role] if current_user().role not in ('admin','user') else t(current_user().role) }}</p>
 <div class="card app-card"><h2 class="h5">{{ t('personal_preferences') }}</h2>
 <form method="post" action="{{ url_for('profile_save') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <div class="form-group"><div class="setting-help-row"><label for="profile-lang">{{ t('Language') }}</label>{{ info('language', t('Language')) }}</div><select id="profile-lang" name="language" class="form-control">{% for code,label in ui_languages %}<option value="{{ code }}" {% if ui_language()==code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>

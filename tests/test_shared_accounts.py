@@ -3,7 +3,6 @@ import ast
 import sys
 import tempfile
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'source'))
@@ -59,7 +58,7 @@ class SharedTests(unittest.TestCase):
         self.assertEqual(db.preferences(a)['language'],'de');self.assertEqual(db.preferences(b)['language'],'th');self.assertEqual(db.preferences(b)['quality'],'sd')
         auth=db.user_by_id(b)['auth_version'];db.change_password(b,'new');self.assertNotEqual(auth,db.user_by_id(b)['auth_version'])
         db.manage_user(b,role='admin');db.manage_user(a,role='user');self.assertEqual(db.user_by_id(a)['role'],'user')
-    def test_camera_exclusions_survive_rename_and_prevent_concurrent_last_revocation(self):
+    def test_role_exclusions_persist_across_camera_and_account_changes(self):
         db = Database(':memory:')
         self.addCleanup(db.close)
         db.migrate()
@@ -68,16 +67,8 @@ class SharedTests(unittest.TestCase):
         first, second = [db.add_camera(0, name, '192.168.1.4', 554, 2020, 'stream1', 'u', 'p')
                          for name in ('First', 'Second')]
 
-        def exclude(camera):
-            try:
-                return bool(db.update_camera_permissions({(owner, camera): False}))
-            except ValueError:
-                return False
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            self.assertEqual(sum(pool.map(exclude, (first, second))), 1)
-        kept = db.cameras_for_user(owner)[0]['id']
-        blocked = second if kept == first else first
+        db.save_role('user', 'user', {f'local.{first}': []})
+        kept, blocked = second, first
         db.set_camera_status(blocked, name='Renamed')
         self.assertIsNone(db.camera_for_user(owner, blocked))
         self.assertEqual([r['id'] for r in db.users_losing_last_camera(kept)], [owner])
@@ -85,16 +76,15 @@ class SharedTests(unittest.TestCase):
         self.assertFalse(db.cameras_for_user(owner))
         new = db.add_camera(0, 'New', '192.168.1.5', 554, 2020, 'stream1', 'u', 'p')
         self.assertEqual([r['id'] for r in db.cameras_for_user(owner)], [new])
-        with self.assertRaises(PermissionError):
-            db.update_camera_permissions({(admin, new): False})
+        with self.assertRaises(ValueError):
+            db.save_role('admin', 'admin', {f'local.{new}': []})
         db.manage_user(owner, role='admin')
-        self.assertFalse(db.permission_rows())
         self.assertEqual(len(db.cameras_for_user(owner)), 2)
         db.manage_user(owner, role='user')
-        self.assertIsNotNone(db.camera_for_user(owner, blocked))
-        db.update_camera_permissions({(owner, blocked): False})
+        self.assertIsNone(db.camera_for_user(owner, blocked))
         db.manage_user(owner, delete=True)
-        self.assertFalse(db.permission_rows())
+        replacement = db.add_user('local', 'owner', 'Owner', 'user')
+        self.assertIsNone(db.camera_for_user(replacement, blocked))
 
     def test_admin_route_decorators(self):
         root=Path(__file__).resolve().parents[1]/'source'/'akealens'

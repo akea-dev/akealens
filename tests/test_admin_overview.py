@@ -168,23 +168,60 @@ class AdminOverview(unittest.TestCase):
         self.state['probe'].assert_not_called()
         self.state['tapo_control'].assert_not_called()
 
-    def test_camera_permissions_from_both_admin_views(self):
+    def role_form(self, role='user', operation='save', **extra):
+        page = self.admin.get('/settings/roles?role=' + role)
+        self.assertEqual(page.status_code, 200)
+        revision = re.search('name="revision" value="([a-f0-9]+)"', page.text).group(1)
+        return dict(csrf_token='test', admin_confirm_password='admin-fixture', role=role,
+                    operation=operation, revision=revision, **extra)
+
+    def test_disabled_camera_rejects_control_before_connection(self):
+        with patch('akealens.live.move_camera') as move:
+            url = f'/cameras/{self.cid}/live/ptz'
+            self.assertEqual(self.viewer.post(url, data=dict(csrf_token='test', direction='up')).status_code, 404)
+            move.assert_not_called()
+
+    def test_account_mutation_rechecks_admin_after_password(self):
+        def concurrent_revocation(*args):
+            self.db.revoke_login_sessions(self.admin_id)
+            return True
+
+        with patch('akealens.admin.verify_password', side_effect=concurrent_revocation):
+            response = self.admin.post(f'/admin/users/{self.viewer_id}/role',
+                                       data=dict(csrf_token='test', role='admin', admin_confirm_password='fixture'))
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.db.user_by_id(self.viewer_id)['role'], 'user')
+
+    def test_role_additions_and_rename_keep_other_media_running(self):
+        role, _, _ = self.db.save_role(None, 'Archive', {'local.1':['archive']})
+        self.db.manage_user(self.viewer_id, role=role)
+        with self.viewer.session_transaction() as sess:
+            authenticate_fixture(self.db, sess, self.viewer_id)
+            sid = sess['sid']
+        lease = self.db.open_media_access(self.viewer_id, self.cid, sid)
+        self.addCleanup(self.db.close_media_access, lease)
+        with patch.dict(self.state, revoke_webrtc=Mock()), patch.object(self.state['exports'], 'invalidate') as exports:
+            form = self.role_form(role, name='More', **{'camera-local.1':['archive','live']})
+            self.admin.post('/settings/roles', data=form)
+            self.assertTrue(lease.allowed())
+            self.state['revoke_webrtc'].assert_not_called()
+            exports.assert_not_called()
+        self.assertEqual(self.viewer.get('/api/timeline/1').json['camera']['grants'], ['archive','live'])
+
+    def test_camera_permissions_from_role_editor(self):
         cid = self.cid
         other = self.db.add_camera(0, 'Second lens', '192.168.1.5', 554, 2020, 'stream1', 'u', 'p')
-        form = {'csrf_token': 'test', 'admin_confirm_password': 'admin-fixture'}
-        selected_user = f'/settings/users?selected={self.viewer_id}'
-        user_form = f'/admin/users/{self.viewer_id}/camera-permissions'
-        camera_form = f'/admin/cameras/{cid}/user-permissions'
-        self.assertIn('Second lens', self.admin.get(selected_user).get_data(as_text=True))
-        self.assertIn('User permissions', self.admin.get(f'/cameras/{cid}').get_data(as_text=True))
-        self.assertEqual(self.viewer.post(user_form, data={**form, 'allow_all': '1'}).status_code, 403)
-        self.assertEqual(self.admin.post(user_form, data={'allow_all': '1'}).status_code, 400)
-
-        change = {'shown': [str(cid), str(other)], 'previously_allowed': [str(cid), str(other)],
-                  'allowed': str(other)}
-        self.admin.post(user_form, data={**form, **change, 'admin_confirm_password': 'wrong'})
+        user_form = '/settings/roles'
+        self.assertIn('Second lens', self.admin.get(user_form).text)
+        self.assertIn(user_form, self.admin.get(f'/cameras/{cid}').text)
+        self.assertIn(user_form, self.admin.get('/settings/users').text)
+        self.assertEqual(self.viewer.get(user_form).status_code, 403)
+        form = self.role_form(**{f'camera-local.{other}': ['live', 'archive']})
+        self.assertEqual(self.viewer.post(user_form, data=form).status_code, 403)
+        self.assertEqual(self.admin.post(user_form, data={'operation': 'reset'}).status_code, 400)
+        self.admin.post(user_form, data={**form, 'admin_confirm_password': 'wrong'})
         self.assertIsNotNone(self.db.camera_for_user(self.viewer_id, cid))
-        self.admin.post(user_form, data={**form, **change})
+        self.admin.post(user_form, data=form)
         for path in ('/', '/?view=list', '/profile'):
             self.assertNotIn('Camera with a long name', self.viewer.get(path).get_data(as_text=True))
         for path in (f'/api/timeline/{cid}', f'/api/timeline/{cid}/preview/2026-12-12/sample.mp4',
@@ -195,16 +232,104 @@ class AdminOverview(unittest.TestCase):
                      f'/cameras/{cid}/live/ptz'):
             self.assertEqual(self.viewer.post(path, data=form).status_code, 404, path)
         self.assertEqual(self.viewer.get(f'/cameras/{cid}/info').status_code, 403)
-        self.assertIn('value="' + str(self.viewer_id) + '"', self.admin.get(f'/cameras/{cid}').get_data(as_text=True))
-        self.admin.post(f'/admin/cameras/{other}/user-permissions',
-                        data={**form, 'shown': self.viewer_id, 'previously_allowed': self.viewer_id})
         self.assertIsNotNone(self.db.camera_for_user(self.viewer_id, other))
-        self.admin.post(camera_form, data={**form, 'shown': self.viewer_id, 'allowed': self.viewer_id})
+        self.admin.post(user_form, data=self.role_form(operation='reset'))
         self.assertIsNotNone(self.db.camera_for_user(self.viewer_id, cid))
-        self.assertEqual(self.admin.post(f'/admin/users/{self.admin_id}/camera-permissions',
-                                         data={**form, 'allow_all': '1'}).status_code, 403)
-        self.assertEqual(self.admin.post(camera_form,
-                                         data={**form, 'shown': self.admin_id, 'allowed': self.admin_id}).status_code, 403)
+        for role in ('user', 'admin'):
+            self.assertEqual(self.admin.post(user_form, data={**form, 'role': role,
+                                                             'operation': 'delete'}).status_code, 400)
+
+    def test_create_edit_duplicate_reassign_and_delete_role(self):
+        url = '/settings/roles'
+        key = f'camera-local.{self.cid}'
+        self.assertEqual(self.admin.get(url + '?role=new').text.split('data-rights>')[1].count('checked'), 5)
+        new = self.role_form('new', name='Lobby', **{key: ['live', 'export']})
+        self.admin.post(url, data=new)
+        role = next(key for key, name in self.db.role_names().items() if name == 'Lobby')
+        self.assertEqual(self.db.rights(role, self.cid), ('live',))
+        self.admin.post(url, data=self.role_form(role, 'copy', name='Visitors', **{key: ['live']}))
+        self.assertIn('Visitors', self.db.role_names().values())
+        assigning = dict(role=role, admin_confirm_password='admin-fixture', csrf_token='test')
+        self.admin.post(f'/admin/users/{self.admin_id}/role', data=assigning)
+        self.assertEqual(self.db.user_by_id(self.admin_id)['role'], 'admin')
+        self.admin.post(f'/admin/users/{self.viewer_id}/role', data=assigning)
+        self.assertIn('viewer', self.admin.get(url+'?role='+role).text)
+        self.assertEqual(self.viewer.get('/').status_code, 302)
+        self.admin.post(url, data=self.role_form(role, 'delete'))
+        self.assertIn(role, self.db.role_names())
+        self.admin.post(url, data=self.role_form(role, name='Archive', **{key: ['archive']}))
+        self.assertEqual(self.db.role_names()[role], 'Archive')
+        self.assertEqual(self.db.rights(role, self.cid), ('archive',))
+        self.admin.post(f'/admin/users/{self.viewer_id}/role', data={**assigning, 'role': 'user'})
+        self.admin.post(url, data=self.role_form(role, 'delete'))
+        self.assertNotIn(role, self.db.role_names())
+
+    def test_live_only_and_archive_only_during_current_session(self):
+        cid = self.cid
+        key = f'camera-local.{cid}'
+        form = self.role_form(**{key:['live']})
+        self.admin.post('/settings/roles', data=form)
+        self.assertEqual(self.viewer.get(f'/api/timeline/{cid}').json['events'], [])
+        self.assertEqual(self.viewer.get('/?view=list&camera='+str(cid)).status_code, 404)
+        self.assertEqual(self.viewer.post(f'/cameras/{cid}/live/ptz', data=form).status_code, 404)
+        self.assertEqual(self.viewer.post(f'/cameras/{cid}/webrtc', data={**form, 'quality':'talk'}).status_code, 404)
+        with self.viewer.session_transaction() as sess:
+            sid = sess['sid']
+        self.assertTrue(self.db.hls_allowed(self.viewer_id, cid, sid))
+        self.admin.post('/settings/roles', data=self.role_form(**{key:['archive']}))
+        self.assertFalse(self.db.hls_allowed(self.viewer_id, cid, sid))
+        self.admin.post('/settings/roles', data=form)  # stale editor must not restore live
+        self.assertEqual(self.viewer.get(f'/cameras/{cid}/live').status_code, 404)
+        self.assertEqual(self.viewer.get('/?view=list&camera='+str(cid)).status_code, 200)
+        self.assertEqual(self.viewer.post(f'/api/export/{cid}', data=form).status_code, 404)
+        other = self.db.add_camera(0, 'Other', 'localhost', 554, 2020, 'stream1', 'u', 'p')
+        self.assertTrue(self.db.camera_for_user(self.viewer_id, other, 'ptz'))
+
+    def test_role_and_share_matrix_mobile_desktop(self):
+        from playwright.sync_api import sync_playwright
+        from threading import Thread
+        from werkzeug.serving import make_server
+
+        self.db.add_camera(0, 'Second lens', 'localhost', 554, 2020, 'stream1', 'u', 'p')
+        server = make_server('127.0.0.1', 0, self.app, threaded=True)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        origin = f'http://127.0.0.1:{server.server_port}'
+        cookie = self.app.config["SESSION_COOKIE_NAME"]
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'), args=['--no-sandbox'])
+            page = browser.new_page(has_touch=True, is_mobile=True)
+            page.set_default_timeout(5000)
+            page.context.add_cookies([dict(name=cookie, value=self.admin.get_cookie(cookie).value, url=origin)])
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            for lang in LANGUAGES:
+                self.db.save_preferences(self.admin_id, language=lang)
+                for path in ('/settings/roles?role=new', '/settings/federation'):
+                    with self.subTest(lang=lang, path=path):
+                        page.goto(origin + path)
+                        self.assertEqual(page.locator('html').get_attribute('lang'), lang)
+                        for width in (1280, 768, 320):
+                            page.set_viewport_size(dict(width=width, height=720))
+                            self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
+                        all_rights = page.locator('[data-bulk=all]')
+                        if not all_rights.is_checked():
+                            all_rights.tap()
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 10)
+                        page.locator('[data-bulk=function][value=live]').press('Space')
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 4)
+                        self.assertTrue(all_rights.evaluate('el=>el.indeterminate'))
+                        page.locator('[data-right][value=talk]').first.tap()
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 6)
+                        page.locator('[data-bulk=site]').tap()
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 10)
+                        page.locator('[data-bulk=camera]').first.tap()
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 5)
+                        page.locator('[data-right][value=export]').first.tap()
+                        self.assertEqual(page.locator('[data-right]:checked').count(), 7)
+            self.assertFalse(errors)
+            browser.close()
 
     def test_hls_profile_admin_form_and_live_label(self):
         settings = self.state['settings']
@@ -245,7 +370,7 @@ class AdminOverview(unittest.TestCase):
                 self.assertEqual(self.viewer.get(url).status_code,200)
             self.assertEqual(lookup.call_count,3)
             def revoke(*args):
-                db.update_camera_permissions({(self.viewer_id,self.cid):False})
+                db.save_role('user', 'user', {f'local.{self.cid}': []})
                 return b'video',200
             read.side_effect=revoke
             self.assertEqual(self.viewer.get(url).status_code,404)
@@ -278,7 +403,7 @@ class AdminOverview(unittest.TestCase):
             self.assertEqual(self.admin.post(url, data={'csrf_token':'test'}).status_code, 409)
             start.assert_not_called()
             self.db.add_camera(0, 'Second', '192.168.1.98', 554, 2020, 'stream1', 'u', 'p')
-            self.db.update_camera_permissions({(self.viewer_id, self.cid): False})
+            self.db.save_role('user', 'user', {f'local.{self.cid}': []})
             self.assertEqual(self.viewer.post(url, data={'csrf_token':'test'}).status_code, 404)
             start.assert_not_called()
 
@@ -407,7 +532,7 @@ class AdminOverview(unittest.TestCase):
     def test_new_camera_access_before_activation(self):
         db = self.db
         other = db.add_camera(0, 'Other', 'localhost', 554, 2020, 'stream1', 'u', 'p')
-        db.update_camera_permissions({(self.viewer_id, self.cid): False})
+        db.save_role('user', 'user', {f'local.{self.cid}': []})
         self.assertIsNone(db.camera_for_user(self.viewer_id, self.cid))
         for lang in LANGUAGES:
             self.db.save_preferences(self.admin_id, language=lang)

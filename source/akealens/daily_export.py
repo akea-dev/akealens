@@ -351,7 +351,7 @@ def register(app):
     state['exports'] = manager
 
     def camera_for(cid):
-        camera = db.camera_for_user(app.current_user()['id'], cid)
+        camera = db.camera_for_user(app.current_user()['id'], cid, 'export')
         if camera is None or db.camera_deletion(cid):
             abort(404)
         return camera

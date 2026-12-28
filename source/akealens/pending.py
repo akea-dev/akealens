@@ -6,7 +6,7 @@ match a strict pattern, a link is never followed, and every request checks authe
 import re
 import time
 
-from flask import Response, abort
+from flask import Response, abort, request
 
 from .cameras import camera_data_dir
 from .media import recording_response
@@ -71,7 +71,8 @@ def register(app):
         return result() if callable(result) and not isinstance(result, Response) else result
 
     def pending_locked(camera_id, day, name):
-        camera = db.camera_for_user(app.current_user()['id'], camera_id)
+        camera = db.camera_for_user(app.current_user()['id'], camera_id,
+                                    'export' if request.args.get('download') == '1' else 'archive')
         if camera is None or db.camera_deletion(camera_id):
             abort(404)
         if not DAY_DIR_RE.fullmatch(day) or not CLIP_RE.fullmatch(name):

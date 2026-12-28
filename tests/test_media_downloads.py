@@ -132,7 +132,7 @@ class MediaTests(unittest.TestCase):
                             elif cause == 'edit':
                                 self.db.set_camera_status(self.cid, stream='stream2')
                             elif cause == 'permission':
-                                self.db.update_camera_permissions({(self.uid, self.cid): False})
+                                self.db.save_role('user', 'user', {f'local.{self.cid}': []})
                             elif cause == 'logout':
                                 app.revoke_session(self.uid, sid)
                             else:
@@ -144,7 +144,7 @@ class MediaTests(unittest.TestCase):
                             resume.set()
                         self.assertNotEqual(pending.result(timeout=3), 200)
                         self.assertFalse(any(k[1] == self.cid for k in gateway.viewers))
-                        self.db.update_camera_permissions({(self.uid, self.cid): True})
+                        self.db.save_role('user', 'user', {})
 
     def test_webrtc_session_revocation(self):
         from akealens.gateway import Gateway
@@ -200,21 +200,20 @@ class MediaTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 200)
                     iterator = iter(response.response)
                     self.assertLess(len(next(iterator)), 100_000)
-                    self.db.update_camera_permissions({(self.uid, self.cid): False})
+                    self.db.save_role('user', 'user', {f'local.{self.cid}': []})
                     self.assertEqual(list(iterator), [])
                 self.assertEqual(self.client.get(url).status_code, 404)
-                self.db.update_camera_permissions({}, allow_all=self.uid)
+                self.db.save_role('user', 'user', {})
 
     def test_media_authorization_query_count_is_independent_of_range_length(self):
         self.path.write_bytes(b'x' * 1_048_576)
         with patch.object(self.db, 'camera_session_expiry', wraps=self.db.camera_session_expiry) as access:
             for end in (8191, 1_048_575):
                 with self.subTest(end=end):
-                    access.reset_mock()
                     with self.client.get(self.media, headers={'Range': f'bytes=0-{end}'}, buffered=False) as response:
                         self.assertEqual(response.status_code, 206)
                         self.assertEqual(sum(map(len, response.response)), end + 1)
-                    access.assert_called_once()
+                    access.assert_called_once()  # shared across both ranges, never per block
                     self.assertFalse(self.db._media_access)
             for method, headers, status in (
                 ('HEAD', {}, 200),
@@ -294,7 +293,7 @@ class MediaTests(unittest.TestCase):
 
         def revoke():
             attempting.set()
-            return self.db.update_camera_permissions({(self.uid, self.cid): False})
+            return self.db.save_role('user', 'user', {f'local.{self.cid}': []})
 
         with ThreadPoolExecutor(max_workers=2) as pool, patch.object(self.db, 'camera_session_expiry', authorize):
             opening = pool.submit(self.db.open_media_access, self.uid, self.cid, sid)
@@ -305,7 +304,7 @@ class MediaTests(unittest.TestCase):
             finally:
                 unblock.set()
             access = opening.result(timeout=3)
-            self.assertEqual(removing.result(timeout=3), {(self.uid, self.cid)})
+            self.assertEqual(removing.result(timeout=3)[:2], ('user', [self.uid]))
             self.assertIsNotNone(access)
             self.assertFalse(access.allowed())
             self.db.close_media_access(access)

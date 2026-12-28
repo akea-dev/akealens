@@ -346,7 +346,7 @@ document.addEventListener('DOMContentLoaded', () => {
     },remoteAccess?Math.max(1000,retryAt-performance.now()):Math.max(lanProbePending?1000:60000,lanRetryAt-performance.now()));
   }
   const selection = () => $('camera').selectedOptions[0].dataset;
-  const permitted = key => !selection().site || selection().grants.split(' ').includes(key);
+  const permitted = key => !selection().grants || selection().grants.split(' ').includes(key);
   let localQuality=$('quality').value;
   function cameraTools(){
     const selected=selection();
@@ -355,7 +355,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('ptz-toggle').hidden=!permitted('ptz');
     $('download').dataset.restricted=permitted('export')?'0':'1';
     const panel=$('export')?.closest('.nvr-export');
-    if(panel)panel.hidden=selected.site?!permitted('export'):panel.dataset.local==='0';
+    if(panel)panel.hidden=!permitted('export') || (!selected.site && panel.dataset.local==='0');
     for(const area of root.querySelectorAll('[data-archive-panel]'))area.hidden=!permitted('archive');
     $('quality').disabled=!permitted('live');
     $('live').disabled=!permitted('live');
@@ -1145,7 +1145,7 @@ document.addEventListener('DOMContentLoaded', () => {
     original.removeAttribute('href');
     link.onclick=null;
     if(link.dataset.restricted==='1'){link.hidden=true;link.removeAttribute('href');return;}
-    link.href=mov?e.url+'?compatible=1&download=1':e.url;
+    link.href=mov?e.url+'?compatible=1&download=1':e.url+'?download=1';
     link.hidden=false;
     link.removeAttribute('aria-disabled');
     link.removeAttribute('tabindex');
@@ -1421,7 +1421,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if($('files')){
       if(!selection().site)$('files').href='/?'+new URLSearchParams({view:'list',camera:$('camera').value,day:data.day});
-      $('files').hidden=!!selection().site;
+      $('files').hidden=!!selection().site || !permitted('archive');
     }
     $('date-title').textContent=localDate(data.day)+(selection().site?' · '+data.timezone:'');$('date').value=data.day;
     if(newDay){customSpan=null;manualWindow=false;cancelGesture();month=dateObj(data.day.slice(0,7)+'-01');cursor=data.events.length?Math.max(data.start,data.events[0].start):data.day===data.today?clip(data.now,data.start,data.end):data.start;hours=Number(document.getElementById('timeline-app').dataset.zoom)||24;setWindow(cursor-span()/2);$('time').textContent=mode==='live'?window.akealensT('LIVE'):time(cursor);setZoomButtons();if(mode==='archive')message(data.events.length?window.akealensT('Klicke auf die Zeitachse oder ein Ereignis.'):data.indexing?window.akealensT('Aufnahmen werden indiziert.'):window.akealensT('Noch keine Aufnahmen an diesem Tag.'));}
@@ -1443,6 +1443,12 @@ document.addEventListener('DOMContentLoaded', () => {
       const known=!force && data?.revision ? (url.includes('?')?'&':'?')+'known='+encodeURIComponent(data.revision) : '';
       const r=await fetch(url+known,{credentials:'same-origin',cache:'no-store',signal:active.signal});
       if(token!==requestToken)return;
+      if(r.status===404&&!selection().site){
+        liveWanted=false;stopLive();stopPlayer();clearCamera();
+        placeholder(window.akealensT('Aktualisierung fehlgeschlagen'),'');
+        message(window.akealensT('Archiv nicht erreichbar. Bitte aktualisieren.'));
+        return;
+      }
       if(r.redirected||r.status===401||r.status===403){
         liveWanted=false;stopLive();stopPlayer();
         if(!r.redirected&&r.status===403&&selection().site){
@@ -1453,6 +1459,14 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       if(!r.ok)throw Error('HTTP');const fresh=await r.json();if(token!==requestToken)return;
+      if(!selection().site && Array.isArray(fresh.camera.grants)){
+        const grants=fresh.camera.grants.join(' ');
+        if(selection().grants!==grants){
+          selection().grants=grants;
+          $('camera').dispatchEvent(new Event('change'));
+          return;
+        }
+      }
       if(typeof fresh.camera.enabled==='boolean'){
         $('camera').selectedOptions[0].dataset.enabled=fresh.camera.enabled?'1':'0';
       }

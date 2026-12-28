@@ -23,10 +23,10 @@ from .federation_transport import (
     read_json,
     send,
 )
+from .roles import ACTIONS, BUILTINS, actions as _actions
 from .timeline import archive_zone
 
 CONFIG = "federation_v1"
-ACTIONS = ("live", "talk", "ptz", "archive", "export")
 LIMIT = 12
 POLL = 30
 TTL = 75
@@ -36,15 +36,6 @@ def _name(value):
     if not isinstance(value, str) or not 0 < len(value.strip()) <= 64 or not value.isprintable():
         raise ValueError("invalid name")
     return value.strip()
-
-
-def _actions(requested):
-    selected = set(requested).intersection(ACTIONS)
-    if "archive" not in selected:
-        selected.discard("export")
-    if "live" not in selected:
-        selected.difference_update(("talk", "ptz"))
-    return sorted(selected)
 
 
 def _scope(action):
@@ -406,19 +397,16 @@ class Federation:
     def _grants(self, user, peer, camera):
         if not user or not user["active"] or not camera:
             return []
-        if user["role"] == "admin":
-            return camera["grants"]
-        assigned = peer["grants"].get(_actor(user), {}).get(str(camera["id"]), ())
+        assigned = self.db.rights(user["role"], camera["id"], peer["site"])
         return _actions(set(assigned).intersection(camera["grants"]))
 
     def _visible_sites(self, user):
         if not user or not user["active"]:
             return {}
-        return {
-            site: peer
-            for site, peer in self.config["out"].items()
-            if user["role"] == "admin" or peer["grants"].get(_actor(user))
-        }
+        if user["role"] in BUILTINS:
+            return self.config["out"]
+        sites = {key.partition(".")[0] for key, rights in self.db.role_policy(user["role"]).items() if rights}
+        return {site: peer for site, peer in self.config["out"].items() if site in sites}
 
     def inventory_state(self, uid):
         """Collect the visible cameras and refresh state in a single snapshot.
@@ -440,17 +428,19 @@ class Federation:
     def inventory(self, uid):
         return self.inventory_state(uid)[0]
 
-    def allowed(self, uid, site, cid, action):
+    def allowed(self, uid, site, cid, action, *, user=None):
         peer = self.config["out"].get(site)
+        if user and user["id"] != uid:
+            return False
         return bool(
             peer
             and _scope(action)
-            in self._grants(self.db.user_by_id(uid), peer, self._snapshot(peer).get(cid))
+            in self._grants(user or self.db.user_by_id(uid), peer, self._snapshot(peer).get(cid))
         )
 
-    def authorize(self, uid, site, cid, action):
+    def authorize(self, uid, site, cid, action, *, user=None):
         peer = self.config["out"].get(site)
-        if not peer or not self.allowed(uid, site, cid, action):
+        if not peer or not self.allowed(uid, site, cid, action, user=user):
             abort(403)
         return peer
 
@@ -542,14 +532,13 @@ def register(app):
         code = None
         review = None
         error = None
-        users = [u for u in fed.db.list_users() if u["role"] == "user" and u["active"]]
         cameras = fed.db.permission_cameras()
 
-        def grants(rows, prefix=""):
+        def grants(rows):
             result = {}
             for row in rows:
                 cid = str(row["id"])
-                actions = _actions(request.form.getlist(f"{prefix}camera-{cid}"))
+                actions = _actions(request.form.getlist(f"camera-{cid}"))
                 if actions:
                     result[cid] = actions
             return result
@@ -582,19 +571,6 @@ def register(app):
                         elif op == "share":
                             peer = fed.config["in"][site]
                             fed.change("in", site, dict(peer, grants=grants(cameras)))
-                        elif op == "users":
-                            peer = fed.config["out"][site]
-                            inventory = fed._snapshot(peer)
-                            if not inventory:
-                                abort(409)
-                            assignments = {}
-                            for user in users:
-                                requested = grants(inventory.values(), f"u{user['id']}-")
-                                assignments[_actor(user)] = {
-                                    key: _actions(set(inventory[int(key)]["grants"]).intersection(value))
-                                    for key, value in requested.items()
-                                }
-                            fed.change("out", site, dict(peer, grants=assignments))
                         else:
                             abort(400)
                 if not code and not review:
@@ -607,10 +583,8 @@ def register(app):
             "federation.html",
             fed=fed,
             snapshots=fed.snapshots.copy(),
-            users=users,
             rows=cameras,
             actions=ACTIONS,
-            actor=_actor,
             code=code,
             review=review,
             f=labels(),

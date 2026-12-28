@@ -319,7 +319,7 @@ class TimelinePublication(unittest.TestCase):
         self.assertEqual(updated['provisional'], [{'id': event_id, 'start': stamp-2, 'end': stamp+3,
                                                    'status': 'recording'}])
         self.assertEqual(self.timeline(self.viewer, other)['provisional'], [])
-        self.db.update_camera_permissions({(self.viewer, cid): False})
+        self.db.save_role('user', 'user', {f'local.{cid}': []})
         restricted = self.client(self.viewer).get(url)
         self.assertEqual(restricted.status_code, 404)
 

@@ -130,6 +130,7 @@ def register(app, fed):
             )
             payload = response.get_json()
             payload["camera"]["offline_ids"] = []
+            payload["camera"].pop("grants", None)
             payload.pop("remote_access", None)
             for item in payload.get("events", []) + payload.get("unplaced", []):
                 item.pop("action_url", None)
@@ -212,17 +213,15 @@ def register(app, fed):
 
     def access(site, cid, action, download=False):
         uid = app.current_user()["id"]
-        peer = fed.authorize(uid, site, cid, action)
+        peer = fed.authorize(uid, site, cid, action, user=app.current_user())
         sid = session["sid"]
-        token = hashlib.sha256(session["session_token"].encode()).hexdigest()
 
         def allowed():
-            login = fed.db.authenticate_session(sid, token, time.time())
+            viewer = fed.db.viewer_session(uid, sid)
             return (
-                login
-                and login[0]["id"] == uid
-                and fed.allowed(uid, site, cid, action)
-                and (not download or fed.allowed(uid, site, cid, "export"))
+                viewer
+                and fed.allowed(uid, site, cid, action, user=viewer)
+                and (not download or fed.allowed(uid, site, cid, "export", user=viewer))
                 and fed.config["out"].get(site, {}).get("auth") == peer["auth"]
             )
 

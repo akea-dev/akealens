@@ -1,4 +1,5 @@
 """Public SQLite baseline and atomic update contract."""
+import json
 import sqlite3
 import tempfile
 from contextlib import closing
@@ -36,12 +37,48 @@ class SchemaTests(unittest.TestCase):
             'users': {'auth_version'},
             'cameras': {'ptz_inverted', 'inherit_local', 'inherit_tapo'},
             'account_preferences': {'play_audio'},
+            'camera_roles': {'role', 'name', 'policy'},
             'detection_windows': {'epoch', 'episode', 'interruption'},
             'detection_events': {'epoch', 'receipt_mono', 'operation', 'derived', 'point'},
             'integrity_periods': {'camera', 'checkpoint', 'media_resumed'},
             'detection_motion_state': {'due'},
         }.items():
             self.assertLessEqual(fields, {r[1] for r in self.conn.execute(f'PRAGMA table_info({table})')})
+
+    def test_role_upgrade_preserves_per_account_permissions_and_offline_sites(self):
+        with patch.object(db, "SCHEMA_VERSION", 21):
+            self.store.migrate()
+        admin = self.store.add_user("local", "a", "Admin", "admin")
+        visitor = self.store.add_user("local", "v", "Visitor", "user")
+        other = self.store.add_user("local", "o", "Other", "user")
+        local = self.store.add_camera(0, "West", "localhost", 554, 2020, "stream1", "u", "p")
+        self.store._run("INSERT INTO user_camera_exclusions VALUES (?,?)", (visitor, local))
+        actor = f"{visitor}@{self.store.user_by_id(visitor)['created_at']}"
+        site = "a" * 32
+        config = {"out": {site: {"grants": {actor: {"1": ["live", "ptz"]}}}}}
+        self.store._run("INSERT INTO application_meta VALUES ('federation_v1',?)", (json.dumps(config),))
+        self.store.migrate()
+        self.store.migrate()
+        self.assertEqual(self.store.user_by_id(admin)["role"], "admin")
+        role = self.store.user_by_id(visitor)["role"]
+        other_role = self.store.user_by_id(other)["role"]
+        self.assertFalse(self.store.rights(role, local))
+        self.assertEqual(self.store.rights(role, 1, site), ("live", "ptz"))
+        self.assertFalse(self.store.rights(other_role, 1, site))
+        self.assertIn("archive", self.store.rights(other_role, local))
+        self.assertFalse(self.store.rights(other_role, local + 1))
+        self.assertIn("ptz", self.store.rights("user", local + 1))
+        self.assertFalse(self.store._one("SELECT 1 FROM sqlite_master WHERE name='user_camera_exclusions'"))
+        self.assertFalse(self.store._all("PRAGMA foreign_key_check"))
+
+    def test_malformed_federation_data_rolls_back_role_upgrade(self):
+        with patch.object(db, "SCHEMA_VERSION", 23):
+            self.store.migrate()
+        self.store._run("INSERT INTO application_meta VALUES ('federation_v1','invalid')")
+        with self.assertRaises(ValueError):
+            self.store.migrate()
+        self.assertEqual(self.versions(), [23])
+        self.assertFalse(self.store._one("SELECT 1 FROM sqlite_master WHERE name='camera_roles'"))
 
     def test_failed_write_and_caller_owned_transaction(self):
         for upgrade in (False, True):

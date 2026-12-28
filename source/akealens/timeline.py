@@ -366,9 +366,9 @@ def register(app):
                     snapshots.pop(key, None)
     state['invalidate_archive'] = invalidate
 
-    def local(camera_id):
+    def local(camera_id, action=None):
         user = app.current_user()
-        camera = db.camera_for_user(user['id'], camera_id)
+        camera = db.camera_for_user(user['id'], camera_id, action)
         if camera is None or db.camera_deletion(camera_id):
             abort(404)
         resolved = resolve(settings, db, vault, camera['user_id'])
@@ -390,7 +390,16 @@ def register(app):
             return timeline_data_locked(camera_id)
 
     def timeline_data_locked(camera_id, export_day=None):
-        camera, storage, index = local(camera_id)
+        camera, storage, index = local(camera_id, 'export' if export_day is not None else None)
+        if 'archive' not in camera['grants']:
+            today = date.today().isoformat()
+            start, end = day_bounds(today)
+            return reply(dict(day=today, today=today, now=time.time(), start=start, end=end,
+                              timezone=archive_zone(), events=[], days=[], indexing=0, errors=0,
+                              provisional=[], unplaced=[], revision='live-only',
+                              remote_access=state['turn_remote'](),
+                              camera=dict(id=camera_id, name=camera['name'], status=camera['status'],
+                                          enabled=bool(camera['enabled']), grants=camera['grants'], offline_ids=[])))
         try:
             day = date.fromisoformat(export_day or request.args.get('day') or date.today().isoformat())
             if not 1970 <= day.year <= 2100:
@@ -451,7 +460,7 @@ def register(app):
         if export_day is not None:
             return archive['events']
         supervisor = state.get('supervisor')
-        live = {'id': camera_id, 'name': camera['name'], 'status': camera['status'],
+        live = {'id': camera_id, 'name': camera['name'], 'status': camera['status'], 'grants': camera['grants'],
                 'enabled': bool(camera['enabled']),
                 'recorder': supervisor.recorder_status(camera_id) if supervisor else None,
                 'archive_state': getattr(supervisor, 'archive_status', lambda cid: 'waiting')(camera_id),
@@ -661,7 +670,7 @@ def register(app):
             return timeline_preview_locked(camera_id, day, name)
 
     def timeline_preview_locked(camera_id, day, name):
-        _, storage, index = local(camera_id)
+        _, storage, index = local(camera_id, 'archive')
         try:
             if date.fromisoformat(day).isoformat() != day or not NAME_RE.fullmatch(name):
                 abort(404)

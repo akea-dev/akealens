@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from 'manage_widgets.html' import action, permission_check, permission_submit with context %}
+{% from 'manage_widgets.html' import action with context %}
 {% from 'setting_help.html' import info with context %}
 {% block title %}{{ t('Users') }} · Akealens{% endblock %}
 {% macro passwords() %}
@@ -8,10 +8,10 @@
 {% endmacro %}
 {% macro role_field(current) %}
 <div class="setting-help-row setting-help-admin"><label>{{ t('Role') }}<select name="role" class="form-control">
-{% for role in ['user', 'admin'] %}<option value="{{ role }}"{% if role == current %} selected{% endif %}>{{ t(role) }}</option>{% endfor %}
+{% for role,name in names|default({'user':t('user'),'admin':t('admin')})|items %}<option value="{{ role }}"{% if role == current %} selected{% endif %}>{{ name }}</option>{% endfor %}
 </select></label>{{ info('role', t('Role')) }}</div>
 {% endmacro %}
-{% block page_title %}{{ t('Users') }}{% endblock %}
+{% block page_title %}{{ t('security') }}{% endblock %}
 {% block page_actions %}
 {% call action('add-user', t('add_account'), 'person_add', url_for('admin_create_user'), primary=true) %}
 <div class="setting-help-row setting-help-admin"><label>{{ t('Username') }}<input class="form-control" name="username" required maxlength="80" autocomplete="off"></label>{{ info('username', t('Username')) }}</div>
@@ -20,6 +20,10 @@
 {% endcall %}
 {% endblock %}
 {% block content %}
+<nav class="nvr-button-group" aria-label="{{ t('security') }}">
+  <a class="btn btn-primary btn-sm" aria-current="page" href="{{ url_for('admin') }}">{{ t('Users') }}</a>
+  <a class="btn btn-neutral btn-sm" href="{{ url_for('admin_roles') }}">{{ t('roles') }}</a>
+</nav>
 <section class="nvr-page users-page">
   {% if selected %}
   <div id="manage-detail" class="manage-detail">
@@ -27,7 +31,7 @@
       <div class="nvr-panel-heading">
         <h2>{{ selected.username }}{% if selected.display_name != selected.username %} · {{ selected.display_name }}{% endif %}</h2>
         <div class="nvr-button-group">
-          <span class="badge badge-idle">{{ t(selected.role) }}</span>
+          <span class="badge badge-idle">{{ names[selected.role] if names is defined else t(selected.role) }}</span>
           <span class="badge {{ 'badge-ok' if selected.active else 'badge-idle' }}">{{ t('active' if selected.active else 'deactivated') }}</span>
         </div>
       </div>
@@ -61,8 +65,8 @@
         <a class="manage-row" href="{{ url_for('admin', selected=user.id) }}"
            {% if selected and selected.id == user.id %}aria-current="page"{% endif %}>
           <span><strong>{{ user.username }}</strong>{% if user.display_name != user.username %}<small>{{ user.display_name }}</small>{% endif %}</span>
-          <span><small>{{ t(user.role) }} · {{ t('active' if user.active else 'deactivated') }}</small>
-            <small>{{ t('camera_permissions_all') if permission_counts[user.id] == permission_cameras|length else t('camera_permissions_count', allowed=permission_counts[user.id], total=permission_cameras|length) }}</small></span>
+          <span><small>{{ names[user.role] if names is defined else t(user.role) }} · {{ t('active' if user.active else 'deactivated') }}</small>
+          </span>
           {% if selected and selected.id == user.id %}<span class="mi user-selected" aria-hidden="true">check</span>{% endif %}
         </a>
       </li>
@@ -70,25 +74,7 @@
     </ul>
   </nav>
   {% if selected %}
-    <section class="card app-card" id="permissions">
-      <h2 class="h5">{{ t('camera_permissions') }}</h2>
-      <p>{{ t('camera_permissions_count', allowed=permission_counts[selected.id], total=permission_cameras|length) }}</p>
-      <p class="text-muted">{{ t('permissions_allowed_explanation') }} {{ t('camera_permissions_new') }}</p>
-      <form method="post" action="{{ url_for('admin_user_permissions', user_id=selected.id) }}" data-manage-last="{{ t('camera_permissions_last') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {% for camera in permission_cameras %}
-          {{ permission_check(camera.id, camera.name, selected.role == 'admin' or (selected.id, camera.id) not in excluded, selected.role == 'admin' or selected.origin != 'local') }}
-        {% else %}<p>{{ t('Keine Kamera vorhanden.') }}</p>{% endfor %}
-        {% if selected.role == 'user' and selected.origin == 'local' and permission_cameras %}
-          {{ permission_submit() }}
-        {% endif %}
-      </form>
-      {% if selected.role == 'user' and selected.origin == 'local' and permission_cameras %}
-        {% call action('allow-all', t('camera_permissions_allow_all'), 'checklist', url_for('admin_user_permissions', user_id=selected.id)) %}
-          <input type="hidden" name="allow_all" value="1">
-        {% endcall %}
-      {% endif %}
-    </section>
+  <p><a href="{{ url_for('admin_roles', role=selected.role) }}">{{ t('camera_permissions') }} · {{ names[selected.role] if names is defined else t(selected.role) }}</a></p>
   {% endif %}
 </section>
 <script src="{{ url_for('static', filename='manage.js') }}"></script>

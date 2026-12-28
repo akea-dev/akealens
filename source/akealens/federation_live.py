@@ -230,7 +230,7 @@ def register(app):
         if profile not in ("sd", "hd", "talk") or not validate_offer(offer, talk):
             abort(400)
         uid, sid = user["id"], session["sid"]
-        peer = fed.authorize(uid, site, camera_id, action)
+        peer = fed.authorize(uid, site, camera_id, action, user=user)
         gateway = state.get("gateway")
         if not gateway or not gateway.enabled:
             abort(503)
@@ -243,10 +243,11 @@ def register(app):
             name = bridge.source(gateway, peer, camera_id, profile)
 
             def check():
+                viewer = db.viewer_session(uid, sid)
                 return (
-                    fed.config["out"].get(site, {}).get("auth") == peer["auth"]
-                    and fed.allowed(uid, site, camera_id, action)
-                    and any(row["id"] == sid for row in db.login_sessions(uid, time.time()))
+                    viewer
+                    and fed.config["out"].get(site, {}).get("auth") == peer["auth"]
+                    and fed.allowed(uid, site, camera_id, action, user=viewer)
                 )
 
             answer = negotiate(gateway, name, offer, (uid, name, sid), check)

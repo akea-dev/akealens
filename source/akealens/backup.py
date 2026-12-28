@@ -213,6 +213,8 @@ def _check_db(path, vault, *, imported=False):
         _require(BASE_VERSION <= version[0] <= SCHEMA_VERSION, "backup_incompatible")
         # Disallow foreign schema objects before migration or the first write.
         _check_schema(c, version[0])
+        from .roles import validate_roles
+        _require(validate_roles(c, version[0]), "backup_incompatible")
         _require(c.execute("PRAGMA quick_check").fetchone() == ("ok",))
         _require(not c.execute("PRAGMA foreign_key_check").fetchone())
         _require(c.execute("SELECT 1 FROM users WHERE active=1 AND role='admin' AND origin='local' "

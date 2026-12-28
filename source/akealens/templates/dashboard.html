@@ -14,9 +14,9 @@
         <span class="text-muted video-date">{{ video.published }}{% if video.size %} · {{ video.size }}{% endif %}</span>
         <div class="video-actions">
           {% if video.watchable %}<button class="btn btn-primary btn-sm btn-round" type="button" data-watch>{{ t("Abspielen") }}</button>{% endif %}
-          {% if video.kind == 'file' %}
+          {% if video.kind == 'file' and video.export|default(true) %}
           <a class="btn btn-neutral btn-sm"
-             href="{{ video.ref }}"
+             href="{{ video.ref }}?download=1"
              download>
              {{ t('download_mov') if video.ref.endswith('.mov') else t("Download") }}
           </a>

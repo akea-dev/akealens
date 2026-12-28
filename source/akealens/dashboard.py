@@ -78,7 +78,7 @@ def camera_cards(db, supervisor, user_id, now=None):
     for camera in db.cameras_for_user(user_id):
         live = supervisor.status(camera["id"]) if supervisor else {"running": False, "pending_clips": 0}
         cards.append({
-            "id": camera["id"], "name": camera["name"], "enabled": bool(camera["enabled"]),
+            "id": camera["id"], "name": camera["name"], "grants": camera["grants"], "enabled": bool(camera["enabled"]),
             "offline": bool(camera["enabled"] and getattr(supervisor, "offline", lambda _: False)(camera)),
             "status": camera["status"], "running": live["running"],
             "online": camera["status"] == "online" and live["running"],
@@ -108,6 +108,7 @@ def register(app):
             return render_template("timeline.html", cameras=cameras, can_add_camera=can_add,
                                    federation_active=paired,
                                    remote_cameras=remote, local_site=fed.local_name if fed else '')
+        cameras = [c for c in cameras if 'archive' in c['grants']]
         from .timeline import archive_zone
         selected = request.args.get('camera',type=int)
         if 'camera' in request.args and selected not in {c['id'] for c in cameras}:
@@ -124,7 +125,7 @@ def register(app):
                                    archive=archive_zone(), selected=selected, day=request.args.get('day',''))
         resolved = resolve(settings, db, vault, uid)
         groups, pending, problem = [], [], None
-        for camera in db.cameras_for_user(uid):
+        for camera in db.cameras_for_user(uid, 'archive'):
             ctx = SimpleNamespace(data_dir=camera_data_dir(settings, camera), playlist_prefix=PLAYLIST_PREFIX)
             label = f"{camera['name']} · " if len(cameras) > 1 else ""
             try:
@@ -133,9 +134,14 @@ def register(app):
                 with state['archive_lifecycle_lock']:
                     if db.camera_deletion(camera['id']):
                         continue
-                    groups += list_files(storage, camera["id"], label=label, source="Lokal",
+                    clips = list_files(storage, camera["id"], label=label, source="Lokal",
                                          markers=deletion_rows(db, camera['id']))
-                pending += list_pending(ctx.data_dir / "events", camera["id"], label)
+                queued = list_pending(ctx.data_dir / "events", camera["id"], label)
+                for group in clips + queued:
+                    for video in group['videos']:
+                        video['export'] = 'export' in camera['grants']
+                groups += clips
+                pending += queued
             except (OSError, ValueError):
                 problem = "error"
         groups.sort(key=lambda g: g["id"], reverse=True)

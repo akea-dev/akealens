@@ -673,9 +673,6 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .manage-dialog::backdrop { background:#0009; }
 .manage-dialog h3 { margin-top:0; }
 .manage-dialog .setting-help-row { margin-bottom:.5rem; }
-.manage-permission-row { display:flex; align-items:center; gap:.5rem; padding:.4rem 0; }
-.manage-permission-row small { margin-inline-start:auto; }
-[data-manage-last] { margin-bottom:.5rem; }
 .credential-fields { border:0; padding:0; margin:0 0 .75rem; min-width:0; }
 
 .capacity-values{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr));gap:.4rem 1rem;margin:.6rem 0}

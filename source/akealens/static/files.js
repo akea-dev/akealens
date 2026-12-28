@@ -63,13 +63,14 @@
       const play=element('button',root.dataset.play,'btn btn-sm btn-primary');
       play.dataset.watch='';
       const link=element('a',root.dataset.download,'btn btn-sm btn-neutral');
-      link.href=row.url;link.download='';
+      link.href=row.url+'?download=1';link.download='';
       const trash=element('button','','btn btn-sm btn-neutral');
       trash.append(element('span',form.elements.deleted?.checked?'restore':'delete','mi'));
       trash.setAttribute('aria-label',root.dataset.manage+' · '+row.name);
       trash.onclick=()=>manage(row.id);
-      buttons.append(play,link);
-      if (row.url.endsWith('.mov')) {
+      buttons.append(play);
+      if(row.export!==false)buttons.append(link);
+      if (row.export!==false && row.url.endsWith('.mov')) {
         link.textContent=window.akealensT('download_mov');
         const mp4=element('a',window.akealensT('MP4 herunterladen'),'btn btn-sm btn-neutral');
         mp4.href=row.url+'?compatible=1&download=1';

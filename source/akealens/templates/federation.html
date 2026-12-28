@@ -8,21 +8,12 @@
 {% macro name() %}
 <label>{{ f.name }}<input class="form-control" maxlength="64" name="name" value="{{ fed.local_name }}" required></label>
 {% endmacro %}
-{% macro grants(cameras,selected,prefix='') %}
-<div class="settings-grid">
-{% for camera in cameras %}
-<fieldset class="settings-field">
-  <legend class="settings-label">{{ camera.name }}</legend>
-  <div class="nvr-button-group">
-    {% for action in camera.grants|default(actions) %}
-    <label class="settings-check"><input type="checkbox" name="{{ prefix }}camera-{{ camera.id }}" value="{{ action }}" {% if action in selected.get(camera.id|string,[]) %}checked{% endif %}>{{ f[action] }}</label>
-    {% endfor %}
-  </div>
-</fieldset>
-{% endfor %}
-</div>
+{% from 'security/matrix.html' import matrix with context %}
+{% macro grants(cameras, selected) %}
+{{ matrix([dict(id='local',name=t('local_cameras'),cameras=cameras)],selected,share=true) }}
 {% endmacro %}
 {% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='rights.css') }}">
 <section class="nvr-page settings-page">
   {% set settings_tab='federation' %}{% include 'settings_nav.html' %}
   {% if error %}<p class="alert alert-danger" role="alert">{{ f[error] }}</p>{% endif %}
@@ -56,21 +47,15 @@
         <button name="operation" value="disconnect" class="btn btn-danger btn-sm">{{ f.disconnect }}</button>
       </form>
     </div>
+    <details><summary>{{ t('settings_advanced') }}</summary>
     <p class="settings-hint">HTTPS · {{ peer.host }} · {{ peer.ip }} · TCP {{ peer.port }} · API v1 · {{ site }}</p>
     {% if snap.at %}<p class="settings-hint">{{ f.last }} · {{ timestamp(snap.at) }} UTC</p>{% endif %}
     {% if snap.ok %}
     <p>Akealens {{ snap.version }} · {{ snap.timezone }} · {{ snap.latency }} ms · {{ f.free }} {{ '%.1f'|format(snap.free / 1073741824) }} GiB</p>
+    {% endif %}</details>
+    {% if snap.ok %}
     <ul>{% for cam in snap.cameras.values() %}<li>{{ cam.name }} · {{ t(cam.status) }} · {{ t('health_segment') }} · {{ t('health_state_'~cam.segment) }} · {% for a in cam.grants %}{{ f[a] }}{% if not loop.last %}, {% endif %}{% endfor %}</li>{% endfor %}</ul>
-    {% if users and snap.cameras %}
-    <form method="post">
-      {{ fields(site) }}<p>{{ f.subset }}</p>
-      {% for user in users %}
-      <details><summary>{{ user.username }}</summary>
-      {{ grants(snap.cameras.values(),peer.grants.get(actor(user),{}),'u'~user.id~'-') }}</details>
-      {% endfor %}
-      <button name="operation" value="users" class="btn btn-primary">{{ t('Save') }}</button>
-    </form>
-    {% endif %}
+    <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a>
     {% elif snap.error %}<p class="text-muted">{{ f.failure }} ({{ snap.error }})</p>{% endif %}
   </section>
   {% endfor %}
@@ -80,7 +65,7 @@
       <h2>{{ f.sharing }} · {{ peer.name }}</h2>
       <form method="post">{{ fields(site) }}<button name="operation" value="revoke" class="btn btn-danger btn-sm">{{ f.revoke }}</button></form>
     </div>
-    <p class="settings-hint">{{ site }}</p>
+    <details><summary>{{ t('settings_advanced') }}</summary><p class="settings-hint">{{ site }}</p></details>
     <form method="post">
       {{ fields(site) }}{{ grants(rows,peer.grants) }}
       <button name="operation" value="share" class="btn btn-primary">{{ t('Save') }}</button>
@@ -122,4 +107,5 @@
   </div>
   {% endif %}
 </section>
+<script src="{{ url_for('static',filename='rights.js') }}"></script>
 {% endblock %}

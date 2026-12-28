@@ -285,8 +285,8 @@ def register(app):
     ptz_lock = threading.Lock()
     last_move = 0.0
 
-    def owned(camera_id):
-        camera = state['db'].camera_for_user(app.current_user()['id'], camera_id)
+    def owned(camera_id, action='live'):
+        camera = state['db'].camera_for_user(app.current_user()['id'], camera_id, action)
         if camera is None or state['db'].camera_deletion(camera_id):
             abort(404)
         return camera
@@ -360,7 +360,10 @@ def register(app):
     @app.post('/cameras/<int:camera_id>/live/ptz')
     @app.login_required
     def live_ptz(camera_id):
-        return perform_ptz(owned(camera_id), request.form.get('direction', ''))
+        camera = owned(camera_id, 'ptz')
+        if not camera['enabled']:
+            abort(404)
+        return perform_ptz(camera, request.form.get('direction', ''))
 
     def perform_ptz(camera, direction):
         nonlocal last_move

@@ -417,9 +417,9 @@ with sync_playwright() as p:
  page.evaluate('window.testContinuous=false;testTimelinePoll()')
  page.wait_for_function("document.querySelector('#nvr-detections').hidden")
  # Choose a gap between the two test recordings and ensure the next clip is selected.
- page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-a.mp4'")
+ page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-a.mp4?download=1'")
  page.locator('#nvr-seek').evaluate("e=>{e.value='5400';e.dispatchEvent(new Event('change'));}")
- page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-b.mp4'")
+ page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-b.mp4?download=1'")
  assert page.locator('#nvr-video').get_attribute('src')=='/media/test-b.mp4'
  print('Archive gap selects next recording in the unified player')
  # The compact action row must work at 320px (including localized mobile UI).
@@ -443,7 +443,7 @@ with sync_playwright() as p:
   assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
  def select_b():
   page.locator('[data-event-id=b]').evaluate('e=>e.click()')
-  page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-b.mp4' && !document.querySelector('#nvr-recording-trash').hidden")
+  page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-b.mp4?download=1' && !document.querySelector('#nvr-recording-trash').hidden")
  open_trash();page.locator('#nvr-recording-cancel').click()
  assert not dialog.is_visible() and page.evaluate('window.recordingRequests.length===0')
  open_trash()
