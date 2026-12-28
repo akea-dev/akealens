@@ -32,7 +32,7 @@ class LocaleKeys(unittest.TestCase):
             'capacity_reason_': {
                 'cpu','container_limits','storage_io','storage_space','memory','temperature','web','recording',
                 'production','metrics_unavailable','test_budget','user_workload','fixture_unavailable',
-                'worker_error','timeout','interrupted','configuration_changed','cleanup','recovery','cpu_throttle',
+                'worker_error','timeout','interrupted','configuration_changed','cleanup','recovery','cpu_throttle','archive_delay','archive_backlog',
             },
             'capacity_advice_': {'cpu','container_limits','storage_io','memory','temperature','recording','cpu_throttle'},
             'capacity_assess_': {'available','at','above','unavailable'},

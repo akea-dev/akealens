@@ -207,6 +207,11 @@
               <div><dt>{{ t('capacity_segments') }}</dt><dd>{{ stage.recording|sum(attribute='segments') }}</dd></div>
               <div><dt>{{ t('capacity_archives') }}</dt><dd>{{ stage.recording|sum(attribute='archives') }}</dd></div>
               <div><dt>{{ t('capacity_buffer_failures') }}</dt><dd>{{ stage.recording|sum(attribute='errors') }}</dd></div>
+              {% if stage.publication %}
+                <div><dt>{{ t('capacity_reason_archive_delay') }} (max)</dt><dd>{{ stage.publication.max_seconds }} / {{ stage.publication.limit }} s</dd></div>
+                <div><dt>{{ t('capacity_reason_archive_backlog') }} (max)</dt><dd>{{ stage.publication.pending }} ({{ stage.publication.peak }})</dd></div>
+                <div><dt>CPU &gt; 95 %</dt><dd>{{ stage.seconds_over_95 }} s</dd></div>
+              {% endif %}
               <div><dt>{{ t('capacity_buffer_backlog') }}</dt><dd>{{ stage.recording|sum(attribute='backlog') }}</dd></div>
             </dl>
             {% for name, device in stats.disks.items() %}

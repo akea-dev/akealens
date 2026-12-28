@@ -272,6 +272,7 @@ class CapacityTest(unittest.TestCase):
                 spool = SimpleNamespace(completed=1, failures=0, accepted_bytes=0, sync_seconds=0, persisted=0,
                                         pending=0, last_completed=100)
                 camera = SimpleNamespace(spool=spool, errors=0, uploads=0, worker=Mock())
+                camera.worker.ctx.recording_activity.backlog.return_value = (0, 0)
                 budget = Mock()
                 load = Mock(live=None, merger=None, error=None, done=False, playback_bytes=0, export_bytes=0)
                 load.close.return_value = cleaned

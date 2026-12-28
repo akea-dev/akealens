@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 
 
 from akealens_storage.base import StorageError, VIDEO_SUFFIXES
+from recorder import finalization
 from recorder.journal import Event, event_id, restore, snapshot
 from recorder.notifications import check_declarations, notification_items
 from recorder.native import FormatBoundary, expected_content, layout
@@ -810,6 +811,13 @@ class SplitRecording(Exception):
 
 
 def save_clip(ctx, event):
+    # Keep the same admission policy for background work and shutdown tails.
+    # Never wait on a semaphore while holding the controller or drain budget.
+    with finalization.slot(ctx.finalization_dir):
+        return _save_clip(ctx, event)
+
+
+def _save_clip(ctx, event):
     selected = event_segments(ctx, event, persistent_only=True)
     parts = [path for _, path in selected]
     when = datetime.fromtimestamp(event.start)
@@ -1387,6 +1395,11 @@ def controller(ctx, events, stop, report=_ignore):
                         future.result()
                     else:
                         assemble(clip, retries.get(clip.start, (0, 0))[0])
+                except finalization.Busy:
+                    # No attempt was made. The journal, retries and protection
+                    # still include this clip, even if shutdown follows now.
+                    track(clip, 'pending', time.time())
+                    continue
                 except SplitRecording as split:
                     # The writer may have moved on while the assembly worker
                     # inspected the closed inputs. Only the controller mutates
@@ -1459,6 +1472,8 @@ def controller(ctx, events, stop, report=_ignore):
                             persist()
                             if plan.budget.remaining() > 5:
                                 save_pending(ctx, report, clips=[target])
+                    except finalization.Busy:
+                        log.info("Final assembly queued for recovery")
                     except Exception:
                         log.exception("Final assembly deferred to recovery for %s", ctx.name)
         except OSError as err:
@@ -1549,7 +1564,12 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
                 if (clip.suffix == '.mov' and
                         (not metadata or metadata.get('native_content') != list(layout(clip)[1:]))):
                     raise ValueError('missing or inconsistent native recording evidence')
-                media = validated_media(clip, metadata)
+                try:
+                    with finalization.slot(ctx.finalization_dir):
+                        media = validated_media(clip, metadata)
+                except finalization.Busy:
+                    # The archive loop retries its sweep on a short timer.
+                    return None
             if media.seconds is None:
                 raise ValueError('invalid pending recording')
             if verification_key(clip) != source_key or read_metadata(clip) != metadata:

@@ -103,6 +103,7 @@ class VirtualCamera:
         stream = 'silent' if profile['audio'] == 'missing' else 'bench'
         ctx = CameraContext(name, '127.0.0.1', port=port, stream=stream, data_dir=source / name,
                             pre=profile['pre'], post=profile['post'], rotation_default=profile['rotation'],
+                            finalization_dir=config.get("finalization_dir"),
                             native_audio=profile['audio'] == 'native',
                             motion_events=frozenset([profile['mode'].lower()]),
                             segment=config['segment'], disk_min_free_gb=config['disk_min_free_gb'],
@@ -345,6 +346,43 @@ class SafetyChecks:
         return reasons
 
 
+class PublicationProgress:
+    """Account for closed clips through validation and actual local publication."""
+    def __init__(self, cameras, segment):
+        self.cameras = cameras
+        self.seen = set()
+        self.peak = self.pending = 0
+        self.delay = 0
+        # Two segment closes for GOP alignment and 15 s for local finalization.
+        self.limit = 2 * segment + 15
+
+    def sample(self, now):
+        self.pending = 0
+        for camera in self.cameras:
+            count, age = camera.worker.ctx.recording_activity.backlog(now)
+            self.pending += count
+            self.delay = max(self.delay, age)
+        self.peak = max(self.peak, self.pending)
+
+    def uploaded(self, paths, now):
+        for path in paths:
+            if path not in self.seen:
+                metadata = read_metadata(path)
+                if metadata:
+                    self.seen.add(path)
+                    self.delay = max(self.delay, now - metadata['requested_end'])
+
+    def limits(self):
+        if self.pending:
+            return ['archive_backlog']
+        if self.delay > self.limit:
+            return ['archive_delay']
+        return []
+
+    def summary(self):
+        return dict(peak=self.peak, pending=self.pending, max_seconds=round(self.delay, 2), limit=self.limit)
+
+
 def run_stage(run, config, metrics, result_path, archive, budget, cameras, port, duration, plan):
     state = time.monotonic()
     started_at = time.time()
@@ -358,6 +396,7 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
     counts = [(cam.spool.completed, cam.errors, cam.spool.failures) for cam in cameras]
     checked_uploads = [cam.uploads for cam in cameras]
     archived = [[] for _ in cameras]
+    publication = PublicationProgress(cameras, segment)
     initial_bytes = sum(cam.spool.accepted_bytes for cam in cameras)
     initial_sync = sum(cam.spool.sync_seconds for cam in cameras)
     initial_synced = sum(cam.spool.persisted for cam in cameras)
@@ -405,6 +444,8 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
                 if plan:
                     run['sampled_at'] = state + elapsed
                 reasons = safety.check(sample)
+                if plan:
+                    publication.sample(time.time())
                 for camera, (_, errors, failures) in zip(cameras, counts):
                     spool = camera.spool
                     missed = (elapsed > max(20, 2 * segment + 6) and
@@ -418,7 +459,8 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
                         reasons.append('user_workload')
                     protection = True
                     break
-                if plan and workload.done and event is None and all(cam.spool.pending == 0 for cam in cameras):
+                if (plan and workload.done and event is None and not publication.pending
+                        and all(cam.spool.pending == 0 for cam in cameras)):
                     settled += 1
                 else:
                     settled = 0
@@ -436,6 +478,7 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
                     uploads = camera.uploads
                     if uploads != checked_uploads[index]:
                         archived[index] = camera.clips(since=started_at)
+                        publication.uploaded(archived[index], time.time())
                         checked_uploads[index] = uploads
                 if clip is None and archived[0]:
                     clip = archived[0][-1]
@@ -465,13 +508,15 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
                     row['errors'] += 1
         if not reasons:
             reasons = bottlenecks(info, steady)
+            reasons.extend(publication.limits())
             cpu_samples = max(sum(sample[key] is not None for sample in steady) for key in ('cpu', 'container_cpu'))
             if cpu_samples < required or info.get('free_memory_mib') is None:
                 reasons.append('metrics_unavailable')
             if cameras and not all(cam['segments'] >= 2 and cam['archives'] >= 1 and
                                    cam['errors'] == 0 and cam['backlog'] == 0 for cam in health):
                 reasons.append('recording')
-            if workload and (not workload.done or not workload.playback_bytes or settled < SETTLE_SAMPLES):
+            if workload and (not workload.done or not workload.playback_bytes or
+                             (settled < SETTLE_SAMPLES and not publication.pending)):
                 reasons.append('user_workload')
         synced = sum(cam.spool.persisted for cam in cameras) - initial_synced
         sync_ms = ((sum(cam.spool.sync_seconds for cam in cameras) - initial_sync) * 1000 / synced
@@ -489,7 +534,8 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
                     cpu_protection=safety.tripped,
                     warnings=warnings(info), metrics=info, steady_cpu={key: normal.get(key) for key in
                         ('cpu', 'container_cpu')}, steady_samples=len(steady),
-                    recording=health, buffer=budget.snapshot(),
+                    recording=health, buffer=budget.snapshot(), publication=publication.summary(),
+                    seconds_over_95=round(sum(s['interval'] for s in samples if (s['cpu'] or 0) > 95), 2),
                     persistence_mean_ms=round(sync_ms, 1) if sync_ms is not None else None,
                     observed_ingress_mbit_s=round((sum(cam.spool.accepted_bytes for cam in cameras) -
                                                   initial_bytes) * 8 / seconds / 1e6, 2),

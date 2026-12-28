@@ -100,6 +100,14 @@ class RecordingActivity:
             self.wake.clear()
             return batch, overflow
 
+    def backlog(self, now):
+        """Closed recordings still due for local publication, excluding the open tail."""
+        with self.lock:
+            ends = [item.end for item in self.events.values()
+                    if item.phase in ('pending', 'assembling', 'acknowledged', 'archiving', 'validated')
+                    or item.phase.endswith('_error')]
+        return len(ends), max(0, now - min(ends)) if ends else 0
+
     def snapshot(self, start, end, now, segment, last_segment, recorder):
         with self.lock:
             entries = tuple(self.events.values())

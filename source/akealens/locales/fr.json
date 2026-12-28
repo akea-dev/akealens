@@ -240,6 +240,8 @@
   "capacity_reason_memory": "Pression mémoire",
   "capacity_reason_temperature": "Température CPU",
   "capacity_reason_web": "Temps de réponse web",
+  "capacity_reason_archive_delay": "Délai d’archivage",
+  "capacity_reason_archive_backlog": "Enregistrements en attente d’archivage",
   "capacity_reason_recording": "État des enregistrements de test",
   "capacity_reason_production": "L’enregistreur réel a besoin de marge",
   "capacity_reason_metrics_unavailable": "Mesures requises indisponibles",

@@ -240,6 +240,8 @@
   "capacity_reason_memory": "内存压力",
   "capacity_reason_temperature": "CPU 温度",
   "capacity_reason_web": "网页响应时间",
+  "capacity_reason_archive_delay": "归档延迟",
+  "capacity_reason_archive_backlog": "等待归档的录像",
   "capacity_reason_recording": "模拟录制状态",
   "capacity_reason_production": "生产录制需要额外余量",
   "capacity_reason_metrics_unavailable": "缺少必要指标",

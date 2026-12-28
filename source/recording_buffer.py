@@ -178,11 +178,14 @@ class MemoryBudget:
         if self.benchmark and not self.memory_details:
             return 0, "memory_unknown"
         ceiling = self.used + self.headroom
-        if not self.benchmark:
-            ceiling = min(ceiling, self.settings.ram_buffer_mib * MIB)
+        # The lab is a separate process on the production tmpfs. Its free
+        # mount and memory reserves do not grant it a second camera budget.
+        limit = self.settings.ram_buffer_mib * MIB
+        if self.benchmark:
+            limit = max(0, limit - self.other_mount_peak)
+        if ceiling >= limit:
+            return limit, "budget"
         reason = "memory_pressure" if self.memory_limited else "mount_full"
-        if not self.benchmark and ceiling == self.settings.ram_buffer_mib * MIB:
-            reason = "budget"
         return ceiling, reason
 
     def allocate(self, token, amount, *, fresh=False):

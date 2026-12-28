@@ -27,18 +27,22 @@ class AdaptiveMemoryTest(unittest.TestCase):
         with TemporaryDirectory() as folder:
             budget = MemoryBudget(settings, Path(folder), mounted=lambda _: True,
                                   benchmark=True, constraints=lambda: sources)
-            stats = SimpleNamespace(f_flag=0, f_blocks=731, f_bavail=210, f_bfree=210, f_frsize=MIB)
+            stats = SimpleNamespace(f_flag=0, f_blocks=230, f_bavail=210, f_bfree=210, f_frsize=MIB)
             budget.register("test")
             with patch("recording_buffer.os.statvfs", return_value=stats):
                 self.assertIsNone(budget.allocate("test", 64*MIB))
-                self.assertEqual(budget.allocate("test", 50*MIB), "mount_full")
-                self.assertEqual(budget.snapshot()["mount_capacity"], 731*MIB)
-                budget.fallback("mount_full")
+                self.assertEqual(budget.allocate("test", 50*MIB), "budget")
+                self.assertEqual(budget.snapshot()["mount_capacity"], 230*MIB)
+                self.assertEqual(budget.snapshot()["effective"], 80*MIB)
+                budget.fallback("budget")
                 budget.release("test", 48*MIB)
                 budget.reset_observation()
                 fresh = budget.snapshot()
                 self.assertEqual((fresh["used"], fresh["peak"], fresh["fallbacks"]), (16*MIB, 16*MIB, 0))
                 self.assertEqual(budget.owners["test"], 16*MIB)
+                stats.f_bavail = 110
+                budget.last_sample = float("-inf")
+                self.assertEqual(budget.allocate("test", 12*MIB), "mount_full")
                 sources.clear()
                 budget.last_sample = float("-inf")
                 self.assertEqual(budget.allocate("test", MIB), "memory_unknown")
