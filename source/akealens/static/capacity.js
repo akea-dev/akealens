@@ -58,6 +58,9 @@
       if (!result || !old) throw new Error('capacity fragment missing');
       const focused = section.contains(document.activeElement) && document.activeElement;
       const focusedAction = focused instanceof HTMLButtonElement && focused.value;
+      // Keep the opt-in across a resolution change, never apply it to another run.
+      const sizing = result.querySelector('input[name="size_ram"]');
+      if (sizing && !sizing.disabled && !submitting) sizing.checked = !!old.querySelector('input[name="size_ram"]:checked');
       result.querySelectorAll('[data-capacity-details]').forEach(detail => {
         const previous = old.querySelector('[data-capacity-details="' + detail.dataset.capacityDetails + '"]');
         if (previous) detail.open = previous.open;
@@ -65,6 +68,7 @@
       old.replaceWith(result);
       window.akealensLocalTimes?.(result);
       if (focused instanceof HTMLSelectElement) result.querySelector('select[name="quality"]')?.focus();
+      if (focused instanceof HTMLInputElement && focused.name === 'size_ram') sizing?.focus();
       if (focusedAction) result.querySelector('button[value="' + CSS.escape(focusedAction) + '"]')?.focus();
       const overview = document.querySelector('[data-capacity-overview]');
       if (overview) overview.textContent = result.dataset.overview;
@@ -93,7 +97,7 @@
     clearTimeout(timer);
     show(actionError);
     show(pending, window.akealensT('capacity_submitting'));
-    const controls = Array.from(form.querySelectorAll('button, select'), control => [control, control.disabled]);
+    const controls = Array.from(form.querySelectorAll('button, select, input[type=checkbox]'), control => [control, control.disabled]);
     try {
       const payload = new FormData(form, event.submitter);
       controls.forEach(([control]) => { control.disabled = true; });

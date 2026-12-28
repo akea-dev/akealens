@@ -66,6 +66,7 @@ class CapacityBrowser(unittest.TestCase):
                         profile = 'full' if 'name="action"\r\n\r\nfull' in body else 'quick'
                         state.update(active=True, run=dict(status='running', profile=profile,
                             stale=False, stage=0, real=2, simulated=0,
+                            size_ram='name="size_ram"\r\n\r\n1' in body,
                             phase='baseline', stages=[], recovering=profile == 'full',
                             quality='2k' if 'name="quality"\r\n\r\n2k' in body else '1080p'))
                     route.fulfill(status=202, content_type='application/json', body='{}')
@@ -85,6 +86,8 @@ class CapacityBrowser(unittest.TestCase):
                     page.goto('http://akealens.test/')
                     quick = page.locator('button[value=quick]')
                     full = page.locator('button[value=full]')
+                    sizing = page.locator('input[name=size_ram]')
+                    expect(sizing).not_to_be_checked()
                     cancel = page.locator('button[value=cancel]')
                     error = page.locator('[data-capacity-action-error]')
                     refresh_error = page.locator('[data-capacity-refresh-error]')
@@ -101,15 +104,25 @@ class CapacityBrowser(unittest.TestCase):
                     self.assertIn('name="action"\r\n\r\nquick', requests[-1])
                     self.assertIn('name="quality"\r\n\r\n2k', requests[-1])
                     self.assertIn('name="csrf_token"\r\n\r\ntest', requests[-1])
+                    self.assertNotIn('name="size_ram"', requests[-1])
                     cancel.click()
                     expect(quick).to_be_enabled()
                     self.assertIn('name="action"\r\n\r\ncancel', requests[-1])
+                    sizing.check()
+                    page.locator('select[name=quality]').select_option('1080p')
+                    expect(page.locator('[data-capacity-result]')).to_have_attribute('data-overview', '7')
+                    expect(sizing).to_be_checked()
                     full.click()
                     expect(cancel).to_be_visible()
                     self.assertIn('name="action"\r\n\r\nfull', requests[-1])
+                    self.assertIn('name="size_ram"\r\n\r\n1', requests[-1])
+                    expect(sizing).to_have_count(0)
+                    expect(page.get_by_text(i18n.t('capacity_sizing_run'), exact=True)).to_be_visible()
                     expect(page.get_by_text(i18n.t('capacity_recovering'), exact=True)).to_be_visible()
                     cancel.click()
                     expect(quick).to_be_enabled()
+                    expect(sizing).not_to_be_checked()
+                    self.assertNotIn('name="size_ram"', requests[-1])
 
                     failure['post'] = 'http'
                     failure['fragment'] = True
@@ -162,6 +175,45 @@ class CapacityBrowser(unittest.TestCase):
                     if label == 'capacity_safety_stop':
                         self.assertIn(i18n.t('capacity_reason_temperature'), html.split('<details', 1)[0])
 
+    def test_sizing_requires_an_available_recording_buffer(self):
+        with patch.object(i18n, 'language', return_value='en'):
+            template = environment('en').get_template('system_performance.html')
+            for reason in ('disabled', 'mount_unavailable'):
+                buffer = dict(reason=reason, used=0, effective=0, configured=0, peak=0, fallbacks=0, cameras={})
+                html = template.render(capacity=dict(run=None, active=False, configured=1, enabled=1, buffer=buffer))
+                self.assertRegex(html, r'name="size_ram"[^>]+ disabled>')
+                self.assertIn(i18n.t('capacity_buffer_reason_' + reason), html)
+
+    def test_sizing_dependency_and_storage_safety_stop(self):
+        stage = dict(real=1, simulated=2, complete=True,
+                     storage={'recorder': dict(peak_mib=131, limit_mib=896)}, drain_seconds=0)
+        report = dict(status='completed', profile='full', quality='2k', ended=10, stale=False,
+                      highest=3, recommended=2, stages=[stage], reasons=[], size_ram=True,
+                      ram_recommendation=dict(depends_on_ram=True, configured=128, suggested=320))
+        with patch.object(i18n, 'language', return_value='en'):
+            template = environment('en').get_template('system_performance.html')
+
+            def render(run):
+                return template.render(capacity=dict(run=run, active=False, configured=1, enabled=1,
+                                                      assessment=assessment(run, 1)))
+
+            html = render(report)
+            summary = html.split('<details', 1)[0]
+            self.assertIn(i18n.t('capacity_sizing_run'), summary)
+            self.assertIn(i18n.t('capacity_ram_dependency'), summary)
+            self.assertIn('128 MiB', summary)
+            self.assertIn('320 MiB', summary)
+            self.assertIn('131 / 896 MiB', html)
+            self.assertNotIn(i18n.t('capacity_path_archive'), html)
+            self.assertIn('<dd>0 s</dd>', html)
+            stopped = dict(report, status='failed', safety_stop=True, recommended=None,
+                           reasons=['test_budget'], stages=[dict(stage, complete=False, stop='unsafe')])
+            html = render(stopped)
+            self.assertIn(i18n.t('capacity_safety_stop'), html)
+            self.assertIn(i18n.t('capacity_reason_test_budget'), html)
+            self.assertNotIn(i18n.t('capacity_ram_dependency'), html)
+            self.assertNotIn(i18n.t('ui_capacity_total'), html)
+
     def test_diagnostics_fit_all_languages_at_desktop_and_mobile_widths(self):
         metrics = dict.fromkeys(('cpu', 'container_cpu', 'cpu_throttle', 'io_wait', 'io_pressure',
                                  'memory_pressure', 'temperature', 'web_ms'))
@@ -192,6 +244,9 @@ class CapacityBrowser(unittest.TestCase):
                                     dict(id=2, mode='IsPeople', audio='missing', pre=12, post=30)]
                         current = dict(report, legacy=False, stale=False, highest=3, recommended=2, cpu_recovered=True,
                                        first_unsuccessful=5, bound='range',
+                                       stages=[dict(stage, drain_seconds=5.4, storage={
+                                           'recorder': dict(peak_mib=201, limit_mib=350),
+                                           'archive': dict(peak_mib=852, limit_mib=1900)})],
                                        workload=dict(cameras=profiles, segment=6, rotation=120, integrity=True),
                                        assumptions=dict(width=2560, height=1440, fps=20, video='H.264',
                                                         nominal_mbit_s=4, profiles=profiles))
@@ -211,6 +266,7 @@ class CapacityBrowser(unittest.TestCase):
                                     expect(page.get_by_text(i18n.t('capacity_recovery_passed'), exact=True)).to_be_visible()
                                     expect(page.get_by_text(i18n.t('capacity_cpu_observation', seconds=6.2, count=3), exact=True)).to_be_visible()
                                     expect(page.get_by_text(i18n.t('capacity_process_simulator'), exact=True)).to_be_visible()
+                                    expect(page.get_by_text(i18n.t('capacity_drain_time'), exact=True)).to_have_count(0)
                                     self.assertTrue(page.evaluate(
                                         'document.documentElement.scrollWidth <= window.innerWidth'))
                                     page.set_content(f'<html lang="{language}" data-theme="{theme}">'
@@ -224,6 +280,10 @@ class CapacityBrowser(unittest.TestCase):
                                         i18n.t('capacity_video_only'))
                                     page.locator('[data-capacity-details=benchmark] > summary').click()
                                     expect(page.get_by_text(i18n.t('capacity_cpu_recovered_summary'), exact=True)).to_be_visible()
+                                    page.locator('[data-capacity-details=stage-1] > summary').click()
+                                    expect(page.get_by_text('201 / 350 MiB', exact=True)).to_be_visible()
+                                    expect(page.get_by_text('852 / 1900 MiB', exact=True)).to_be_visible()
+                                    expect(page.get_by_text('5.4 s', exact=True)).to_be_visible()
                                     expect(page.locator('[data-assessment]')).to_have_attribute('data-assessment', 'above')
                                     expect(page.locator('meter')).to_have_attribute('aria-valuetext', '150%')
                                     expect(page.get_by_text(i18n.t('capacity_untested_range', first=4, last=4),
