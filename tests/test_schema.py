@@ -180,6 +180,34 @@ class SchemaTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.store.save_recording_options(cameras[1], {'native_audio': 2})
 
+    def test_beta15_credentials_are_independently_preserved(self):
+        from akealens.crypto import Vault
+        vault = Vault(Vault.generate_key())
+        with patch.object(db, 'SCHEMA_VERSION', 25):
+            self.store.migrate()
+        self.store._run("INSERT INTO camera_credential_defaults VALUES ('local',?,?)",
+                        (vault.encrypt('account'), vault.encrypt('original')))
+        self.store._run("INSERT INTO camera_credential_defaults VALUES ('tapo',NULL,?)",
+                        (vault.encrypt('speaker'),))
+        local = self.store.add_camera(0, 'West', 'localhost', 554, 2020, 'stream1', '', '')
+        talk = self.store.add_camera(0, 'East', 'localhost', 554, 2020, 'stream1',
+                                     vault.encrypt('other'), vault.encrypt('individual'))
+        self.store._run("UPDATE cameras SET inherit_local=1,enabled=1,status='online' WHERE id=?", (local,))
+        self.store._run("INSERT INTO camera_talk VALUES (?,?)", (local, vault.encrypt('private')))
+        self.store._run("UPDATE cameras SET inherit_tapo=1,status='stopped' WHERE id=?", (talk,))
+        self.store.migrate()
+        self.store.migrate()
+        a, b = self.store.all_cameras()
+        self.assertEqual([a['enabled'], b['enabled']], [1, 0])
+        self.assertEqual([a['status'], b['status']], ['online', 'stopped'])
+        self.assertFalse(a['manually_disabled'] or b['manually_disabled'])
+        self.assertEqual([vault.decrypt(c['password_enc']) for c in (a, b)], ['original', 'individual'])
+        self.assertEqual([vault.decrypt(self.store.talk_secret(cid)) for cid in (local, talk)], ['private', 'speaker'])
+        self.assertEqual([a['inherit_local'], b['inherit_local'], a['inherit_tapo'], b['inherit_tapo']], [1, 0, 0, 1])
+        self.assertEqual(self.store.credential_default('local')['name'], 'Default')
+        self.assertEqual(self.store.credential_default('tapo')['name'], 'Default')
+        self.assertFalse(self.store._all("PRAGMA foreign_key_check"))
+
     def test_ordered_upgrade_and_rollback(self):
         self.store.migrate()
         uid = self.store.add_user('local', 'admin', 'Admin', 'admin', 'hash')

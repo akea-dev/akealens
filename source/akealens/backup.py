@@ -222,9 +222,17 @@ def _check_db(path, vault, *, imported=False):
         _require(not c.execute("SELECT 1 FROM camera_deletions LIMIT 1").fetchone(), "backup_busy")
         _require(not c.execute("SELECT 1 FROM cameras WHERE typeof(user_id) != 'integer' OR user_id < 0 OR id <= 0 "
                                "OR inherit_local NOT IN (0,1) OR inherit_tapo NOT IN (0,1) LIMIT 1").fetchone())
-        for kind in ("local", "tapo"):
-            if c.execute(f"SELECT 1 FROM cameras WHERE inherit_{kind}=1 LIMIT 1").fetchone():
-                _require(c.execute("SELECT 1 FROM camera_credential_defaults WHERE kind=?", (kind,)).fetchone())
+        from .credential_profiles import PROFILE_VERSION, check_profiles
+        if version[0] >= PROFILE_VERSION:
+            _require(check_profiles(c))
+            profiles = 'credential_profiles'
+            individual = 'inherit_local=0 AND local_profile IS NULL'
+        else:
+            profiles = 'camera_credential_defaults'
+            individual = 'inherit_local=0'
+            for kind in ("local", "tapo"):
+                if c.execute(f"SELECT 1 FROM cameras WHERE inherit_{kind}=1 LIMIT 1").fetchone():
+                    _require(c.execute("SELECT 1 FROM camera_credential_defaults WHERE kind=?", (kind,)).fetchone())
         if version[0] >= 22:
             _require(not c.execute("SELECT 1 FROM camera_recording WHERE native_audio IS NOT NULL "
                                    "AND (typeof(native_audio) != 'integer' OR native_audio NOT IN (?,1)) LIMIT 1",
@@ -235,9 +243,9 @@ def _check_db(path, vault, *, imported=False):
                 for name, value in zip(fields, row):
                     if value is not None:
                         _require(validate(BY_KEY[name], value) == value)
-        for sql in ("SELECT username_enc,password_enc FROM cameras WHERE inherit_local=0",
+        for sql in (f"SELECT username_enc,password_enc FROM cameras WHERE {individual}",
                     "SELECT secret_enc FROM camera_talk",
-                    "SELECT username_enc,password_enc FROM camera_credential_defaults"):
+                    f"SELECT username_enc,password_enc FROM {profiles}"):
             for row in c.execute(sql):
                 for v in row:
                     if v is not None:

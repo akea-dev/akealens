@@ -113,6 +113,34 @@ class BackupTests(TestCase):
         self.assertEqual(vault.decrypt(db.credential_default("local")["password_enc"]), "pw")
         db.close()
 
+    def test_profiles_and_manual_deactivation_survive_encrypted_restore(self):
+        vault = Vault(self.src.encryption_key)
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            db.change_credential_default('local', None, None, self.cid, set())
+            db.edit_profile('tapo', 'save', None, set(), vault,
+                            name='Talk', password_enc=vault.encrypt('speaker-secret'))
+            pid = next(iter(db.profiles('tapo')))
+            cid = db.add_camera(0, 'Linked', 'other.test', 554, 2020, 'stream1', '', '',
+                                inherit_local=True, tapo_profile=pid)
+            db.set_camera_status(cid, enabled=1)
+            db.set_camera_status(self.cid, enabled=1)
+            db.deactivate(cid)
+        self.assertEqual(bk.create_backup(self.src, self.archive, 'secure')['cameras'], 2)
+        self.validate('secure')
+        self.restore()
+        with closing(Database(self.dst.data_dir / bk.DB)) as db:
+            camera = db.camera_by_id(cid)
+            self.assertTrue(camera['manually_disabled'])
+            self.assertFalse(camera['enabled'])
+            self.assertTrue(camera['inherit_local'])
+            self.assertFalse(camera['inherit_tapo'])
+            self.assertEqual(camera['tapo_profile'], pid)
+            self.assertEqual(vault.decrypt(camera['password_enc']), 'testpassword')
+            self.assertEqual(vault.decrypt(db.talk_secret(cid)), 'speaker-secret')
+            self.assertTrue(db.camera_by_id(self.cid)['enabled'])
+            self.assertEqual(vault.decrypt(db.talk_secret(self.cid)), 'talk')
+            self.assertFalse(db._all('PRAGMA foreign_key_check'))
+
     def test_upgraded_public_and_legacy_schema_round_trip(self):
         # Recreate Beta 7's ALTER TABLE layout and older renamed cameras.
         # Keep the fixture independent of access to a Git working tree.
@@ -149,7 +177,7 @@ class BackupTests(TestCase):
             db._run("INSERT INTO user_settings VALUES (?,90,10)", (uid,))
             cid = db.add_camera(uid, "Camera", "old.test", 554, 2020, "stream1",
                                 vault.encrypt("legacy-user"), vault.encrypt("legacy-password"))
-            db.set_talk_secret(cid, vault.encrypt("legacy-talk"))
+            db._run("INSERT INTO camera_talk VALUES (?,?)", (cid, vault.encrypt("legacy-talk")))
             retired = ("quota", "storage_configs", "storage_sources", "youtube_links")
             for name in retired:
                 db._run(f"CREATE TABLE {name} (token TEXT)")

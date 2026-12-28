@@ -340,6 +340,9 @@ class RouteTests(unittest.TestCase):
             self.assertNotIn('HTTP_PROXY', kwargs['env'])
 
     def test_camera_credentials_are_prefilled_and_unchanged_saves_preserve_checks(self):
+        from akealens.cameras import ProbeResult
+        self.state['probe'] = Mock(side_effect=[ProbeResult(True, False, False, 'failed'),
+                                                ProbeResult(True, True, True, 'ok')])
         db, vault = self.state['db'], self.state['vault']
         db.set_camera_status(1, enabled=1, status='online')
         before = db.camera_by_id(1)
@@ -376,9 +379,13 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(vault.decrypt(current['username_enc']), 'changed')
         self.assertEqual(current['password_enc'], before['password_enc'])
         self.assertFalse(current['enabled'])
-        self.assertEqual(db.camera_checks(current, None), {})
+        self.assertFalse(db.camera_checks(current, None)['stream']['ok'])
+        self.assertEqual(self.state['probe'].call_count, 1)
         self.assertEqual(self.client.post('/cameras/1', data={**form, 'camera_user': 'changed', 'camera_password': 'new-secret'}).status_code, 302)
         updated = db.camera_by_id(1)
+        self.assertTrue(updated['enabled'])
+        self.assertTrue(db.camera_checks(updated, None)['stream']['ok'])
+        self.assertEqual(self.state['probe'].call_count, 2)
         self.assertEqual(updated['username_enc'], current['username_enc'])
         self.assertEqual(vault.decrypt(updated['password_enc']), 'new-secret')
 

@@ -144,7 +144,7 @@ def continuous_forecast(state, selected=None):
     settings = state['settings']
     cameras = {c['id']: c for c in state['db'].all_enabled_cameras()
                if selected is None or c.get('recording', {}).get('motion_events') == 'Continuous'}
-    if selected is not None:
+    if selected is not None and not selected.get('manually_disabled'):
         cameras[selected['id']] = selected
     rates = [sample_rate(settings, c) for c in cameras.values()]
     growth = sum(rate or 3000000/8 for rate in rates) * 86400 / GB

@@ -26,7 +26,8 @@ def set_mode(state, camera_id, mode):
         raise ValueError
     settings = state['settings']
     with settings.lock:
-        if settings.snapshot()['motion_events'] == 'Continuous' or not _camera(state, camera_id):
+        camera = _camera(state, camera_id)
+        if settings.snapshot()['motion_events'] == 'Continuous' or not camera or camera.get('manually_disabled'):
             return False
         # The controller adopts new settings at idle, like the camera form.
         state['db'].save_recording_options(camera_id, {'motion_events':
@@ -120,7 +121,8 @@ def monitor(state, camera_ids):
         policy = recording_snapshot(state['settings'], lambda: db.recording_options(cid))()
         mode = 'continuous' if policy['motion_events'] == 'Continuous' else 'motion'
         loss |= _loss(state, cid)
-        cameras.append(dict(id=cid, name=camera['name'], online=online, recording=recording,
+        cameras.append(dict(id=cid, name=camera['name'], enabled=bool(camera['enabled']),
+                            online=online, recording=recording,
                             recorder_ok=healthy, motion=motion, person=person, motion_at=motion_at,
                             person_at=person_at, mode=mode, timezone=zone, latest=latest))
     return dict(cameras=cameras, storage_issue=storage, recording_loss=loss)

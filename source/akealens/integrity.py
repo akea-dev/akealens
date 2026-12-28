@@ -278,7 +278,11 @@ class RecordingIntegrity:
                     # Active receipt evidence supports motion to the observation
                     # cutoff (at most freshness) plus the configured post-roll.
                     end = observation.expected_end()
-                    if span.stopped is None:
+                    if conn.execute("SELECT 1 FROM cameras WHERE id=? AND manually_disabled=1", (camera,)).fetchone():
+                        # Intentional downtime has no post-roll obligation.
+                        # Keep all evidence and coverage checks up to the cutoff.
+                        end = min(end, at)
+                    elif span.stopped is None:
                         end = min(end, at + observation.config['post'])
                     observation.save_window(conn, camera, self.epoch, end, at, final=True)
             conn.execute("DELETE FROM detection_motion_state WHERE camera=?", (camera,))

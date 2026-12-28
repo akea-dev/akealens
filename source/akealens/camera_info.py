@@ -432,6 +432,8 @@ def register(app):
         data = {}
         status = 200
         if request.method == 'POST':
+            if camera['manually_disabled']:
+                abort(409)
             from_checks = request.form.get('setup') == '1'
             mode = request.form.get('auth', mode)
             action = request.form.get('action')

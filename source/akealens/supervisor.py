@@ -5,6 +5,7 @@ growing delay). A camera's address is resolved and checked every time its worker
 worker connects to that checked IP. `maintenance()` applies the retention rules.
 """
 import dataclasses
+import json
 import logging
 import socket
 import threading
@@ -17,6 +18,7 @@ from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool
 
 from .application_log import history
 from .cameras import camera_data_dir, prefers_native_audio, recording_snapshot, safe_context
+from .credential_profiles import same_secret
 from .crypto import VaultError
 from .retention import run_local_retention
 from .quarantine import prune_quarantine
@@ -33,6 +35,39 @@ EVENT_DAYS = 30
 def _signature(camera):
     return (camera["user_id"], camera["host"], camera["port"], camera["onvif_port"], camera["stream"],
             camera["username_enc"], camera["password_enc"])
+
+
+def _same_source(entry, camera, vault):
+    signature = _signature(camera)
+    previous = entry["signature"]
+    if signature == previous:
+        return True
+    # Switching to an equivalent assignment can change only the ciphertext.
+    # Compare once at that boundary, never decrypt on normal supervisor ticks.
+    if (previous and previous[:-2] == signature[:-2]
+            and all(same_secret(vault, a, b) for a, b in zip(previous[-2:], signature[-2:]))):
+        entry["signature"] = signature
+        return True
+    return False
+
+
+def pending_at_stop(directory):
+    """Include protected incomplete assemblies without double-counting a staged file."""
+    events = directory / 'events'
+    pending = {path.stem.partition('_')[2] or str(path)
+               for day in events.glob('[0-9]' * 8) for path in day.glob('[0-9]*')
+               if path.suffix in VIDEO_SUFFIXES}
+    journal = directory / 'motion-journal.json'
+    try:
+        if not journal.is_symlink() and journal.stat().st_size <= 4 * 1024**2:
+            data = json.loads(journal.read_bytes())
+            unqualified = set(data.get('unqualified', []))
+            for item in [*data['pending'], data.get('active')]:
+                if item and item['start'] not in unqualified:
+                    pending.add(str(round(item['start'] * 1_000_000)))
+    except (OSError, ValueError, OverflowError, TypeError, KeyError, AttributeError):
+        pass
+    return len(pending)
 
 
 def count_pending_clips(events_dir):
@@ -251,7 +286,7 @@ class Supervisor:
             resolved = {cid: resolve(self.settings, self.db, self.vault, camera["user_id"]) for cid, camera in wanted.items()}
             for cid, entry in list(self.running.items()):
                 camera = wanted.get(cid)
-                urgent = camera is None or _signature(camera) != entry["signature"]
+                urgent = camera is None or not _same_source(entry, camera, self.vault)
                 audio_change = camera and prefers_native_audio(camera, self.settings) != entry.get('native_audio', False)
                 if audio_change or urgent or cid in self.stopping or cid in self.failed_stops or (
                         resolved[cid].signature() != entry["storage"] or signature != entry["recording"]):
@@ -259,9 +294,12 @@ class Supervisor:
                         history.add('configuration', 'Camera connection' if urgent else
                                     'Recording audio' if audio_change else
                                     'Segment length' if signature != entry['recording'] else 'Storage', cid)
-                    self._begin_stop(cid, budget, 'reconfigure', immediate=urgent)
-                    if camera is None:
-                        self._mark_stopped(cid)
+                    if camera is None and self._manually_disabled(cid):
+                        self._manual_stop(cid)
+                    else:
+                        self._begin_stop(cid, budget, 'reconfigure', immediate=urgent)
+                        if camera is None:
+                            self._mark_stopped(cid)
                 elif not entry["worker"].alive:
                     self._cleanup_spool(entry["worker"])
                     del self.running[cid]
@@ -276,14 +314,38 @@ class Supervisor:
                 break
             self._start(wanted[cid], resolved[cid], signature)
 
+    def _manually_disabled(self, cid):
+        camera = self.db.camera_by_id(cid)
+        return bool(camera and camera.get('manually_disabled') == 1)
+
+    def _manual_stop(self, cid):
+        # Stop accepting new camera data now, keeping the controlled stop's
+        # assembly and publication budget. Wake a natural drain already in flight.
+        self._begin_stop(cid, StopBudget(natural=0), 'reconfigure')
+        if plan := getattr(self.running[cid]['worker'], 'drain', None):
+            plan.idle.set()
+
+    def deactivate(self, cid):
+        with self.lock:
+            if self._manually_disabled(cid):
+                self.backoff.pop(cid, None)
+                self.pending_start.discard(cid)
+                self.start_errors.discard(cid)
+                if cid in self.running:
+                    self._manual_stop(cid)
+        self.wake.set()
+
     def credentials_changed(self, camera_ids):
         # A long maintenance pass must not delay a credential revocation.
         budget = StopBudget()
         with self.lock:
             for cid in camera_ids:
+                self.backoff.pop(cid, None)
                 if cid in self.running:
                     latest = self.db.camera_by_id(cid)
-                    if not latest or not latest['enabled'] or _signature(latest) != self.running[cid]['signature']:
+                    if latest and latest.get('manually_disabled'):
+                        self._manual_stop(cid)
+                    elif not latest or not latest['enabled'] or not _same_source(self.running[cid], latest, self.vault):
                         self._begin_stop(cid, budget, 'reconfigure', immediate=True)
         self.wake.set()
 
@@ -315,7 +377,8 @@ class Supervisor:
                 "storage_low": self.local_state['disk_low']}
 
     def _mark_stopped(self, camera_id):
-        if self.db.camera_by_id(camera_id):
+        camera = self.db.camera_by_id(camera_id)
+        if camera and camera.get('status') not in ('changed', 'unreachable', 'disabled'):
             self.db.set_camera_status(camera_id, status="stopped")
 
     def stop_all(self, budget=None):
@@ -354,6 +417,8 @@ class Supervisor:
     def _on_status(self, camera_id, kind, detail):
         camera = self.db.camera_by_id(camera_id)
         if camera is None:
+            return
+        if (camera.get('manually_disabled') or camera.get('resume_after_check')) and kind in ('online', 'offline'):
             return
         if kind == 'online':
             repeated = camera['status'] == 'online'
@@ -447,7 +512,8 @@ class Supervisor:
         entry = self.running.get(camera_id)
         pending = 0
         if camera:
-            pending = count_pending_clips(camera_data_dir(self.settings, camera) / "events")
+            directory = camera_data_dir(self.settings, camera)
+            pending = pending_at_stop(directory) if camera.get('manually_disabled') else count_pending_clips(directory / "events")
         return {"running": bool(entry and entry["worker"].alive), "pending_clips": pending, "motion_state": getattr(entry["worker"], "motion_state", "unknown") if entry and entry["worker"].alive else "unknown"}
 
     # ----- retention -----

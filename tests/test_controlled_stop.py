@@ -234,6 +234,33 @@ class ControlledStop(unittest.TestCase):
         self.assertTrue(other.alive)
         self.assertIsNone(other.drain.budget)
 
+    def test_manual_stop_preserves_tail_and_other_camera(self):
+        from akealens.supervisor import pending_at_stop
+        _, parts = recording_segments(self.root / 'fixture', duration=2, audio=True)
+        sup = self.supervisor
+        self.addCleanup(sup.stop_all)
+        sup.db.camera_by_id.return_value = dict(manually_disabled=1)
+        other = self.start_camera(3)
+        for cid, mode in [(1, 'ismotion'), (2, 'continuous')]:
+            worker = self.start_camera(cid, motion_events=frozenset({mode}))
+            first = int(time.time())
+            file = datetime.fromtimestamp(first, timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4')
+            worker.ctx.segment_spool.receive(file, [parts[0].read_bytes()])
+            if mode == 'ismotion':
+                worker.events.put((first, 'ismotion', True))
+            wait_for(lambda: file in worker.ctx.segment_spool.durable)
+            sup.deactivate(cid)
+            wait_for(lambda: cid not in sup.running)
+            self.assertTrue(worker.drain.durable)
+            self.assertFalse(worker.drain.immediate)
+            self.assertFalse(worker.alive)
+            self.assertTrue(worker.stop_event.is_set())
+            self.assertTrue(other.alive)
+            self.assertIsNone(other.drain.budget)
+            archived = list((worker.ctx.data_dir / 'recordings').rglob('*.mp4'))
+            self.assertEqual(len(archived) + pending_at_stop(worker.ctx.data_dir), 1)
+            self.assertEqual(len(archived), 1)
+
     def test_disable_preempts_active_drain(self):
         sup = self.supervisor
         worker = self.start_camera(1)

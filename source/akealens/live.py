@@ -310,6 +310,8 @@ def register(app):
     @app.login_required
     def live_start(camera_id):
         camera = owned(camera_id)
+        if not camera['enabled']:
+            return reply({'error': 'camera_offline'}, 503)
         try:
             ctx = context(camera)
             # Resolve outside the lock. Reject a stale snapshot if an edit
@@ -376,7 +378,11 @@ def register(app):
             if time.monotonic() - last_move < 0.6:
                 return reply({'error': 'Bitte kurz warten.'}, 429)
             last_move = time.monotonic()
-            move_camera(context(camera), oriented_direction(direction, camera.get("ptz_inverted")))
+            ctx = context(camera)
+            current = state['db'].camera_by_id(camera_id)
+            if not current or not current['enabled']:
+                return reply({'error': 'camera_offline'}, 409)
+            move_camera(ctx, oriented_direction(direction, camera.get("ptz_inverted")))
             return reply({'ok': True})
         except Exception as err:
             log.warning('PTZ failed for camera %s: %s', camera_id, type(err).__name__)

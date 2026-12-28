@@ -1,0 +1,247 @@
+"""RC1 camera lifecycle and profile integration using disposable data only."""
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
+from akealens.app import create_app
+from akealens.cameras import ProbeResult
+from akealens.config import Settings
+from akealens.credential_profiles import check_profiles
+from akealens.crypto import Vault
+from akealens.db import Database
+from akealens.impact import continuous_forecast
+from akealens.supervisor import Supervisor, _signature
+from session_fixture import authenticate_fixture
+
+
+class Profiles(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.settings = Settings(data_dir=self.root, secret_key='test-key', encryption_key=Vault.generate_key(),
+                                 allow_private_hosts=True)
+        self.db = db = self.open_db()
+        self.owner = db.add_user('local', 'admin', 'Admin', 'admin')
+        self.viewer = db.add_user('local', 'viewer', 'Viewer', 'user')
+        self.app = create_app(self.settings, db)
+        self.app.testing = True
+        state = self.state = self.app.extensions['akealens']
+        self.addCleanup(state['timeline_indexer'].thread.join, 3)
+        self.addCleanup(state['timeline_indexer'].close)
+        self.addCleanup(state['live_manager'].close)
+        self.admin, self.user = self.app.test_client(), self.app.test_client()
+        for client, uid in ((self.admin, self.owner), (self.user, self.viewer)):
+            with client.session_transaction() as sess:
+                authenticate_fixture(db, sess, uid)
+                if uid == self.viewer:
+                    self.sid = sess['sid']
+        self.vault = state['vault']
+        state['resolver'] = Mock(side_effect=lambda host, port: [(2, 1, 6, '', (host, 0))])
+        self.success = ProbeResult(True, True, True, 'ok')
+        self.probe = state['probe'] = Mock(return_value=self.success)
+        self.gateway = state['gateway'] = Mock()
+        self.sup = state['supervisor'] = Supervisor(db, self.vault, state['settings'],
+                                                    worker_factory=Mock(), resolver=state['resolver'])
+
+    def open_db(self):
+        db = Database(self.root / 'tapo.db')
+        self.addCleanup(db.close)
+        db.migrate()
+        return db
+
+    def post(self, path, **fields):
+        return self.admin.post(path, data=dict(csrf_token='test', **fields))
+
+    def profile(self, kind, **fields):
+        response = self.post('/admin/credentials/' + kind, confirm='yes', **fields)
+        self.assertEqual(response.status_code, 302)
+
+    def create(self, kind, name, password):
+        self.profile(kind, action='save', name=name, password=password,
+                     username='account' if kind == 'local' else '')
+        return next(p['id'] for p in self.db.profiles(kind).values() if p['name'] == name)
+
+    def add(self, number, **fields):
+        response = self.post('/cameras/new', name='Test ' + str(number), host=f'192.0.2.{number}', **fields)
+        self.assertEqual(response.status_code, 302)
+        return int(response.location.rpartition('/')[2])
+
+    def status(self, cid):
+        return self.db.camera_by_id(cid)
+
+    def test_default_rotation_pinned_profiles_deactivation_and_restart(self):
+        a = self.add(1, camera_user='first', camera_password='local-secret', tapo_password='speaker-secret',
+                     save_local_default=1, save_tapo_default=1)
+        old = self.db.credential_default('local')['id']
+        talk = self.db.credential_default('tapo')['id']
+        b = self.add(2)
+        c = self.add(3, local_mode=f'profile:{old}', tapo_mode='none')
+        d = self.add(4, local_mode='individual', camera_user='private', camera_password='private-secret',
+                     tapo_mode=f'profile:{talk}')
+        self.assertTrue(self.status(a)['inherit_local'])
+        self.assertTrue(self.status(b)['inherit_tapo'])
+        self.assertFalse(self.status(c)['inherit_local'])
+        self.assertIsNone(self.db.talk_secret(c))
+        self.db.save_recording_options(b, {'motion_events': 'Continuous', 'native_audio': 1})
+        for cid in (a, b, c, d):
+            self.db.set_camera_status(cid, enabled=1, status='online')
+        self.assertTrue(self.db.hls_allowed(self.viewer, b, self.sid))
+        archive = self.db.open_media_access(self.viewer, b, self.sid)
+        self.assertTrue(archive.allowed())
+        with patch.object(self.state['live_manager'], 'invalidate') as invalidate:
+            self.assertEqual(self.post(f'/cameras/{b}/deactivate', confirm='yes').status_code, 303)
+            invalidate.assert_called_once_with([b])
+        self.gateway.revoke.assert_called_once_with(camera_id=b)
+        self.assertFalse(self.db.hls_allowed(self.viewer, b, self.sid))
+        self.assertTrue(archive.allowed())
+        self.db.close_media_access(archive)
+        self.assertTrue(self.db.camera_session_expiry(self.viewer, b, self.sid, 'export'))
+        self.assertEqual(self.user.get(f'/api/timeline/{b}').status_code, 200)
+        self.assertNotIn('Test 2', continuous_forecast(self.state, self.status(b))['names'])
+        self.assertEqual(len(self.db.all_enabled_cameras()), 3)
+        self.sup._on_status(b, 'offline', 'late notice')
+        self.assertEqual(self.status(b)['status'], 'disabled')
+        self.assertFalse(self.db.events_for_camera(b))
+        new = self.create('local', 'New profile', 'new-secret')
+        self.profile('local', action='default', profile_id=new, affected=[a])  # stale preview
+        self.assertEqual(self.db.credential_default('local')['id'], old)
+        self.profile('local', action='default', profile_id=new, affected=[a, b])
+        self.probe.assert_called_once()
+        self.assertEqual(self.probe.call_args.args[0].password, 'new-secret')
+        self.assertEqual(self.probe.call_args.args[0].host, '192.0.2.1')
+        self.assertTrue(self.status(a)['enabled'])
+        self.assertTrue(self.status(b)['manually_disabled'])
+        self.assertEqual(self.vault.decrypt(self.status(c)['password_enc']), 'local-secret')
+        self.assertEqual(self.vault.decrypt(self.status(d)['password_enc']), 'private-secret')
+        self.profile('local', action='delete', profile_id=old, affected=[c])
+        self.assertIn(old, self.db.profiles('local'))
+        self.profile('local', action='unset', profile_id=new, affected=[a, b])
+        self.assertEqual(self.db.credential_default('local')['id'], new)
+        self.profile('local', action='save', profile_id=new, name='New label',
+                     username='account', password='new-secret', affected=[a, b])
+        self.profile('tapo', action='save', profile_id=talk, name='Audio', password='updated-speaker',
+                     affected=[a, b, d])
+        self.assertEqual(self.vault.decrypt(self.db.talk_secret(d)), 'updated-speaker')
+        self.probe.assert_called_once()
+        self.assertEqual(self.user.get('/admin/credentials').status_code, 403)
+        self.assertEqual(self.admin.get('/settings?view=camera-credentials').location, '/admin/credentials')
+        for path in ('/admin/credentials', '/cameras/new', f'/cameras/{b}', '/diagnostics'):
+            page = self.admin.get(path)
+            self.assertEqual(page.status_code, 200, path)
+            for secret in ('local-secret', 'private-secret', 'speaker-secret', 'new-secret', 'updated-speaker',
+                           self.status(b)['password_enc'], self.db.talk_secret(b)):
+                self.assertNotIn(secret, page.text)
+        reopened = self.open_db()
+        self.assertEqual(reopened.camera_by_id(b)['recording'], {'motion_events': 'Continuous', 'native_audio': 1})
+        self.assertTrue(reopened.camera_by_id(b)['manually_disabled'])
+        self.assertEqual(self.vault.decrypt(reopened.camera_by_id(b)['password_enc']), 'new-secret')
+        self.assertEqual(self.vault.decrypt(reopened.talk_secret(b)), 'updated-speaker')
+        self.assertEqual([row['id'] for row in reopened.all_enabled_cameras()], [a, c, d])
+        self.probe.assert_called_once()
+
+    def test_reactivation_requires_fresh_success_and_rejects_stale_probe(self):
+        cid = self.add(1, camera_user='user', camera_password='original')
+        path = f'/cameras/{cid}'
+        self.db.set_camera_status(cid, enabled=1)
+        for endpoint in (path + '/deactivate', '/admin/credentials/local', path + '/test'):
+            self.assertEqual(self.user.post(endpoint, data={'csrf_token': 'test'}).status_code, 403)
+            self.assertEqual(self.admin.post(endpoint).status_code, 400)
+        self.assertEqual(self.post(path + '/deactivate').status_code, 400)
+        snapshot = self.status(cid)
+        self.assertEqual(self.post(path + '/deactivate', confirm='yes').status_code, 303)
+        self.assertFalse(self.db.save_camera_check(snapshot, None, 'stream', True, {}, activation_error=''))
+        self.state['resolver'].reset_mock()
+        for action, fields in (('test', {}), ('test', dict(setup=1, reactivate='yes')),
+                               ('info', dict(action='read')), ('live/ptz', dict(direction='left')),
+                               ('live/start', {})):
+            self.assertIn(self.post(path + '/' + action, **fields).status_code, (404, 409, 503))
+        self.assertEqual(self.post(path, name='Renamed', host=snapshot['host'], camera_user='user',
+                                   camera_password='renewed').status_code, 302)
+        self.probe.assert_not_called()
+        self.state['resolver'].assert_not_called()
+        self.probe.return_value = ProbeResult(False, False, False, 'no response')
+        self.assertEqual(self.post(path + '/test', reactivate='yes').status_code, 200)
+        self.assertTrue(self.status(cid)['manually_disabled'])
+        self.assertFalse(self.status(cid)['enabled'])
+        self.assertEqual(self.status(cid)['last_error'], 'no response')
+        self.probe.return_value = self.success
+        self.assertEqual(self.post(path + '/test', reactivate='yes').status_code, 200)
+        self.assertTrue(self.status(cid)['enabled'])
+        self.assertFalse(self.status(cid)['manually_disabled'])
+        self.assertEqual(self.probe.call_args.args[0].password, 'renewed')
+        self.assertTrue(self.sup.wake.is_set())
+
+    def test_type_checks_rollback_no_recurring_profile_queries_or_equivalent_restart(self):
+        talk = self.create('tapo', 'Speaker', 'talk-password')
+        self.assertEqual(self.post('/cameras/new', name='Wrong', host='192.0.2.5',
+                                   local_mode=f'profile:{talk}').status_code, 400)
+        self.assertEqual(self.post('/cameras/new', name='Stale', host='192.0.2.5', camera_user='a',
+                                   camera_password='b', tapo_password='c', save_local_default=1,
+                                   save_tapo_default=1).status_code, 400)
+        self.assertIsNone(self.db.credential_default('local'))
+        self.assertEqual(self.db.camera_count(), 0)
+        local = self.create('local', 'Account', 'same-value')
+        self.profile('local', action='default', profile_id=local)
+        cid = self.add(1, camera_user='account', camera_password='same-value')
+        self.db.set_camera_status(cid, enabled=1, status='online')
+        before = self.status(cid)
+        response = self.post('/cameras/1', name=before['name'], host=before['host'], local_mode='default',
+                             tapo_mode=f'profile:{talk}')
+        self.assertEqual(response.status_code, 302)
+        self.probe.assert_not_called()
+        self.assertTrue(self.status(cid)['enabled'])
+        self.assertTrue(self.status(cid)['inherit_local'])
+        self.assertEqual(self.vault.decrypt(self.db.talk_secret(cid)), 'talk-password')
+        from akealens.storage import resolve
+        worker = Mock(alive=True)
+        self.sup.running[cid] = dict(signature=_signature(before), worker=worker,
+                                     recording=self.sup._recording_signature(),
+                                     storage=resolve(self.sup.settings, self.db, self.vault, 0).signature())
+        trace = []
+        self.db._conn.set_trace_callback(trace.append)
+        for _ in range(5):
+            self.sup.sync()
+            self.db.camera_for_user(self.viewer, cid)
+        self.db._conn.set_trace_callback(None)
+        self.assertFalse([sql for sql in trace if 'credential_profiles' in sql])
+        self.assertIs(self.sup.running[cid]['worker'], worker)
+        self.assertFalse(self.sup.stopping)
+        self.assertTrue(check_profiles(self.db._conn))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db._run("DELETE FROM credential_profiles WHERE id=?", (talk,))
+        self.post('/cameras/1', name=before['name'], host=before['host'], local_mode='default', tapo_mode='none')
+        self.profile('tapo', action='delete', profile_id=talk)
+        self.assertFalse(self.db.profiles('tapo'))
+
+    def test_shared_failure_correction_and_deactivation_during_check(self):
+        a = self.add(1, camera_user='user', camera_password='original', save_local_default=1)
+        b = self.add(2)
+        c = self.add(3)
+        for cid in (a, b):
+            self.db.set_camera_status(cid, enabled=1)
+        pid = self.db.credential_default('local')['id']
+        def rotate(secret):
+            self.profile('local', action='save', profile_id=pid, name='Shared', password=secret, affected=[a, b, c])
+        def probe(ctx):
+            if ctx.host == '192.0.2.1':
+                return ProbeResult(True, False, True, 'unavailable')
+            self.db.deactivate(b)
+            return self.success
+        self.probe.side_effect = probe
+        rotate('rotated')
+        self.assertEqual(self.probe.call_count, 2)
+        self.assertEqual(self.status(a)['status'], 'unreachable')
+        self.assertFalse(self.status(a)['enabled'])
+        self.assertTrue(self.status(b)['manually_disabled'])
+        self.assertFalse(self.status(c)['enabled'])
+        self.probe.side_effect = None
+        rotate('corrected')
+        self.assertEqual(self.probe.call_count, 3)
+        self.assertTrue(self.status(a)['enabled'])
+        self.assertFalse(self.status(b)['enabled'])
+        self.assertFalse(self.status(c)['enabled'])
+        self.assertEqual(self.vault.decrypt(self.status(b)['password_enc']), 'corrected')
+        self.assertFalse(self.db._all('PRAGMA foreign_key_check'))

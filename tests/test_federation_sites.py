@@ -504,6 +504,31 @@ class FederationTest(unittest.TestCase):
         self.fed.refresh(peer)
         self.assertEqual(len(self.fed.inventory(self.admin)), 1)
 
+    def test_manual_deactivation_keeps_archive_and_export_only(self):
+        self.remote.db.set_talk_secret(1, self.remote.vault.encrypt("speaker-password"))
+        peer = self.pair(("live", "talk", "archive", "ptz", "export"))
+        grant = self.remote.config["in"][self.fed.config["site"]]
+        self.clip.write_bytes(b"abcdefghijkl")
+        self.assertTrue(self.remote.edge_allowed(grant, 1, "talk"))
+        self.assertEqual(self.issuer.post("/cameras/1/deactivate", data={
+            "csrf_token": "test", "confirm": "yes"
+        }).status_code, 303)
+        # The edge must enforce the new state even before the next inventory refresh.
+        for action in ("live", "talk", "ptz", "hls"):
+            self.assertFalse(self.remote.edge_allowed(grant, 1, action))
+        with patch("akealens.live.move_camera") as move:
+            self.assertEqual(self.viewer.post(self.prefix + "/cameras/1/live/ptz", data={
+                "direction": "up", "csrf_token": "test"
+            }).status_code, 403)
+            move.assert_not_called()
+        self.fed.refresh(peer)
+        self.assertFalse(self.fed.inventory(self.admin)[0]["enabled"])
+        self.assertNotIn("speaker-password", json.dumps(self.remote.describe(grant)))
+        for suffix in ("", "?download=1"):
+            with self.client.get(self.media + suffix, headers={"Range": "bytes=1-3"}) as res:
+                self.assertEqual(res.status_code, 206)
+                self.assertEqual(res.data, b"bcd")
+
     def test_directional_control_ceiling_and_role_after_refresh(self):
         peer = self.pair()
         url = self.prefix + "/cameras/1/live/ptz"
