@@ -275,6 +275,7 @@
   "capacity_reason_web": "Tiempo de respuesta web",
   "capacity_reason_archive_delay": "Retraso del archivo",
   "capacity_reason_archive_backlog": "Grabaciones pendientes de archivar",
+  "capacity_reason_audio_profile": "El audio de la cámara de prueba no coincide con el perfil seleccionado. Repite la prueba.",
   "capacity_reason_recording": "Estado de la grabación de prueba",
   "capacity_reason_production": "La grabación real necesita margen",
   "capacity_reason_metrics_unavailable": "Faltan mediciones necesarias",

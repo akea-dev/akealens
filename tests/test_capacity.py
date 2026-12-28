@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from akealens.capacity import BUILD, Benchmark, ProductionRecovery, WORK, assessment, finish, make_work, results
 from akealens.capacity_metrics import bottlenecks, classify_process, recovery_healthy, summarize, warnings
 from akealens.capacity_worker import (SafetyChecks, VirtualCamera, execute, growth_step, recover, motion_plan,
-                                      run_stage, scenarios)
+                                      launch_interval, run_stage, scenarios)
 from akealens.config import Settings
 from akealens.runtime_settings import RuntimeSettings
 from durable_files import write_json
@@ -290,9 +290,17 @@ class CapacityTest(unittest.TestCase):
                 self.assertEqual(stage['metrics']['cpu']['peak'], 99)
                 camera.worker.stop_event.set.assert_called_once()
 
+    def test_large_launches_allow_probe_time_within_the_checkpoint_window(self):
+        self.assertEqual(launch_interval(4, 4), .15)
+        self.assertEqual(launch_interval(8, 4), .5)
+        self.assertEqual(launch_interval(8, 8), .15)
+        for count in range(25):
+            self.assertLessEqual(launch_interval(count, 4) * count, 6)
+
     def test_stage_samples_shutdown_and_rejects_a_hot_or_stalled_drain(self):
         from recording_stop import StopBudget
-        for mode, stop in [('normal', None), ('hot', 'cpu_protection'), ('stalled', 'capacity')]:
+        for mode, stop in [('normal', None), ('hot', 'cpu_protection'), ('stalled', 'capacity'),
+                           ('fallback', 'technical')]:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp)
                 clock = [100.]
@@ -305,7 +313,10 @@ class CapacityTest(unittest.TestCase):
                                          finisher=Mock(), start_drain=Mock(), drained=True, replayed=False)
                 camera.worker.ctx.continuous = False
                 camera.worker.ctx.recording_activity.backlog.return_value = (0, 0)
-                if mode == 'normal':
+                if mode == 'fallback':
+                    camera.profile['audio'] = 'native'
+                    spool.audio.snapshot.return_value = {'format': 'aac', 'reason': 'probe'}
+                if mode in ('normal', 'fallback'):
                     # The closing tail is busy for the first sample. It must
                     # not reset the previously settled live/export workload.
                     camera.finisher.is_alive.side_effect = [True, False]
@@ -348,6 +359,13 @@ class CapacityTest(unittest.TestCase):
                     self.assertEqual(stage['seconds_over_95'], 6)
                 if mode == 'stalled':
                     self.assertEqual(stage['reasons'], ['archive_backlog'])
+                if mode == 'fallback':
+                    self.assertEqual(stage['reasons'], ['audio_profile'])
+                    row, = stage['recording']
+                    self.assertEqual((row['audio'], row['expected_audio'], row['audio_reason']),
+                                     ('aac', 'native', 'probe'))
+                    self.assertEqual(row['errors'], 0)
+                    self.assertTrue(row['coverage']['complete'])
 
     def test_recovery_requires_fresh_production_segments_and_baseline_headroom(self):
         baseline = {1: (True, 1, 5, 100, 0, 0, 'ok')}

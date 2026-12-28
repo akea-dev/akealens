@@ -275,6 +275,7 @@
   "capacity_reason_web": "Tempo di risposta web",
   "capacity_reason_archive_delay": "Ritardo di archiviazione",
   "capacity_reason_archive_backlog": "Registrazioni in attesa di archiviazione",
+  "capacity_reason_audio_profile": "L’audio della telecamera di prova non corrisponde al profilo scelto. Ripeti il test.",
   "capacity_reason_recording": "Stato delle registrazioni di prova",
   "capacity_reason_production": "Le registrazioni reali richiedono margine",
   "capacity_reason_metrics_unavailable": "Misure richieste non disponibili",

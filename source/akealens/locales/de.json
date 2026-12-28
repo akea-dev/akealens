@@ -275,6 +275,7 @@
   "capacity_reason_web": "Web-Antwortzeit",
   "capacity_reason_archive_delay": "Archivverzögerung",
   "capacity_reason_archive_backlog": "Ausstehende Archivierungen",
+  "capacity_reason_audio_profile": "Die Audioausgabe der Testkamera weicht vom gewählten Profil ab. Bitte Test wiederholen.",
   "capacity_reason_recording": "Zustand der Testaufnahmen",
   "capacity_reason_production": "Produktive Recorder benötigen Reserven",
   "capacity_reason_metrics_unavailable": "Erforderliche Messwerte fehlen",

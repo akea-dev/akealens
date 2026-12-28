@@ -275,6 +275,7 @@
   "capacity_reason_web": "Время ответа веб-интерфейса",
   "capacity_reason_archive_delay": "Задержка архивации",
   "capacity_reason_archive_backlog": "Записи в очереди на архивацию",
+  "capacity_reason_audio_profile": "Звук тестовой камеры не соответствует выбранному профилю. Повторите тест.",
   "capacity_reason_recording": "Состояние тестовой записи",
   "capacity_reason_production": "Рабочей записи нужны свободные ресурсы",
   "capacity_reason_metrics_unavailable": "Обязательные метрики недоступны",
