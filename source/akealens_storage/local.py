@@ -9,7 +9,7 @@ from pathlib import Path
 from durable_files import ensure_dir, publish
 from timeline_metadata import file_key, metadata_path, write_metadata
 
-from .base import CHUNK, DAY_RE, Storage, StorageError, StoredItem, day_folder, safe_filename, sidecar_name
+from .base import VIDEO_SUFFIXES, sidecar_stem, CHUNK, DAY_RE, Storage, StorageError, StoredItem, day_folder, safe_filename, sidecar_name
 
 
 def _when(path):
@@ -37,6 +37,8 @@ class LocalStorage(Storage):
 
     def put(self, path, day, title, description="", metadata=None):
         name = safe_filename(title)
+        if Path(path).suffix == '.mov':
+            name = name[:-4] + '.mov'
         folder = self._folder(day)
         part, final = folder / f"{name}.part", folder / name
         try:
@@ -49,7 +51,7 @@ class LocalStorage(Storage):
                 # Fallback for a different filesystem.
                 shutil.copyfile(path, part)
 
-            # Publish metadata before video; the archive sees only complete MP4 files.
+            # Publish metadata before video; the archive sees only complete recordings.
             if metadata is not None:
                 write_metadata(final, metadata)
             else:
@@ -93,13 +95,13 @@ class LocalStorage(Storage):
                         if sizes is not None:
                             sizes[day[1], entry.name] = info.st_size
                         if unresolved is not None:
-                            if entry.name.endswith('.mp4'):
-                                videos.add(entry.name[:-4])
-                            elif entry.name.endswith('.mp4.nas'):
-                                videos.add(entry.name[:-8])
+                            if entry.name.endswith(VIDEO_SUFFIXES):
+                                videos.add(sidecar_stem(entry.name))
+                            elif entry.name.endswith(('.mp4.nas', '.mov.nas')):
+                                videos.add(sidecar_stem(entry.name[:-4]))
                             else:
                                 extras[entry.name] = info.st_size
-                        if include_videos and entry.name.endswith('.mp4'):
+                        if include_videos and entry.name.endswith(VIDEO_SUFFIXES):
                             modified = datetime.fromtimestamp(info.st_mtime).strftime("%Y-%m-%d %H:%M")
                             items.append(StoredItem(entry.name, day[1], info.st_size, modified, None))
                             if include_keys:
@@ -131,7 +133,7 @@ class LocalStorage(Storage):
 
     def remove(self, day, name):
         """Delete one video with its chapter file (and the day's folder once empty). Returns the bytes freed."""
-        if not DAY_RE.fullmatch(day) or name != Path(name).name or not name.endswith(".mp4") or name in ("", ".", ".."):
+        if not DAY_RE.fullmatch(day) or name != Path(name).name or not name.endswith(VIDEO_SUFFIXES) or name in ("", ".", ".."):
             raise StorageError("no such recording")
         folder = self._folder(day)
         freed = 0
@@ -155,7 +157,8 @@ class LocalStorage(Storage):
         folder = self._folder(day)
         if not folder.is_dir():
             return []
-        return [StoredItem(p.name, day, p.stat().st_size, _when(p), None) for p in sorted(folder.glob("*.mp4"))]
+        return [StoredItem(p.name, day, p.stat().st_size, _when(p), None) for p in sorted(
+            p for p in folder.iterdir() if p.suffix in VIDEO_SUFFIXES and not p.is_symlink() and p.is_file())]
 
     def open(self, day, name, start=0, end=None):
         path = self._folder(day) / name

@@ -137,8 +137,8 @@ class Stream:
             self.frame = self.last = self.delta = None
         elif kind == 'saved':
             self.saved += 1
-            if values and values[0].endswith('Z.mp4'):
-                stamp = datetime.strptime(values[0], '%Y%m%d_%H%M%SZ.mp4').replace(tzinfo=timezone.utc)
+            if values and values[0].endswith(('Z.mp4', 'Z.mov')):
+                stamp = datetime.strptime(values[0][:-4], '%Y%m%d_%H%M%SZ').replace(tzinfo=timezone.utc)
                 self.saved_names.append((stamp.timestamp(), values[0]))
         elif kind == 'selection':
             event, paths, pre = values
@@ -194,10 +194,10 @@ class Stream:
             self.note('hole', sum(b[0]-a[0]-a[1] for a,b in zip(info.intervals, info.intervals[1:])), at)
         if info.longest > max(1, 8*info.duration/info.samples):
             self.note('timing', info.longest, at)
-        if not path.name.endswith('Z.mp4'):
+        if not path.name.endswith(('Z.mp4', 'Z.mov')):
             self.previous = None
             return
-        anchor = datetime.strptime(path.name, '%Y%m%d_%H%M%SZ.mp4').replace(tzinfo=timezone.utc).timestamp()
+        anchor = datetime.strptime(path.name[:-4], '%Y%m%d_%H%M%SZ').replace(tzinfo=timezone.utc).timestamp()
         if self.previous is not None:
             gap = anchor-self.previous
             # The initial partial GOP does not establish a steady boundary.
@@ -208,8 +208,8 @@ class Stream:
     def inspect_video(self, path, at, number):
         details = VideoStats()
         info = segment_profile(path, details=details)
-        if info and info.samples and self.extended() and path.name.endswith('Z.mp4'):
-            anchor = datetime.strptime(path.name, '%Y%m%d_%H%M%SZ.mp4').replace(tzinfo=timezone.utc).timestamp()
+        if info and info.samples and self.extended() and path.name.endswith(('Z.mp4', 'Z.mov')):
+            anchor = datetime.strptime(path.name[:-4], '%Y%m%d_%H%M%SZ').replace(tzinfo=timezone.utc).timestamp()
             clock = self.clocks.get(path.name) if self.clocks else None
             try:
                 size = path.stat().st_size

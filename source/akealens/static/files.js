@@ -68,7 +68,15 @@
       trash.append(element('span',form.elements.deleted?.checked?'restore':'delete','mi'));
       trash.setAttribute('aria-label',root.dataset.manage+' · '+row.name);
       trash.onclick=()=>manage(row.id);
-      buttons.append(play,link,trash);
+      buttons.append(play,link);
+      if (row.url.endsWith('.mov')) {
+        link.textContent=window.akealensT('download_mov');
+        const mp4=element('a',window.akealensT('MP4 herunterladen'),'btn btn-sm btn-neutral');
+        mp4.href=row.url+'?compatible=1&download=1';
+        mp4.download='';
+        buttons.append(mp4);
+      }
+      buttons.append(trash);
       card.append(label,buttons);entry.append(check,card);el('rows').append(entry);
     }
   }

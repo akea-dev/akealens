@@ -64,6 +64,7 @@ class CameraContext:
 
     # Shared with the evidence callback. Publish one immutable policy at idle.
     policy_slot: Optional[list] = None
+    native_audio: bool = False
 
     @property
     def continuous(self):

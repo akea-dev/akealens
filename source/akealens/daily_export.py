@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from flask import abort, jsonify, request, url_for
 
 from .cameras import camera_data_dir
+from .compatible_playback import Playback
 from .media import video_response, NAME_RE
 from .storage import build, resolve
 from .timeline import intervals
@@ -68,6 +69,7 @@ class Exports:
         self.root = Path(settings.local_root) / '.tapo-exports'
         self.lock = threading.RLock()
         self.jobs = {}
+        self.playback = Playback(self)
         # Export directories are not archive folders. Only our UUID-named temp directories are removed.
         if self.root.is_dir() and not self.root.is_symlink():
             for p in self.root.iterdir():
@@ -93,6 +95,7 @@ class Exports:
             low_space = shutil.disk_usage(self.root).free < self.reserve_bytes()
         except OSError:
             low_space = False
+        self.playback.prune(low_space=low_space)
         for jid, job in list(self.jobs.items()):
             if job['status'] != 'running' and (low_space or now - job['updated'] >= self.retention_seconds()):
                 shutil.rmtree(self.root / jid, ignore_errors=True)
@@ -102,6 +105,7 @@ class Exports:
         # Revoked camera access and recording deletion invalidate running jobs
         # before publication and remove any already prepared downloads.
         with self.lock:
+            self.playback.prune(camera_id=camera_id, low_space=camera_id is None)
             for jid, job in list(self.jobs.items()):
                 if (camera_id is None or job['cid'] == camera_id) and (user_id is None or job['uid'][0] == user_id):
                     job['invalidated'] = True
@@ -122,6 +126,8 @@ class Exports:
             total += size
             if not clip.path.is_file():
                 staging += size
+        if any(c.path.suffix == '.mov' for c in clips) and any(c.path.suffix != '.mov' for c in clips):
+            staging += sum(c.identity[2] for c in clips if c.path.suffix == '.mov')
         needed = staging + total + max(64 * 1024**2, total // 20)
         if shutil.disk_usage(self.root).free < self.reserve_bytes() + needed:
             raise ExportError('export_staging')

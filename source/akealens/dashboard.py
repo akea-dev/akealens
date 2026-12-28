@@ -64,7 +64,7 @@ def list_files(storage, camera_id, prefix=PLAYLIST_PREFIX, label="", limit=10, s
             )
 
         videos = [{"kind": "file", "source": source, "ref": f"/media/{camera_id}/{day}/{quote(video.name, safe='')}{suffix}",
-                   "title": video.name[:-4] if video.name.endswith(".mp4") else video.name, "thumbnail": None, "watchable": True,
+                   "title": video.name[:-4] if video.name.endswith((".mp4", ".mov")) else video.name, "thumbnail": None, "watchable": True,
                    "published": video.modified, "url": video.url, "size": size_label(video.size)}
                   for video in items]
         if not videos:

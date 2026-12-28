@@ -1,4 +1,9 @@
 {
+  "recording_audio": "Audio delle registrazioni",
+  "audio_compatible": "Compatibile · MP4 / AAC (predefinito)",
+  "audio_native": "Audio originale · MOV / G.711 A-law",
+  "audio_native_hint": "Copia direttamente l’audio supportato per ridurre il carico della CPU. Gli altri flussi usano MP4. I file possono essere più grandi e la riproduzione può richiedere una conversione. La modifica riavvia brevemente la registrazione di questa telecamera.",
+  "download_mov": "Scarica il MOV originale",
   "ha_title": "Home Assistant",
   "ha_required": "Seleziona il monitoraggio di almeno una telecamera.",
   "ha_once": "Copia ora questo token in Home Assistant. Verrà mostrato una sola volta.",

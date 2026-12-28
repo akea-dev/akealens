@@ -63,6 +63,7 @@ def encode(data):
 
 
 def send(peer, body, secret=None):
+    converting = body.get("action") == "archive" and body.get("data", {}).get("compatible") is True
     body = encode({**body, "api": 1, "time": int(time.time()), "nonce": secrets.token_hex(16)})
     if len(body) > MAX_REQUEST:
         raise FederationError(400)
@@ -73,8 +74,10 @@ def send(peer, body, secret=None):
         conn = connection(peer)
         try:
             conn.request("POST", PATH, body=body, headers=headers)
-            conn.sock.settimeout(15)
+            conn.sock.settimeout(190 if converting else 15)
             response = conn.getresponse()
+            if converting and conn.sock:
+                conn.sock.settimeout(15)
             if not 200 <= response.status < 300:
                 response.close()
                 raise FederationError(response.status)

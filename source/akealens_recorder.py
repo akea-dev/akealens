@@ -20,8 +20,6 @@ def _attempt(storage: Storage, segment_seconds: int, stop: Event, report: Report
              video_report: VideoReport | None, policy: RecoveryPolicy, emit: Evidence) -> RecordingResult:
     ctx = storage.ctx
     spool = ctx.segment_spool
-    launched = time.time()
-    started = time.monotonic()
     history.event("recorder", "FFmpeg starting", ctx)
     log.info("ffmpeg start")
     report("waiting")
@@ -29,6 +27,12 @@ def _attempt(storage: Storage, segment_seconds: int, stop: Event, report: Report
         video_report(None)
 
     command = ffmpeg_cmd(ctx, storage.directory, segment_seconds, ctx.segment_url)
+    # The optional codec probe can take seconds. Never include that time
+    # in the RTP origin or start recording after a stop during the probe.
+    if stop.is_set():
+        return RecordingResult(StopReason.STOP, 0, 0, False, 0, {}, False)
+    launched = time.time()
+    started = time.monotonic()
     plan = configure(ctx, command, launched, progress=bool(video_report), fallback=policy.fallback)
     video = VideoProgress(ctx, video_report, emit)
     errors: dict[str, int] = {}

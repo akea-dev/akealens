@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import time
 
+from akealens_storage.base import VIDEO_SUFFIXES, sidecar_stem
 from .retention import GB, _free_bytes, local_storages, recording_order
 from .runtime_settings import RECORD_KEYS, RESTART_KEYS
 
@@ -86,7 +87,7 @@ def estimate(state, before, after):
             items, _, size = storage.inventory(unresolved=extra.append, visit=visit, sizes=sizes)
             used += size
             for item in items:
-                stem = item.name[:-4]
+                stem = sidecar_stem(item.name)
                 size = item.size + sum(sizes.get((item.day, stem+suffix), 0)
                                        for suffix in ('.chapters.txt', '.timeline.json'))
                 records.append((recording_order((item, storage)), size))
@@ -120,7 +121,7 @@ def sample_rate(settings, camera):
         for key, duration in rows:
             path = Path(key.rsplit('|', 3)[0])
             if (not duration or not 5 <= duration <= 7200 or path.parent.parent != archive
-                    or path.suffix != '.mp4' or path.is_symlink() or path.parent.is_symlink()):
+                    or path.suffix not in VIDEO_SUFFIXES or path.is_symlink() or path.parent.is_symlink()):
                 continue
             try:
                 stat = path.stat()

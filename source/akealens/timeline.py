@@ -21,6 +21,8 @@ from types import SimpleNamespace
 from flask import abort, jsonify, request, Response, url_for
 from .sequences import annotate, playback_groups, adjacent
 from coverage_map import align_rotation_edges, estimated_clock, groups, media_position
+from motion_policy import Episode
+from akealens_storage.base import VIDEO_SUFFIXES
 from timeline_metadata import metadata_path, archive_stat, archive_exists, file_key, read_metadata
 from timeline_index import (INVALID_RETRY_SECONDS, connect_index, current_key, indexed_media,
                             store_duration, validation_lock)
@@ -32,7 +34,8 @@ from .storage import build, resolve
 from .recordings import deletion_rows, is_deleted, recording_identity
 
 log = logging.getLogger('akealens.timeline')
-EVENT = re.compile(r'\bevent (\d{2})-(\d{2})-(\d{2})(?:_(\d{1,18}))?\.mp4$')
+MOTION_QUIET_SECONDS = 35
+EVENT = re.compile(r'\bevent (\d{2})-(\d{2})-(\d{2})(?:_(\d{1,18}))?\.(?:mp4|mov)$')
 
 
 def archive_zone():
@@ -81,9 +84,9 @@ def visible_detections(events, detections):
             coverage.append([left, right])
 
     result = []
-    for kind in ('motion', 'person'):
+    for kind, post in (('motion', MOTION_QUIET_SECONDS), ('person', 0)):
         cursor = 0
-        previous = None
+        episode = None
         for start, end in sorted((a, b) for a, b, k in detections if k == kind):
             while cursor < len(coverage) and coverage[cursor][1] <= start:
                 cursor += 1
@@ -92,11 +95,17 @@ def visible_detections(events, detections):
                 if left >= end:
                     break
                 a, b = max(start, left), min(end, right)
-                if previous and a <= previous[1]:
-                    previous[1] = max(previous[1], b)
-                else:
-                    previous = [a, b, kind]
-                    result.append(previous)
+                # Never resume across a gap in playable video. The deadline
+                # controls grouping only; show the last actual stop in the UI.
+                if episode is None or episode.start < left or episode.elapsed(a):
+                    episode = Episode(a, qualified=True)
+                    result.append([a, b, kind])
+                if episode.stopped is None or b > episode.stopped:
+                    episode.stop(b, post)
+                    result[-1][1] = b
+                if b == right:
+                    # Later rows start no earlier and cannot extend this range.
+                    cursor = index + 1
     return sorted(result)
 
 
@@ -280,8 +289,12 @@ def safe_day_files(storage, day):
     folder = storage.root / f'{storage.prefix} {day}'
     if storage.root.is_symlink() or folder.is_symlink() or not folder.is_dir():
         return []
-    files = set(folder.glob('*.mp4'))
-    files.update(p.with_suffix('') for p in folder.glob('*.mp4.nas'))
+    files = set()
+    for path in folder.iterdir():
+        if path.suffix in VIDEO_SUFFIXES:
+            files.add(path)
+        elif path.name.endswith(('.mp4.nas', '.mov.nas')):
+            files.add(path.with_suffix(''))
     return sorted((p for p in files if not p.is_symlink() and archive_exists(p)
                    and NAME_RE.fullmatch(p.name)), reverse=True)
 

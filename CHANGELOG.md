@@ -1,3 +1,10 @@
+# Unreleased · Build 26Q4.1-beta.15-dev
+
+- Add optional per-camera [original audio](docs/INSTALLATION.md#recording-audio) for H.264 and mono 8 kHz G.711 A-law, with direct MOV playback, compatible MP4 downloads and mixed archive export. Keep MP4/AAC as the default and migrate existing databases to schema 22.
+- Group motion bursts during continuous recording through 35 seconds of quiet without merging person detections or bridging missing footage.
+- Retry direct WebRTC after a change of network during TURN authorization. Preserve authorization failures and HLS recovery.
+- [Reduce repeated integrity reads and unnecessary retention sorting](docs/measurements/archive-worker.md). Defer premature integrity verdicts while matching clips await publication.
+
 # Akealens 1.0.0 - Build 26Q4.1-beta.14
 
 - [Federation](docs/FEDERATION.md) connects independent sites over private HTTPS. Pair with a short-lived code, verify identity, then grant cameras and actions. Browse the remote timeline without mirroring archives. Live viewers share a gateway stream. The site link uses UDP 8555 for WebRTC and needs no inter-site TURN service.

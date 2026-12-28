@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import select
 import shutil
 import sqlite3
 import subprocess
@@ -53,7 +54,7 @@ def operation(cfg, op, **args):
     return json.loads(result.stdout)
 
 
-def download(cfg, key, size, start, length):
+def download(cfg, key, size, start, length, *, check=None):
     if not READERS.acquire(False):
         raise OSError('nas_busy')
     try:
@@ -69,7 +70,15 @@ def download(cfg, key, size, start, length):
                 )
                 proc.stdin.close()
                 while length:
-                    block = proc.stdout.read(min(length, 128 * 1024))
+                    amount = min(length, 128 * 1024)
+                    if check is None:
+                        block = proc.stdout.read(amount)
+                    else:
+                        # A stalled share must not monopolize the sole audio
+                        # converter while a browser has already gone away.
+                        while not select.select([proc.stdout], [], [], .25)[0]:
+                            check()
+                        block = proc.stdout.read1(amount)
                     if not block:
                         raise OSError('nas_offline')
                     length -= len(block)
@@ -494,11 +503,12 @@ class NetworkArchive:
         self.verify(job, path)
         return self.credentials(self.config), job
 
-    def stage(self, path, target, reserve):
+    def stage(self, path, target, reserve, *, check=None):
         cfg, job = self.reader(path)
         digest = hashlib.sha256()
+        options = {'check': check} if check is not None else {}
         with (
-            closing(download(cfg, job['object'], job['size'], 0, job['size'])) as chunks,
+            closing(download(cfg, job['object'], job['size'], 0, job['size'], **options)) as chunks,
             target.open('xb') as f,
         ):
             for chunk in chunks:

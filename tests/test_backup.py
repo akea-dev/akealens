@@ -158,7 +158,7 @@ class BackupTests(TestCase):
                 db._run("INSERT INTO application_meta VALUES (?, 'live-grant')", (key,))
             db.migrate()
             db.initialize_shared_limits(self.src)
-            db.save_recording_options(cid, {"motion_events": "Continuous"})
+            db.save_recording_options(cid, {"motion_events": "Continuous", "native_audio": 1})
             bk.create_backup(self.src, self.archive, "x")
             self.assertEqual(db._one("SELECT token FROM storage_configs")["token"], "obsolete-secret")
             self.assertEqual(db._one("SELECT value FROM application_meta WHERE key='home_assistant_v1'")["value"],
@@ -174,7 +174,7 @@ class BackupTests(TestCase):
             vault = Vault(self.dst.encryption_key)
             self.assertEqual(vault.decrypt(db.camera_by_id(cid)["password_enc"]), "legacy-password")
             self.assertEqual(vault.decrypt(db.talk_secret(cid)), "legacy-talk")
-            self.assertEqual(db.recording_options(cid)["motion_events"], "Continuous")
+            self.assertEqual(db.recording_options(cid), {"motion_events": "Continuous", "native_audio": 1})
             self.assertEqual(db._one("PRAGMA quick_check")["quick_check"], "ok")
 
     def test_plain_no_reusable_schedule_secret(self):

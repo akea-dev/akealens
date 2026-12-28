@@ -20,7 +20,11 @@ def _camera_recording(conn):
     )""")
 
 
-MIGRATIONS = {21: _camera_recording}
+def _native_audio(conn):
+    conn.execute('ALTER TABLE camera_recording ADD COLUMN native_audio INTEGER CHECK(native_audio = 1)')
+
+
+MIGRATIONS = {21: _camera_recording, 22: _native_audio}
 SCHEMA_VERSION = BASE_VERSION + len(MIGRATIONS)
 
 SCHEMA = """
@@ -541,10 +545,10 @@ class Database:
             options = {k: v for k, v in {**self.recording_options(camera_id), **changes}.items()
                        if v is not None}
             self._run("""INSERT OR REPLACE INTO camera_recording
-                         (camera_id, motion_pre_seconds, motion_post_seconds, motion_events)
-                         VALUES (?, ?, ?, ?)""",
+                         (camera_id, motion_pre_seconds, motion_post_seconds, motion_events, native_audio)
+                         VALUES (?, ?, ?, ?, ?)""",
                       (camera_id, options.get('motion_pre_seconds'), options.get('motion_post_seconds'),
-                       options.get('motion_events')))
+                       options.get('motion_events'), options.get('native_audio')))
             self._recording[camera_id] = options
 
     def _effective_cameras(self, sql, params=()):

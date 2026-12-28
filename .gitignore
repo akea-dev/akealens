@@ -5,6 +5,7 @@ __pycache__/
 *.db
 *.sqlite
 *.mp4
+*.mov
 backups/
 *.env.*
 !akealens.env.example

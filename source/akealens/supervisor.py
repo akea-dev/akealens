@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime
 
-from akealens_storage.base import StorageError
+from akealens_storage.base import StorageError, VIDEO_SUFFIXES
 from recording_stop import StopBudget
 from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool
 
@@ -35,9 +35,14 @@ def _signature(camera):
             camera["username_enc"], camera["password_enc"])
 
 
+def _native_audio(camera):
+    return bool(camera.get('recording', {}).get('native_audio'))
+
+
 def count_pending_clips(events_dir):
     """Clips waiting for the local archive."""
-    return sum(1 for day in events_dir.glob("[0-9]" * 8) for _ in day.glob("[0-9]*.mp4")) if events_dir.exists() else 0
+    return sum(1 for day in events_dir.glob("[0-9]" * 8) for p in day.glob("[0-9]*")
+               if p.suffix in VIDEO_SUFFIXES) if events_dir.exists() else 0
 
 
 class Supervisor:
@@ -105,7 +110,8 @@ class Supervisor:
         def current():
             latest = self.db.camera_by_id(cid)
             return (not self._stop.is_set() and cid not in self.running and latest and latest['enabled']
-                    and _signature(latest) == _signature(camera) and signature == self._recording_signature())
+                    and _signature(latest) == _signature(camera) and _native_audio(latest) == _native_audio(camera)
+                    and signature == self._recording_signature())
 
         with self.lock:
             if cid in self.preparing or not current():
@@ -142,7 +148,8 @@ class Supervisor:
                 self.pending_start.discard(cid)
                 self.start_errors.discard(cid)
                 self.running[cid] = {"worker": worker, "signature": _signature(camera),
-                                     "storage": resolved.signature(), "recording": signature}
+                                     "storage": resolved.signature(), "recording": signature,
+                                     "native_audio": _native_audio(camera)}
                 if spool and spool.diagnostics:
                     self.integrity.streams[cid] = spool.diagnostics
                 spool = None  # Ownership transferred to the running worker.
@@ -248,10 +255,12 @@ class Supervisor:
             for cid, entry in list(self.running.items()):
                 camera = wanted.get(cid)
                 urgent = camera is None or _signature(camera) != entry["signature"]
-                if urgent or cid in self.stopping or cid in self.failed_stops or (
+                audio_change = camera and _native_audio(camera) != entry.get('native_audio', False)
+                if audio_change or urgent or cid in self.stopping or cid in self.failed_stops or (
                         resolved[cid].signature() != entry["storage"] or signature != entry["recording"]):
                     if cid not in self.stopping:
                         history.add('configuration', 'Camera connection' if urgent else
+                                    'Recording audio' if audio_change else
                                     'Segment length' if signature != entry['recording'] else 'Storage', cid)
                     self._begin_stop(cid, budget, 'reconfigure', immediate=urgent)
                     if camera is None:

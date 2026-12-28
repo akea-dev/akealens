@@ -18,8 +18,13 @@
           <a class="btn btn-neutral btn-sm"
              href="{{ video.ref }}"
              download>
-             {{ t("Download") }}
+             {{ t('download_mov') if video.ref.endswith('.mov') else t("Download") }}
           </a>
+          {% if video.ref.endswith('.mov') %}
+          <a class="btn btn-neutral btn-sm" href="{{ video.ref }}?compatible=1&amp;download=1" download>
+            {{ t('MP4 herunterladen') }}
+          </a>
+          {% endif %}
           {% endif %}
           {% if video.url %}<a class="btn btn-neutral btn-sm btn-round" href="{{ video.url }}" target="_blank" rel="noopener noreferrer">{{ t("Open the video") }}</a>{% endif %}
         </div>

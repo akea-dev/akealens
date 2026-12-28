@@ -1,0 +1,248 @@
+"""Recorder-side native MOV validation, offline H.264 and G.711 camera inputs."""
+from dataclasses import replace
+from datetime import datetime, timezone
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import queue
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
+from akealens_motion import (Event, assembly_part, clip_target, controller, join, pending_recordings,
+                             recover_interrupted, save_clip, save_pending, segments)
+from akealens_storage.local import LocalStorage
+from camera_context import CameraContext
+from recorder.command import ffmpeg_cmd
+from recorder.native import FormatBoundary, expected_content, layout
+from recording_activity import recording_id
+from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool, recover_transfers
+from segment_clock import SegmentClock
+from timeline_metadata import read_metadata, write_metadata
+
+BASE = 1700000000
+VIDEO = dict(codec_type='video', codec_name='h264')
+AUDIO = dict(codec_type='audio', codec_name='pcm_alaw', channels=1, sample_rate='8000')
+
+
+def filename(at, suffix='.mov'):
+    return datetime.fromtimestamp(BASE + at, timezone.utc).strftime('%Y%m%d_%H%M%SZ') + suffix
+
+
+class NativeCommands(unittest.TestCase):
+    def test_shutdown_during_probe_does_not_start_another_recording(self):
+        from akealens_recorder import record_loop
+        ctx = CameraContext('test', '127.0.0.1', native_audio=True)
+        stop = threading.Event()
+
+        def probe(*args, **kwargs):
+            stop.set()
+            raise subprocess.TimeoutExpired('ffprobe', 3)
+
+        with patch('recorder.monitor.Storage.available', return_value=True), \
+                patch('recorder.command.subprocess.run', side_effect=probe), \
+                patch('akealens_recorder.running') as launch:
+            record_loop(ctx, ctx.buffer_dir, 2, stop)
+            launch.assert_not_called()
+
+    def test_disabled_never_probes_and_recheck_on_each_launch(self):
+        ctx = CameraContext('test', '127.0.0.1')
+        url = 'http://127.0.0.1:30000/private/%Y%m%d_%H%M%SZ.mp4'
+        with patch('recorder.command.subprocess.run') as probe:
+            self.assertFalse(ctx.native_audio)
+            default = ffmpeg_cmd(ctx, Path('.'), 2, url)
+            probe.assert_not_called()
+            self.assertIn('aac', default)
+            ctx = replace(ctx, native_audio=True)
+            for streams in ([VIDEO], [VIDEO, dict(AUDIO, channels=2)], [VIDEO, dict(AUDIO, codec_name='aac')],
+                            [VIDEO, dict(AUDIO, sample_rate='16000')], [VIDEO, AUDIO, AUDIO],
+                            [dict(VIDEO, codec_name='hevc'), AUDIO], [{}]):
+                probe.return_value.stdout = json.dumps({'streams': streams})
+                self.assertEqual(ffmpeg_cmd(ctx, Path('.'), 2, url), default)
+            probe.return_value.stdout = json.dumps({'streams': [VIDEO, AUDIO]})
+            native = ffmpeg_cmd(ctx, Path('.'), 2, url)
+            self.assertEqual(native[-1], url[:-4] + '.mov')
+            self.assertEqual(native[native.index('-segment_format') + 1], 'mov')
+            self.assertEqual(native[native.index('-c:a') + 1], 'copy')
+            self.assertFalse({'-b:a', '-ar', '-ac'} & set(native))
+            probe.side_effect = subprocess.TimeoutExpired('ffprobe', 3)
+            self.assertEqual(ffmpeg_cmd(ctx, Path('.'), 2, url), default)
+
+    def test_receiver_clock_and_transfer_recovery(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        ctx = CameraContext('test', '127.0.0.1', data_dir=root)
+        ctx.ensure_dirs()
+        settings = SimpleNamespace(ram_buffer_enabled=True, ram_buffer_mib=4)
+        (root/'ram').mkdir()
+        budget = MemoryBudget(settings, root/'ram', lambda _: True, memory=lambda: (2**30, 2**30))
+        spool = SegmentSpool(ctx, budget)
+        self.addCleanup(spool.close)
+        receiver = SegmentReceiver()
+        self.addCleanup(receiver.server_close)
+        self.addCleanup(receiver.close)
+        receiver.register(spool)
+        name = filename(0)
+        conn = HTTPConnection('127.0.0.1', receiver.server_port, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request('POST', f'/{spool.token}/{name}', [b'first', b'second'], encode_chunked=True)
+        self.assertEqual(conn.getresponse().status, 200)
+        clock = SegmentClock(spool, BASE, True)
+        clock.entry(name + ',0.00,2.000')
+        self.assertEqual(spool.clocks[name][:2], (BASE, BASE+2))
+        ctx = replace(ctx, segment_spool=spool)
+        [(stamp, path)] = segments(ctx)
+        self.assertEqual(stamp, BASE)
+        self.assertEqual(path.parent, spool.ram_dir)
+        self.assertEqual(path.read_bytes(), b'firstsecond')
+        with patch('recording_buffer.publish', side_effect=OSError('interruption')):
+            with self.assertRaises(OSError):
+                spool.persist([path])
+        recover_transfers(ctx.buffer_dir)
+        self.assertFalse((ctx.buffer_dir/filename(0, '.mp4')).exists())
+        self.assertEqual((ctx.buffer_dir/name).read_bytes(), b'firstsecond')
+        spool.persist([path])
+        self.assertIn(name, spool.durable)
+        self.assertFalse(path.exists())
+
+
+def run(*args):
+    return subprocess.check_output(args, timeout=30, stderr=subprocess.PIPE)
+
+
+def packets(path, stream):
+    data = run('ffprobe', '-v', 'error', '-show_packets', '-select_streams', stream,
+               '-show_data_hash', 'sha256', '-show_entries', 'packet=data_hash,pts_time',
+               '-of', 'json', str(path))
+    rows = json.loads(data)['packets']
+    times = [float(row['pts_time']) for row in rows]
+    if not all(a < b for a, b in zip(times, times[1:])):
+        raise AssertionError('non-increasing presentation timestamps')
+    return [row['data_hash'] for row in rows]
+
+
+@unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
+class NativeMedia(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        work = cls.enterClassContext(tempfile.TemporaryDirectory())
+        root = Path(work)
+        cls.camera = root/'camera.mov'
+        run('ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=duration=8.1:size=160x120:rate=20',
+            '-f', 'lavfi', '-i', 'sine=duration=8:sample_rate=8000', '-c:v', 'libx264', '-threads', '1',
+            '-preset', 'ultrafast', '-bf', '0', '-g', '20', '-c:a', 'pcm_alaw', str(cls.camera))
+        for native in (True, False):
+            ctx = CameraContext('test', '127.0.0.1', native_audio=native)
+            with patch('recorder.command.native_source', return_value=native):
+                cmd = ffmpeg_cmd(ctx, root, 2, str(root/'segment-%02d.mp4'))
+            for flag in ('-segment_atclocktime', '-strftime'):
+                cmd[cmd.index(flag)+1] = '0'
+            run('ffmpeg', '-v', 'error', '-i', str(cls.camera), *cmd[cmd.index('-c:v'):])
+        cls.mov = sorted(root.glob('segment-*.mov'))
+        cls.mp4 = sorted(root.glob('segment-*.mp4'))
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.ctx = CameraContext('test', '127.0.0.1', data_dir=self.root/'work', segment=2,
+                                 pre=2, storage=LocalStorage(self.root/'archive', 'Tapo'))
+        self.ctx.ensure_dirs()
+
+    def event(self, start, end, **options):
+        return Event(BASE+start, BASE+end, episode_id='a'*32, episode_start=BASE+2, nominal=2, **options)
+
+    def test_motion_pre_roll_rotation_retry_and_archive(self):
+        self.assertEqual(len(self.mov), 5)
+        for i, part in enumerate(self.mov):
+            shutil.copyfile(part, self.ctx.buffer_dir/filename(2*i))
+        first = self.event(2, 4, pre=2)
+        second = self.event(4, 8.1, pre=0, part=1, continuation=True, final=True)
+        for event in first, second:
+            self.assertTrue(save_clip(self.ctx, event))
+            target = clip_target(self.ctx, event)
+            self.assertEqual(target.suffix, '.mov')
+            self.assertEqual(recording_id(target.name), str(round(event.start * 1_000_000)))
+            self.assertEqual(read_metadata(target)['native_content'], list(layout(target)[1:]))
+            with patch('akealens_motion.join', side_effect=AssertionError('unexpected second join')):
+                self.assertTrue(save_clip(self.ctx, event))
+        self.assertTrue(save_pending(self.ctx))
+        self.assertFalse(list(pending_recordings(self.ctx)))
+        archived = sorted(self.ctx.storage.root.rglob('*.mov'))
+        self.assertEqual(len(archived), 2)
+        self.assertEqual([len(read_metadata(path)['segments']) for path in archived], [2, 3])
+        for stream in ('v', 'a'):
+            self.assertEqual(packets(self.camera, stream),
+                             [digest for path in archived for digest in packets(path, stream)])
+        self.assertEqual(sum(layout(p).frames for p in archived), 162)
+        durations = [json.loads(run('ffprobe', '-v', 'error', '-show_entries', 'stream=duration',
+                                    '-of', 'json', str(p)))['streams'] for p in archived]
+        for i, expected in enumerate((8.1, 8.0)):
+            self.assertAlmostEqual(sum(float(streams[i]['duration']) for streams in durations), expected, delta=.1)
+
+    def test_interruption_rejects_even_a_decodable_prefix(self):
+        event = self.event(2, 6, pre=2, final=True)
+        for i, path in enumerate(self.mov[:3]):
+            shutil.copyfile(path, self.ctx.buffer_dir/filename(2*i))
+        target = clip_target(self.ctx, event).with_suffix('.mov')
+        target.parent.mkdir(parents=True)
+        write_metadata(target, dict(version=1, start=BASE, motion=BASE+2, requested_end=BASE+6))
+        shutil.copyfile(self.mov[0], assembly_part(target))
+        self.assertEqual(recover_interrupted(self.ctx), [])
+        self.assertFalse(target.exists())
+        self.assertTrue(save_clip(self.ctx, event))
+        original = target.read_bytes()
+        shutil.copyfile(self.mov[0], target)
+        self.assertFalse(save_pending(self.ctx))
+        self.assertTrue(target.is_file())
+        target.write_bytes(original)
+        self.assertTrue(save_pending(self.ctx))
+        self.assertEqual(len(list(self.ctx.storage.root.rglob('*.mov'))), 1)
+
+    def test_stream_change_and_invalid_assembly_never_silently_drop_audio(self):
+        with self.assertRaises(FormatBoundary):
+            join([self.mov[0], self.mp4[1]], self.root/'mixed.mov')
+        expected = expected_content(self.mov[:2])
+        with patch('akealens_motion.subprocess.run', side_effect=lambda cmd, **kw:
+                   shutil.copyfile(self.mov[0], cmd[-1])):
+            with self.assertRaisesRegex(ValueError, 'frame or media byte'):
+                join(self.mov[:2], self.root/'short.mov', expected=expected)
+        self.assertFalse((self.root/'short.mov').exists())
+        self.assertFalse(list(self.root.glob('*.part')))
+        tail = self.root/'tail.mov'
+        join(self.mov[-1:], tail)
+        self.assertEqual(layout(tail).frames, 2)
+
+    def test_mixed_recovery_journals_each_boundary_before_copy(self):
+        # A setting change in pre-roll followed by an unsupported reconnect.
+        for i, path in enumerate((self.mp4[0], self.mov[1], self.mov[2], self.mp4[3])):
+            shutil.copyfile(path, self.ctx.buffer_dir / filename(2*i, path.suffix))
+        journal = self.ctx.data_dir/'motion-journal.json'
+        event = self.event(3, 8, pre=3, final=True, triggers=[[BASE+3, 'door']])
+        journal.write_text(json.dumps(dict(active=None, pending=[vars(event)])))
+        stop = threading.Event()
+        ticks = 0
+
+        def tick(timeout):
+            nonlocal ticks
+            ticks += 1
+            if ticks == 9:
+                stop.set()
+            raise queue.Empty
+
+        with patch('akealens_motion.time.time', return_value=BASE+20):
+            controller(self.ctx, SimpleNamespace(get=tick), stop)
+        self.assertEqual(json.loads(journal.read_text())['pending'], [])
+        files = sorted(pending_recordings(self.ctx))
+        self.assertEqual([p.suffix for p in files], ['.mp4', '.mov', '.mp4'])
+        meta = [read_metadata(p) for p in files]
+        self.assertEqual([m['part'] for m in meta], [0, 1, 2])
+        self.assertEqual([m['final'] for m in meta], [False, False, True])
+        self.assertEqual([r for m in meta for r in m.get('triggers', [])], event.triggers)
+        self.assertEqual([len(m['segments']) for m in meta], [1, 2, 1])
+        self.assertTrue(save_pending(self.ctx))
+        self.assertEqual(len(list(self.ctx.storage.root.rglob('*.mov'))), 1)
+        self.assertEqual(len(list(self.ctx.storage.root.rglob('*.mp4'))), 2)

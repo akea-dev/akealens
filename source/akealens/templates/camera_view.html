@@ -128,6 +128,16 @@
   </form>
   <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>
   {% endif %}
+  <form method="post" action="{{ url_for('camera_audio', camera_id=camera.id) }}" class="control-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="native_audio">{{ t('recording_audio') }}</label>
+    <select class="form-control" name="native_audio" id="native_audio" aria-describedby="audio-hint">
+      <option value="0"{% if not camera.recording.get('native_audio') %} selected{% endif %}>{{ t('audio_compatible') }}</option>
+      <option value="1"{% if camera.recording.get('native_audio') %} selected{% endif %}>{{ t('audio_native') }}</option>
+    </select>
+    <p id="audio-hint">{{ t('audio_native_hint') }}</p>
+    <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('recording_audio') }}</button>
+  </form>
 </section>
 
 {% include 'camera_info.html' %}

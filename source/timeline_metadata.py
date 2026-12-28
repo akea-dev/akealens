@@ -55,7 +55,8 @@ def file_key(path, stat=None):
 
 
 def metadata_path(path):
-    return Path(path).with_suffix('.timeline.json')
+    path = Path(path)
+    return path.with_suffix('.mov.timeline.json' if path.suffix == '.mov' else '.timeline.json')
 
 
 def valid_detections(rows):
@@ -86,6 +87,10 @@ def read_metadata(path):
         if not raw['start'] <= raw['requested_end'] or not raw['motion'] <= raw['requested_end']:
             return None
         result = {k: raw[k] for k in ('version', 'start', 'motion', 'requested_end')}
+        native = raw.get('native_content')
+        if (isinstance(native, list) and len(native) == 2
+                and all(type(n) is int and 0 < n < 2**63 for n in native)):
+            result['native_content'] = native
         if (raw.get('episode_version') == 1 and isinstance(raw.get('episode_id'), str)
                 and re.fullmatch('[a-f0-9]{32}', raw['episode_id'])
                 and type(raw.get('episode_start')) in (int, float)

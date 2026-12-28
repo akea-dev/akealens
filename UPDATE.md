@@ -1,5 +1,9 @@
 # Updating Akealens
 
+## Development builds after Beta 14
+
+Build `26Q4.1-beta.15-dev` migrates schema 20 or 21 to 22. It adds a nullable per-camera audio preference. No existing camera enables native recording during upgrade. Preserve the stopped snapshot before first start. Beta 14 cannot open schema 22. To roll back, keep newer footage separately and use the matching pre-upgrade database, keys, deployment configuration, media and image. Old images cannot discover new MOV recordings. See [Recording audio](docs/INSTALLATION.md#recording-audio).
+
 ## Before upgrading to Beta 14
 
 Keep the stopped snapshot described below. The [configuration backup](docs/BACKUPS.md) introduced in Beta 14 excludes videos, deployment files and proxy certificates. It cannot roll an installation back to an older image. Store a copy away from the host and test recovery before relying on it.

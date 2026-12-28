@@ -38,7 +38,7 @@ class Client:
         return self.session.request(
             "GET" if payload is None else "POST", self.url + path, headers=headers,
             json=payload, allow_redirects=False,
-            timeout=ClientTimeout(total=None if stream else 12, connect=6, sock_read=20),
+            timeout=ClientTimeout(total=None if stream else 12, connect=6, sock_read=190 if stream else 20),
         )
 
     async def fetch(self, path, payload=None):

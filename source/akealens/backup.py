@@ -223,6 +223,9 @@ def _check_db(path, vault, *, imported=False):
         for kind in ("local", "tapo"):
             if c.execute(f"SELECT 1 FROM cameras WHERE inherit_{kind}=1 LIMIT 1").fetchone():
                 _require(c.execute("SELECT 1 FROM camera_credential_defaults WHERE kind=?", (kind,)).fetchone())
+        if version[0] >= 22:
+            _require(not c.execute("SELECT 1 FROM camera_recording WHERE native_audio IS NOT NULL "
+                                   "AND (typeof(native_audio) != 'integer' OR native_audio != 1) LIMIT 1").fetchone())
         if version[0] >= 21:
             fields = ("motion_events", "motion_pre_seconds", "motion_post_seconds")
             for row in c.execute("SELECT motion_events,motion_pre_seconds,motion_post_seconds FROM camera_recording"):
@@ -266,7 +269,7 @@ def _check_db(path, vault, *, imported=False):
 
 
 def _check_schema(conn, version):
-    from .db import SCHEMA
+    from .db import SCHEMA, MIGRATIONS
 
     def normalized(sql):
         # SQLite inserts a space before the comma and closes the last column
@@ -283,10 +286,9 @@ def _check_schema(conn, version):
 
     reference = Database(":memory:")
     try:
-        if version == BASE_VERSION:
-            reference._conn.executescript(SCHEMA)
-        else:
-            reference.migrate()
+        reference._conn.executescript(SCHEMA)
+        for step in range(BASE_VERSION + 1, version + 1):
+            MIGRATIONS[step](reference._conn)
         actual = objects(conn)
         if ("table", "user_settings") in actual:
             # Beta 7 retained these per-user limits for the one-time shared

@@ -35,7 +35,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const root = document.getElementById('timeline-app');
   const admin = root.dataset.admin === '1';
   let remoteAccess = !!root.dataset.turnUrl;
-  let pathRevision = 0, networkTimer, resumeLive = false, lastLoss = -Infinity;
+  let pathRevision = 0, networkTimer, resumeLive = false, lastLoss = -Infinity, lanProbePending = false;
   let firstPlayTimer, unwatch, hlsRoute='', hlsProfile='', retryTimer, hlsFailures=0, upgradeTimer, upgradeController;
   let rtcAttempt=0;
   const monitor=window.liveMonitor(video,root,()=>({camera:$('camera').value,
@@ -99,6 +99,10 @@ document.addEventListener('DOMContentLoaded', () => {
   function setIngress(remote){
     if(!root.dataset.accessModeUrl || typeof remote!=='boolean' || remote===remoteAccess)return;
     remoteAccess=remote;
+    // A fallback or a credentials recheck can discover the new LAN before
+    // the timeline poll. Carry one prompt retry across those transitions.
+    lanProbePending=!remote;
+    lastLoss=-Infinity;
     ++pathRevision;
     trace('access changed');
 
@@ -115,7 +119,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if(!liveWanted || mode!=='live')return;
     if(liveTransport==='hls'){
       attemptController?.abort();
-      scheduleRTCRecovery(liveRun, true);
+      scheduleRTCRecovery(liveRun);
     }else if(liveActive)startLive(false,{force:true,muted:video.muted});
   }
   async function checkIngress(signal){
@@ -225,7 +229,10 @@ document.addEventListener('DOMContentLoaded', () => {
       monitor.record('signal-result',{quality:form.quality,talkId:form.quality==='talk'?micRequest:null,
         status:response.status,waitMs:ms('X-Live-Wait-Ms'),workMs:ms('X-Live-Work-Ms')});
     }
-    if(response.redirected||response.status===401||response.status===403){const err=Error(window.akealensT('Sitzung abgelaufen. Bitte neu anmelden.'));err.auth=true;throw err;}
+    if(response.redirected||response.status===401||response.status===403){
+      const err=Error(window.akealensT('Sitzung abgelaufen. Bitte neu anmelden.'));
+      err.auth=true;if(!response.redirected)err.status=response.status;throw err;
+    }
     const value=await response.json();
     if(!response.ok){const error=Error(value.error||window.akealensT('Anfrage fehlgeschlagen.'));error.status=response.status;
       const hint=response.headers.get('Retry-After');
@@ -314,8 +321,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
   }
-  function scheduleRTCRecovery(token, changed=false){
-    clearTimeout(rtcRetryTimer);
+  function scheduleRTCRecovery(token){
+    clearTimeout(rtcRetryTimer);rtcRetryTimer=null;
     const current=()=>token===liveRun&&mode==='live'&&liveWanted;
     if(selectedOffline()||!current()||document.hidden||attemptController||upgradeController||liveTransport!=='hls'||$('quality').value==='hls')return;
     rtcRetryTimer=setTimeout(async()=>{
@@ -333,10 +340,10 @@ document.addEventListener('DOMContentLoaded', () => {
           if(remoteAccess)turnState(failureText(e)+' · '+window.akealensT('turn_hls_no_talk'));
         }
       }finally{
-        if(current()&&liveTransport==='hls')scheduleRTCRecovery(token,revision!==pathRevision);
+        if(current()&&liveTransport==='hls')scheduleRTCRecovery(token);
       }
     // A TURN cooldown follows WAN, never a newly confirmed direct LAN path.
-    },remoteAccess?Math.max(1000,retryAt-performance.now()):Math.max(changed?1000:60000,lanRetryAt-performance.now()));
+    },remoteAccess?Math.max(1000,retryAt-performance.now()):Math.max(lanProbePending?1000:60000,lanRetryAt-performance.now()));
   }
   const selection = () => $('camera').selectedOptions[0].dataset;
   const permitted = key => !selection().site || selection().grants.split(' ').includes(key);
@@ -364,6 +371,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if($(id))$(id).hidden=true;
     }
     $('download').removeAttribute('href');
+    $('original').removeAttribute('href');
+    $('original').hidden=true;
     $('files')?.removeAttribute('href');
     $('date').value='';
     renderDetections(true);renderProvisional();
@@ -610,6 +619,12 @@ document.addEventListener('DOMContentLoaded', () => {
       return {remote,config:{iceServers:config.iceServers,iceTransportPolicy:'relay'}};
     }catch(e){
       trace('credentials failed',{status:e.status});
+      // The shared-host TURN endpoint rejects a request that now arrives
+      // over LAN. Only a fresh authenticated path check can permit direct ICE.
+      if(e.status===403&&root.dataset.accessModeUrl&&!credCtrl.signal.aborted){
+        try{await checkIngress(credCtrl.signal);}catch{throw e;}
+        if(!remoteAccess)return {remote:false,config:{iceServers:[]}};
+      }
       if(e.auth||e.status)throw e;
       throw Error(window.akealensT('turn_credentials_failed'));
     }
@@ -681,6 +696,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const started=performance.now();
     const {remote,config}=await rtcConfig(signal);
     if(!current()||signal.aborted)return;
+    if(probe&&!remote)lanProbePending=false;
     let pc;try{pc=new RTCPeerConnection(config);}catch(e){if(remote)throw Error(window.akealensT('turn_credentials_failed'));throw e;}peer=pc;if(!probe)liveTransport='webrtc-connecting';
     const media=new MediaStream();
     pc.oniceconnectionstatechange=()=>{if(current()&&peer===pc)trace('ice',{ice:pc.iceConnectionState});};
@@ -738,7 +754,7 @@ document.addEventListener('DOMContentLoaded', () => {
       video.pause();video.removeAttribute('src');video.load();video.playbackRate=1;
       video.srcObject=media;playLive(current).catch(()=>{});
     }
-    if(remote){failures=0;retryAt=0;quotaUntil=0;}else lanRetryAt=0;
+    if(remote){failures=0;retryAt=0;quotaUntil=0;}else{lanRetryAt=0;lanProbePending=false;}
     liveTransport='webrtc';
     watchLive(liveRun,pc);
     $('transport').textContent=quality==='sd'?'WebRTC · SD':'WebRTC · HD';
@@ -819,7 +835,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){
-      upgradeController?.abort();clearTimeout(rtcRetryTimer);
+      upgradeController?.abort();clearTimeout(rtcRetryTimer);rtcRetryTimer=null;
       if(liveTransport==='hls')attemptController?.abort();
     }else if(resumeLive&&liveWanted&&mode==='live'){
       startLive(false,{force:true,muted:video.muted});
@@ -1116,20 +1132,24 @@ document.addEventListener('DOMContentLoaded', () => {
     if(follow && !manualWindow && data && (t<viewStart || t>viewStart+span()))setWindow(t-span()/2);
     draw();
   }
+  let stopArchive;
   function stopPlayer() {
+    stopArchive?.();stopArchive=null;$('original').hidden=true;
     stream?.stop();stream=null;
     playToken++;playbackPending=false;dragging=false;selected=null;unplacedSelected=null;video.pause();video.removeAttribute('src');video.load();$('empty').hidden=false;
     $('download').hidden=true;$('playing').textContent='';updateRecordingActions(null);updateNav();
   }
   function setDownload(e){
-    const link=$('download');
+    const link=$('download'), original=$('original'), mov=e.url.endsWith('.mov');
+    original.hidden=true;
+    original.removeAttribute('href');
     link.onclick=null;
     if(link.dataset.restricted==='1'){link.hidden=true;link.removeAttribute('href');return;}
-    link.href=e.url;
+    link.href=mov?e.url+'?compatible=1&download=1':e.url;
     link.hidden=false;
     link.removeAttribute('aria-disabled');
     link.removeAttribute('tabindex');
-    link.title=window.akealensT('Download');
+    link.title=window.akealensT(mov?'MP4 herunterladen':'Download');
     link.setAttribute('aria-label',link.title);
     const parts=members(e);
     if(parts.length>1 && parts.some(p=>p.episode!==e.episode)){
@@ -1144,6 +1164,10 @@ document.addEventListener('DOMContentLoaded', () => {
       link.title=window.akealensT('sequence_pending');
       link.setAttribute('aria-label',link.title);
       return;
+    }
+    if(mov){
+      original.href=e.url+'?download=1';
+      original.hidden=false;
     }
     const multipart=e.sequence_size>1 || parts.length>1 || (!e.split_episode && (e.part!==0 || !e.final));
     if(e.episode && multipart){
@@ -1178,6 +1202,7 @@ document.addEventListener('DOMContentLoaded', () => {
       .map(([at, label]) => ' \u00b7 ' + time(at) + ' ' + label.slice(0, 64)).join('');
   }
   function playEvent(e, t, native=false) {
+    stopArchive?.();stopArchive=null;
     stream?.stop();stream=null;
     if(!e) return;
     enterArchive();
@@ -1188,9 +1213,9 @@ document.addEventListener('DOMContentLoaded', () => {
     $('playing').textContent=`${time(e.start)} – ${time(e.end)}${e.deleted?' · '+window.akealensT('recording_deleted'):''}${e.approx?window.akealensT(' · Zeit geschätzt'):''}`;
     $('playing').textContent += triggerText(e);
     manualWindow=false;setCursor(desired,true);updateNav();
-    const startPlayback=()=>{
+    const startPlayback=(resume)=>{
       if(token!==playToken)return;
-      try{video.currentTime=Math.min(pos,Math.max(0,video.duration-.05));video.playbackRate=Number($('speed').value);}catch(_){message(window.akealensT('Die gewählte Wiedergabegeschwindigkeit wird vom Browser nicht unterstützt.'));}
+      try{video.currentTime=Math.min(Number.isFinite(resume)?resume:pos,Math.max(0,video.duration-.05));video.playbackRate=Number($('speed').value);}catch(_){message(window.akealensT('Die gewählte Wiedergabegeschwindigkeit wird vom Browser nicht unterstützt.'));}
       playbackPending=false;
       video.play().catch(()=>{if(token===playToken&&mode==='archive')message(window.akealensT('Wiedergabe mit der Play-Taste starten.'));});
     };
@@ -1209,7 +1234,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
     }
-    if(video.getAttribute('src')===e.url && video.readyState>=1){startPlayback();}else{video.pause();video.src=e.url;video.addEventListener('loadedmetadata',startPlayback,{once:true});video.load();}
+    stopArchive=window.archiveSource(video,e.url,startPlayback);
     message(window.akealensT(e.episode && (!e.final || native) ? 'episode_fallback' : 'Archivwiedergabe · Leere Zeitabschnitte werden automatisch übersprungen.'));
   }
   function jump(t) {
@@ -1225,6 +1250,23 @@ document.addEventListener('DOMContentLoaded', () => {
     if(!e){stopPlayer();placeholder(window.akealensT('Keine Aufnahme'),window.akealensT('Wähle einen anderen Zeitpunkt.'));setCursor(t);message(window.akealensT('Nach diesem Zeitpunkt gibt es keine weitere Aufnahme an diesem Tag.'));return;}
     playEvent(e,Math.max(t,e.start));
     if(t<e.start && !members(e).some(p=>p.end<=t))message(window.akealensT("jump_gap", {time:time(t),next:time(e.start)}));
+  }
+  function advanceArchive() {
+    // File playback cannot append an open MOV through MediaSource. Let the
+    // ordinary timeline refresh reveal its successor without polling the API.
+    const token=playToken, since=performance.now();
+    function advance(){
+      if(token!==playToken || !selected || !autoNext || playbackPending || !video.ended)return;
+      const elapsed=performance.now()-since;
+      const growing=provisionalEvents().some(p=>p.episode===selected.episode && p.status!=='delayed');
+      if(selected.url.endsWith('.mov') && !selected.final && !selected.interrupted && openSequence(selected)
+         && members(selected).at(-1)?.id===selected.id && elapsed<1830000 && (elapsed<12000 || growing)){
+        setTimeout(advance,500);
+        return;
+      }
+      next();
+    }
+    advance();
   }
   function next() {
     if(!data)return;
@@ -1320,7 +1362,7 @@ document.addEventListener('DOMContentLoaded', () => {
       row.append(title,reason);
       const tools=document.createElement('div');tools.className='nvr-recording-actions';
       function button(label,handler){const b=document.createElement('button');b.className='btn btn-neutral btn-sm';b.type='button';b.textContent=window.akealensT(label);b.addEventListener('click',handler);tools.append(b);}
-      if(!item.invalid)button('Datei abspielen',()=>{enterArchive();stopPlayer();unplacedSelected=item;updateRecordingActions(item);autoNext=false;$('empty').hidden=true;video.src=item.url;setDownload(item);$('playing').textContent=item.title;message(window.akealensT('Datei ohne verlässliche Zeitzuordnung.'));video.play().catch(()=>message(window.akealensT('Wiedergabe mit der Play-Taste starten.')));});
+      if(!item.invalid)button('Datei abspielen',()=>{enterArchive();stopPlayer();unplacedSelected=item;updateRecordingActions(item);autoNext=false;$('empty').hidden=true;setDownload(item);$('playing').textContent=item.title;message(window.akealensT('Datei ohne verlässliche Zeitzuordnung.'));stopArchive=window.archiveSource(video,item.url,offset=>{if(offset)video.currentTime=offset;video.play().catch(()=>message(window.akealensT('Wiedergabe mit der Play-Taste starten.')));});});
       if(actionable(item)){
         const b=document.createElement('button'), glyph=document.createElement('span');
         b.type='button';b.className='nvr-icon';b.title=window.akealensT(admin?'recording_actions':'recording_user_delete');
@@ -1513,8 +1555,8 @@ document.addEventListener('DOMContentLoaded', () => {
   function hidePreview(){clearTimeout(previewTimer);previewId='';previewRequest++;$('hover').hidden=true;$('preview').hidden=true;$('preview').removeAttribute('src');}
   canvas.addEventListener('pointerleave',hidePreview);
   canvas.addEventListener('pointermove',e=>{if(!data||pointers.size||e.pointerType==='touch')return;const t=pointerTime(e), marker=detectionAt(t), at=snapTime(t), event=currentEvents().find(x=>x.start<=at&&x.end>at);const nextEvent=getEvent(t), provisional=provisionalAt(t);$('hover').hidden=false;$('hover-time').textContent=time(t);$('hover-note').textContent=marker?window.akealensT(detectionLabels[marker[2]])+' · '+time(marker[0]):event?window.akealensT(event.continuous?'recording_policy_continuous':'Aufzeichnung')+(event.deleted?' · '+window.akealensT('recording_deleted'):event.approx?window.akealensT(' · geschätzt'):''):provisional?provisionalLabel(provisional.status):nextEvent?window.akealensT('Nächste Aufnahme: ')+time(nextEvent.start):window.akealensT('Keine weitere Aufnahme');$('hover-note').textContent+=triggerText(event);const rect=canvas.getBoundingClientRect();$('hover').style.left=clip(e.clientX-rect.left-80,0,Math.max(0,rect.width-220))+'px';const id=event?event.id:'';if(id===previewId)return;clearTimeout(previewTimer);previewId=id;const token=++previewRequest;$('preview').hidden=true;$('preview').removeAttribute('src');if(event)previewTimer=setTimeout(()=>{if(token!==previewRequest)return;const img=$('preview');img.onload=()=>{if(token===previewRequest)img.hidden=false;};img.onerror=()=>{img.hidden=true;};img.src=event.preview;},300);});
-  video.addEventListener('timeupdate',()=>{if(!selected||!data||playbackPending||dragging)return;stream?.transition();const elapsed=stream?stream.elapsed():video.currentTime-selected.offset;if(selected.episode)episodeTime(selected,elapsed);setCursor(clip(wallAt(selected,elapsed),data.start,data.end),true);if(!stream&&autoNext&&elapsed>=selected.duration)next();});
-  video.addEventListener('ended',()=>{if(autoNext&&selected&&!playbackPending)next();});video.addEventListener('error',()=>{if(mode==='live'){if(liveActive&&video.error){if(liveTransport==='webrtc-switching')return;if(liveTransport.startsWith('webrtc')){reconnectAfterLoss('Mikrofon wegen Wiedergabefehler beendet.');}else retryHls(liveRun,window.akealensT('Live-Wiedergabe fehlgeschlagen (MediaError ')+video.error.code+').');}return;}if(stream&&selected){playEvent(selected,Math.max(selected.start,cursor),true);return;}if(video.getAttribute('src')){playbackPending=false;if(selected&&autoNext){failedClips.add(selected.url);const following=playableEvents().find(e=>e.start>=selected.start&&e.end>selected.end+.1);if(following){playEvent(following,following.start);return;}}autoNext=false;message(window.akealensT(selected?.remote?'nas_offline':'Video konnte nicht geladen werden. Wähle eine andere Aufnahme.'));}});
+  video.addEventListener('timeupdate',()=>{if(!selected||!data||playbackPending||dragging)return;stream?.transition();const elapsed=stream?stream.elapsed():video.currentTime-selected.offset;if(selected.episode)episodeTime(selected,elapsed);setCursor(clip(wallAt(selected,elapsed),data.start,data.end),true);if(!stream&&autoNext&&elapsed>=selected.duration&&!(selected.url.endsWith('.mov')&&openSequence(selected)&&!selected.final&&!selected.gapped))next();});
+  video.addEventListener('ended',advanceArchive);video.addEventListener('error',()=>{if(mode==='live'){if(liveActive&&video.error){if(liveTransport==='webrtc-switching')return;if(liveTransport.startsWith('webrtc')){reconnectAfterLoss('Mikrofon wegen Wiedergabefehler beendet.');}else retryHls(liveRun,window.akealensT('Live-Wiedergabe fehlgeschlagen (MediaError ')+video.error.code+').');}return;}if(stream&&selected){playEvent(selected,Math.max(selected.start,cursor),true);return;}if(video.getAttribute('src')){playbackPending=false;if(selected&&autoNext){failedClips.add(selected.url);const following=playableEvents().find(e=>e.start>=selected.start&&e.end>selected.end+.1);if(following){playEvent(following,following.start);return;}}autoNext=false;message(window.akealensT(selected?.remote?'nas_offline':'Video konnte nicht geladen werden. Wähle eine andere Aufnahme.'));}});
   $('prev').addEventListener('click',previous);$('next').addEventListener('click',next);$('speed').addEventListener('change',()=>{try{video.playbackRate=Number($('speed').value);}catch(_){message(window.akealensT('Diese Geschwindigkeit wird vom Browser nicht unterstützt.'));}});
   $('camera').addEventListener('change',()=>{clearCamera();cameraTools();startLive();});$('date').addEventListener('change',()=>changeDay($('date').value));$('today').addEventListener('click',()=>{if(data)changeDay(data.today);});
   $('month-prev').addEventListener('click',()=>{if(month){month.setUTCMonth(month.getUTCMonth()-1);renderCalendar(true);}});$('month-next').addEventListener('click',()=>{if(month){month.setUTCMonth(month.getUTCMonth()+1);renderCalendar(true);}});

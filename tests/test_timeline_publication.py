@@ -24,13 +24,34 @@ from akealens.db import Database
 from akealens.recordings import is_deleted, deletion_rows
 from akealens.retention import run_local_retention
 from akealens.storage import build, resolve
-from akealens.timeline import validated_media
+from akealens.timeline import validated_media, visible_detections
 from akealens_motion import save_pending
 from camera_context import CameraContext
 from recording_activity import RecordingActivity
 from timeline_index import connect_index
 from timeline_metadata import file_key, read_metadata, write_metadata
 from session_fixture import authenticate_fixture
+
+
+class ContinuousDetections(unittest.TestCase):
+    def test_motion_bursts_in_the_detection_list(self):
+        # Seconds since 01:26:00, newest first, across continuous files.
+        parts = [dict(start=t, end=t+30, continuous=True) for t in range(0, 240, 30)]
+        rows = [[t, t+duration, 'motion'] for t, duration in
+                [(211, 2), (204, 3), (198, 1), (31, 2), (27, 3), (22, 2), (20, 1)]]
+        self.assertEqual(visible_detections(parts, rows), [[20, 33, 'motion'], [198, 213, 'motion']])
+
+    def test_motion_quiet_period_restarts_at_each_stop(self):
+        parts = [dict(start=0, end=150, continuous=True)]
+        rows = [[0, 5, 'motion'], [40, 45, 'motion'], [41, 42, 'motion'], [80, 81, 'motion'],
+                [90, 91, 'person'], [95, 96, 'person'], [116.01, 120, 'motion']]
+        self.assertEqual(visible_detections(parts, rows),
+                         [[0, 81, 'motion'], [90, 91, 'person'], [95, 96, 'person'], [116.01, 120, 'motion']])
+
+    def test_detections_cannot_fill_a_gap_or_reveal_deleted_video(self):
+        parts = [dict(start=a, end=a+5, continuous=True, deleted=a==5) for a in (0,5,12)]
+        self.assertEqual(visible_detections(parts, [[-1, 20, 'motion'], [6, 9, 'person']]),
+                         [[0, 5, 'motion'], [12, 17, 'motion']])
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
@@ -76,6 +97,33 @@ class TimelinePublication(unittest.TestCase):
                                                          self.settings, ctx))
             ctx.ensure_dirs()
             self.contexts.append(ctx)
+
+    def test_same_stem_native_and_historical_files_keep_independent_metadata(self):
+        from akealens.timeline import safe_day_files
+        from timeline_metadata import metadata_path, receipt_path
+        import json
+        storage = self.contexts[0].storage
+        folder = storage._folder(self.day)
+        title = 'Tapo 2024-10-01 event 01-02-03'
+        for i, suffix in enumerate(('.mp4', '.mov')):
+            src = self.root / ('input' + suffix)
+            src.write_bytes(bytes(i+1))
+            item = storage.put(src, self.day, title, description=str(i),
+                               metadata=dict(version=1, start=i, motion=i, requested_end=i+2))
+            self.assertEqual(item.name, title + suffix)
+        old, native = (folder / (title+suffix) for suffix in ('.mp4', '.mov'))
+        self.assertEqual({v.name for v in storage.list_day(self.day)}, {old.name, native.name})
+        self.assertEqual(set(safe_day_files(storage, self.day)), {old, native})
+        self.assertEqual(read_metadata(old)['motion'], 0)
+        self.assertEqual(read_metadata(native)['motion'], 1)
+        extra = []
+        videos, keys, size = storage.inventory(include_keys=True, unresolved=extra.append)
+        self.assertEqual((len(videos), len(keys), extra), (2, 2, []))
+        self.assertEqual(storage.remove(self.day, native.name), size-storage.usage())
+        self.assertTrue(metadata_path(old).is_file())
+        self.assertFalse(metadata_path(native).exists())
+        receipt_path(native).write_text(json.dumps({'identity': [1, 2, 3, 4]}))
+        self.assertEqual(set(safe_day_files(storage, self.day)), {old, native})
 
     def test_conflict_isolated_across_sweeps_and_restart(self):
         ctx = self.contexts[0]
@@ -209,33 +257,30 @@ class TimelinePublication(unittest.TestCase):
                     stop.set()
                 item = {8: ('ismotion', True), 9: ('ispeople', True),
                         11: ('ispeople', False), 12: ('ismotion', False),
-                        14: ('ispeople', True), 15: ('__reset__', False)}.get(tick)
+                        14: ('ispeople', True), 15: ('__reset__', False),
+                        16: ('ismotion', True), 18: ('ismotion', False)}.get(tick)
                 if item:
                     return clock[0], *item
                 raise queue.Empty
 
         with patch('akealens_motion.time.time', lambda: clock[0]):
             controller(ctx, Notifications(), stop, lambda kind, detail: reports.append((kind, detail)))
-        self.assertEqual([d.wall for k, d in reports if k == 'motion'], [start+8])
+        self.assertEqual([d.wall for k, d in reports if k == 'motion'], [start+8, start+16])
         saved = sorted(ctx.events_dir.glob('*/*.mp4'))
         self.assertEqual(len(saved), 3)
         self.assertEqual([round(sum(n for _, n in segment_intervals(p))) for p in saved], [10]*3)
         self.assertTrue(all(read_metadata(p)['final'] for p in saved))
+        self.assertEqual([row for row in read_metadata(saved[1])['detections'] if row[2] == 'motion'],
+                         [[start+10, start+12, 'motion'], [start+16, start+18, 'motion']])
         self.assertEqual(read_metadata(saved[-1])['detections'], [])
         self.assertTrue(save_pending(ctx))
         result = self.timeline(self.viewer, self.cameras[0])
         self.assertEqual(len(result['events']), 3)
         self.assertTrue(all(e['continuous'] for e in result['events']))
-        self.assertEqual(result['detections'], [[start+8, start+12, 'motion'],
+        self.assertEqual(result['detections'], [[start+8, start+18, 'motion'],
                                                [start+9, start+11, 'person'],
                                                [start+14, start+15, 'person']])
         self.assertFalse(self.timeline(self.viewer, self.cameras[1]).get('detections'))
-
-    def test_detections_cannot_fill_a_gap_or_reveal_deleted_video(self):
-        from akealens.timeline import visible_detections
-        parts = [dict(start=a, end=a+5, continuous=True, deleted=a==5) for a in (0,5,12)]
-        self.assertEqual(visible_detections(parts, [[-1, 20, 'motion'], [6, 9, 'person']]),
-                         [[0, 5, 'motion'], [12, 17, 'motion']])
 
     def test_publish_and_first_read_reuse_validation_for_multiple_cameras(self):
         with patch('akealens.timeline.validated_media', wraps=validated_media) as probe:

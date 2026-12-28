@@ -13,10 +13,11 @@ import sqlite3
 import threading
 import time
 
+from akealens_storage.base import VIDEO_SUFFIXES
 from event_receipt import Receipt, local_receipt
 from recording_validation import media_identity
 from timeline_index import current_key, indexed_media
-from timeline_metadata import archive_stat, read_metadata
+from timeline_metadata import archive_stat, file_key, metadata_path, read_metadata
 
 from .cameras import camera_data_dir
 from coverage_map import source_spans, TICK
@@ -27,6 +28,8 @@ log = logging.getLogger(__name__)
 DAY = 86400
 PRECISION = 1.05  # Recorder segment start filenames have whole-second resolution.
 BATCH = 160
+SIDECAR_LIMIT = 32
+NAS_SUFFIXES = tuple(suffix + '.nas' for suffix in VIDEO_SUFFIXES)
 BACKOFF = (.05, .1, .2, .4, .8, 1., 1.)
 STATUSES = ('covered', 'partial', 'missing', 'pending', 'unknown', 'ignored')
 
@@ -61,6 +64,41 @@ def measure(start, end, intervals, precision=PRECISION):
 def validated_ranges(metadata, seconds):
     """Map actual video duration back to wall clock, preserving missing segments."""
     return [(at, at+duration) for at,duration,*_ in source_spans(metadata, seconds)]
+
+
+def clip_metadata(path, inventory):
+    """Reuse parsed sidecars only within this reconciliation. Never cache an index verdict."""
+    cache = inventory.setdefault('sidecars', {})
+    sidecar = metadata_path(path)
+
+    def stamp():
+        info = sidecar.lstat()
+        return media_identity(info), info.st_ctime_ns
+
+    try:
+        before = stamp()
+    except OSError:
+        cache.pop(path, None)
+        return read_metadata(path)
+    hit = cache.get(path)
+    if hit and hit[0] == before:
+        return hit[1]
+    cache.pop(path, None)
+    metadata = read_metadata(path)
+    if metadata is not None:
+        if before != stamp():
+            raise OSError('recording metadata changed while verifying')
+        if len(cache) >= SIDECAR_LIMIT:
+            cache.pop(next(iter(cache)))
+        cache[path] = before, metadata
+    return metadata
+
+
+def clip_proof(db, path, key, metadata):
+    info = archive_stat(path)
+    if file_key(path, info) != key:
+        raise OSError('recording changed while verifying')
+    return indexed_media(db, key, media_identity(info), metadata)
 
 
 class RecordingIntegrity:
@@ -590,7 +628,7 @@ class RecordingIntegrity:
                     uncertain = len(rows) >= 256
                     for (key,) in rows:
                         path = Path(key.rsplit('|', 3)[0])
-                        if path.parent.parent != archive or not path.name.endswith('.mp4'):
+                        if path.parent.parent != archive or not path.name.endswith(VIDEO_SUFFIXES):
                             uncertain = True
                             continue
                         if path in paths:
@@ -601,8 +639,8 @@ class RecordingIntegrity:
                             continue
                         try:
                             key = current_key(path)
-                            metadata = read_metadata(path)
-                            media = indexed_media(db, key, media_identity(archive_stat(path)), metadata)
+                            metadata = clip_metadata(path, inventory)
+                            media = clip_proof(db, path, key, metadata)
                         except FileNotFoundError:
                             uncertain = True
                             continue
@@ -673,7 +711,7 @@ class RecordingIntegrity:
                         for count, item in enumerate(entries):
                             if count >= 512:
                                 raise OSError('recording backlog too large to verify')
-                            if item.name.endswith('.mp4') and item.is_file(follow_symlinks=False):
+                            if item.name.endswith(VIDEO_SUFFIXES) and item.is_file(follow_symlinks=False):
                                 metadata = read_metadata(Path(item.path))
                                 if metadata:
                                     windows.append((metadata['start'], metadata['requested_end']))
@@ -698,34 +736,32 @@ class RecordingIntegrity:
                         for count, item in enumerate(entries):
                             if count >= 8192:
                                 return True
-                            if item.name.endswith('.mp4') and item.is_file(follow_symlinks=False):
+                            if item.name.endswith(VIDEO_SUFFIXES) and item.is_file(follow_symlinks=False):
                                 files.append(Path(item.path))
-                            elif item.name.endswith('.mp4.nas') and item.is_file(follow_symlinks=False):
+                            elif item.name.endswith(NAS_SUFFIXES) and item.is_file(follow_symlinks=False):
                                 files.append(Path(item.path).with_suffix(''))
                 inventory[folder] = files
             for path in inventory[folder]:
                 if path in paths:
                     continue
-                stamp = re.search(r'_(\d{1,18})\.mp4$', path.name)
-                named = re.fullmatch(r'Tapo (\d{4}-\d{2}-\d{2}) event (\d{2})-(\d{2})-(\d{2})\.mp4', path.name)
+                stamp = re.search(r'_(\d{1,18})$', path.stem)
+                named = re.fullmatch(r'Tapo (\d{4}-\d{2}-\d{2}) event (\d{2})-(\d{2})-(\d{2})', path.stem)
                 receipt = (int(stamp[1])/1e6 if stamp else datetime.fromisoformat(
                     f'{named[1]}T{named[2]}:{named[3]}:{named[4]}').timestamp() if named else None)
                 if receipt is None or not start-900 <= receipt <= end+900:
                     continue
-                if path not in inventory:
-                    metadata = read_metadata(path)
-                    invalid = False
-                    if index.is_file():
-                        with closing(sqlite3.connect(index.resolve().as_uri()+'?mode=ro', uri=True, timeout=.05)) as db:
-                            proof = indexed_media(db, current_key(path), media_identity(archive_stat(path)), metadata)
-                        invalid = proof is not None and proof.seconds is None
-                    inventory[path] = metadata, invalid
-                metadata, invalid = inventory[path]
-                if invalid:
-                    continue
+                key = current_key(path) if index.is_file() else None
+                metadata = clip_metadata(path, inventory)
                 segments = metadata and metadata.get('segments')
                 if not segments or any(at < end + PRECISION and at+seconds > start-PRECISION
                                        for at, seconds in segments):
+                    # Only an up-to-date invalid-media result may rule out a
+                    # possible witness. It can expire or change between windows.
+                    if key is not None:
+                        with closing(sqlite3.connect(index.resolve().as_uri()+'?mode=ro', uri=True, timeout=.05)) as db:
+                            proof = clip_proof(db, path, key, metadata)
+                        if proof is not None and proof.seconds is None:
+                            continue
                     return True
         return False
 

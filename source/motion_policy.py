@@ -40,6 +40,15 @@ class Episode:
     stopped: float | None = None
     reason: str | None = None
 
+    def stop(self, at, post, reason=None):
+        self.stopped = at
+        self.end = at + post
+        self.reason = reason
+
+    def elapsed(self, at):
+        # Motion arriving exactly at the deadline still belongs to this episode.
+        return self.end is not None and at > self.end
+
 
 @dataclass
 class Observation:
@@ -81,9 +90,7 @@ class MotionPolicy:
 
     def _stop(self, at, reason):
         if self.episode is not None and self.episode.end is None:
-            self.episode.stopped = at
-            self.episode.end = at + self.post
-            self.episode.reason = reason
+            self.episode.stop(at, self.post, reason)
 
     def trigger(self, moment):
         """An external pulse qualifies footage without changing ONVIF states.
@@ -126,7 +133,7 @@ class MotionPolicy:
         if last is not None and now.elapsed_since(last) >= self.timeout:
             self.unknown = True
             self._stop(last.wall + self.timeout, 'expired')
-        if self.episode is not None and self.episode.end is not None and now.wall > self.episode.end:
+        if self.episode is not None and self.episode.elapsed(now.wall):
             done, self.episode = self.episode, None
             self.person_at = None
             return done

@@ -1,8 +1,10 @@
 """Segment output first, with optional progress, clock and live outputs."""
 from dataclasses import dataclass, field
+import json
 import logging
 import os
 from pathlib import Path
+import subprocess
 
 from akealens.live_source import RecorderFeed
 from camera_context import CameraContext
@@ -17,23 +19,55 @@ def source_clock(ctx: CameraContext) -> bool:
     return getattr(ctx, 'name', None) in {n.strip() for n in names if n.strip()}
 
 
+def native_source(ctx: CameraContext) -> bool:
+    """Check the RTSP session description only on opt-in startup/reconnect.
+
+    Avoid guessing from a camera model, a previous session or a live substream.
+    The probe exits before the recorder connects. Never log its private URL.
+    """
+    if not getattr(ctx, 'native_audio', False):
+        return False
+    try:
+        result = subprocess.run(
+            ['ffprobe', '-v', 'error', '-rtsp_transport', 'tcp', '-timeout', '2000000',
+             '-analyzeduration', '1', '-probesize', '32', '-show_entries',
+             'stream=codec_type,codec_name,sample_rate,channels', '-of', 'json', ctx.rtsp_url()],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            check=True, timeout=3)
+        streams = json.loads(result.stdout)['streams']
+        videos = [s['codec_name'] for s in streams if s['codec_type'] == 'video']
+        audio = [(s['codec_name'], int(s['sample_rate']), s['channels'])
+                 for s in streams if s['codec_type'] == 'audio']
+        if videos == ['h264'] and audio == [('pcm_alaw', 8000, 1)]:
+            return True
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    log.warning("Native audio not confirmed for %s, using compatible recording", ctx.name)
+    return False
+
+
 def ffmpeg_cmd(ctx: CameraContext, out_dir: Path, segment_seconds: int,
                segment_url: str | None = None) -> list[str]:
+    native = native_source(ctx)
+    container = 'mov' if native else 'mp4'
+    audio = ['-c:a', 'copy'] if native else ['-c:a', 'aac', '-b:a', '64k', '-ar', '16000', '-ac', '1']
+    target = segment_url or str(out_dir / "%Y%m%d_%H%M%SZ.mp4")
+    if target.endswith(('.mp4', '.mov')):
+        target = target[:-3] + container
     return [
         # "warning" would log a timestamp complaint every second; real failures are errors
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
         # Keep the receive clock for devices without usable RTP timestamps.
         "-use_wallclock_as_timestamps", "0" if source_clock(ctx) else "1", "-fflags", "+genpts",
         "-rtsp_transport", "tcp", "-timeout", "15000000", "-i", ctx.rtsp_url(),
-        "-c:v", "copy", "-c:a", "aac", "-b:a", "64k", "-ar", "16000", "-ac", "1",
+        "-c:v", "copy", *audio,
         "-f", "segment", "-segment_time", str(segment_seconds),
         "-segment_atclocktime", "1", "-reset_timestamps", "1",
-        # fragmented mp4 stays playable if ffmpeg is killed (restart, reboot): a plain mp4
-        # without its final moov atom is unreadable
-        "-segment_format", "mp4",
+        # Fragmented MOV/MP4 keeps complete fragments readable after an interruption.
+        "-segment_format", container,
         "-segment_format_options", "movflags=+frag_keyframe+empty_moov+default_base_moof",
         "-strftime", "1",
-        segment_url or str(out_dir / "%Y%m%d_%H%M%SZ.mp4"),
+        target,
     ]
 
 

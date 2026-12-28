@@ -6,7 +6,7 @@ import secrets
 
 
 START = re.compile(r'\bDuration: [^,]+, start: (\d+(?:\.\d+)?), bitrate:')
-ENTRY = re.compile(r'(\d{8}_\d{6}Z\.mp4),(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)')
+ENTRY = re.compile(r'(\d{8}_\d{6}Z\.(?:mp4|mov)),(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)')
 MAX_RECORDS = 4096
 
 
@@ -39,7 +39,7 @@ class SegmentClock:
         name, left, right = match.groups()
         start, end = self.origin+float(left), self.origin+float(right)
         try:
-            stamp = datetime.strptime(name, '%Y%m%d_%H%M%SZ.mp4').replace(tzinfo=timezone.utc).timestamp()
+            stamp = datetime.strptime(name[:-4], '%Y%m%d_%H%M%SZ').replace(tzinfo=timezone.utc).timestamp()
         except ValueError:
             return
         if not 0 < end-start <= 120 or not math.isfinite(start) or abs(stamp-start) > 30:

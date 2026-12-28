@@ -39,8 +39,9 @@ from recording_fixture import recording_segments
 from event_receipt import Receipt
 from motion_policy import MotionPolicy, Observation
 from session_fixture import authenticate_fixture
-from timeline_index import connect_index
-from timeline_metadata import file_key, read_metadata
+from recording_validation import Media, media_identity
+from timeline_index import connect_index, store_duration
+from timeline_metadata import file_key, metadata_path, read_metadata, receipt_path, write_metadata
 
 
 def notification(name, state, stamp=None, operation='Changed'):
@@ -122,6 +123,111 @@ class IntegrityTest(unittest.TestCase):
         for offset in offsets:
             name = datetime.fromtimestamp(first + offset, timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4')
             shutil.copyfile(sample, ctx.buffer_dir / name)
+
+    def test_round_reuses_parsing_but_rechecks_file_sidecar_and_index(self):
+        cid = self.cameras[0]
+        camera, ctx = self.db.camera_by_id(cid), self.ctx(cid)
+        index = ctx.data_dir/'timeline-index.sqlite3'
+        at = int(self.now+20)
+        day = datetime.fromtimestamp(at).date().isoformat()
+        folder = ctx.storage._folder(day)
+        folder.mkdir(parents=True)
+        video = folder/f'Tapo {day} event 00-00-00_{at*1000000}.mov'
+        video.write_bytes(b'x')
+        meta = dict(version=1, start=at, motion=at, requested_end=at+10, segments=[[at, 10]], clock='receive')
+        write_metadata(video, meta)
+        inventory = {}
+
+        def publish():
+            self.assertTrue(store_duration(index, video, file_key(video), Media(10, ()),
+                                           meta, media_identity(video.stat())))
+
+        def verify():
+            window = dict(start=at+1, end=at+3, status='pending', camera=cid, end_reason='closed', segment=2)
+            return self.monitor.verify(window, camera, at+400, inventory)[:2]
+
+        publish()
+        def replace_during_read(path):
+            video.write_bytes(b'replacement')
+            return read_metadata(path)
+        with patch('akealens.integrity.read_metadata', replace_during_read):
+            self.assertEqual(verify(), ('unknown', 'index'))
+        publish()
+        inventory.clear()
+        with patch('akealens.integrity.read_metadata', wraps=read_metadata) as read:
+            self.assertEqual(verify()[0], 'covered')
+            self.assertEqual(verify()[0], 'covered')
+            self.assertEqual(read.call_count, 1)
+            inventory.clear()  # A new reconciliation always reads again.
+            self.assertEqual(verify()[0], 'covered')
+            self.assertEqual(read.call_count, 2)
+            # Atomic replacement, same length and restored mtime.
+            old = metadata_path(video).stat()
+            write_metadata(video, dict(meta, motion=at+1))
+            os.utime(metadata_path(video), ns=(old.st_atime_ns, old.st_mtime_ns))
+            self.assertEqual(verify(), ('unknown', 'index'))
+            write_metadata(video, meta)
+            self.assertEqual(verify()[0], 'covered')
+            self.assertEqual(read.call_count, 4)
+        with closing(connect_index(index, timeout=0)) as writer, writer:
+            writer.execute('DELETE FROM export_media')
+        self.assertEqual(verify(), ('unknown', 'index'))
+        publish()
+        video.write_bytes(b'replaced')
+        self.assertEqual(verify(), ('unknown', 'index'))
+        publish()
+        self.assertEqual(verify()[0], 'covered')
+        receipt_path(video).write_text(json.dumps({'identity': media_identity(video.stat())}))
+        video.unlink()
+        self.assertEqual(verify()[0], 'covered')
+        with closing(connect_index(index)) as writer, writer:
+            writer.execute('DELETE FROM coverage_media')
+        self.assertEqual(verify(), ('unknown', 'index'))  # .mov.nas fallback
+        mark_removal(self.db, cid, day, video.name, meta, at+410)
+        self.assertEqual(verify(), ('unknown', 'removed'))
+
+    def test_mov_awaiting_publication_and_unindexed_changes(self):
+        cid = self.cameras[0]
+        ctx = self.ctx(cid)
+        at = int(self.now+20)
+        day = datetime.fromtimestamp(at)
+        folder = ctx.events_dir/day.strftime('%Y%m%d')
+        folder.mkdir(parents=True, exist_ok=True)
+        staged = folder/'pending.mov'
+        staged.touch()
+        meta = dict(version=1, start=at, motion=at, requested_end=at+10, segments=[[at, 10]])
+        write_metadata(staged, meta)
+        self.assertTrue(RecordingIntegrity.awaiting_archive(ctx.data_dir, at, at+2, {}))
+        archive = ctx.storage.root
+        folder = ctx.storage._folder(day.date().isoformat())
+        folder.mkdir(parents=True)
+        video = folder/f'Tapo {day:%Y-%m-%d} event {day:%H-%M-%S}.mov'
+        video.write_bytes(b'x')
+        write_metadata(video, meta)
+        inventory = {}
+        index = ctx.data_dir/'timeline-index.sqlite3'
+
+        def possible():
+            return RecordingIntegrity.unindexed(archive, at, at+2, set(), inventory, index)
+
+        with patch('akealens.integrity.read_metadata', wraps=read_metadata) as read:
+            self.assertTrue(possible())
+            self.assertTrue(possible())
+            self.assertEqual(read.call_count, 1)
+            self.assertTrue(store_duration(index, video, file_key(video), Media(None, ()),
+                                           meta, media_identity(video.stat())))
+            self.assertFalse(possible())
+            with closing(connect_index(index)) as writer, writer:
+                writer.execute('UPDATE durations SET checked=0')
+            self.assertTrue(possible())
+            write_metadata(video, dict(meta, segments=[[at+5, 5]]))
+            self.assertFalse(possible())
+            video.unlink()
+            with self.assertRaises(OSError):
+                possible()
+            video.write_bytes(b'x')
+            metadata_path(video).unlink()
+            self.assertTrue(possible())
 
     def test_camera_overrides_across_rotation_and_queued_policy_changes(self):
         from akealens.cameras import recording_snapshot

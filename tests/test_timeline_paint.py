@@ -15,11 +15,13 @@ class TimelinePaint(unittest.TestCase):
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'))
             page = browser.new_page()
-            page.set_content('<a id="download"></a><button id="export"></button><div id="export-status"></div>')
+            page.set_content('<a id="download"></a><a id="original" hidden></a>'
+                             '<button id="export"></button><div id="export-status"></div>')
             page.evaluate("""() => {
               const time=String,$=id=>document.getElementById(id),data={day:'2026-12-20'};
               window.akealensT=k=>k;
               const currentEvents=()=>['a','b','c'].map((episode,i)=>({episode,start:2*i,end:2*i+2,sequence:'a',
+                url:i===1?'/camera/b.mov':'/camera/'+episode+'.mp4',
                 part:0,final:true,closed:true,sequence_closed:true,sequence_token:'token',duration:2}));
             """+grouping+download+"""
               window.requests=[];
@@ -29,13 +31,62 @@ class TimelinePaint(unittest.TestCase):
               for(const part of parts){setDownload(part);$('download').click();}
               setDownload({...parts[1],sequence_closed:false});
               window.pending=[$('download').getAttribute('aria-disabled'),$('download').title,
-                $('download').hasAttribute('href'),$('download').hidden];
+                $('download').hasAttribute('href'),$('download').hidden,$('original').hidden];
+              $('download').dataset.restricted='1';
+              setDownload(parts[1]);
+              window.restricted=['original','download'].every(id=>$(id).hidden&&!$(id).hasAttribute('href'));
+              $('download').dataset.restricted='0';
               setDownload(parts[1]);
             }""")
             self.assertEqual(page.evaluate('requests'),[dict(sequence='token',day='2026-12-20')]*3)
-            self.assertEqual(page.evaluate('pending'),['true','sequence_pending',False,False])
+            self.assertEqual(page.evaluate('pending'),['true','sequence_pending',False,False,True])
+            self.assertTrue(page.evaluate('restricted'))
+            self.assertEqual(page.locator('#original').get_attribute('href'), '/camera/b.mov?download=1')
             self.assertIn('0 – 6',page.locator('#download').get_attribute('title'))
             self.assertIsNone(page.locator('#download').get_attribute('aria-disabled'))
+            browser.close()
+
+    def test_native_source_selection_and_cancellation(self):
+        from playwright.sync_api import sync_playwright
+        script = Path(__file__).resolve().parents[1]/'source/akealens/static/app.js'
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'))
+            page = browser.new_page()
+            page.add_script_tag(path=script)
+            page.evaluate("""()=>{
+              // Model browsers that cannot report decoded audio bytes and
+              // browsers that accept only the MOV video track.
+              function exercise(url, counter, simulate) {
+                const v=new EventTarget(), loads=[], starts=[];
+                Object.assign(v,{getAttribute:()=>v.src, pause(){}, load(){loads.push(v.src);},
+                                currentTime:0,preload:'none'});
+                if(counter!==null)v.webkitAudioDecodedByteCount=counter;
+                const stop=archiveSource(v,url,offset=>starts.push(offset??'requested'));
+                simulate(v,kind=>v.dispatchEvent(new Event(kind)),stop);
+                stop();
+                return [loads,starts,v.preload];
+              }
+              const mov='/clip.mov', metadata=(v,fire)=>fire('loadedmetadata');
+              window.legacy=exercise('/old.mp4',null,metadata);
+              window.unsupported=exercise(mov,null,metadata);
+              window.before=exercise(mov,0,(v,fire)=>{fire('error');fire('loadedmetadata');});
+              window.short=exercise(mov,0,(v,fire)=>{fire('loadedmetadata');fire('ended');fire('loadedmetadata');});
+              window.cancel=exercise(mov,0,(v,fire,stop)=>{stop();fire('error');fire('loadedmetadata');});
+              for(const bytes of [0,128]){
+                window['audio'+bytes]=exercise(mov,bytes,(v,fire)=>{
+                  fire('loadedmetadata');v.currentTime=13;fire('playing');
+                  v.currentTime=13.5;fire('timeupdate');fire('loadedmetadata');fire('ended');
+                });
+              }
+            }""")
+            mov, mp4 = '/clip.mov', '/clip.mov?compatible=1'
+            self.assertEqual(page.evaluate('legacy'), [['/old.mp4'], ['requested'], 'metadata'])
+            self.assertEqual(page.evaluate('unsupported'), [[mp4], ['requested'], 'metadata'])
+            self.assertEqual(page.evaluate('before'), [[mov, mp4], ['requested'], 'metadata'])
+            self.assertEqual(page.evaluate('short'), [[mov, mp4], ['requested', 'requested'], 'metadata'])
+            self.assertEqual(page.evaluate('cancel'), [[mov], [], 'metadata'])
+            self.assertEqual(page.evaluate('audio0'), [[mov, mp4], ['requested', 13.5], 'metadata'])
+            self.assertEqual(page.evaluate('audio128'), [[mov], ['requested'], 'metadata'])
             browser.close()
 
     def test_seams(self):

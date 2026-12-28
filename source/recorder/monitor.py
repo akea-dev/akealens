@@ -37,7 +37,9 @@ class Storage:
             modified = spool.last_write
             return None if modified is None else (int(modified * 1_000_000_000), "", 1)
         latest = None
-        for path in self.directory.glob("*.mp4"):
+        for path in self.directory.glob("*.m??"):
+            if path.suffix not in ('.mp4', '.mov'):
+                continue
             try:
                 stat = path.stat()
             except FileNotFoundError:
@@ -54,7 +56,7 @@ def pump_video_progress(proc: Popen[str], report: Callable[[float], None],
     assert proc.stdout is not None
     last_frame = 0
     for line in proc.stdout:
-        if clock and '.mp4,' in line:
+        if clock and ('.mp4,' in line or '.mov,' in line):
             clock.entry(line)
         elif line.startswith('frame='):
             try:

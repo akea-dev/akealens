@@ -1,4 +1,9 @@
 {
+  "recording_audio": "Audio de grabación",
+  "audio_compatible": "Compatible · MP4 / AAC (predeterminado)",
+  "audio_native": "Audio original · MOV / G.711 A-law",
+  "audio_native_hint": "Copia el audio compatible para reducir el uso de CPU. Los demás flujos usan MP4. Los archivos pueden ser más grandes y la reproducción puede requerir conversión. El cambio reinicia brevemente la grabación de esta cámara.",
+  "download_mov": "Descargar MOV original",
   "ha_title": "Home Assistant",
   "ha_required": "Selecciona la supervisión de al menos una cámara.",
   "ha_once": "Copia este token en Home Assistant ahora. Solo se mostrará una vez.",
