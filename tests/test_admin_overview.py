@@ -464,10 +464,15 @@ class AdminOverview(unittest.TestCase):
         def resolve(host, port):
             self.db.set_camera_status(self.cid, host='192.168.1.99')
             return [(2, 1, 6, '', (host, 0))]
-        self.state['resolver'] = resolve
+        resolver = self.state['resolver'] = Mock(side_effect=resolve)
         with patch.object(manager, 'start') as start:
             url = f'/cameras/{self.cid}/live/start'
+            self.assertEqual(self.admin.post(url, data={'csrf_token':'test'}).status_code, 503)
+            resolver.assert_not_called()
+            start.assert_not_called()
+            self.db.set_camera_status(self.cid, enabled=1)
             self.assertEqual(self.admin.post(url, data={'csrf_token':'test'}).status_code, 409)
+            resolver.assert_called_once()
             start.assert_not_called()
             self.db.add_camera(0, 'Second', '192.168.1.98', 554, 2020, 'stream1', 'u', 'p')
             self.db.save_role('user', 'user', {f'local.{self.cid}': []})
