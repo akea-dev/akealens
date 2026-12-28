@@ -1,8 +1,10 @@
 # Updating Akealens
 
-## Development builds after Beta 14
+## Before upgrading to Beta 15
 
-Build `26Q4.1-beta.15-dev` migrates schema 20 or 21 to 22. It adds a nullable per-camera audio preference. No existing camera enables native recording during upgrade. Preserve the stopped snapshot before first start. Beta 14 cannot open schema 22. To roll back, keep newer footage separately and use the matching pre-upgrade database, keys, deployment configuration, media and image. Old images cannot discover new MOV recordings. See [Recording audio](docs/INSTALLATION.md#recording-audio).
+Build `26Q4.1-beta.15` migrates databases from schemas 20–24 to 25. Preserve a stopped snapshot before first start. Existing camera audio opt-ins survive, and unset preferences follow the system default of compatible AAC. See [Recording audio](docs/INSTALLATION.md#recording-audio). Older images cannot read the new schema or discover new MOV recordings. Keep newer footage separately for rollback.
+
+Review **Security → Users / Roles** after migration. Users with individual restrictions or existing site assignments may receive a custom role to preserve their access. Custom roles need explicit grants on new cameras. Review shares on the source site as well. Upgrade both ends of a federation, verify the remote inventory and check playback with a restricted account. Advanced diagnostics start off for every administrator.
 
 ## Before upgrading to Beta 14
 
@@ -12,10 +14,10 @@ The new integrations are opt-in. Upgrade both sites before [pairing them](docs/F
 
 ## Independent restore check
 
-Use this checklist for Beta 7 through Beta 13 before changing the live service. Keep a protected, untouched stopped snapshot. Restore a second copy on an isolated host, including the entire data mount with SQLite sidecars, saved overrides, camera namespaces, pending clips, installation key or original external keys, and any separate archive. Restore the matching environment, time zone, Compose files and proxy configuration. Keep the copy disconnected from production cameras and SMB shares. Use an isolated copy of the SMB archive with matching encryption requirements for remote playback tests.
+Use this checklist for Beta 7 through Beta 14 before changing the live service. Keep a protected, untouched stopped snapshot. Restore a second copy on an isolated host, including the entire data mount with SQLite sidecars, saved overrides, camera namespaces, pending clips, installation key or original external keys, and any separate archive. Restore the matching environment, time zone, Compose files and proxy configuration. Keep the copy disconnected from production cameras and SMB shares. Use an isolated copy of the SMB archive with matching encryption requirements for remote playback tests.
 
 1. Verify the restored database with SQLite `PRAGMA quick_check`. Start the matching previous image against the working copy. Check sign-in, restricted access with a second account, settings and playback of an older clip.
-2. Stop it and repeat with a copy of the same snapshot and the candidate. Verify schema 21, credentials, restrictions and older playback. On a dedicated test camera check a newly published clip with sound. For [continuous recording](docs/INSTALLATION.md#continuous-recording), also check quiet video and a motion marker. Keep archive paths unchanged inside the container. Verify deleted recordings remain inaccessible from a regular test account after reindexing. Review ambiguous replacements as an administrator before restoring access. A replacement of the same length, or one with a pre-Beta 12 deletion marker, can stay restricted until explicitly restored.
+2. Stop it and repeat with a copy of the same snapshot and the candidate. Verify schema 25, credentials, restrictions and older playback. On a dedicated test camera check a newly published clip with sound. For [continuous recording](docs/INSTALLATION.md#continuous-recording), also check quiet video and a motion marker. Keep archive paths unchanged inside the container. Verify deleted recordings remain inaccessible from a regular test account after reindexing. Review ambiguous replacements as an administrator before restoring access. A replacement of the same length, or one with a pre-Beta 12 deletion marker, can stay restricted until explicitly restored.
 3. Stop the candidate. Preserve newly recorded media separately. Rehearse rollback with the previous image, its keys and another fresh copy of the pre-upgrade snapshot. Repeat login, permissions and playback checks. Never start an older image against a newer database as a rollback test.
 
 ## Updating a published image
@@ -24,7 +26,7 @@ Use the existing deployment directory and check the [release notes](https://gith
 
 1. Save the current Compose file, overrides, any environment files and the running image ID in a protected backup location. Keep a local copy of the old image. Confirm the actual host path mounted at `/data` and any external archive paths.
 2. Run `docker compose stop --timeout 60 akealens`. Back up the **entire stopped data directory**, including SQLite sidecars, recordings, pending files and `installation.key` if present. Include separate archive mounts. Verify that the backup can be restored before continuing.
-3. For the LAN or Traefik template, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. The current published prerelease is [Beta 14](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.14).
+3. For the LAN or Traefik template, change the `image` line in `compose.yaml` to the published version. For `compose.ghcr.yaml`, set `AKEALENS_TAG` in the existing `.env`. The target prerelease is [Beta 15](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.15).
 4. Run the following commands and verify login, camera status, an older recording and a new event.
 
 ```sh
@@ -32,11 +34,11 @@ docker compose config --quiet && docker compose pull && docker compose up -d
 docker compose ps
 ```
 
-Beta 14 keeps schema 21. Beta 7 upgrades migrate from schema 20. Never regenerate keys to recover credentials. To roll back, stop the new service and save any newer footage separately. Restore the previous Compose files, keys, complete stopped data snapshot and matching image together. Beta 8 requires external keys and cannot read the generated key file directly.
+Beta 15 requires schema 25. Never regenerate keys to recover credentials. To roll back, stop the new service and save any newer footage separately. Restore the previous Compose files, keys, complete stopped data snapshot and matching image together. Beta 8 requires external keys and cannot read the generated key file directly.
 
 ## Updating the local image
 
-The independent image uses the existing Compose build context, service, ports, proxy, keys and storage. The [first public beta](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.7) already uses schema 20. Fresh installs and upgrades apply migration 21 atomically. It adds a separate camera recording table. Restore the stopped pre-update snapshot before starting beta.7 again. Existing schema 20 installations keep their camera namespaces, metadata, credentials and media. No manual database conversion is required. The rebuildable recording index retains existing duration entries and adds stream signatures lazily. Background indexing and the first export of older recordings may perform extra validation. A rebuilt index never changes the original media. Built-in backup/restore is not part of this version; the following is the manual maintenance procedure.
+The independent image uses the existing Compose build context, service, ports, proxy, keys and storage. The [first public beta](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.7) already uses schema 20. Fresh installs and upgrades apply the necessary migrations atomically. Restore the stopped pre-update snapshot before starting beta.7 again. Existing schema 20 installations keep their camera namespaces, metadata, credentials and media. No manual database conversion is required. The rebuildable recording index retains existing duration entries and adds stream signatures lazily. Background indexing and the first export of older recordings may perform extra validation. A rebuilt index never changes the original media. The manual maintenance procedure also preserves files outside the scope of a configuration backup.
 
 ## Supported installations
 
