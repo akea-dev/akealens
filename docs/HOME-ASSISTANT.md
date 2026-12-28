@@ -4,6 +4,8 @@ Akealens shares selected local cameras with Home Assistant. Recording runs indep
 
 [Pi measurements and validation limits](HA-VALIDATION.md)
 
+A manually disabled camera is unavailable for live sessions, controls and recording triggers. Existing recordings remain subject to media grants and retention. Reactivate it in Akealens after verifying the connection. Home Assistant does not provide Akealens talkback.
+
 ## Connect an installation
 
 1. In Akealens, sign in as an administrator and open **Settings → Home Assistant**. Select **Monitor** for each local camera you wish to share. Grant **Control**, **Media** and **PTZ** independently where needed. Create the token and copy it now. It is displayed only once.

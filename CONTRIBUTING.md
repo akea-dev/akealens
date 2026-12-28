@@ -19,7 +19,7 @@ For a recording issue, describe the event, the expected time range and what you 
 
 ## Compatibility policy
 
-The compatibility baseline is [v1.0.0-beta.7](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.7), commit `c43f0563101aa09b257eceb3c1504e4fc0088410`, version 1.0.0, build 26Q4.1-beta.7 and SQLite schema 20. All official releases and development states in this repository from that point forward are covered. Earlier changelog entries and imported history carry no independent compatibility guarantee.
+The compatibility baseline is [v1.0.0-rc.1](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1), app 1.0.0, build 26Q4.1-rc.1 and SQLite schema 27. Test the one-time transition from Beta 15 to RC1. For subsequent releases test RC1 and the previous release. Historical betas are outside the ongoing compatibility guarantee.
 
 - Preserve installations, environment and saved settings, account access, API behavior, archive namespaces, media and recoverable work across updates. A missing sidecar, an older device protocol or an interrupted startup can occur on a supported installation.
 - Keep the schema 20 bootstrap stable. Register each subsequent version in `MIGRATIONS` in `source/akealens/db.py` with a consecutive integer key starting at 21. Use the supplied connection and individual SQL statements. The runner owns the transaction and version row. Keep file operations outside that transaction.

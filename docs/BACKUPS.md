@@ -4,6 +4,8 @@ Use **Settings → Backup & Restore** as a local administrator. You can download
 
 > **Protect the backup like the installation itself.** It includes user accounts, password hashes, camera and network storage credentials, and the keys needed to use them. Prefer HTTPS with a trusted certificate for the web interface, including on a VPN. Anyone who can read an unencrypted backup may gain access to cameras, recordings and network storage. Protect both the destination and the data mount.
 
+RC1 snapshots include role policies, encrypted credential profiles, their assignments, manual camera state and personal diagnostics preferences. Verify those on an isolated restore. Check restricted archives with a regular account and ensure disabled cameras stay idle. Keep the original deployment keys and a complete stopped backup for rollback to Beta 15. Do not start Beta 15 on a schema 27 database.
+
 ## Download a backup
 
 1. Confirm your identity with your current administrator password for each download. Five failed attempts within a minute temporarily block downloads for your account. Scheduled backups and restore do not use this confirmation.

@@ -1,6 +1,6 @@
 # Your first Akealens recording at home
 
-This guide is for a **new Beta 15 installation** on a trusted LAN. For [HTTPS or remote access](TRAEFIK.md), [updating an installation](../UPDATE.md) or [continuous recording](INSTALLATION.md#continuous-recording), follow the corresponding guide instead.
+This guide is for a **new RC1 installation** on a trusted LAN. For [HTTPS or remote access](TRAEFIK.md), [updating an installation](../UPDATE.md) or [continuous recording](INSTALLATION.md#continuous-recording), follow the corresponding guide instead.
 
 You will download one file, change two values and start Akealens. You can use a phone or computer on your home network to watch the camera.
 
@@ -28,7 +28,7 @@ Run these commands in the same terminal. If the folder already exists, stop and 
 ```sh
 umask 077
 mkdir akealens && cd akealens &&
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-beta.15/compose.lan.yaml -o compose.yaml &&
+curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-rc.1/compose.lan.yaml -o compose.yaml &&
 nano compose.yaml
 ```
 
@@ -67,7 +67,7 @@ After signing in successfully, open `nano compose.yaml` again. Delete the two li
 ## 5. Add your camera and check the first recording
 
 1. In the Tapo app, open the camera settings. Enable motion detection and set up a local [Camera Account](https://www.tp-link.com/en/support/faq/2790/) under **Advanced Settings** if you have not already done so. Menu names may vary by model.
-2. In Akealens, open **Cameras** and choose **Add camera**. Enter the camera's own address and the local camera account you just prepared. These credentials are separate from your Akealens login.
+2. In Akealens, open **Cameras** and choose **Add camera**. Enter its name and address. Select a saved local account or enter the one you just prepared. You can save it as the default for other cameras. These credentials are separate from your Akealens login.
 3. Choose **Continue**, then **Test connection** on the camera page. A successful test enables recording.
 4. Walk in front of the camera, then leave the area. Wait about a minute so the recording can finish.
 5. Open **Live & Archive**, select your camera and play the new event.

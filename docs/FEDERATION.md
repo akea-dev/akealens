@@ -6,6 +6,8 @@ A viewer signs in to Site A. Site A requests the selected camera's data from Sit
 
 Open the [editable network diagram](diagrams/federation.drawio) in diagrams.net. Its three pages show the network paths, the live and talkback sequence, and a two-Raspberry-Pi test plan.
 
+RC1 enforces each role within the source site's grants. A remote archive grant never authorizes hiding or deleting recordings. Manually disabling a source camera ends live access and controls while preserving authorized archive access. Recheck grants on both sides after upgrades. Revoking an active WebRTC session can cause other viewers to reconnect when the shared gateway restarts.
+
 ## Network checklist
 
 Provide private routing, for example through a VPN managed by the operator. Check reachability from the controller container, including any Docker subnet overlaps. Synchronize the clocks on both hosts. Assign each installation its own local IANA time zone using `TZ`, for example `Europe/Paris` and `Asia/Tokyo`.
