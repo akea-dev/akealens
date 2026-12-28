@@ -1,6 +1,6 @@
 # Image distribution review
 
-The public [Beta 15 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-beta.15) lists the GHCR image digests for Linux AMD64 and ARM64 and links to the corresponding source archive. See the [installation guide](IMAGES.md) for Docker Compose templates.
+The public [RC1 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1) lists the GHCR image digests for Linux AMD64 and ARM64 and links to the corresponding source archive. See the [installation guide](IMAGES.md) for Docker Compose templates.
 
 ## Weekly maintenance
 
@@ -9,6 +9,16 @@ The **Weekly component review** workflow lists differences for Python, HLS.js, g
 ## Publication workflow
 
 The pull request workflow builds and tests native OCI archives and publishes reports only. It cannot push to GHCR.
+
+Run these checks from the repository root before tagging. They require no registry access.
+
+```sh
+python3 tests/image/release.py
+bash tests/image/publish.sh --dry-run
+python3 -m unittest discover -s tests -p test_release.py
+```
+
+The plan checks RELEASE_TAG, VERSION, BUILD, application metadata and the Dockerfile label. Candidate numbers are positive decimal integers without leading zeros. Keep the suffix on the build and image version and the base version in VERSION. For example, RC1 uses `v1.0.0-rc.1`, `26Q4.1-rc.1` and `1.0.0`. Record the public index digest of each unrelated channel or its confirmed absence before promotion. Compare them again afterwards. Verify both the version and selected channel against the reviewed Linux manifests and verify the public release type and tag commit.
 
 ## Read the two native reports
 
@@ -50,9 +60,9 @@ Review changed or unknown terms and separately downloaded components against the
 
 ## Promotion after maintainer authorization
 
-1. Require passing regression, browser, native, upgrade and RTSP checks on main. Review the candidates with the maintainer before tagging or publishing. Test the Beta 7 baseline and the previous release. Use Beta 14 for the public Beta 15 upgrade check.
+1. Require passing regression, browser, native, upgrade and RTSP checks on main. Review the candidates with the maintainer before tagging or publishing. Test fresh installation and the Beta 15 transition on each architecture for RC1. From the next release, keep RC1 as the baseline alongside the previous release.
 2. Before enabling publication configure a random repository CANDIDATE_KEY for archive encryption and a protected ghcr-production environment with a required reviewer. Keep DISTRIBUTION_REVIEW environment-scoped. Without these credentials the workflow cannot promote an image.
 3. After explicit authorization, tag the approved main commit with RELEASE_TAG and manually dispatch Publish reviewed images on main. Inspect the exact native artifacts before allowing the protected job to proceed. A new build requires a new review.
 4. After release authorization, make the verified source archive and checksums publicly downloadable before approving the protected job. Mark image verification as pending on the prerelease page. Set DISTRIBUTION_REVIEW as JSON with commit and run strings, X64 and ARM64 manifest digests including sha256 prefixes, risk.X64 and risk.ARM64 equal to the respective risk.json SHA-256 hex hashes, source equal to the public bundle HTTPS URL and sha256 equal to its hex digest. Set approved, security_reviewed and distribution_reviewed to true only after those checks pass. Refuse promotion if evidence is missing.
-5. The job checks the receipt, tag, archive digests and source download, then promotes those archives without rebuilding. Reserve the version namespace for this workflow. An existing version or ambiguous registry response stops promotion. Beta builds update beta only. Stable builds update latest only.
+5. The job checks the receipt, tag, archive digests and source download, then promotes those archives without rebuilding. Reserve the version namespace for this workflow. An existing version or ambiguous registry response stops promotion. Beta builds update only `beta`, release candidates only `rc` and stable builds only `latest`. The GitHub release must be marked as a prerelease for beta and RC tags.
 6. Check package visibility and both anonymous install and upgrade jobs before finalizing the GitHub release notes. Include the exact digests, SBOMs, source link and [installation guide](IMAGES.md). Retain reports outside temporary Actions storage. A failed post-push check requires intervention.
