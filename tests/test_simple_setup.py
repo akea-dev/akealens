@@ -7,7 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 
 from akealens.__main__ import _open, bootstrap_admin
-from akealens.auth_local import verify_password
+from akealens.auth_local import hash_password, verify_password
 from akealens.config import Settings, SettingsError
 from akealens.crypto import Vault
 from akealens.http_config import waitress_proxy_options
@@ -39,6 +39,17 @@ class SimpleSetup(unittest.TestCase):
         self.assertEqual(len(db.list_users()), 1)
         admin = db.user_by_username("local", "admin")
         self.assertTrue(verify_password("fixture-unique", admin["password_hash"]))
+
+    def test_dummy_check_cannot_validate_a_local_password(self):
+        from akealens import auth_local
+        valid = hash_password('fixture-only')
+        self.assertTrue(verify_password('fixture-only', valid))
+        self.assertFalse(verify_password('not-the-password', valid))
+        for invalid in (None, '', b'not text', 'incomplete', valid[:-1], 'unsupported$' + valid.split('$', 1)[1]):
+            with self.subTest(invalid=type(invalid).__name__), patch.object(
+                    auth_local, 'check_password_hash', return_value=True) as check:
+                self.assertFalse(verify_password('fixture-only', invalid))
+                check.assert_called_once_with(auth_local._DUMMY_HASH, 'fixture-only')
 
     def test_damaged_or_missing_keys_never_replaced(self):
         _, db = _open(self.env)

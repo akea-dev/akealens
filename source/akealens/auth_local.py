@@ -1,4 +1,5 @@
 """Local accounts: password hashing and a small in-memory limiter for login attempts."""
+import re
 import threading
 import time
 
@@ -7,6 +8,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 MIN_PASSWORD_LENGTH = 8
 # checked when the user does not exist, so an unknown name takes as long as a wrong password
 _DUMMY_HASH = generate_password_hash("not-a-real-password", method="scrypt")
+# Only accept work factors emitted by Akealens. A backup must never select
+# arbitrary password-check costs. Keep Beta 15 readable if Werkzeug updates.
+_METHODS = {"scrypt:32768:8:1", _DUMMY_HASH.partition("$")[0]}
 
 
 def hash_password(plain):
@@ -15,8 +19,20 @@ def hash_password(plain):
     return generate_password_hash(plain, method="scrypt")
 
 
+def valid_password_hash(hashed):
+    if not isinstance(hashed, str):
+        return False
+    method, _, payload = hashed.partition("$")
+    return method in _METHODS and re.fullmatch(r"[A-Za-z0-9]{16}\$[0-9a-f]{128}", payload) is not None
+
+
 def verify_password(plain, hashed):
-    return check_password_hash(hashed or _DUMMY_HASH, plain)
+    if not valid_password_hash(hashed):
+        # Spend the same work on missing and malformed records. The dummy
+        # check is never proof of an account password.
+        check_password_hash(_DUMMY_HASH, plain)
+        return False
+    return check_password_hash(hashed, plain)
 
 
 class LoginLimiter:
