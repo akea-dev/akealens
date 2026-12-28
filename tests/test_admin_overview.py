@@ -437,7 +437,16 @@ class AdminOverview(unittest.TestCase):
         other = self.db.add_user('local', 'second', 'Second', 'admin', hash_password('second-fixture'))
         form = dict(csrf_token='test', enabled='1')
         self.assertEqual(self.viewer.post('/diagnostics/advanced', data=form).status_code, 403)
-        self.assertEqual(self.admin.post('/diagnostics/advanced', data=form).status_code, 303)
+        tools = '/diagnostics?tab=tools'
+        self.assertNotIn('id="advanced-diagnostics"', self.admin.get('/diagnostics').text)
+        settings = self.admin.get(tools).text
+        self.assertEqual(settings.count('id="advanced-diagnostics"'), 1)
+        self.assertIn('data-help-key="advanced_diagnostics"', settings)
+        self.assertNotIn('id="advanced-hint"', settings)
+        saved = self.admin.post('/diagnostics/advanced', data=form)
+        self.assertEqual(saved.status_code, 303)
+        self.assertTrue(saved.location.endswith('?tab=tools#advanced-diagnostics'))
+        self.assertIn('data-enabled="1" data-viewer=', self.admin.get(tools).text)
         self.assertFalse(self.db.preferences(other).get('advanced_diagnostics'))
         self.assertIn('id="nvr-report"', self.admin.get('/', follow_redirects=True).text)
         self.assertIn('id="live-history"', self.admin.get('/diagnostics').text)
@@ -1294,6 +1303,11 @@ class AdminOverview(unittest.TestCase):
                         if path == '/diagnostics?tab=recording':
                             self.assertTrue(page.locator('a[href*="tools#integrity-monitoring-note"]').is_visible())
                         if path == '/diagnostics?tab=tools':
+                            advanced = page.locator('#advanced-diagnostics')
+                            advanced.locator('.setting-help-trigger').click()
+                            self.assertEqual(page.locator('#setting-help-text').text_content(), CATALOGS[lang]['help_advanced_diagnostics'])
+                            self.assertFalse(advanced.locator('input[type=checkbox]').is_checked())
+                            page.keyboard.press('Escape')
                             form = page.locator('form.settings-form')
                             self.assertEqual(form.locator('details.settings-category').count(), 2)
                             self.assertEqual(form.locator('input[type=checkbox]').count(), 4)

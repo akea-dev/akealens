@@ -6,6 +6,48 @@ import unittest
 
 @unittest.skipUnless(importlib.util.find_spec('playwright'), 'requires Chromium')
 class LiveMonitor(unittest.TestCase):
+    def test_diagnostic_preference_and_history_across_tabs(self):
+        from playwright.sync_api import sync_playwright
+        scripts = Path(__file__).resolve().parents[1] / "source/akealens/static"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            context = browser.new_context()
+            context.route("http://akealens.test/**", lambda route: route.fulfill(
+                status=200, content_type="text/html", body="<body></body>"))
+            live, tools = context.new_page(), context.new_page()
+            live.goto("http://akealens.test/")
+            live.set_content('<div><button id="nvr-report"></button><button id="nvr-save-report"></button></div>')
+            live.add_script_tag(path=scripts / "live-monitor.js")
+            live.evaluate("""() => {
+              window.akealensT = key => key;
+              const video = {paused:false, currentTime:1};
+              window.monitor = liveMonitor(video, {dataset:{admin:'1',viewer:'7'}}, () => ({camera:3}));
+              window.requests = 0;
+              window.fetch = async () => {requests++; return {ok:false}};
+              window.setInterval = fn => {window.tick = fn; return 1};
+              monitor.watch(null, () => {}, () => {});
+            }""")
+            tools.goto("http://akealens.test/diagnostics?tab=tools")
+            tools.set_content('<form id="advanced-diagnostics" data-enabled="1" data-viewer="7"></form>'
+                              '<div data-diagnostics-health hidden></div>')
+            tools.evaluate("""() => {
+              sessionStorage.setItem('live-path-7','["sample"]');
+              window.polls = 0;
+              window.setInterval = () => polls++;
+            }""")
+            tools.add_script_tag(path=scripts / 'diagnostics.js')
+            self.assertIsNotNone(tools.evaluate("sessionStorage.getItem('live-path-7')"))
+            self.assertEqual(live.evaluate('() => {tick(); return [monitor.enabled(), requests]}'), [False, 0])
+            live.click('#nvr-report')
+            self.assertEqual(live.evaluate('() => {tick(); return [monitor.enabled(), requests]}'), [True, 1])
+            tools.evaluate("document.getElementById('advanced-diagnostics').dataset.enabled='0'")
+            tools.add_script_tag(path=scripts / 'diagnostics.js')
+            live.wait_for_function('!monitor.advanced()')
+            self.assertEqual(live.evaluate('() => {tick(); return [monitor.enabled(), requests]}'), [False, 1])
+            self.assertIsNone(tools.evaluate("sessionStorage.getItem('live-path-7')"))
+            self.assertEqual(tools.evaluate("polls"), 0)
+            browser.close()
+
     def test_suspension_freezes_and_report(self):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:

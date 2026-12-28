@@ -36,7 +36,7 @@
   "export_too_many": "Mehr als 3.000 Dateien ausgewählt. Exportiere einen kürzeren Zeitraum.",
   "period_few": "{duration} aufgenommen · {count} zusammenhängende Zeiträume",
   "period_one": "{duration} aufgenommen · {count} zusammenhängender Zeitraum",
-  "advanced_diagnostics_hint": "Den fünfminütigen Live-Bericht und den Verbindungsverlauf dieses Tabs anzeigen. Berichte startest du manuell in der Live-Ansicht.",
+  "help_advanced_diagnostics": "Den fünfminütigen Live-Bericht und den Verbindungsverlauf dieses Tabs anzeigen. Berichte startest du manuell in der Live-Ansicht. Diese Einstellung gilt nur für dein Administratorkonto.",
   "advanced_diagnostics": "Erweiterte Diagnose",
   "forecast_days": "Platz für etwa {days} Tage",
   "forecast_growth": "Ca. {daily} GiB pro Tag",

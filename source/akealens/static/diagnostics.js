@@ -3,7 +3,7 @@
   if (!health) return;
   const historyPanel = document.getElementById('live-history');
   const preference = document.getElementById('advanced-diagnostics');
-  if (preference && !historyPanel) {
+  if (preference?.dataset.enabled === '0') {
     try { sessionStorage.removeItem('live-path-' + preference.dataset.viewer); } catch {}
     if ('BroadcastChannel' in window) {
       const channel = new BroadcastChannel('akealens-diagnostics-' + preference.dataset.viewer);
@@ -24,9 +24,9 @@
   }
   const revealAnchor = () => {
     const id = location.hash.slice(1);
-    if (id === 'system-performance' && !health.hidden) {
+    if ((id === 'system-performance' || id === 'advanced-diagnostics') && !health.hidden) {
       const target = new URL(location.href);
-      target.searchParams.set('tab', 'performance');
+      target.searchParams.set('tab', id === 'advanced-diagnostics' ? 'tools' : 'performance');
       location.replace(target);
       return;
     }

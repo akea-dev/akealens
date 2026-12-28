@@ -36,7 +36,7 @@
   "export_too_many": "Más de 3000 archivos seleccionados. Exporta un intervalo más corto.",
   "period_few": "{duration} de grabación · {count} periodos continuos",
   "period_one": "{duration} de grabación · {count} periodo continuo",
-  "advanced_diagnostics_hint": "Mostrar el informe en directo de cinco minutos y el historial de conexiones de esta pestaña. Inicia el informe manualmente en la vista en directo.",
+  "help_advanced_diagnostics": "Mostrar el informe en directo de cinco minutos y el historial de conexiones de esta pestaña. Inicia el informe manualmente en la vista en directo. Esta preferencia solo afecta a tu cuenta de administrador.",
   "advanced_diagnostics": "Diagnóstico avanzado",
   "forecast_days": "Espacio para unos {days} días",
   "forecast_growth": "Aprox. {daily} GiB al día",

@@ -28,12 +28,6 @@
   {% include 'network.html' %}
   <a href="{{ url_for('setup_checks',tab='tools',_anchor='ping_history') }}">{{ t('setting_ping_history') }} · {{ t('Aktiv' if ping_enabled else 'Deaktiviert') }}</a>
   {% from 'health_snapshot.html' import health_block, camera_runtime, ping_rows with context %}
-  <form method="post" class="card app-card" id="advanced-diagnostics" action="{{ url_for('advanced_diagnostics') }}" data-viewer="{{ current_user().id }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <label class="settings-check"><input type="checkbox" name="enabled" value="1" aria-describedby="advanced-hint"{% if preferences().advanced_diagnostics %} checked{% endif %}> {{ t('advanced_diagnostics') }}</label>
-    <p id="advanced-hint" class="text-muted">{{ t('advanced_diagnostics_hint') }}</p>
-    <div><button class="btn btn-neutral btn-sm" type="submit">{{ t('Save') }}</button></div>
-  </form>
   {% if preferences().advanced_diagnostics %}
   <details class="card app-card setup-disclosure" hidden id="live-history" data-viewer="{{ current_user().id }}">
     <summary>{{ t('rtc_history') }}</summary><ol class="setup-disclosure-body"></ol>
