@@ -10,6 +10,7 @@ from pathlib import Path
 from flask import abort, flash, redirect, render_template, request, send_file, session, url_for
 
 from . import backup, nas
+from .auth_local import LoginLimiter, verify_password
 from .backup_i18n import bt
 from .backup_schedule import Scheduler, password_from
 from .i18n import t
@@ -88,6 +89,7 @@ def register(app):
     state = app.extensions['akealens']
     settings = state['settings']
     uploads = Upload(settings)
+    download_attempts = LoginLimiter()
     scheduler = state['backup_scheduler'] = Scheduler(state)
     app.jinja_env.globals.update(bt=bt, backup_error=error_message, backup_status=scheduler.snapshot,
                                  backup_hold=lambda: backup.review_required(settings))
@@ -99,6 +101,7 @@ def register(app):
         who = app.current_user(refresh=True)
         if not who or who['role'] != 'admin':
             abort(403)
+        return who
 
     def render(preview=None, token=None, restarting=False):
         return render_template('backup/settings.html', report=scheduler.snapshot(), preview=preview,
@@ -114,12 +117,26 @@ def register(app):
     @app.admin_required
     def backup_download():
         try:
+            # Serialize the memory-intensive password checks as well as the snapshots.
             with scheduler.exclusive(), tempfile.TemporaryDirectory(dir=settings.data_dir) as folder:
+                who = check_admin()
+                uid = who['id']
+                if download_attempts.blocked(uid):
+                    flash('Too many attempts. Wait a minute and try again.', 'danger')
+                    return home()
+                supplied = request.form.get('admin_confirm_password')
+                if not supplied or not verify_password(supplied, who['password_hash']):
+                    download_attempts.fail(uid)
+                    flash('password_wrong', 'danger')
+                    return home()
+                download_attempts.reset(uid)
                 password = password_from(request.form)
                 name = datetime.now().strftime('akealens-backup-%Y-%m-%d_%H-%M-%S.akeabackup')
                 path = Path(folder) / name
                 backup.create_backup(settings, path, password)
-                check_admin()
+                current = check_admin()
+                if current['id'] != uid or current['password_hash'] != who['password_hash']:
+                    abort(403)
                 scheduler._save(manual=time.time(), manual_encrypted=bool(password))
                 # The container runs on Linux. The response owns the open file
                 # descriptor, so its on-disk name can be removed immediately.

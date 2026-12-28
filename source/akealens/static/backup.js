@@ -56,6 +56,8 @@
             fields.confirm_clear.value = '1';
             form.requestSubmit(event.submitter);
             fields.confirm_clear.value = '';
+          } else if (fields.admin_confirm_password) {
+            fields.admin_confirm_password.value = '';
           }
         }, {once:true});
         dialog.showModal();

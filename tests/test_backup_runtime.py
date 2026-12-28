@@ -73,7 +73,7 @@ class RestoreRuntime(TestCase):
 
         wait(False)
         token = login()
-        archive = post("download", backup_password="x", confirmation="x").content
+        archive = post("download", admin_confirm_password=password, backup_password="x", confirmation="x").content
         self.assertTrue(archive.startswith(b"AKEABK1\1"))
         headers = {"Content-Type": "application/octet-stream", "X-CSRF-Token": token,
                    "X-Upload-Size": str(len(archive)), "X-Upload-Offset": "0"}
