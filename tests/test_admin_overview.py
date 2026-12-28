@@ -385,11 +385,23 @@ class AdminOverview(unittest.TestCase):
 
     def test_live_diagnostics_are_admin_only(self):
         path = f'/api/live/diagnostics/{self.cid}'
-        self.assertNotEqual(self.viewer.get(path).status_code,200)
+        self.assertEqual(self.viewer.get(path).status_code, 403)
+        self.assertEqual(self.admin.get(path).status_code, 403)
+        self.assertNotIn('id="nvr-report"', self.admin.get('/', follow_redirects=True).text)
+        other = self.db.add_user('local', 'second', 'Second', 'admin', hash_password('second-fixture'))
+        form = dict(csrf_token='test', enabled='1')
+        self.assertEqual(self.viewer.post('/diagnostics/advanced', data=form).status_code, 403)
+        self.assertEqual(self.admin.post('/diagnostics/advanced', data=form).status_code, 303)
+        self.assertFalse(self.db.preferences(other).get('advanced_diagnostics'))
+        self.assertIn('id="nvr-report"', self.admin.get('/', follow_redirects=True).text)
+        self.assertIn('id="live-history"', self.admin.get('/diagnostics').text)
         response = self.admin.get(path)
         self.assertEqual(response.status_code,200)
         self.assertEqual(set(response.get_json()), {'signals','busy','active','errors','lock_ms','upstream_ms','last_rejection','hls_slots'})
         self.assertIn('no-store',response.headers['Cache-Control'])
+        self.admin.post('/diagnostics/advanced', data=dict(csrf_token='test'))
+        self.assertEqual(self.admin.get(path).status_code, 403)
+        self.assertNotIn('id="live-history"', self.admin.get('/diagnostics').text)
 
     def test_hls_start_rechecks_edit_during_resolution(self):
         from unittest.mock import patch

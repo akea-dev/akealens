@@ -84,7 +84,7 @@
         </dialog>
         <div class="nvr-status-line"><div class="nvr-compact-status"><span id="nvr-transport" role="status"></span><span id="nvr-turn-state" role="status"></span><span id="nvr-talk-state" role="status"></span><span id="nvr-ptz-state" role="status"></span><span id="nvr-fullscreen-state" role="status"></span></div>
         <p id="nvr-message" role="status" class="nvr-message">{{ t('Die Zeitachse wird geladen.') }}</p></div>
-      {% if current_user().role=='admin' %}
+      {% if current_user().role=='admin' and preferences().advanced_diagnostics %}
       <div class="nvr-button-group">
         <button type="button" class="btn btn-neutral btn-sm" id="nvr-report">{{ t("live_report") }}</button>
         <button type="button" class="btn btn-neutral btn-sm" id="nvr-save-report" hidden>{{ t("Download") }} JSON</button>

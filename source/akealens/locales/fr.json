@@ -36,6 +36,8 @@
   "export_too_many": "Plus de 3 000 fichiers sélectionnés. Exportez une période plus courte.",
   "period_few": "{duration} de vidéo · {count} périodes continues",
   "period_one": "{duration} de vidéo · {count} période continue",
+  "advanced_diagnostics_hint": "Afficher le rapport en direct de cinq minutes et l’historique des connexions de cet onglet. Démarrez le rapport manuellement dans la vue en direct.",
+  "advanced_diagnostics": "Diagnostic avancé",
   "forecast_days": "Place pour environ {days} jours",
   "forecast_growth": "Environ {daily} Gio par jour",
   "log_login": "Reconnectez-vous pour voir le journal.",

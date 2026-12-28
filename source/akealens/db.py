@@ -36,7 +36,13 @@ def _audio_preferences(conn):
     conn.execute('DROP TABLE camera_recording_22')
 
 
-MIGRATIONS = {21: _camera_recording, 22: _native_audio, 23: _audio_preferences, 24: _camera_roles}
+def _advanced_diagnostics(conn):
+    conn.execute('ALTER TABLE account_preferences ADD COLUMN advanced_diagnostics INTEGER NOT NULL DEFAULT 0 '
+                 'CHECK(advanced_diagnostics IN (0,1))')
+
+
+MIGRATIONS = {21: _camera_recording, 22: _native_audio, 23: _audio_preferences, 24: _camera_roles,
+              25: _advanced_diagnostics}
 SCHEMA_VERSION = BASE_VERSION + len(MIGRATIONS)
 
 SCHEMA = """
@@ -348,10 +354,10 @@ class Database(RoleStore):
         return self._effective_cameras('SELECT * FROM cameras ORDER BY id')
 
     def preferences(self, user_id):
-        return self._one('SELECT language, theme, camera_id, quality, zoom, play_audio FROM account_preferences WHERE user_id=?', (user_id,)) or {}
+        return self._one('SELECT language, theme, camera_id, quality, zoom, play_audio, advanced_diagnostics FROM account_preferences WHERE user_id=?', (user_id,)) or {}
 
     def save_preferences(self, user_id, **values):
-        allowed = {'language','theme','camera_id','quality','zoom','play_audio'}
+        allowed = {'language','theme','camera_id','quality','zoom','play_audio','advanced_diagnostics'}
         if not values or not set(values) <= allowed:
             raise ValueError('invalid preferences')
         columns = ','.join(values)

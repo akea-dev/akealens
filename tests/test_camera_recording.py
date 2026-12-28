@@ -290,6 +290,7 @@ class CameraRecording(unittest.TestCase):
             self.assertEqual(response.status_code, 302)
             self.assertEqual(self.settings.motion_events, 'Continuous')
             self.assertEqual(self.settings.motion_post_seconds, 25)
+            self.db.save_preferences(self.admin, advanced_diagnostics=1)
             page.evaluate("""() => sessionStorage.setItem('live-path-1', JSON.stringify(
                 Array.from({length:16},()=> '26/12/2026, 19:59:15 · WebRTC · HD · 1177 ms')))""")
             for width in (320, 1280):

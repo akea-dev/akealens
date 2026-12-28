@@ -43,11 +43,11 @@ document.addEventListener('DOMContentLoaded', () => {
     requested:$('quality').value,route:hlsRoute||null,profile:hlsProfile||null,attempt:hlsFailures}));
   function trace(stage, details={}) {
     monitor.record(stage,details);
-    if(admin)console.debug('Akealens RTC', {stage, run:liveRun, path:remoteAccess?'relay':'direct', ...details});
+    if(monitor.advanced())console.debug('Akealens RTC', {stage, run:liveRun, path:remoteAccess?'relay':'direct', ...details});
   }
   const pathTimers=new WeakMap();
   function recordPath(label,ms){
-    if(!admin)return;
+    if(!monitor.advanced())return;
     try{
       const key='live-path-'+root.dataset.viewer;
       const rows=JSON.parse(sessionStorage.getItem(key)||'[]').slice(-15);
@@ -73,11 +73,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const active=()=>talk?talkPeer===pc:peer===pc&&liveTransport==='webrtc';
     let previous;
     const setup=Math.round(performance.now()-started);
-    async function sample(){
+    async function sample(snapshot){
       if(!active())return;
       let path=window.akealensT('integrity_unknown');
       try{
-        const stats=await pc.getStats();
+        const stats=snapshot || await pc.getStats();
         path=selectedPath(stats);
         if(talk&&active()&&monitor.enabled()){
           const out=[...stats.values()].find(r=>r.type==='outbound-rtp'&&(r.kind||r.mediaType)==='audio');
@@ -92,9 +92,10 @@ document.addEventListener('DOMContentLoaded', () => {
         recordPath(label+' · '+path,previous?null:setup);
         previous=path;
       }
-      pathTimers.set(pc,setTimeout(sample,5000));
+      if(talk && monitor.advanced())pathTimers.set(pc,setTimeout(sample,5000));
     }
     sample();
+    return sample;
   }
   function setIngress(remote){
     if(!root.dataset.accessModeUrl || typeof remote!=='boolean' || remote===remoteAccess)return;
@@ -241,7 +242,7 @@ document.addEventListener('DOMContentLoaded', () => {
       throw error;}
     return value;
   }
-  function watchLive(token,pc){
+  function watchLive(token,pc,onPath){
     unwatch?.();
     unwatch=monitor.watch(pc,reason=>{
       if(token!==liveRun||!liveWanted)return;
@@ -250,7 +251,7 @@ document.addEventListener('DOMContentLoaded', () => {
         backoff({});
         startLive(false,{force:true,hls:true,retry:true});
       }else retryHls(token,window.akealensT('live_stall'));
-    },()=>{hlsFailures=0;});
+    },()=>{hlsFailures=0;},onPath);
   }
   function retryHls(token,text,error={}){
     if(token!==liveRun||!liveWanted||mode!=='live')return;
@@ -756,9 +757,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if(remote){failures=0;retryAt=0;quotaUntil=0;}else{lanRetryAt=0;lanProbePending=false;}
     liveTransport='webrtc';
-    watchLive(liveRun,pc);
-    $('transport').textContent=quality==='sd'?'WebRTC · SD':'WebRTC · HD';
-    watchPath(pc,quality==='sd'?'WebRTC · SD':'WebRTC · HD',started);
+    const label=quality==='sd'?'WebRTC · SD':'WebRTC · HD';
+    $('transport').textContent=label;
+    watchLive(liveRun,pc,watchPath(pc,label,started));
     turnState('');$('talk').disabled=false;
     $('empty').hidden=true;message(window.akealensT('LIVE · WebRTC'));
     pc.oniceconnectionstatechange=pc.onconnectionstatechange=()=>{

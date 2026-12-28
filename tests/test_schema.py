@@ -36,7 +36,7 @@ class SchemaTests(unittest.TestCase):
         for table, fields in {
             'users': {'auth_version'},
             'cameras': {'ptz_inverted', 'inherit_local', 'inherit_tapo'},
-            'account_preferences': {'play_audio'},
+            'account_preferences': {'play_audio', 'advanced_diagnostics'},
             'camera_roles': {'role', 'name', 'policy'},
             'detection_windows': {'epoch', 'episode', 'interruption'},
             'detection_events': {'epoch', 'receipt_mono', 'operation', 'derived', 'point'},

@@ -314,6 +314,13 @@ def register(app):
     def setup_checks():
         return check_page()
 
+    @app.post('/diagnostics/advanced')
+    @app.admin_required
+    def advanced_diagnostics():
+        from .i18n import save_preferences
+        save_preferences(app.current_user()['id'], advanced_diagnostics=int(request.form.get('enabled') == '1'))
+        return redirect(url_for('setup_checks', _anchor='advanced-diagnostics'), code=303)
+
     @app.post('/diagnostics/recording/acknowledge')
     @app.admin_required
     def acknowledge_recording():

@@ -36,6 +36,8 @@
   "export_too_many": "已选择超过 3000 个文件。请缩短导出时间范围。",
   "period_few": "已录制 {duration} · {count} 个连续时段",
   "period_one": "已录制 {duration} · {count} 个连续时段",
+  "advanced_diagnostics_hint": "显示五分钟实时报告和此标签页的连接历史记录。请在实时画面中手动启动报告。",
+  "advanced_diagnostics": "高级诊断",
   "forecast_days": "剩余空间约可存储 {days} 天",
   "forecast_growth": "每天约 {daily} GiB",
   "log_login": "请重新登录以查看日志。",

@@ -299,9 +299,16 @@ def register(app):
     metrics_lock = threading.Lock()
     metrics = dict(signals=0, busy=0, active=0, errors=0, lock_ms=None, upstream_ms=None, last_rejection=None)
 
+    def diagnostics_enabled():
+        from .i18n import request_preferences
+        who = app.current_user()
+        return who and who['role'] == 'admin' and request_preferences(who['id']).get('advanced_diagnostics')
+
     @app.get('/api/live/diagnostics/<int:camera_id>')
     @app.admin_required
     def live_diagnostics(camera_id):
+        if not diagnostics_enabled():
+            abort(403)
         owned(camera_id)
         with metrics_lock:
             snapshot = metrics.copy()
@@ -391,7 +398,7 @@ def register(app):
                     metrics['active'] += 1
                 acquired = time.monotonic()
                 result = offer_locked(camera_id)
-                if request.form.get('diagnostics') == '1' and app.current_user() and app.current_user()['role'] == 'admin':
+                if request.form.get('diagnostics') == '1' and diagnostics_enabled():
                     result.headers['X-Live-Wait-Ms'] = str(round((acquired-began)*1000))
                     result.headers['X-Live-Work-Ms'] = str(round((time.monotonic()-acquired)*1000))
                 if result.status_code >= 400:

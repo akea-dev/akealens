@@ -14,6 +14,7 @@ with patch.object(i18n,'language',return_value=lang):
  url_for=e.globals['url_for']
  e.globals['url_for']=lambda name,**kw: '/static/'+kw['filename'] if name=='static' else url_for(name,**kw)
  e.globals['turn_shared']=lambda:True
+ e.globals['preferences']=lambda:dict(advanced_diagnostics=True)
  if remote:e.globals['turn_remote']=lambda:True
  if os.environ.get('TEST_ROLE')=='user':
   e.globals['current_user']=lambda:dict(id=2,role='user',display_name='Viewer')
