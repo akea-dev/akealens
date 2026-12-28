@@ -2,7 +2,9 @@
 
 ## Before upgrading to RC1
 
-Akealens 1.0.0 build `26Q4.1-rc.1` establishes the new compatibility baseline. Use the versioned image `ghcr.io/akea-dev/akealens:v1.0.0-rc.1`. The supported transition into RC1 is from Beta 15. For Beta 7–14, rehearse an intermediate upgrade using the [Beta 15 instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.15/UPDATE.md) on an isolated copy. Direct upgrades from those releases are outside the RC1 test matrix.
+Akealens 1.0.0 build `26Q4.1-rc.1` establishes the new compatibility baseline. Use the versioned image `ghcr.io/akea-dev/akealens:v1.0.0-rc.1`. The supported transition into RC1 is from Beta 15. For Beta 7–14, prefer a fresh RC1 setup and retain the original stopped snapshot, keys and archives. If needed, rehearse an intermediate upgrade using the [Beta 15 instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.15/UPDATE.md) on an isolated copy. Recovery from those releases is not guaranteed.
+
+RC1 imports [configuration backups](docs/BACKUPS.md#compatible-configuration-backups) from Beta 15 (schema 25) through schema 27. Older backup files require a separate recovery attempt in Beta 15. Check roles, camera assignments and credentials before creating a replacement backup.
 
 Preserve a stopped snapshot with all keys before first start. The [configuration backup](docs/BACKUPS.md) excludes videos, deployment files and proxy certificates. Store it separately and test recovery. An in-place update keeps existing identities. A configuration restore invalidates prior sessions and integration grants.
 

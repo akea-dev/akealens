@@ -4,7 +4,7 @@
 
 ## Optional features after initial sign-in
 
-- Create or [restore a configuration backup](BACKUPS.md) as administrator. On a replacement host create a bootstrap administrator first and keep cameras isolated until review completes.
+- Create or [restore a configuration backup](BACKUPS.md) as administrator. RC1 accepts backups from [Beta 15 through RC1](BACKUPS.md#compatible-configuration-backups). On a replacement host create a bootstrap administrator first and keep cameras isolated until review completes.
 - [Pair a remote site](FEDERATION.md) with a private HTTPS route and an explicit sharing policy. The [editable network diagram](diagrams/federation.drawio) includes the two-site test layout.
 - [Install the Home Assistant component](HOME-ASSISTANT.md) on Home Assistant. Start with a single monitored camera. Test the browser route to Akealens before granting live video.
 
