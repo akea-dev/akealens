@@ -27,6 +27,14 @@ class SoapLimits(unittest.TestCase):
         self.assertEqual(self.request(chunks), b"".join(chunks).decode())
         self.assertEqual(self.sock.recv.call_count, 3)
 
+    def test_fault_keeps_private_reply_out_of_diagnostics(self):
+        for status, expected in ((b"HTTP/1.1 401 private", "HTTP 401"),
+                                 (b"HTTP/1.0 200 OK", "HTTP 200"),
+                                 (b"private 200 OK", "invalid HTTP status")):
+            with self.subTest(status=status), self.assertRaises(RuntimeError) as exc:
+                self.request([status, b"\r\n\r\n<s:Fault>private</s:Fault>", self.end])
+            self.assertEqual(str(exc.exception), f"ONVIF error: {expected} (SOAP fault)")
+
     def test_total_timeout_includes_connect_and_last_read(self):
         with patch("akealens_motion.time.monotonic", side_effect=[1, 2, 3, 6]):
             with self.assertRaises(TimeoutError):

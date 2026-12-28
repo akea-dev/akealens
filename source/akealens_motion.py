@@ -123,8 +123,14 @@ def soap(ctx, url, body, timeout=30):
     reply = data.decode(errors="replace")
     check_declarations(reply)
     status = reply.split("\r\n", 1)[0]
-    if " 200 " not in status or "Fault>" in reply:
-        raise RuntimeError(f"ONVIF error: {ctx.scrub(status[:120])} {ctx.scrub(reply[-300:])}")
+    # A camera may echo account details or private URLs even in a fault.
+    # Only the numeric HTTP status belongs in logs and diagnostics.
+    match = re.match(r"^HTTP/\d+(?:\.\d+)? ([0-9]{3})(?: |$)", status)
+    if not match or match[1] != "200" or "Fault>" in reply:
+        reason = f"HTTP {match[1]}" if match else "invalid HTTP status"
+        if "Fault>" in reply:
+            reason += " (SOAP fault)"
+        raise RuntimeError(f"ONVIF error: {reason}")
     return reply
 
 
