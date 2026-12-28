@@ -14,19 +14,20 @@ from urllib.parse import urlsplit
 import subprocess
 import math
 from xml.sax.saxutils import escape
-from xml.etree import ElementTree
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime, timezone
 
 
 from akealens_storage.base import StorageError, VIDEO_SUFFIXES
+from recorder.journal import Event, event_id, restore, snapshot
+from recorder.notifications import check_declarations, notification_items
 from recorder.native import FormatBoundary, expected_content, layout
 from akealens.application_log import history, PROPERTIES
 from durable_files import ensure_dir, publish, sync_dir, sync_file, write_json
 from akealens.quarantine import LOCK as quarantine_lock
-from timeline_metadata import metadata_path, read_metadata, valid_detections, valid_triggers, write_metadata
+from timeline_metadata import metadata_path, read_metadata, write_metadata
 from akealens_recorder import log
 from recording_buffer import disk_segments, segment_start
 from event_receipt import Receipt, local_receipt
@@ -76,11 +77,6 @@ def soap_envelope(ctx, body):
 
 
 SOAP_LIMIT = 2 * 1024 * 1024
-
-
-def check_declarations(reply):
-    if re.search(r'<!\s*(DOCTYPE|ENTITY)', reply, re.I):
-        raise ValueError('ONVIF document type is not supported')
 
 
 def soap(ctx, url, body, timeout=30):
@@ -134,65 +130,6 @@ def soap(ctx, url, body, timeout=30):
 def reach(ctx, url):
     """The camera advertises its LAN address: swap in the host and port we actually reach it on."""
     return re.sub(r"//[^/]+/", f"//{ctx.onvif_netloc}/", url, count=1)
-
-
-def notification_items(reply):
-    """Decode bounded wire facts without applying recording configuration."""
-    check_declarations(reply)
-    try:
-        root = ElementTree.fromstring(reply)
-    except ElementTree.ParseError as err:
-        # Some devices omit namespace declarations on otherwise usable messages.
-        notes = re.findall(r"<[^>]*NotificationMessage[^>]*>.*?</[^>]*NotificationMessage>", reply, re.S)
-        if not notes:
-            raise ValueError('invalid ONVIF XML') from err
-        for note in notes:
-            topic = re.search(r"<(?:[\w.-]+:)?Topic(?:\s[^>]*)?>([^<]*)<", note)
-            # Match complete quoted attributes so their contents cannot be
-            # mistaken for a property name or operation.
-            tag_attrs = r"""((?:[^>'"]|"[^"]*"|'[^']*')*)"""
-            attr = r"""([\w.:-]+)\s*=\s*(['"])(.*?)\2"""
-            operation = ''
-            for message in re.findall(r"<(?:[\w.-]+:)?Message\b" + tag_attrs + ">", note, re.S):
-                fields = {key: value for key, _, value in re.findall(attr, message, re.S)}
-                if 'PropertyOperation' in fields:
-                    operation = fields['PropertyOperation']
-            for attributes in re.findall(r"<(?:[\w.-]+:)?SimpleItem\b" + tag_attrs + ">", note, re.S):
-                fields = {key: value for key, _, value in re.findall(attr, attributes, re.S)}
-                if 'Name' in fields and 'Value' in fields:
-                    item = notification_item(fields['Name'], fields['Value'], topic[1] if topic else '', operation)
-                    if item:
-                        yield item
-        return
-
-    def tag(node):
-        return node.tag.rsplit('}', 1)[-1]
-
-    for note in root.iter():
-        if tag(note) != 'NotificationMessage':
-            continue
-        topic = next((child.text or '' for child in note if tag(child) == 'Topic'), '')
-        message = next((node for node in note.iter() if tag(node) == 'Message' and
-                        ('PropertyOperation' in node.attrib or any(tag(child) == 'Data' for child in node))), note)
-        data = [node for node in message.iter() if tag(node) == 'Data']
-        for node in (item for parent in (data or [message]) for item in parent.iter()):
-            if tag(node) == 'SimpleItem':
-                item = notification_item(node.get('Name', ''), node.get('Value', ''), topic,
-                                         message.get('PropertyOperation', ''))
-                if item:
-                    yield item
-
-
-def notification_item(name, raw_value, topic, operation):
-    name = name.lower()
-    if not re.fullmatch(r'[a-z0-9_.-]{1,64}', name):
-        return ('__parse_error__', None, '', '')
-    value = raw_value.lower()
-    state = value in ('1', 'true') if value in ('0', '1', 'false', 'true') else None
-    topic = topic.strip()
-    if not re.fullmatch(r'[a-zA-Z0-9_:./-]{1,128}', topic):
-        topic = ''
-    return name, state, topic, operation.lower()[:24]
 
 
 def recorder_items(ctx, items):
@@ -558,25 +495,6 @@ def onvif_loop(ctx, events, stop, report=_ignore):
 
 # ---------- ring buffer and events ----------
 
-@dataclass
-class Event:
-    start: float  # local epoch seconds of the recording trigger or rotation
-    end: float    # target end, adjusted when motion or segment boundaries change
-    continuation: bool = False  # each segment belongs to one side of a rotation
-    interrupted: bool = False
-    qualified: bool = True
-    episode_id: str | None = None
-    episode_start: float | None = None
-    part: int = 0
-    final: bool = False
-    pre: int | None = None
-    nominal: int | None = None
-    stop_reason: str | None = None
-    # None means an event-triggered clip. An empty list is quiet 24/7 video.
-    detections: list | None = None
-    triggers: list | None = None
-
-
 def detection_slice(rows, left, right):
     return [[max(start, left), min(end, right), kind] for start, end, kind in rows
             if max(start, left) < min(end, right)]
@@ -806,10 +724,6 @@ def event_segments(ctx, event, *, available=None, persistent_only=False):
         selected = [(start, path) for start, path in available
                     if start < event.start < start + ctx.segment]
     return selected
-
-
-def event_id(event):
-    return round(event.start * 1_000_000)
 
 
 def quarantine_clip(ctx, event):
@@ -1080,58 +994,7 @@ def controller(ctx, events, stop, report=_ignore):
     # Recover unfinished events after a restart.
     if journal.exists():
         try:
-            saved = json.loads(journal.read_text())
-            if not isinstance(saved, dict) or not isinstance(saved.get("pending", []), list):
-                raise ValueError("invalid journal structure")
-
-            continuations = saved.get("continuations", [])
-            if (not isinstance(continuations, list) or
-                    not all(type(t) in (int, float) and math.isfinite(t) for t in continuations)):
-                raise ValueError("invalid continuation timestamps")
-
-            interrupted = saved.get("interrupted", [])
-            if not isinstance(saved.get("retries", {}), dict) or not isinstance(interrupted, list):
-                raise ValueError("invalid interruptions")
-
-            def recover(item):
-                clip = Event(**item)
-                if clip.detections is not None and not valid_detections(clip.detections):
-                    clip.detections = []
-                if not valid_triggers(clip.triggers):
-                    clip.triggers = None
-                if clip.episode_id is not None and (
-                        not isinstance(clip.episode_id, str) or not re.fullmatch('[a-f0-9]{32}', clip.episode_id)
-                        or type(clip.episode_start) not in (int, float) or not math.isfinite(clip.episode_start)
-                        or type(clip.part) is not int or clip.part < 0 or type(clip.final) is not bool
-                        or type(clip.pre) is not int or clip.pre < 0
-                        or type(clip.nominal) is not int or clip.nominal <= 0):
-                    raise ValueError('invalid episode journal')
-                if clip.start in continuations:
-                    clip.continuation = True
-                if (not all(type(v) in (int, float) and math.isfinite(v) for v in (clip.start, clip.end))
-                        or clip.end < clip.start or type(clip.continuation) is not bool):
-                    raise ValueError("invalid journal timestamps")
-                clip.interrupted = clip.start in interrupted
-                return clip
-
-            unqualified = saved.get("unqualified", [])
-            if not isinstance(unqualified, list) or not all(type(t) in (int, float) for t in unqualified):
-                raise ValueError("invalid journal qualification")
-            pending = [recover(item) for item in saved.get("pending", [])
-                       if item["start"] not in unqualified]
-            if saved.get("active") is not None and saved["active"]["start"] not in unqualified:
-                recovered = recover(saved["active"])
-                now = time.time()
-                if recovered.detections is None or now >= recovered.start:
-                    recovered.end = max(recovered.start, min(recovered.end, now))
-                recovered.interrupted = recovered.final = True
-                pending.append(recovered)
-            for clip in pending:
-                retry = saved.get("retries", {}).get(str(event_id(clip)))
-                if isinstance(retry, list) and len(retry) == 2 and type(retry[0]) is int and retry[0] >= 0:
-                    when = retry[1]
-                    if type(when) in (float, int) and math.isfinite(when):
-                        retries[clip.start] = (retry[0], min(time.time()+30, when))
+            pending, retries = restore(json.loads(journal.read_text()), time.time())
         except (KeyError, ValueError, TypeError, OverflowError):
             # Preserve the broken journal; otherwise every worker restart fails again.
             quarantine = journal.with_name(f"motion-journal.corrupt-{time.time_ns()}.json")
@@ -1154,32 +1017,7 @@ def controller(ctx, events, stop, report=_ignore):
                 activity.acknowledge(recording_id(path.name), path, time.time())
 
     def persist():
-        def timestamps(clip):
-            if not clip.episode_id:
-                return {"start": clip.start, "end": clip.end}
-            item = {key: getattr(clip, key) for key in
-                    ('start', 'end', 'episode_id', 'episode_start', 'part', 'final', 'pre', 'nominal')}
-            if clip.detections is not None:
-                item['detections'] = clip.detections
-            if clip.triggers:
-                item['triggers'] = clip.triggers
-            if clip.stop_reason:
-                item['stop_reason'] = clip.stop_reason
-            return item
-
-        clips = pending + staged + ([event] if event else [])
-        payload = {"active": timestamps(event) if event else None,
-                   "pending": [timestamps(item) for item in pending + staged]}
-        if staged or (event and not event.qualified):
-            payload["unqualified"] = [clip.start for clip in clips if not clip.qualified]
-        for key, attr in (("continuations", "continuation"), ("interrupted", "interrupted")):
-            stamps = [item.start for item in clips if getattr(item, attr)]
-            if stamps:
-                payload[key] = stamps
-        if retries:
-            payload["retries"] = {str(event_id(item)): retries[item.start]
-                                  for item in pending if item.start in retries}
-        write_json(journal, payload)
+        write_json(journal, snapshot(event, pending, staged, retries))
         if activity is not None:
             for id_, target in acknowledgements.items():
                 if target is None:
