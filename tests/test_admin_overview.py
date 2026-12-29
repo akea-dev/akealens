@@ -367,12 +367,15 @@ class AdminOverview(unittest.TestCase):
                             archive.press('Space')
                             self.assertEqual(preview.inner_text(), CATALOGS[lang]['role_none'])
                         else:
-                            self.assertFalse(page.locator('[data-right][value=purge],[data-right][value=delete]').count())
                             page.locator('details:has(button[value=issue]) > summary').first.tap()
+                            self.assertEqual(page.locator('[data-individual]').count(), 4)
+                            for action in ('purge', 'delete'):
+                                self.assertTrue(page.locator(f'[data-bulk=function][value={action}]').is_disabled())
                         per_camera = 6 if local else 5
                         if not all_rights.is_checked():
                             all_rights.tap()
                         self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera)
+                        self.assertFalse(page.locator('[data-individual]:checked').count())
                         page.locator('[data-bulk=function][value=live]').press('Space')
                         self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera-6)
                         self.assertTrue(all_rights.evaluate('el=>el.indeterminate'))

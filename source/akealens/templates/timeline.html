@@ -23,6 +23,7 @@
               {% set prefix = '/federation/' ~ site %}
               {% set live_base = prefix ~ '/cameras/' ~ camera.id %}
               <option value="{{ site }}.{{ camera.id }}" data-site="{{ site }}" data-grants="{{ camera.grants|join(' ') }}"
+                data-files="{{ 1 if camera.files else 0 }}"
                 data-timeline="{{ prefix }}/api/timeline/{{ camera.id }}" data-export="{{ prefix }}/api/export/{{ camera.id }}"
                 data-start="{{ live_base }}/live/start" data-webrtc="{{ live_base }}/webrtc" data-ptz="{{ live_base }}/live/ptz"
                 data-offline="0" data-enabled="{{ 1 if camera.enabled else 0 }}">{{ group[0].site_name }} · {{ camera.name }}</option>
@@ -155,6 +156,7 @@
 <script defer src="{{ url_for('static', filename='vendor/hls/hls.min.js') }}"></script>
 <script defer src="{{ url_for('static', filename='episode.js') }}"></script>
 <script defer src="{{ url_for('static', filename='live-monitor.js') }}"></script>
+<script defer src="{{ url_for('static', filename='recording-outcome.js') }}"></script>
 <script defer src="{{ url_for('static', filename='timeline.js') }}"></script>
 {% if settings.daily_export_enabled or federation_active %}<script defer src="{{ url_for('static', filename='daily-export.js') }}"></script>{% endif %}
 {% if federation_active %}<script defer src="{{ url_for('static', filename='federation-cameras.js') }}" data-inventory="{{ url_for('federation_inventory') }}"></script>{% endif %}
