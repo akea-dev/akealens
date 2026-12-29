@@ -14,10 +14,23 @@ For a recording issue, describe the event, the expected time range and what you 
 
 ## Prepare a change
 
-1. Fork the repository and create a focused branch from the latest `main`.
+Check the request, milestone, affected versions and target branch first. The default branch is `main`.
+
+| Change | Starting point | Open the PR against |
+|---|---|---|
+| 1.0.0 stabilization or 1.0.x maintenance | Current appropriate revision of `main` | `main` |
+| Production hotfix | Compare the deployed tag with `main` and isolate the fix if they differ | `main` |
+| New feature, refactoring or 1.1-only bug | Current `develop` | `develop` |
+| Stable changes for the next version | `main` | `develop` |
+
+1. Fork the repository and create a short-lived branch from the selected revision. Update long-running feature branches with `develop` and retest before integration.
 2. Work in an isolated test environment with separate data, keys and storage. Use the [LAN installation guide](docs/INSTALLATION.md) for a local Docker build.
 3. Preserve existing recordings and configuration on upgrades. Consider CPU, RAM, disk writes and network traffic on Raspberry Pi hardware.
-4. Add a regression test for a bug fix where practical. For interface changes, update the relevant translations and check both mobile and desktop layouts. Update documentation when behavior changes.
+4. Fix shared bugs in the oldest affected supported line first and include a regression test. For interface changes, update the relevant translations and check both mobile and desktop layouts. Update documentation when behavior changes.
+
+After each hotfix, verify that `develop` contains the commit and that the regression test passes there. Report pending integration or validation explicitly. Check interface semantics, refactorings and migrations, adapting the fix to the new architecture as needed. Preserve RC1 compatibility and test upgrades from supported 1.0.x versions.
+
+Follow the [synchronization guide](docs/BRANCHES.md) for reviews and conflicts. Urgent 1.0.x releases can proceed independently. Before releasing from `develop`, integrate the last relevant `main` revision and pass release checks. Only an explicitly authorized release PR may bring `develop` into `main`.
 
 ## Compatibility policy
 
@@ -45,7 +58,7 @@ The [validation guide](docs/VALIDATION.md#automated-tests) covers additional bro
 
 ## Open a pull request
 
-Target `main`. Explain the problem, link any related issue, describe the change and list the checks you ran. Identify simulated scenarios, real hardware tests and anything still unverified. Mention any migration, restart or rollback steps.
+Verify the base branch against the table above. Explain the problem, link any related issue, describe the change and list the checks you ran. Identify simulated scenarios, real hardware tests and anything still unverified. Mention any migration, restart or rollback steps.
 
 The [image and regression workflow](.github/workflows/image-smoke.yml) checks pull requests on GitHub. The RTSP lab runs for relevant paths. Review failures and include enough detail for others to reproduce them safely.
 

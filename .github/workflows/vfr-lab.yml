@@ -1,7 +1,14 @@
 name: RTSP variable frame rate lab
+run-name: >-
+  ${{ github.event_name == 'pull_request' &&
+      format('PR #{0} on {1} | {2}', github.event.number, github.event.pull_request.base.sha, github.event.pull_request.title) || '' }}
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      sync_sha:
+        description: Verified temporary merge commit for a develop base change
+        type: string
   pull_request:
     paths: &vfr_paths
       - 'source/*.py'
@@ -26,6 +33,9 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.sync_sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.15'
