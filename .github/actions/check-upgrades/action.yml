@@ -1,0 +1,35 @@
+name: Check supported upgrades
+description: Seed separate installations with pinned historical sources and verify the same native image twice per installation.
+inputs:
+  image:
+    description: Native image that passed the fresh installation check
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: 143db58feea967b683251cbc0bf97a0688081c1a # v1.0.0-rc.1
+        path: upgrade-rc1
+        persist-credentials: false
+    - name: Upgrade from the RC1 compatibility baseline
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        test -n "$IMAGE"
+        test "$(cat upgrade-rc1/RELEASE_TAG)" = v1.0.0-rc.1
+        bash tests/image/smoke.sh upgrade-rc1/source
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: 25c3136217dc1283f822d94709b885669778e048 # v1.0.0
+        path: upgrade-1.0.0
+        persist-credentials: false
+    - name: Upgrade from the first stable release
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        test -n "$IMAGE"
+        test "$(cat upgrade-1.0.0/RELEASE_TAG)" = v1.0.0
+        bash tests/image/smoke.sh upgrade-1.0.0/source

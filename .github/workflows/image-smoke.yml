@@ -1,8 +1,4 @@
 name: Independent image
-# The Actions API indexes PR runs by head SHA alone. Record the tested base too.
-run-name: >-
-  ${{ github.event_name == 'pull_request' &&
-      format('PR #{0} on {1} | {2}', github.event.number, github.event.pull_request.base.sha, github.event.pull_request.title) || '' }}
 on:
   workflow_dispatch:
   workflow_call:
@@ -34,6 +30,10 @@ jobs:
         with:
           ref: ${{ inputs.sync_sha || github.sha }}
           persist-credentials: false
+      - name: Verify checkout ${{ inputs.sync_sha || github.sha }}
+        env:
+          EXPECTED_SHA: ${{ inputs.sync_sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Check release metadata before building
         run: python3 tests/image/release.py
       - name: Build locally for the native runner
@@ -66,13 +66,10 @@ jobs:
         run: bash tests/image/lan_setup.sh
       - name: Fresh install, media and restart
         run: bash tests/image/smoke.sh
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check upgrades on the native candidate
+        uses: ./.github/actions/check-upgrades
         with:
-          ref: 143db58feea967b683251cbc0bf97a0688081c1a # v1.0.0-rc.1
-          path: before
-          persist-credentials: false
-      - name: Upgrade from RC1 (baseline and previous release)
-        run: bash tests/image/smoke.sh before/source
+          image: akealens:smoke
       - name: Inventory and scan the tested image
         if: ${{ !cancelled() && hashFiles('candidate.tar') != '' }}
         run: bash tests/image/audit.sh
@@ -107,6 +104,10 @@ jobs:
         with:
           ref: ${{ inputs.sync_sha || github.sha }}
           persist-credentials: false
+      - name: Verify checkout ${{ inputs.sync_sha || github.sha }}
+        env:
+          EXPECTED_SHA: ${{ inputs.sync_sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.15'

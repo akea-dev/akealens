@@ -34,7 +34,7 @@ Follow the [synchronization guide](docs/BRANCHES.md) for reviews and conflicts. 
 
 ## Compatibility policy
 
-The compatibility baseline is [v1.0.0-rc.1](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1), app 1.0.0, build 26Q4.1-rc.1 and SQLite schema 27. Test RC1 and the previous release. For 1.0.0 these are the same revision. Historical betas are outside the ongoing compatibility guarantee.
+The compatibility baseline is [v1.0.0-rc.1](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1), build 26Q4.1-rc.1, schema 27. Keep separate upgrade checks from RC1 and [v1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0), build 26Q4.1, also schema 27. Include the previous stable release when it differs. See the [shared upgrade checks](.github/actions/check-upgrades/action.yml). Historical betas are outside the ongoing compatibility guarantee.
 
 - Preserve installations, environment and saved settings, account access, API behavior, archive namespaces, media and recoverable work across updates. A missing sidecar, an older device protocol or an interrupted startup can occur on a supported installation.
 - Keep the schema 20 bootstrap stable. Register each subsequent version in `MIGRATIONS` in `source/akealens/db.py` with a consecutive integer key starting at 21. Use the supplied connection and individual SQL statements. The runner owns the transaction and version row. Keep file operations outside that transaction.

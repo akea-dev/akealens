@@ -2,7 +2,7 @@
 
 ## Before upgrading from RC1 to 1.0.0
 
-Use build `26Q4.1` and the versioned image `ghcr.io/akea-dev/akealens:v1.0.0` once available in [published releases](https://github.com/akea-dev/akealens/releases). RC1 (`26Q4.1-rc.1`) is the supported baseline and previous release. Both use schema 27. There is no database migration or bulk media conversion for this update. Preserve pending work and allow it to drain. An upgrade cannot recreate previously lost footage.
+Use [1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0), build `26Q4.1`, and the versioned image `ghcr.io/akea-dev/akealens:v1.0.0`. RC1 (`26Q4.1-rc.1`) remains the supported baseline. Both use schema 27. There is no database migration or bulk media conversion for this update. Preserve pending work and allow it to drain. An upgrade cannot recreate previously lost footage.
 
 1.0.0 imports [configuration backups](docs/BACKUPS.md#compatible-configuration-backups) from Beta 15 (schema 25) through schema 27. Older backup files require a separate recovery attempt in Beta 15. Check roles, camera assignments and credentials before creating a replacement backup.
 
