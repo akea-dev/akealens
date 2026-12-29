@@ -24,7 +24,8 @@ from .federation_transport import (
     read_json,
     send,
 )
-from .roles import ACTIONS, BUILTINS, actions as _actions
+from .i18n import t
+from .roles import LOCAL_ACTIONS, BUILTINS, actions as _actions
 from .timeline import archive_zone
 
 CONFIG = "federation_v1"
@@ -40,7 +41,7 @@ def _name(value):
 
 
 def _scope(action):
-    return {"hls": "live", "media": "archive"}.get(action, action)
+    return {"hls": "live", "media": "archive", "recordings": "archive"}.get(action, action)
 
 
 def _actor(user):
@@ -76,11 +77,13 @@ class Federation:
     def save(self, **changes):
         # Locked copy-on-write snapshots keep the previous config on SQL errors.
         updated = {**self.config, **changes}
-        self.db._run(
-            "INSERT OR REPLACE INTO application_meta(key,value) VALUES (?,?)",
-            (CONFIG, json.dumps(updated, separators=(",", ":"))),
-        )
-        self.config = updated
+        # Publication and the last archive authorization check share the DB lock.
+        with self.db._lock:
+            self.db._run(
+                "INSERT OR REPLACE INTO application_meta(key,value) VALUES (?,?)",
+                (CONFIG, json.dumps(updated, separators=(",", ":"))),
+            )
+            self.config = updated
 
     def change(self, kind, site, replacement):
         peers = self.config[kind].copy()
@@ -262,10 +265,10 @@ class Federation:
             current
             and current["auth"] == peer["auth"]
             and self._owner(current)
-            and _scope(action) in current["grants"].get(str(cid), ())
+            and _scope(action) in _actions(current["grants"].get(str(cid), ()), local=True)
             and cam
             and not self.db.camera_deletion(cid)
-            and (cam["enabled"] or _scope(action) in ("archive", "export"))
+            and (cam["enabled"] or _scope(action) in ("archive", "export", "delete", "purge"))
         )
 
     def describe(self, peer):
@@ -301,12 +304,13 @@ class Federation:
             "name": self.local_name,
             "api": 1,
             "cameras": cameras,
+            "recordings": 1,
             "timezone": archive_zone(),
             "version": f"{__version__} {__build__}",
             "free": free,
         }
 
-    def stream(self, peer, cid, action, payload):
+    def stream(self, peer, cid, action, payload, *, before_send=None):
         current = self.config["out"].get(peer["site"])
         if not current or current["auth"] != peer["auth"]:
             raise FederationError(403)
@@ -315,12 +319,13 @@ class Federation:
                 peer,
                 {"site": self.config["site"], "cid": cid, "action": action, "data": payload},
                 self.vault.decrypt(peer["auth"]),
+                before_send=before_send,
             )
         except VaultError as err:
             raise FederationError(403) from err
 
-    def post(self, peer, cid, action, payload):
-        return read_json(self.stream(peer, cid, action, payload))
+    def post(self, peer, cid, action, payload, **kwargs):
+        return read_json(self.stream(peer, cid, action, payload, **kwargs))
 
     def refresh(self, peer):
         site = peer["site"]
@@ -334,6 +339,7 @@ class Federation:
             ):
                 raise FederationError(409)
             ZoneInfo(_name(data["timezone"]))
+            recordings = type(data.get("recordings")) is int and data["recordings"] == 1
             cameras = {}
             for cam in data["cameras"][:256]:
                 cid = cam["id"]
@@ -344,7 +350,8 @@ class Federation:
                     "name": _name(cam["name"]),
                     "enabled": cam["enabled"] is True,
                     "status": _name(cam["status"]),
-                    "grants": _actions(cam["grants"]),
+                    "files": recordings,
+                    "grants": _actions(cam["grants"], local=recordings),
                     "segment": _name(cam.get("segment", "initializing")),
                 }
             snap = {
@@ -406,8 +413,18 @@ class Federation:
     def _grants(self, user, peer, camera):
         if not user or not user["active"] or not camera:
             return []
-        assigned = self.db.rights(user["role"], camera["id"], peer["site"])
-        return _actions(set(assigned).intersection(camera["grants"]))
+        role, cid = user["role"], camera["id"]
+        assigned = set(self.db.rights(role, cid, peer["site"]))
+        if camera.get("files") and "archive" in assigned:
+            assigned.update(self.deletion_rights(peer, role, cid))
+        return _actions(assigned.intersection(camera["grants"]), local=True)
+
+    @staticmethod
+    def deletion_rights(peer, role, cid):
+        # A fresh pairing has none, even for administrators and the User role.
+        return {"delete", "purge"}.intersection(
+            peer.get("removals", {}).get(role, {}).get(str(cid), ())
+        )
 
     def _visible_sites(self, user):
         if not user or not user["active"]:
@@ -457,9 +474,11 @@ class Federation:
 def register(app):
     from .federation_archive import register as register_archive
     from .federation_labels import labels
+    from .federation_recordings import RemoteRecordings
 
     state = app.extensions["akealens"]
     fed = state["federation"] = Federation(state)
+    fed.recordings = RemoteRecordings(app, fed)
     register_archive(app, fed)
 
     @app.get("/api/federation/inventory")
@@ -477,6 +496,7 @@ def register(app):
                     "name": row["name"],
                     "enabled": row["enabled"],
                     "grants": row["grants"],
+                    "files": row.get("files", False),
                 }
                 for row in rows
             ],
@@ -557,7 +577,7 @@ def register(app):
                 remove = set(request.form.getlist(f"off-camera-{cid}"))
                 if add.intersection(remove):
                     abort(400)
-                actions = _actions((set(before.get(cid, ())) | add) - remove)
+                actions = _actions((set(before.get(cid, ())) | add) - remove, local=True)
                 if actions:
                     result[cid] = actions
             return result
@@ -622,7 +642,7 @@ def register(app):
                     configured = set(peer["grants"].get(str(cid), ()))
                     available = configured.copy() if owners[site] else set()
                     if cid not in enabled:
-                        available.intersection_update(("archive", "export"))
+                        available.intersection_update(("archive", "export", "delete", "purge"))
                     if "talk" in available and not fed.db.talk_secret(cid):
                         available.remove("talk")
                     if not fed.state["settings"].daily_export_enabled:
@@ -639,10 +659,10 @@ def register(app):
             owners=owners,
             unavailable=unavailable,
             rows=cameras,
-            actions=ACTIONS,
+            actions=LOCAL_ACTIONS,
             code=code,
             review=review,
-            f=labels(),
+            f=dict(labels(), delete=t("recording_delete"), purge=t("recording_purge")),
             error=error,
             timestamp=lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t)),
         ), 409 if error == "role_stale" else 400 if error else 200

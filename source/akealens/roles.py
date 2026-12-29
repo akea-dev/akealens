@@ -4,8 +4,8 @@ import json
 import re
 import uuid
 
-# The Federation protocol accepts only these five actions. Local archive
-# mutations must never be inferred from, or sent with, a peer grant.
+# Role defaults and ordinary remote policies have only the original five actions.
+# Explicit remote mutations belong to a particular pairing, never to a backup.
 ACTIONS = ("live", "talk", "ptz", "archive", "export")
 LOCAL_DEFAULT = ACTIONS + ("delete",)
 LOCAL_ACTIONS = LOCAL_DEFAULT + ("purge",)
@@ -179,7 +179,7 @@ class RoleStore:
     def rights(self, role, cid, site="local"):
         return grant(self.role_policy(role), role, site, cid)
 
-    def save_role(self, role, name, policy, *, delete=False):
+    def save_role(self, role, name, policy, *, delete=False, paired_write=None):
         """Create (role=None), replace or remove a role and invalidate affected streams."""
         if role == "admin" or (role == "user" and (delete or name != "user")):
             raise ValueError("fixed role")
@@ -210,6 +210,8 @@ class RoleStore:
                 elif not self._conn.execute("UPDATE camera_roles SET name=?,policy=? WHERE role=?",
                                             (name, content, role)).rowcount:
                     raise ValueError("unknown role")
+                if paired_write:
+                    paired_write(self._conn, role)
             self._policies.pop(role, None)
             # A rename or additional grant must not interrupt existing streams.
             if losses:

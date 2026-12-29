@@ -197,7 +197,8 @@ class FederationTest(unittest.TestCase):
                 arg=self.prefix,
             )
             move.assert_called_once()
-            expect(page.locator("#nvr-files")).to_be_hidden()
+            expect(page.locator("#nvr-files")).to_be_visible()
+            self.assertIn("camera=" + camera_value, page.locator("#nvr-files").get_attribute("href"))
             page.locator(".export-range summary").click()
             page.locator("#export-start").fill(self.day + "T09:59:30")
             page.locator("#export-end").fill(self.day + "T10:01:00")
@@ -409,7 +410,7 @@ class FederationTest(unittest.TestCase):
         edit = {"csrf_token": "test", "operation": "share", "site": self.fed.config["site"],
                 "revision": stamp(self.issuer), "camera-1": "live"}
         self.assertEqual(self.issuer.post("/settings/federation", data=edit).status_code, 302)
-        self.assertEqual(self.remote.config["in"][edit["site"]]["grants"]["1"], ["archive", "live"])
+        self.assertEqual(self.remote.config["in"][edit["site"]]["grants"]["1"], ["archive", "delete", "live", "purge"])
         edit["off-camera-1"] = "archive"
         self.assertEqual(self.issuer.post("/settings/federation", data=edit).status_code, 302)
         self.assertEqual(self.remote.config["in"][edit["site"]]["grants"]["1"], ["live"])
