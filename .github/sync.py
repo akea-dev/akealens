@@ -134,7 +134,23 @@ def check_ci(number, main, develop, lab):
     return retest
 
 
-def check_reviews(number):
+def only_coordinator_pending(contexts):
+    # A workflow_run on main adds a pending check to the very head we are merging.
+    # Never ignore another workflow, a legacy status, or an incomplete response.
+    if contexts['pageInfo']['hasNextPage']:
+        return False
+    own_check = False
+    for check in contexts['nodes']:
+        if check.get('state') == 'SUCCESS' or check.get('conclusion') == 'SUCCESS':
+            continue
+        run = (check.get('checkSuite') or {}).get('workflowRun')
+        if not run or run['workflow']['resourcePath'] != f'/{REPO}/actions/workflows/sync.yml':
+            return False
+        own_check = True
+    return own_check
+
+
+def check_reviews(number, main):
     query = """
     query($number: Int!) {
       repository(owner:"akea-dev",name:"akealens") {
@@ -143,6 +159,16 @@ def check_reviews(number):
           reviewRequests(first:1) { totalCount }
           latestOpinionatedReviews(first:100) { nodes { state } pageInfo { hasNextPage } }
           reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } }
+          commits(last:1) { nodes { commit {
+            oid
+            statusCheckRollup { contexts(first:100) {
+              pageInfo { hasNextPage }
+              nodes {
+                ... on CheckRun { conclusion checkSuite { workflowRun { workflow { resourcePath } } } }
+                ... on StatusContext { state }
+              }
+            } }
+          } } }
         }
       }
     }"""
@@ -153,6 +179,10 @@ def check_reviews(number):
             or any(r['state'] == 'CHANGES_REQUESTED' for r in reviews['nodes'])
             or any(not t['isResolved'] for t in threads['nodes'])):
         raise Blocked('Outstanding or incomplete review. Resolve feedback and obtain required approvals.')
+    commit = pr['commits']['nodes'][0]['commit']
+    if commit['oid'] != main:
+        raise Blocked('Head changed during review. Recheck the new pair.')
+    return only_coordinator_pending(commit['statusCheckRollup']['contexts'])
 
 
 def reconcile(stage, main, develop):
@@ -174,10 +204,13 @@ def reconcile(stage, main, develop):
         raise Blocked('Preview or check coverage changed. Reconcile the new pair.')
     if retest and (os.environ['IMAGE'] != 'success' or (lab and os.environ['TIMING'] != 'success')):
         raise Blocked('Updated merge tests failed or were skipped. Inspect image and timing jobs.')
-    check_reviews(number)
+    own_pending = check_reviews(number, main)
     pr = checked_pr(number, main, develop)
-    if pr['merge_commit_sha'] != preview or pr['mergeable_state'] != 'clean':
+    state = pr['mergeable_state']
+    if pr['merge_commit_sha'] != preview or not (state == 'clean' or (state == 'unstable' and own_pending)):
         raise Blocked(f'GitHub merge state {pr["mergeable_state"]} or preview changed. Check PR requirements.')
+    if api('git/ref/heads/develop')['object']['sha'] != develop:
+        raise Blocked('Develop advanced before the merge. Retest the new pair.')
     result = api(f'pulls/{number}/merge', 'PUT', sha=main, merge_method='merge')
     if not result['merged']:
         raise Blocked('GitHub declined the merge. Check rules and permissions.')
@@ -194,7 +227,7 @@ if __name__ == '__main__':
         reconcile(stage, os.environ['MAIN'], os.environ['DEVELOP'])
     except Waiting as error:
         report(f'**Waiting. No merge.** {error}')
-    except (Blocked, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as error:
+    except (Blocked, KeyError, IndexError, TypeError, ValueError, subprocess.TimeoutExpired) as error:
         report(f'**Synchronization incomplete** — {error} '
                'After resolving the cause, run **Sync main into develop** again on main.')
         sys.exit(1)

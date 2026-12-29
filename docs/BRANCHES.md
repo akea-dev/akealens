@@ -4,13 +4,15 @@ Use the [branch table](../CONTRIBUTING.md#prepare-a-change) before starting work
 
 ## Normal operation
 
-[Sync main into develop](../.github/workflows/sync.yml) reads both remote tips on pushes to either branch and on manual starts. It also reacts to completion of the two PR test workflows for head branch `main`. One concurrency group serializes reconciliation. Each run reads the current tips, even when a newer event replaces a queued one.
+[Sync main into develop](../.github/workflows/sync.yml) reads both remote tips on pushes to either branch and on manual starts. It also reacts to completion of the image and RTSP workflows for head branch `main`. One concurrency group serializes reconciliation. Each run reads the current tips, even when a newer event replaces a queued one.
 
 If `main` is already an ancestor of `develop`, the job stops without opening a PR. Otherwise it finds or opens the single [main to develop PR](https://github.com/akea-dev/akealens/compare/develop...main?expand=1). Additional pushes update that PR naturally. The Actions summary links the PR and shows both revisions. **Opening the PR does not mean the fix has landed.** Check the merge result and test the hotfix on `develop`.
 
 The existing PR workflows test GitHub's combined merge commit. The coordinator checks the PR number, head SHA, tested base SHA and individual Linux AMD64, ARM64 and regression jobs (including browser checks). The RTSP lab is required for its configured paths. Keep the path filter, run names and job names aligned with [the coordinator](../.github/sync.py). If only the base moved, successful results for the older pair trigger read-only checks of the new two-parent merge preview via the same reusable workflows.
 
-Only the final job requests contents write access. It uses the coordinator at the pinned `main` revision, rechecks both tips, preview, CI, requested reviews, unresolved discussions and GitHub merge state, then requests a regular PR merge with the expected head SHA. No workflow pushes to either branch or approves its own PR. GitHub's [PR merge API](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request) accepts a head guard only. Avoid simultaneous manual merges into `develop` during the final request. A mismatch in the returned parents requires immediate inspection and a fresh validation of `develop`.
+Only the final job requests contents write access. It uses the coordinator at the pinned `main` revision, rechecks both tips, preview, CI, requested reviews, unresolved discussions and GitHub merge state, then requests a regular PR merge with the expected head SHA. GitHub can mark the PR unstable while this coordinator runs on its head. That state is accepted only when all outstanding checks belong to this coordinator and its required tests passed. No workflow pushes to either branch or approves its own PR.
+
+GitHub's [PR merge API](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request) accepts a head guard only. Avoid simultaneous manual merges into `develop` during the final request. A mismatch in the returned parents requires immediate inspection and a fresh validation of `develop`.
 
 ## Permissions and retries
 

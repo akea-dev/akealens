@@ -10,7 +10,7 @@ on:
 
 # Each surviving run reconciles BOTH live tips. A queued event may be superseded.
 concurrency:
-  group: sync-main-into-develop-${{ github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository) }}
+  group: sync-main-into-develop-${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository }}
   cancel-in-progress: false
 permissions: {}
 
@@ -19,9 +19,7 @@ jobs:
     if: >-
       github.repository == 'akea-dev/akealens' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') &&
-      (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -96,6 +94,8 @@ jobs:
     permissions:
       contents: write
       actions: read
+      checks: read
+      statuses: read
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

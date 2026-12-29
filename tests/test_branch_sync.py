@@ -32,11 +32,16 @@ class SyncTest(unittest.TestCase):
         self.base_tested = self.develop
         self.files = []
         self.jobs = sync.JOBS[sync.IMAGE]
+        self.state = 'clean'
+        self.contexts = []
+        self.tip = None
 
     def request(self, path, method='GET', **data):
         if path == 'graphql':
             empty = {'nodes': [], 'pageInfo': {'hasNextPage': False}}
+            commit = {'oid': self.main, 'statusCheckRollup': {'contexts': dict(empty, nodes=self.contexts)}}
             return {'data': {'repository': {'pullRequest': {
+                'commits': {'nodes': [{'commit': commit}]},
                 'reviewDecision': self.review, 'reviewRequests': {'totalCount': 0},
                 'latestOpinionatedReviews': empty, 'reviewThreads': empty}}}}
         if method != 'GET':
@@ -52,13 +57,15 @@ class SyncTest(unittest.TestCase):
             def ref(name, sha):
                 return {'ref': name, 'sha': sha, 'repo': {'full_name': sync.REPO}}
             return {'state': 'open', 'draft': False, 'mergeable': self.mergeable,
-                    'merge_commit_sha': self.preview, 'mergeable_state': 'clean',
+                    'merge_commit_sha': self.preview, 'mergeable_state': self.state,
                     'head': ref('main', self.main), 'base': ref('develop', self.develop)}
         if path == 'pulls/7/merge':
             self.assertEqual(data, {'sha': self.main, 'merge_method': 'merge'})
             return {'merged': True, 'sha': self.preview}
         if path == f'git/commits/{self.preview}':
             return {'parents': [{'sha': self.develop}, {'sha': self.main}]}
+        if path == 'git/ref/heads/develop':
+            return {'object': {'sha': self.tip or self.develop}}
         if path.startswith('compare/'):
             return {'files': self.files}
         if path.startswith('actions/runs?'):
@@ -129,6 +136,26 @@ class SyncTest(unittest.TestCase):
                 self.plan()
         self.assertFalse(sync.needs_lab([{'filename': 'source/another/module.py'}]))
         self.assertEqual(len(self.writes), 1)
+
+    def test_only_own_pending_check_is_ignored_and_base_is_read_again(self):
+        def pending(workflow):
+            identity = {'resourcePath': f'/{sync.REPO}/actions/workflows/{workflow}'}
+            return {'conclusion': None, 'checkSuite': {'workflowRun': {'workflow': identity}}}
+        self.plan()
+        self.state = 'unstable'
+        self.contexts = [pending('sync.yml'), {'conclusion': 'SUCCESS'}]
+        for extra in (pending('other.yml'), {'state': 'PENDING'}, {'conclusion': 'FAILURE'}):
+            self.contexts.append(extra)
+            with self.assertRaisesRegex(sync.Blocked, 'merge state'):
+                sync.reconcile('merge', self.main, self.develop)
+            self.contexts.pop()
+        self.tip = 'e' * 40
+        with self.assertRaisesRegex(sync.Blocked, 'advanced'):
+            sync.reconcile('merge', self.main, self.develop)
+        self.assertEqual(len(self.writes), 1)
+        self.tip = self.develop
+        sync.reconcile('merge', self.main, self.develop)
+        self.assertEqual(len(self.writes), 2)
 
     def git(self, *args):
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
