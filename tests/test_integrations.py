@@ -41,6 +41,40 @@ class IntegrationSettings(unittest.TestCase):
             refresh.assert_not_called()
         fx.state["probe"].assert_not_called()
 
+    def test_integration_tabs_and_history(self):
+        from playwright.sync_api import expect
+
+        fx = self.fx
+        page, origin = fx.camera_browser()
+        writes = []
+        page.on("request", lambda req: writes.append(req.method) if req.method == "POST" else None)
+        links = page.locator("[data-integration-tabs] a")
+
+        def check(path):
+            expect(page).to_have_url(origin + path)
+            expect(page.locator(".settings-tabs [aria-current=page]")).to_have_attribute("href", ENTRY)
+            expect(page.locator("[data-integration-tabs] [aria-current=page]")).to_have_attribute("href", path)
+            self.assertEqual([a.get_attribute("href") for a in links.all()], [ENTRY, SITES, HOME])
+            if path == ENTRY:
+                expect(page.locator(".settings-grid h2 a")).to_have_count(0)
+
+        for width in (320, 1280):
+            page.set_viewport_size(dict(width=width, height=800))
+            page.goto(origin + HOME)
+            check(HOME)
+            links.nth(1).press("Enter")
+            check(SITES)
+            links.nth(0).tap()
+            check(ENTRY)
+            page.go_back()
+            check(SITES)
+            page.go_forward()
+            check(ENTRY)
+            links.nth(2).tap()
+            check(HOME)
+        self.assertEqual(writes, [])
+        fx.state["probe"].assert_not_called()
+
     def test_browser_permissions_and_cancel(self):
         from playwright.sync_api import expect
 
@@ -52,6 +86,8 @@ class IntegrationSettings(unittest.TestCase):
             fx.db.save_preferences(fx.admin_id, language=lang)
             for path in (ENTRY, HOME, SITES):
                 page.goto(origin + path)
+                expect(page.locator("[data-integration-tabs] [aria-current=page]")).to_have_attribute("href", path)
+                expect(page.locator(".settings-tabs [aria-current=page]")).to_have_attribute("href", ENTRY)
                 if path == HOME:
                     expect(page.locator("[name=control-1]")).to_be_hidden()
                     page.locator("[name=monitor-1]").press("Space")
