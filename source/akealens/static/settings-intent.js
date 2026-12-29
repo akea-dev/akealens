@@ -29,7 +29,6 @@ for (const form of document.querySelectorAll('.settings-form')) {
     const f = form.elements;
     if (f.motion_events) {
       const continuous = f.motion_events.value === 'Continuous';
-      form.querySelector('[data-when="continuous"]').hidden = !continuous;
       hide(['motion_pre_seconds', 'motion_post_seconds'], continuous);
     }
     if (f.ram_buffer_enabled) hide(['ram_buffer_mib'], !f.ram_buffer_enabled.checked);
