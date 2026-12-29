@@ -9,7 +9,8 @@
 {%- endmacro %}
 {% block content %}
 <section class="nvr-page settings-page text-break">
-  {% include 'settings_nav.html' %}
+  {% set integration_tab = 'ha_settings' %}
+  {% include 'partials/integration_tabs.html' %}
   {% if error %}<p class="alert alert-danger" role="alert">{{ t(error) }}</p>{% endif %}
   {% if token %}
   <div class="card app-card" role="status">

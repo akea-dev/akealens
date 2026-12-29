@@ -1,0 +1,9 @@
+{% set settings_tab = 'integrations' %}
+{% include 'settings_nav.html' %}
+<nav data-section-tabs data-integration-tabs aria-label="{{ t('integrations_title') }}">
+  {% for endpoint, label in [('integration_settings', 'camera_overview'),
+                             ('federation_settings', 'federation_title'),
+                             ('ha_settings', 'ha_title')] %}
+  <a class="btn btn-sm" href="{{ url_for(endpoint) }}"{% if integration_tab == endpoint %} aria-current="page"{% endif %}>{{ t(label) }}</a>
+  {% endfor %}
+</nav>

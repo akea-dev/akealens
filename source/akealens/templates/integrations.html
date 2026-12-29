@@ -4,12 +4,13 @@
 {% block page_title %}{{ t('integrations_title') }}{% endblock %}
 {% block content %}
 <section class="nvr-page settings-page">
-  {% set settings_tab='integrations' %}{% include 'settings_nav.html' %}
+  {% set integration_tab = 'integration_settings' %}
+  {% include 'partials/integration_tabs.html' %}
   <div class="settings-grid">
     <section class="card app-card text-break">
       <div class="nvr-panel-heading mb-0">
         <div class="setting-help-row">
-          <h2><a class="btn btn-neutral" href="{{ url_for('federation_settings') }}">{{ t('federation_title') }} →</a></h2>
+          <h2>{{ t('federation_title') }}</h2>
           {{ info('integration_sites', t('federation_title'), t('integration_sites') ~ '\n\n' ~ t('integration_roles')) }}
         </div>
         {% if not (outgoing or sharing) %}<span class="text-muted">{{ t('Nicht aktiv') }}</span>{% endif %}
@@ -24,7 +25,7 @@
     <section class="card app-card text-break">
       <div class="nvr-panel-heading mb-0">
         <div class="setting-help-row">
-          <h2><a class="btn btn-neutral" href="{{ url_for('ha_settings') }}">{{ t('ha_title') }} →</a></h2>
+          <h2>{{ t('ha_title') }}</h2>
           {{ info('integration_ha', t('ha_title'), t('integration_ha')) }}
         </div>
         <span class="text-muted">{{ t('ha_active' if configured else 'ha_inactive') }}</span>
