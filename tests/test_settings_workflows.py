@@ -53,6 +53,8 @@ class Workflow(unittest.TestCase):
                     'recording_policy_people_only', 'recording_policy_continuous', 'setting_local_keep_days'):
             self.assertIn(CATALOGS['en'][key], html)
         self.assertIn('/cameras/1#recording', html)
+        self.db.save_recording_options(self.cid, dict(motion_events='Continuous'))
+        self.assertGreaterEqual(section().count(CATALOGS['en']['recording_policy_continuous']), 3)
         self.assertEqual(self.settings.path.read_bytes(), before)
         new = RuntimeSettings(self.settings.base, {})
         self.assertFalse(editor(new, 'key', 'effective')['restart_pending'])

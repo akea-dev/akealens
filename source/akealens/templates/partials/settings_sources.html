@@ -33,8 +33,8 @@
     <article class="settings-field">
       <h3 class="h5"><a href="{{ url_for('camera_view',camera_id=rule.id,_anchor='recording') }}">{{ rule.name }}</a></h3>
       <p>{{ show('motion_events',mode) }} · {{ t('camera_system_default' if values.motion_events=='Continuous' or 'motion_events' not in r else 'Kamera') }}</p>
-      {% if values.motion_events=='Continuous' and 'motion_events' in r and r.motion_events!='Continuous' %}
-      <p>{{ t('settings_dormant') }} · {{ show('motion_events',r.motion_events) }}</p>
+      {% if values.motion_events=='Continuous' and 'motion_events' in r %}
+      <p>{{ t('settings_dormant') }} · {{ t('Kamera') }} · {{ show('motion_events',r.motion_events) }}</p>
       {% endif %}
       <p>{{ t('preferred_recording_format') }} · {{ show('native_audio',r.get('native_audio',values.native_audio)) }} · {{ t('Kamera' if 'native_audio' in r else 'camera_system_default') }}</p>
       {% for key in ('motion_pre_seconds','motion_post_seconds') %}
