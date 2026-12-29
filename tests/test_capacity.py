@@ -158,8 +158,8 @@ class CapacityTest(unittest.TestCase):
             self.assertEqual(step(20, **{metric: {'p95': 90 if metric != 'web_ms' else 350}}), 1)
         self.assertEqual(step(20, temperature={'p95': 72}, temperature_change=4), 1)
         self.assertEqual(growth_step(dict(simulated=8, metrics={}, steady_cpu={}), 1792), 1)
-        self.assertEqual(growth_step(dict(simulated=8, metrics={'free_memory_pct': 22},
-                                          steady_cpu={'cpu': {'p95': 20}}), 1792), 1)
+        self.assertEqual(growth_step(dict(simulated=8, metrics={'free_memory_pct': 4},
+                                          steady_cpu={'cpu': {'p95': 20}}), 1792), 4)
         self.assertEqual(growth_step(dict(simulated=8, metrics={'free_memory_pct': 75,
             'disks': {'archive': {'free_mib': 1950, 'latency_ms': 1}}},
             steady_cpu={'cpu': {'p95': 20}}), 1792), 1)
@@ -203,8 +203,8 @@ class CapacityTest(unittest.TestCase):
             self.assertEqual(checks.check(high), ['container_limits', 'cpu_throttle'])
             self.assertEqual(checks.tripped, [dict(seconds=6.0, samples=3,
                 thresholds={'container_limits': 95, 'cpu_throttle': 12}, peaks={'container_limits': 95, 'cpu_throttle': 14})])
-            self.assertEqual(checks.check(dict(high, free_memory_mib=120))[0], 'memory')
-            self.assertEqual(checks.check(dict(normal, memory_reserve_breached=True)), ['memory'])
+            self.assertEqual(checks.check(dict(normal, free_memory_mib=12, free_memory_pct=1)), [])
+            self.assertEqual(checks.check(dict(normal, memory_pressure=6)), ['memory'])
             self.assertEqual(checks.check(dict(normal, temperature=82)), ['temperature'])
 
     def test_cpu_guard_uses_consecutive_measured_intervals(self):
@@ -251,8 +251,8 @@ class CapacityTest(unittest.TestCase):
             ({'web_ms': 900}, True, 'unsafe', ['web', 'cpu']),
             ({'temperature': 82}, True, 'unsafe', ['temperature', 'cpu']),
             ({'thermal_throttle': True}, True, 'unsafe', ['temperature', 'cpu']),
-            ({'free_memory_mib': 100}, True, 'unsafe', ['memory', 'cpu']),
-            ({'memory_reserve_breached': True}, True, 'unsafe', ['memory', 'cpu']),
+            ({'free_memory_mib': 100}, True, 'cpu_protection', ['cpu']),
+            ({'memory_pressure': 6}, True, 'unsafe', ['memory', 'cpu']),
             ({'disks': {'archive': dict(free_mib=12, busy_pct=0, latency_ms=0, read_mib_s=0, write_mib_s=0)}},
              True, 'unsafe', ['storage_space', 'cpu']),
             ({'interval': 5}, True, 'technical', ['metrics_unavailable']),
@@ -439,7 +439,7 @@ class CapacityTest(unittest.TestCase):
             self.assertFalse(after.status('1080p')['run']['stale'])
             self.assertTrue(after.status('2k')['run']['legacy'])
             self.assertEqual(after.status('2k')['run']['recommended'], old_2k['recommended'])
-            state['settings'].save({'ram_buffer_mib': 32})
+            state['settings'].save({'ram_buffer_enabled': False})
             self.assertTrue(after.status('1080p')['run']['stale'])
             write_json(after.path, dict(run(), quality='2k'))
             make_work(path / WORK)
@@ -584,9 +584,10 @@ class CapacityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             (path/'application-settings.json').write_text(json.dumps(
-                {'version': 1, 'values': {'max_cameras_total': 1, 'ram_buffer_mib': 128}}))
+                {'version': 1, 'values': {'max_cameras_total': 1, 'ram_buffer_mib': 128, 'ram_buffer_enabled': False}}))
             state = self.state(path)
-            self.assertEqual(state['settings'].ram_buffer_mib, 128)
+            self.assertNotIn('ram_buffer_mib', state['settings'].snapshot())
+            self.assertFalse(state['settings'].ram_buffer_enabled)
             self.assertNotIn('max_cameras_total', state['settings'].snapshot())
             self.assertFalse(state['settings'].load_error)
 
@@ -682,7 +683,7 @@ class CapacityTest(unittest.TestCase):
                 path = source / 'result.json'
                 write_json(path, dict(run(), stages=[], real=real, profile=profile))
                 config = dict(result=str(path), source=tmp, archive=tmp, ram=tmp, ram_enabled=False,
-                              ram_mib=16, probe_web=False, parent=os.getpid(), rotation=120,
+                              probe_web=False, parent=os.getpid(), rotation=120,
                               reference=dict(mode='IsMotion', pre=0, post=5, audio='aac'),
                               segment=5, reserve=1.75, deadline=time.monotonic() + 600)
                 targets = []
@@ -740,7 +741,7 @@ class CapacityTest(unittest.TestCase):
             path = Path(tmp) / 'result.json'
             write_json(path, dict(run(), real=2, stages=[]))
             config = dict(result=str(path), source=tmp, archive=tmp, ram=tmp, ram_enabled=False,
-                          ram_mib=16, parent=os.getppid(), probe_web=False, segment=5, rotation=120,
+                          parent=os.getppid(), probe_web=False, segment=5, rotation=120,
                           reference=dict(mode='IsMotion', pre=0, post=5, audio='aac'),
                           reserve=1.75, deadline=time.monotonic() + 1)
             with patch('akealens.capacity_worker.Metrics'), patch('akealens.capacity_worker.run_stage') as stage:

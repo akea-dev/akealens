@@ -1067,6 +1067,9 @@ class AdminOverview(unittest.TestCase):
             self.assertEqual(settings.snapshot()[key],settings.defaults[key])
 
     def test_setup_order_and_benchmark_access(self):
+        self.assertEqual(self.viewer.get('/settings/checks/buffer').status_code, 403)
+        self.assertNotIn('data-buffer-url=', self.viewer.get('/').text)
+        self.assertIn('data-buffer-url=', self.admin.get('/settings').text)
         fragment = '/settings/checks/capacity/fragment'
         action = '/settings/checks/capacity'
         self.assertEqual(self.viewer.get(fragment).status_code, 403)
@@ -1087,13 +1090,13 @@ class AdminOverview(unittest.TestCase):
             response = self.admin.post(action, data={'csrf_token':'test', 'action':'quick'},
                                        headers={'Accept':'application/json'})
             self.assertEqual(response.status_code, 202)
-            start.assert_called_once_with('quick', '1080p', size_ram=False)
+            start.assert_called_once_with('quick', '1080p')
             start.reset_mock()
             response = self.admin.post(action, data={'csrf_token':'test', 'action':'quick',
                                                       'quality':'2k', 'size_ram':'1'},
                                        headers={'Accept':'application/json'})
             self.assertEqual(response.status_code, 202)
-            start.assert_called_once_with('quick', '2k', size_ram=True)
+            start.assert_called_once_with('quick', '2k')
 
     def test_integrity_tab_admin_only_and_localized_empty_state(self):
         self.state['integrity'].set_enabled(True)

@@ -22,8 +22,8 @@ def compare(parts, continuous, ram):
         ctx = CameraContext('test', 'localhost', data_dir=root, segment=2, pre=4, post=3,
                             storage=LocalStorage(root / 'archive', 'Tapo'))
         ctx.ensure_dirs()
-        budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=ram, ram_buffer_mib=2),
-                              root / 'ram', lambda _: ram, memory=lambda: (2**30, 2**30))
+        budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=ram),
+                              root / 'ram', lambda _: ram, constraints=lambda: [('linux', 2**31, 2**30)])
         spool = SegmentSpool(ctx, budget)
         ctx = dataclasses.replace(ctx, segment_spool=spool)
         start = 1700000000

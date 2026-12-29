@@ -41,7 +41,7 @@ class LocaleKeys(unittest.TestCase):
             'capacity_phase_': {'baseline','warming','recording','validating'},
             'capacity_step_': {'first','increase','refine'},
             'capacity_buffer_mode_': {'ram','disk','waiting'},
-            'capacity_buffer_reason_': {'disabled','budget','mount_full','mount_unavailable','memory_pressure','memory_unknown'},
+            'capacity_buffer_reason_': {'disabled','allocation_failed','recovering','memory_pressure','memory_unknown'},
             'timeline_provisional_': {'recording','processing','delayed'},
             'capacity_path_': {'recorder','archive'},
             'health_': {'app','database','gateway','listener','supervisor','indexer','storage','buffer',

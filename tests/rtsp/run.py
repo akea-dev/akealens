@@ -126,7 +126,7 @@ def run(stack, scenario, port, diagnostics=False, extended=False, recorder_copy=
     root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
     cam, port = camera(stack, port)
     ram = Path(stack.enter_context(tempfile.TemporaryDirectory(dir='/dev/shm')))
-    budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=True, ram_buffer_mib=32), ram, lambda _: True)
+    budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=True), ram, lambda _: True)
     storage = LocalStorage(root / 'archive' / 'camera-1', 'Tapo')
     ctx = CameraContext('Lab', '127.0.0.1', port=port, data_dir=root, segment=2,
                         pre=3, post=2, rotation_default=(120 if full_rotation else 10) if scenario == 'rotate' else None,

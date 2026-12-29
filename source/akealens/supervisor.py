@@ -377,8 +377,14 @@ class Supervisor:
         with self.lock:
             cameras = {cid: dict(entry["worker"].ctx.segment_spool.snapshot(), name=entry["worker"].ctx.name)
                        for cid, entry in self.running.items()}
-        return {**self.buffer_budget.snapshot(), "cameras": cameras,
-                "storage_low": self.local_state['disk_low']}
+        status = self.buffer_budget.snapshot()
+        # A stream already on disk stays there until its segment closes.
+        for camera in cameras.values():
+            if camera["mode"] == "disk":
+                status["mode"] = "disk"
+                status["reason"] = status["reason"] or camera["reason"]
+                break
+        return {**status, "cameras": cameras, "storage_low": self.local_state['disk_low']}
 
     def _mark_stopped(self, camera_id):
         camera = self.db.camera_by_id(camera_id)

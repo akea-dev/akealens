@@ -119,8 +119,8 @@ class RecordingLifecycle(unittest.TestCase):
         sample = clips[0].read_bytes()
         ram = root / 'ram'
         ram.mkdir()
-        budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=True, ram_buffer_mib=1),
-                              ram, mounted=lambda _: True, memory=lambda: (2**30, 2**30))
+        budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=True),
+                              ram, mounted=lambda _: True, constraints=lambda: [('linux', 2**31, 2**30)])
         ack_waiting = [threading.Event(), threading.Event()]
         release_ack = threading.Event()
         stop = threading.Event()
@@ -145,11 +145,12 @@ class RecordingLifecycle(unittest.TestCase):
                                 archive_lock=threading.RLock(), recording_activity=activity)
             ctx.ensure_dirs()
             spool = SegmentSpool(ctx, budget)
+            budget.settings.ram_buffer_enabled = number == 0
             spool.receive(filename, [sample])
             items, archived = queue.Queue(), threading.Event()
             contexts.append((replace(ctx, segment_spool=spool), items, archived))
         self.assertTrue(contexts[0][0].segment_spool.ram_files)
-        self.assertEqual(contexts[1][0].segment_spool.reason, 'budget')
+        self.assertEqual(contexts[1][0].segment_spool.reason, 'disabled')
 
         def journal(path, data):
             write_json(path, data)

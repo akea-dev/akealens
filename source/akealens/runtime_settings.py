@@ -46,7 +46,6 @@ FIELDS = (
     Field('max_clip_seconds','MAX_CLIP_SECONDS','int',120,10,1800,'advanced',category='settings_category_recording_engine'),
     Field('ping_history','PING_HISTORY','bool',True,group='tools',category='settings_category_recording_engine'),
     Field('ram_buffer_enabled','RAM_BUFFER_ENABLED','bool',True,group='advanced',category='settings_category_recording_engine'),
-    Field('ram_buffer_mib','RAM_BUFFER_MIB','int',250,16,4096,'advanced',category='settings_category_recording_engine'),
     Field('hls_max_cameras','HLS_MAX_CAMERAS','int',8,1,8,'advanced',category='settings_category_live'),
     Field('hls_profile','HLS_PROFILE','profile','HD',group='advanced',category='settings_category_live'),
     Field('live_video_copy','LIVE_VIDEO_COPY','bool',True,group='advanced',category='settings_category_live'),
@@ -143,7 +142,7 @@ class RuntimeSettings:
                     continue
                 # Preserve legacy ENV on startup if numeric and not negative; otherwise use a safe default.
                 # Editable bounds apply to new overrides, not historical configuration.
-                if f.kind in ('int','float') and f.key not in ('hls_max_cameras','log_capacity','log_mode','turn_ttl_seconds','daily_export_retention_minutes','ram_buffer_mib'):
+                if f.kind in ('int','float') and f.key not in ('hls_max_cameras','log_capacity','log_mode','turn_ttl_seconds','daily_export_retention_minutes'):
                     try:
                         v = int(raw) if f.kind == 'int' else float(raw)
                         if v >= f.low and v < float('inf'): defaults[f.key] = v; continue

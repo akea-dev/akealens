@@ -758,9 +758,9 @@ class IntegrityTest(unittest.TestCase):
         first = int(self.now+12)
         for drop, cid in enumerate(self.cameras):
             ctx = self.ctx(cid)
-            settings = SimpleNamespace(ram_buffer_enabled=True,ram_buffer_mib=8)
+            settings = SimpleNamespace(ram_buffer_enabled=True)
             ram = Path(self.enterContext(TemporaryDirectory(dir='/dev/shm' if os.path.isdir('/dev/shm') else None)))
-            budget = MemoryBudget(settings,ram,lambda _: True, memory=lambda:(2**30,2**30))
+            budget = MemoryBudget(settings,ram,lambda _: True, constraints=lambda: [('linux', 2**31, 2**30)])
             spool = SegmentSpool(ctx,budget)
             self.addCleanup(spool.close)
             ctx = replace(ctx, segment_spool=spool)
@@ -854,18 +854,19 @@ class IntegrityTest(unittest.TestCase):
         _, samples = recording_segments(a.data_dir / 'fixture', duration=6)
         self.assertEqual(len(samples), 3)
         ram = Path(self.enterContext(TemporaryDirectory(dir='/dev/shm' if Path('/dev/shm').is_dir() else None)))
-        budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=True, ram_buffer_mib=1), ram,
-                              mounted=lambda _: True, memory=lambda: (2**30, 2**30))
+        budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=True), ram,
+                              mounted=lambda _: True, constraints=lambda: [('linux', 2**31, 2**30)])
         first = int(self.now + 12)
         spools = [SegmentSpool(ctx, budget) for ctx in (a, b)]
         a, b = [replace(ctx, segment_spool=spool) for ctx, spool in zip((a, b), spools)]
         for sample, at in zip(samples, (first-2, first, first+2)):
             name = datetime.fromtimestamp(at, timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4')
             for spool in spools:
+                budget.settings.ram_buffer_enabled = spool is spools[0]
                 spool.receive(name, [sample.read_bytes()])
         self.assertTrue(a.segment_spool.ram_files)
         self.assertFalse(b.segment_spool.ram_files)
-        self.assertEqual(b.segment_spool.reason, 'budget')
+        self.assertEqual(b.segment_spool.reason, 'disabled')
 
         def archive(ctx):
             self.emit(ctx, first, 'IsMotion', True)

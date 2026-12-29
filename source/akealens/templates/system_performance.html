@@ -6,8 +6,6 @@
 {% set recommended = run.recommended if valid else none %}
 {% set overview = t('capacity_stale') if run and run.stale and not capacity.active else (recommended if recommended is not none else outcome) %}
 {% set lower = valid and run.bound == 'lower' %}
-{% set ram_dependency = run and not capacity.active and not run.stale and run.status in ('completed', 'capacity_reached')
-                         and run.ram_recommendation and run.ram_recommendation.depends_on_ram %}
 {% if capacity.active %}
   {% set headline, tone, icon, note = 'ui_capacity_running', 'neutral', 'timelapse', none %}
 {% elif not run %}
@@ -43,14 +41,9 @@
         {% from 'setting_help.html' import info with context %}
         {{ t(headline, count=assessment.additional) }} {{ info('capacity',t('capacity_how')) }}
       </h2>
-      {% if run and run.size_ram %}<strong>{{ t('capacity_sizing_run') }}</strong>{% endif %}
-      {% if ram_dependency %}
-        <div class="alert alert-warning mb-0" role="note">
-          {{ t('capacity_ram_dependency') }}
-          {% if run.ram_recommendation.suggested is number %}
-            {{ t('capacity_ram_suggestion', current=run.ram_recommendation.configured, suggested=run.ram_recommendation.suggested) }}
-          {% endif %}
-        </div>
+      {% if valid and run.highest_with_fallback is defined %}
+        <p>{{ t('buffer_no_spill') }} · {{ run.highest_without_fallback or t('buffer_unobserved') }}<br>
+          {{ t('buffer_with_spill') }} · {{ run.highest_with_fallback or t('buffer_unobserved') }}</p>
       {% endif %}
       {% if note %}<p>{{ t(note) }}</p>{% endif %}
       {% if run and run.stale and not capacity.active and run.legacy %}<p class="diagnostic-note">{{ t('capacity_legacy') }}</p>{% endif %}
@@ -105,7 +98,6 @@
   {% endif %}
 
   <div class="capacity-controls">
-    {% set sizing_blocked = capacity.buffer and capacity.buffer.reason in ('disabled', 'mount_unavailable') %}
     {% if not capacity.active %}
     <p>{{ t('ui_capacity_simulation') }}</p>
     <p class="diagnostic-note">{{ t('capacity_profiles_explain') }}</p>
@@ -119,19 +111,10 @@
           <option value="1080p" {% if capacity.quality != '2k' %}selected{% endif %}>1080p</option>
           <option value="2k" {% if capacity.quality == '2k' %}selected{% endif %}>1440p (2K)</option>
         </select>
-        <label class="settings-check">
-          <input type="checkbox" name="size_ram" value="1" autocomplete="off" aria-describedby="capacity-sizing-note"{% if sizing_blocked %} disabled{% endif %}>
-          {{ t('capacity_size_ram') }}
-        </label>
         <button class="btn btn-neutral btn-sm" name="action" value="quick">{{ t('capacity_quick') }}</button>
         <button class="btn btn-primary btn-sm" name="action" value="full">{{ t('capacity_full') }}</button>
       {% endif %}
     </form>
-    {% if not capacity.active %}
-      <p class="diagnostic-note" id="capacity-sizing-note">
-        {{ t('capacity_buffer_reason_' ~ capacity.buffer.reason) if sizing_blocked else t('capacity_sizing_note') }}
-      </p>
-    {% endif %}
   </div>
 
   <details class="check-details" data-capacity-details="benchmark">
@@ -218,16 +201,13 @@
               {% if stage.persistence_mean_ms is defined %}<div><dt>{{ t('capacity_persistence') }}</dt><dd>{{ value(stage.persistence_mean_ms, 'ms') }}</dd></div>{% endif %}
               <div><dt>{{ t('capacity_buffer_peak') }}</dt><dd>{{ value((stage.buffer.peak/1048576)|round(1), 'MiB') }}</dd></div>
               <div><dt>{{ t('capacity_buffer_fallbacks') }}</dt><dd>{{ stage.buffer.fallbacks }}</dd></div>
-              {% if stage.buffer.reason is defined %}
-                {% if stage.buffer.mount_capacity and stage.buffer.mount_free is not none %}
-                  <div><dt>{{ t('capacity_tmpfs_free') }}</dt><dd>{{ (stage.buffer.mount_free/1048576)|round(1) }} / {{ (stage.buffer.mount_capacity/1048576)|round(1) }} MiB</dd></div>
-                {% else %}
-                  <div><dt>tmpfs</dt><dd>{{ t('capacity_buffer_reason_' ~ stage.buffer.reason) }}</dd></div>
+              {% if stage.buffer.spill_bytes is defined %}
+                <div><dt>{{ t('buffer_spill') }}</dt><dd>{{ stage.buffer.spill_bytes }} B</dd></div>
+                <div><dt>{{ t('buffer_transitions') }}</dt><dd>{{ stage.buffer.transitions }}</dd></div>
+                {% if stage.buffer.peak_memory %}
+                  <div><dt>{{ t('buffer_overall') }}</dt><dd>{{ stage.buffer.peak_memory.percent|round(2) }}% · {{ t('health_scope_' ~ stage.buffer.peak_memory.scope) }}</dd></div>
                 {% endif %}
-                <div><dt>{{ t('capacity_buffer') }}</dt><dd>{{ (stage.buffer.effective/1048576)|round(1) }} MiB</dd></div>
-                {% if stage.buffer.memory %}
-                  <div><dt>{{ t('capacity_memory_reserve') }}</dt><dd>{{ (stage.buffer.memory.reserve/1048576)|round(1) }} / {{ (stage.buffer.memory.total/1048576)|round(1) }} MiB · {{ t('health_scope_' ~ stage.buffer.memory.scope) }}</dd></div>
-                {% endif %}
+                {% if stage.buffer.reason %}<div><dt>{{ t('capacity_buffer') }}</dt><dd>{{ t('capacity_buffer_reason_' ~ stage.buffer.reason) }}</dd></div>{% endif %}
                 {% for reason, count in stage.buffer.fallback_reasons.items() %}
                   <div><dt>{{ t('capacity_buffer_reason_' ~ reason) }}</dt><dd>{{ count }}</dd></div>
                 {% endfor %}
@@ -263,9 +243,11 @@
     {% if capacity.buffer %}
       {% set buffer = capacity.buffer %}
       <details class="check-details" data-capacity-details="buffer">
-        <summary>{{ t('capacity_buffer') }} · {{ (buffer.used/1048576)|round(1) }} / {{ (buffer.effective/1048576)|round(1) }} MiB</summary>
+        <summary>{{ t('capacity_buffer') }} · {{ (buffer.used/1048576)|round(1) }} MiB · {{ t('capacity_buffer_mode_' ~ buffer.mode) }}</summary>
         <dl class="capacity-values">
-          <div><dt>{{ t('capacity_buffer_configured') }}</dt><dd>{{ (buffer.configured/1048576)|int }} MiB</dd></div>
+          {% if buffer.reason %}<div><dt>{{ t('capacity_buffer') }}</dt><dd>{{ t('capacity_buffer_reason_' ~ buffer.reason) }}</dd></div>{% endif %}
+          {% if buffer.memory %}<div><dt>{{ t('health_scope_' ~ buffer.memory.scope) }}</dt><dd>{{ buffer.memory.percent|round(2) }}%</dd></div>{% endif %}
+          <div><dt>{{ t('buffer_spill') }}</dt><dd>{{ buffer.spill_bytes }} B</dd></div>
           <div><dt>{{ t('capacity_buffer_peak') }}</dt><dd>{{ (buffer.peak/1048576)|round(1) }} MiB</dd></div>
           <div><dt>{{ t('capacity_buffer_fallbacks') }}</dt><dd>{{ buffer.fallbacks }}</dd></div>
           <div><dt>{{ t('capacity_buffer_backlog') }}</dt><dd>{{ buffer.cameras.values()|sum(attribute='pending') }}</dd></div>

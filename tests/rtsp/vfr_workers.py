@@ -37,7 +37,6 @@ def run():
         db.migrate()
         settings = SimpleNamespace(
             ram_buffer_enabled=True,
-            ram_buffer_mib=8,
             data_dir=root / "data",
             local_root=str(root / "out"),
         )

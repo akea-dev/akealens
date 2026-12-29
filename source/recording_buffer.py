@@ -1,4 +1,4 @@
-"""Bounded tmpfs spool and receiver for completed FFmpeg MP4/MOV segments.
+"""Demand-driven RAM spool and receiver for completed FFmpeg MP4/MOV segments.
 
 FFmpeg's chunked HTTP output provides a completion marker. Switching the spool's
 backing file mid-segment needs no change to the encoder or RTSP connection.
@@ -25,225 +25,61 @@ if TYPE_CHECKING:
 
 from recorder.changes import DIRECTORY, Watch
 from recorder.audio import RecordingAudio
+from recorder.memory import MIB, RAM_PATH, MemoryBudget, is_tmpfs, memory_constraints
 from durable_files import publish, sync_dir, sync_file, write_json
 
 
-MIB = 1024 ** 2
 CHUNK = 64 * 1024
-RAM_PATH = Path("/run/akealens-recording")
 FILE_RE = re.compile(r"^(\d{8})_(\d{6})Z\.(?:mp4|mov)$")
 HTTP_NAME = re.compile(r"^/([a-f0-9]{48})/(\d{8}_\d{6}Z\.(?:mp4|mov))$")
 PAGE = os.sysconf("SC_PAGE_SIZE")
 
 
-def memory_constraints(proc=Path("/proc"), root=Path("/sys/fs/cgroup")):
-    """Return (scope, total, available) for Linux and readable cgroup limits."""
-    try:
-        values = dict(line.split(":", 1) for line in (proc / "meminfo").read_text().splitlines())
-        constraints = [("linux", int(values["MemTotal"].split()[0]) * 1024,
-                        int(values["MemAvailable"].split()[0]) * 1024)]
-        groups = [line.split(":", 2) for line in (proc / "self/cgroup").read_text().splitlines()]
-        for _, controllers, location in groups:
-            if not controllers:
-                base, usage, limits = root, "memory.current", ("memory.max", "memory.high")
-            elif "memory" in controllers.split(","):
-                base, usage, limits = root / "memory", "memory.usage_in_bytes", ("memory.limit_in_bytes",)
-            else:
-                continue
-            folder = base / location.lstrip("/")
-            if not (folder / usage).exists():
-                folder = base
-            if not (folder / usage).exists():
-                # A v2 hierarchy can have the memory controller disabled.
-                if controllers or "memory" in (root / "cgroup.controllers").read_text().split():
-                    return ()
-                continue
-            for parent in (folder, *folder.parents):
-                if parent != base and base not in parent.parents:
-                    break
-                if not (parent / usage).exists():
-                    continue
-                used = int((parent / usage).read_text())
-                for name in limits:
-                    value = (parent / name).read_text().strip()
-                    if value != "max" and int(value) < (1 << 60):
-                        limit = int(value)
-                        constraints.append(("cgroup", limit, max(0, limit - used)))
-        return tuple(constraints)
-    except (OSError, ValueError, KeyError):
-        return ()
+class AnonymousSegment:
+    """A closed upload in Linux shmem, independent of the tmpfs mount quota.
 
+    Preserve the logical name for journal selection. Readers reopen under the
+    descriptor lock so expiry can never redirect a stale reader to a reused fd.
+    """
+    def __init__(self, target, stream):
+        self.name, self.parent, self.suffix = target.name, target.parent, target.suffix
+        self.stream = stream
+        self.lock = threading.Lock()
 
-def available_memory():
-    constraints = memory_constraints()
-    if not constraints:
-        return 0, 0
-    host = constraints[0][2]
-    return host, min((free for _, _, free in constraints[1:]), default=host)
+    def open(self, mode="rb", **options):
+        with self.lock:
+            if self.stream.closed:
+                raise FileNotFoundError(self.name)
+            return open(f"/proc/self/fd/{self.stream.fileno()}", mode, **options)
 
+    def stat(self):
+        with self.lock:
+            if self.stream.closed:
+                raise FileNotFoundError(self.name)
+            return os.fstat(self.stream.fileno())
 
-def benchmark_headroom(constraints):
-    """Apply each reserve independently, keeping extra room for worker growth."""
-    if not constraints:
-        return 0, None
-    scope, total, available = min(constraints, key=lambda item: item[2] - max(
-        160 * MIB, (item[1] + 9) // 10))
-    reserve = max(160 * MIB, (total + 9) // 10)
-    return available - reserve, dict(scope=scope, total=total, available=available, reserve=reserve)
-
-def is_tmpfs(path):
-    try:
-        return any(line.split()[4] == str(path) and line.split(" - ", 1)[1].split()[0] == "tmpfs"
-                   for line in Path("/proc/self/mountinfo").read_text().splitlines())
-    except (OSError, IndexError):
+    def is_symlink(self):
         return False
 
-
-class MemoryBudget:
-    """All camera and in-flight files in this process share this budget."""
-    def __init__(self, settings, path=RAM_PATH, mounted=is_tmpfs, memory=available_memory, *, benchmark=False, constraints=memory_constraints):
-        self.settings = settings
-        self.path = path
-        self.mounted = mounted
-        self.memory = memory
-        self.benchmark = benchmark
-        self.constraints = constraints
-        self.lock = threading.Lock()
-        self.owners = {}
-        self.used = self.peak = 0
-        self.fallbacks = 0
-        self.last_sample = float("-inf")
-        self.headroom = 0
-        self.memory_limited = False
-        self.mount_capacity = 0
-        self.mount_free = None
-        self.memory_details = None
-        self.safe_headroom = None
-        self.other_mount_peak = 0
-        self.fallback_reasons = {}
-        self.min_available = None
-
-    def register(self, token):
+    def unlink(self, missing_ok=True):
         with self.lock:
-            self.owners.setdefault(token, 0)
+            self.stream.close()
 
-    def account_for(self, token, amount):
-        with self.lock:
-            self.used += amount - self.owners[token]
-            self.owners[token] = amount
-            self.peak = max(self.peak, self.used)
 
-    def unregister(self, token):
-        with self.lock:
-            self.used -= self.owners.pop(token, 0)
-
-    def _effective(self):
-        if not self.settings.ram_buffer_enabled:
-            return 0, "disabled"
-        now = time.monotonic()
-        if now - self.last_sample >= 0.25:
-            self.last_sample = now
-            self.mount_capacity = self.headroom = 0
-            self.mount_free = None
-            if self.benchmark:
-                self.safe_headroom, self.memory_details = benchmark_headroom(self.constraints())
-                if self.memory_details:
-                    available = self.memory_details["available"]
-                    self.min_available = min(self.min_available, available) if self.min_available is not None else available
-            if self.mounted(self.path):
-                try:
-                    stats = os.statvfs(self.path)
-                    if stats.f_flag & os.ST_RDONLY or not os.access(self.path, os.W_OK | os.X_OK):
-                        return 0, "mount_unavailable"
-                    self.mount_capacity = stats.f_blocks * stats.f_frsize
-                    self.mount_free = stats.f_bavail * stats.f_frsize
-                    occupied = max(0, (stats.f_blocks - stats.f_bfree) * stats.f_frsize - self.used)
-                    self.other_mount_peak = max(self.other_mount_peak, occupied)
-                    mount_headroom = self.mount_free - 2 * MIB
-                    if self.benchmark:
-                        # Preserve an envelope for production growth in both resource pools.
-                        # Measured usage already includes all committed tmpfs pages.
-                        production_room = self.settings.ram_buffer_mib * MIB
-                        mount_headroom -= production_room
-                        memory_room = self.safe_headroom - production_room - 32 * MIB
-                    else:
-                        host, cgroup = self.memory()
-                        memory_room = min(host - 96 * MIB, cgroup - 64 * MIB) // 2
-                    self.memory_limited = memory_room < mount_headroom
-                    self.headroom = max(0, min(mount_headroom, memory_room))
-                except OSError:
-                    pass
-        if not self.mount_capacity:
-            return 0, "mount_unavailable"
-        if self.benchmark and not self.memory_details:
-            return 0, "memory_unknown"
-        ceiling = self.used + self.headroom
-        # The normal benchmark shares the configured limit with real cameras.
-        # An explicit sizing run may try a larger configurable total. Both
-        # modes keep the full production growth reserve above and share one
-        # pool across simulated streams. Never change the running recorder.
-        limit = self.settings.ram_buffer_mib * MIB
-        if self.benchmark:
-            if getattr(self.settings, 'size_ram', False):
-                limit = 4096 * MIB
-            limit = max(0, limit - self.other_mount_peak)
-        if ceiling >= limit:
-            return limit, "budget"
-        reason = "memory_pressure" if self.memory_limited else "mount_full"
-        return ceiling, reason
-
-    def allocate(self, token, amount, *, fresh=False):
-        with self.lock:
-            cap, reason = self._effective()
-            # Leave enough breathing room before re-admitting a new RAM segment.
-            if amount > self.headroom or self.used + max(amount, MIB if fresh else amount) > cap:
-                return reason
-            # Under pressure, a busy stream yields RAM to cameras using less.
-            if (len(self.owners) > 1 and self.used + amount > cap * 0.8 and
-                    self.owners[token] > cap / len(self.owners)):
-                return "budget"
-            self.owners[token] += amount
-            self.used += amount
-            self.peak = max(self.peak, self.used)
-            self.headroom -= amount
-            return None
-
-    def release(self, token, amount):
-        with self.lock:
-            self.used -= amount
-            self.owners[token] -= amount
-
-    def fallback(self, reason):
-        with self.lock:
-            self.fallbacks += 1
-            self.fallback_reasons[reason] = self.fallback_reasons.get(reason, 0) + 1
-
-    def reset_observation(self):
-        """Start a new benchmark measurement without changing allocations."""
-        with self.lock:
-            self.peak = self.used
-            self.other_mount_peak = 0
-            self.fallbacks = 0
-            self.fallback_reasons.clear()
-            self.min_available = None
-            self.last_sample = -float('inf')
-
-    def snapshot(self):
-        with self.lock:
-            effective, reason = self._effective()
-            return dict(configured=self.settings.ram_buffer_mib * MIB, effective=effective,
-                        used=self.used, peak=self.peak, fallbacks=self.fallbacks,
-                        fallback_reasons=dict(self.fallback_reasons), reason=reason,
-                        mount_capacity=self.mount_capacity or None, mount_free=self.mount_free,
-                        memory=self.memory_details, safe_headroom=self.safe_headroom,
-                        min_available=self.min_available, other_mount_peak=self.other_mount_peak)
+def identical(source, target):
+    with source.open("rb") as left, target.open("rb") as right:
+        while True:
+            chunk = left.read(CHUNK)
+            if chunk != right.read(CHUNK):
+                return False
+            if not chunk:
+                return True
 
 
 def copy_complete(source, target):
     """Cross-filesystem handoff. Existing published copies must match."""
     if target.exists():
-        import filecmp
-        if not filecmp.cmp(source, target, shallow=False):
+        if not identical(source, target):
             raise OSError("persistent segment differs from the RAM copy")
         sync_file(target)
         sync_dir(target.parent)
@@ -380,7 +216,8 @@ class SegmentSpool:
         self.latest_segment: tuple[Path, float, float] | None = None
         self.audio = RecordingAudio()
         self.wake = lambda: None
-        self.budget.register(self.owner)
+        self.anonymous = self.budget.register(self.owner)
+        self.ram_files.update(self.anonymous)
         if budget.mounted(budget.path):
             for path in self.ram_dir.glob("*.m??"):
                 if FILE_RE.fullmatch(path.name):
@@ -421,23 +258,64 @@ class SegmentSpool:
         with self.writer:
             return self._receive(name, chunks)
 
+    @staticmethod
+    def _anonymous():
+        return os.fdopen(os.memfd_create("akealens-segment", os.MFD_CLOEXEC), "w+b", buffering=0)
+
+    def _release_file(self, stream, reserved):
+        stream.close()
+        if not isinstance(stream.name, int):
+            Path(stream.name).unlink(missing_ok=True)
+        self.budget.release(self.owner, reserved)
+
+    def _extend(self, stream, total, reserved):
+        """Move a full mount's partial upload to shmem, accounting for both
+        copies until the original can be closed. A failed copy leaves it intact.
+        """
+        try:
+            other = self._anonymous()
+        except (OSError, AttributeError):
+            return "allocation_failed", stream, reserved
+        copied = 0
+        try:
+            stream.seek(0)
+            while copied < total:
+                chunk = stream.read(min(CHUNK, total - copied))
+                if not chunk:
+                    raise OSError("short RAM prefix")
+                amount = ((copied + len(chunk) + PAGE - 1) // PAGE - (copied + PAGE - 1) // PAGE) * PAGE
+                if reason := self.budget.write(self.owner, amount, other, chunk):
+                    self._release_file(other, (copied + PAGE - 1) // PAGE * PAGE)
+                    return reason, stream, reserved
+                copied += len(chunk)
+            self._release_file(stream, reserved)
+        except OSError:
+            self._release_file(other, (copied + PAGE - 1) // PAGE * PAGE)
+            return "allocation_failed", stream, reserved
+        return None, other, reserved
+
     def _receive(self, name, chunks):
         if not HTTP_NAME.fullmatch(f"/{self.token}/{name}"):
             raise ValueError("invalid segment name")
-        reserved = 0
-        total = 0
+        reserved = total = 0
+        stream = None
+        reason = self.budget.poll(force=True)
         ram = False
-        stream = source = None
-        reason = self.budget.allocate(self.owner, 0, fresh=True)
         try:
             if reason is None:
                 try:
-                    self.ram_dir.mkdir(mode=0o700, exist_ok=True)
-                    stream = self._file(self.ram_dir)
-                    ram = True
+                    if self.budget.mounted(self.budget.path):
+                        self.ram_dir.mkdir(mode=0o700, exist_ok=True)
+                        stream = self._file(self.ram_dir)
                 except OSError:
-                    reason = "mount_unavailable"
-            if stream is None:
+                    pass
+                if stream is None:
+                    try:
+                        stream = self._anonymous()
+                    except (OSError, AttributeError):
+                        reason = "allocation_failed"
+                ram = stream is not None
+            if not ram:
                 if not self.reserve_available():
                     raise OSError(errno.ENOSPC, "persistent recording reserve reached")
                 stream = self._file(self.ctx.buffer_dir)
@@ -446,52 +324,66 @@ class SegmentSpool:
                 write_start = time.monotonic()
                 required = ((total + len(data) + PAGE - 1) // PAGE) * PAGE
                 if ram:
-                    reason = self.budget.allocate(self.owner, required - reserved)
+                    try:
+                        reason = self.budget.write(self.owner, required - reserved, stream, data)
+                    except OSError:
+                        reason = "allocation_failed"
+                        if not isinstance(stream.name, int):
+                            reason, stream, reserved = self._extend(stream, total, reserved)
+                            if not reason:
+                                try:
+                                    reason = self.budget.write(self.owner, required - reserved, stream, data)
+                                except OSError:
+                                    reason = "allocation_failed"
                     if reason is None:
                         reserved = required
-                        try:
-                            if stream.write(data) != len(data):
-                                raise OSError(errno.ENOSPC, "short tmpfs write")
-                        except OSError:
-                            reason = "mount_full"
-                    if reason is not None:
+                    else:
                         if not self.reserve_available():
                             raise OSError(errno.ENOSPC, "persistent recording reserve reached")
-                        source = stream
-                        stream = self._file(self.ctx.buffer_dir)
-                        source.seek(0)
-                        left = total
-                        while left:
-                            block = source.read(min(left, CHUNK * 4))
-                            if not block or stream.write(block) != len(block):
-                                raise OSError("incomplete disk spill")
-                            left -= len(block)
-                        source.close()
-                        Path(source.name).unlink()
-                        source = None
-                        self.budget.release(self.owner, reserved)
-                        reserved = 0
-                        ram = False
-                if not ram and stream.write(data) != len(data):
-                    raise OSError("short disk write")
+                        disk = self._file(self.ctx.buffer_dir)
+                        try:
+                            stream.seek(0)
+                            left = total
+                            while left:
+                                block = stream.read(min(left, CHUNK * 4))
+                                if not block or disk.write(block) != len(block):
+                                    raise OSError("incomplete disk spill")
+                                self.budget.spill(reason, len(block))
+                                left -= len(block)
+                        except BaseException:
+                            disk.close()
+                            Path(disk.name).unlink(missing_ok=True)
+                            raise
+                        self._release_file(stream, reserved)
+                        stream, reserved, ram = disk, 0, False
+                if not ram:
+                    self.budget.poll()
+                    if stream.write(data) != len(data):
+                        raise OSError("short disk write")
+                    self.budget.spill(reason, len(data))
                 total += len(data)
                 self.last_write = time.time()
                 peak_write = max(peak_write, time.monotonic()-write_start)
             if not total:
                 raise ValueError("empty segment")
-            stream.close()
             with self.lock:
                 target = (self.ram_dir if ram else self.ctx.buffer_dir) / name
                 if name in self.ram_files or (self.ctx.buffer_dir / name).exists() or target.exists():
                     self.observe("collision")
                     raise OSError("segment timestamp collision")
-                Path(stream.name).replace(target)
+                if isinstance(stream.name, int):
+                    target = AnonymousSegment(target, stream)
+                    self.anonymous[name] = (target, reserved)
+                else:
+                    stream.close()
+                    Path(stream.name).replace(target)
+                stream = None
                 if ram:
                     self.ram_files[name] = (target, reserved)
                     reserved = 0
-                if reason and reason != "disabled" and reason != self.reason:
-                    self.budget.fallback(reason)
+                if reason and reason != "disabled" and self.mode != "disk":
                     self.observe("fallback")
+                self.budget.transition(self.reason, reason)
                 self.mode = "ram" if ram else "disk"
                 self.reason = reason
                 self.completed += 1
@@ -506,18 +398,17 @@ class SegmentSpool:
             self.fail()
             raise
         finally:
-            for handle in (stream, source):
-                if handle is not None:
-                    handle.close()
-                    path = Path(handle.name)
-                    if path.exists():
-                        if path.parent == self.ram_dir or not path.stat().st_size:
-                            path.unlink()
-                        else:
-                            path.rename(path.with_suffix(".incomplete"))
-                            sync_dir(path.parent)
-            if reserved:
-                self.budget.release(self.owner, reserved)
+            if stream is not None:
+                if ram:
+                    self._release_file(stream, reserved)
+                else:
+                    stream.close()
+                    path = Path(stream.name)
+                    if not path.stat().st_size:
+                        path.unlink()
+                    else:
+                        path.rename(path.with_suffix(".incomplete"))
+                        sync_dir(path.parent)
 
     def persist(self, candidates):
         """Operate only on closed segments selected by a durable event journal."""
@@ -560,6 +451,7 @@ class SegmentSpool:
             if not transferred:
                 self.clocks.pop(path.name, None)
             if path.parent == self.ram_dir:
+                self.anonymous.pop(path.name, None)
                 _, reserved = self.ram_files.pop(path.name)
                 self.budget.release(self.owner, reserved)
             else:
@@ -610,6 +502,13 @@ class SegmentReceiver(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), SegmentRequest)
         self.spools = {}
         threading.Thread(target=self.serve_forever, name="recording-segments", daemon=True).start()
+
+    def service_actions(self):
+        super().service_actions()
+        # Continue observing recovery between sparse GOPs, even when there
+        # are no new uploads. The server loop already wakes every 0.5 s.
+        for budget in {spool.budget for spool in self.spools.copy().values()}:
+            budget.poll()
 
     def register(self, spool):
         self.spools[spool.token] = spool

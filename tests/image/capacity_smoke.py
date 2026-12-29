@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='smoke-recorder-', dir='/data') as sourc
                            dict(mode='IsMotion', pre=4, post=2, audio='missing')],
                   rotation=20, segment=4, disk_min_free_gb=1, reserve=1.75,
                   source=str(source), archive=str(archive), ram=str(ram), parent=os.getppid())
-    settings = SimpleNamespace(ram_buffer_enabled=True, ram_buffer_mib=32)
+    settings = SimpleNamespace(ram_buffer_enabled=True)
     budget = MemoryBudget(settings, ram, mounted=lambda _: True)
     go2rtc, port = rtsp_server(config, source, config['parent'])
     receiver = SegmentReceiver()

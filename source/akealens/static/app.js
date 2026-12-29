@@ -298,3 +298,32 @@ window.akealensLocalTimes = (root = document) => {
   }
 };
 document.addEventListener('DOMContentLoaded', () => window.akealensLocalTimes());
+
+(() => {
+  const footer = document.querySelector('[data-buffer-url]');
+  if (!footer) return;
+  let visible = false, pending = false, timer;
+  async function refresh() {
+    clearTimeout(timer);
+    if (!visible || document.hidden || pending) return;
+    pending = true;
+    try {
+      const response = await fetch(footer.dataset.bufferUrl, {cache: 'no-store'});
+      const status = response.ok && await response.json();
+      if (!status) throw new Error();
+      const usage = status.memory ? 'RAM ' + status.memory.percent.toFixed(1) + '% · ' : '';
+      footer.textContent = usage + footer.dataset.label + ' ' + (status.used / 1048576).toFixed(1)
+        + ' MiB · ' + footer.dataset[status.mode];
+    } catch {
+      footer.textContent = '';
+    } finally {
+      pending = false;
+      if (visible && !document.hidden) timer = setTimeout(refresh, 10000);
+    }
+  }
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    refresh();
+  }).observe(footer);
+  document.addEventListener('visibilitychange', refresh);
+})();

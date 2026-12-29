@@ -17,7 +17,7 @@ from flask import abort, jsonify, redirect, render_template, request, url_for
 
 from durable_files import sync_dir, write_json
 from recorder import finalization
-from recording_buffer import MIB, RAM_PATH, is_tmpfs, memory_constraints
+from recording_buffer import RAM_PATH, is_tmpfs, memory_constraints
 
 from .capacity_metrics import CPU_REASONS, cgroup, cpu_capacity
 from .cameras import prefers_native_audio, recording_snapshot
@@ -34,7 +34,7 @@ STREAMS = {
 }
 RUN_LIMIT = {'quick': 15 * 60, 'full': 35 * 60}
 TELEMETRY_TIMEOUT = 14  # The worker publishes a checkpoint about every six seconds.
-BUILD = 11  # increment when workload/threshold definitions change
+BUILD = 12  # increment when workload/threshold definitions change
 WORK = '.akealens-capacity-work'
 WORK_MARKER = '.akealens-capacity-test'
 FIXTURE_DIR = Path(__file__).resolve().parent.parent
@@ -74,15 +74,14 @@ def finish(run, outcome, reasons=()):
     else:
         bound = 'range' if unsuccessful > maximum + 1 else 'boundary'
     run = {key: value for key, value in run.items() if key not in ('recovering', 'sampled_at')}
-    if highest and highest.get('buffer', {}).get('memory'):
-        b = highest['buffer']
-        production_peak = b.get('other_mount_peak', 0)
-        demand = b['peak'] + production_peak
-        supported = min(b['mount_capacity'] or 0, b['effective'] + production_peak, 4096 * MIB)
-        suggested = min(supported // MIB, (demand * 5 + 4 * MIB - 1) // (4 * MIB))
-        run = dict(run, ram_recommendation=dict(configured=b['configured'] // MIB,
-                   suggested=suggested if suggested * MIB >= demand > b['configured'] else None,
-                   depends_on_ram=demand > b['configured']))
+    # A baseline contains no virtual stream writes. It cannot prove either mode.
+    by_mode = {False: [], True: []}
+    for stage in passed:
+        if stage['simulated']:
+            spilled = bool(stage.get('buffer', {}).get('spill_bytes'))
+            by_mode[spilled].append(stage['real'] + stage['simulated'])
+    run.update(highest_without_fallback=max(by_mode[False], default=None),
+               highest_with_fallback=max(by_mode[True], default=None))
     return dict(run, status=outcome, ended=time.time(), reasons=list(dict.fromkeys(reasons)),
                 highest=maximum, recommended=recommendation, first_unsuccessful=unsuccessful, bound=bound,
                 safety_stop=safety_stop and outcome == 'failed', cpu_recovered=bool(recovered))
@@ -159,7 +158,7 @@ class Benchmark:
         signature, workload = self.workload()
         return signature, len(workload['cameras'])
 
-    def workload(self):
+    def workload(self, *, include_resources=True):
         # An opaque fingerprint detects camera and recorder changes without persisting credentials.
         cameras = self.state['db'].all_enabled_cameras()
         current = [(c['id'], c['host'], c['port'], c['stream']) for c in cameras]
@@ -187,9 +186,9 @@ class Benchmark:
                         reference=None if profiles else profile({}))
         inputs = (BUILD, sorted(current), str(settings.local_root), str(settings.data_dir), workload,
                   tuple(cfg.get(k) for k in ('host', 'share', 'folder', 'overflow', 'require_encryption')),
-                  settings.disk_min_free_gb, settings.ram_buffer_enabled, settings.ram_buffer_mib,
+                  settings.disk_min_free_gb, settings.ram_buffer_enabled,
                   settings.go2rtc_enabled, settings.local_quota_gb,
-                  resource_signature(settings))
+                  resource_signature(settings) if include_resources else None)
         return hashlib.sha256(repr(inputs).encode()).hexdigest(), workload
 
     def result_path(self, quality):
@@ -246,20 +245,21 @@ class Benchmark:
                              snapshot.get('failures', 0), archive)
         return readings
 
-    def start(self, profile, quality='1080p', *, size_ram=False):
+    def start(self, profile, quality='1080p'):
         if profile not in PROFILES or quality not in STREAMS:
             raise ValueError('invalid profile')
         with self.lock:
             if self.thread and self.thread.is_alive():
                 return False
             signature, workload = self.workload()
+            # A missing memory reading must switch writes to disk, never cancel a stage.
+            self.active_signature = self.workload(include_resources=False)[0]
             count = len(workload['cameras'])
             lock = self.acquire_lock()
             if lock is None:
                 return False
             try:
                 self.parent_run = dict(schema=1, build=BUILD, profile=profile, quality=quality,
-                                       size_ram=bool(size_ram and self.settings.ram_buffer_enabled),
                                        signature=signature, real=count, workload=workload,
                                        configured=self.state['db'].camera_count(), started=time.time(),
                                        status='running', stages=[], simulated=0, stage=0, phase='baseline')
@@ -363,9 +363,13 @@ class Benchmark:
                     make_work(ram)
                 except OSError:
                     log.warning('Benchmark RAM workspace unavailable; using disk')
+            descriptors = [lock.fileno()]
+            budget = getattr(self.state.get('supervisor'), 'buffer_budget', None)
+            admission = budget.share() if budget is not None else None
+            if admission is not None:
+                descriptors.append(admission)
             config = dict(finalization_dir=finalization.directory(), source=str(source), archive=str(archive), ram=str(ram),
-                          ram_enabled=settings.ram_buffer_enabled, ram_mib=settings.ram_buffer_mib,
-                          size_ram=summary.get('size_ram', False),
+                          ram_enabled=settings.ram_buffer_enabled, admission_fd=admission,
                           fixture=str(fixture), width=width, height=height, bitrate=bitrate,
                           go2rtc=go2rtc, result=str(self.path),
                           reserve=reserve, disk_min_free_gb=settings.disk_min_free_gb,
@@ -379,14 +383,14 @@ class Benchmark:
                 outcome = 'cancelled'
                 return
             proc = subprocess.Popen([sys.executable, '-m', 'akealens.capacity_worker', str(config_path)],
-                                    start_new_session=True, stdin=subprocess.DEVNULL, pass_fds=(lock.fileno(),))
+                                    start_new_session=True, stdin=subprocess.DEVNULL, pass_fds=tuple(descriptors))
             consecutive = 0
             recovery = ProductionRecovery(initial)
             while proc.poll() is None:
                 if self.stop.wait(2):
                     outcome = 'cancelled'
                     break
-                if self.camera_signature()[0] != summary['signature']:
+                if self.workload(include_resources=False)[0] != self.active_signature:
                     reasons = ['configuration_changed']
                     break
                 current = self.production()
@@ -497,6 +501,15 @@ def register(app):
     def capacity_status():
         return jsonify(manager.status(request.args.get('quality')))
 
+    @app.get('/settings/checks/buffer')
+    @app.admin_required
+    def recording_buffer_status():
+        supervisor = manager.state.get('supervisor')
+        status = supervisor.buffer_status() if supervisor else None
+        if not status:
+            return jsonify(None)
+        return jsonify(used=status['used'], mode=status['mode'], memory=status['memory'])
+
     @app.get('/settings/checks/capacity/fragment')
     @app.admin_required
     def capacity_fragment():
@@ -513,7 +526,7 @@ def register(app):
             quality = quality or '1080p'
             if quality not in STREAMS:
                 abort(400)
-            accepted = manager.start(action, quality, size_ram=request.form.get('size_ram') == '1')
+            accepted = manager.start(action, quality)
         else:
             abort(400)
         if request.accept_mimetypes.best == 'application/json':

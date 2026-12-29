@@ -88,7 +88,12 @@
     <p id="setting-help-text"></p>
     <button type="button" class="btn btn-primary setting-help-done">{{ t('Close') }}</button>
   </dialog>
-  <footer class="app-footer"><div class="container"><span>Akealens</span><a href="{{ url_for('static', filename='licenses.txt') }}">© GPL-3.0-only &amp; licenses</a><span>Version <strong>{{ release_version }}</strong> · Build {{ release_build }}</span></div></footer>
+  <footer class="app-footer"><div class="container"><span>Akealens</span><a href="{{ url_for('static', filename='licenses.txt') }}">© GPL-3.0-only &amp; licenses</a>
+    {% if current_user() and current_user().role == 'admin' %}
+      <span class="footer-buffer" data-buffer-url="{{ url_for('recording_buffer_status') }}" data-ram="{{ t('capacity_buffer_mode_ram') }}" data-disk="{{ t('capacity_buffer_mode_disk') }}" data-label="{{ t('capacity_buffer') }}"></span>
+    {% endif %}
+    <span>Version <strong>{{ release_version }}</strong> · Build {{ release_build }}</span>
+  </div></footer>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
   <script src="{{ url_for('static', filename='compact.js') }}"></script>
   <script src="{{ url_for('static', filename='setting-help.js') }}"></script>

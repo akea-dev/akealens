@@ -20,7 +20,7 @@ A short successful stage alone does not establish sustained capacity.
 | Pressure | Overlapping bursts, then a separate sustained trial | Two full rotations and controlled stop |
 | Maximum publication delay | 23 s | 35 s |
 
-Both use the worker’s full profile and a 250 MiB recorder budget on a
+These historical runs used the full profile and a 250 MiB recorder budget on a
 544 MiB tmpfs. The configured rotation input for continuous mode is 300 s.
 Check the effective rotation in the output. A limit on archive delay, I/O
 wait or backlog is a failed stage even if every clip eventually decodes.

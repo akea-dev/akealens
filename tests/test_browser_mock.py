@@ -58,6 +58,7 @@ window.fetch=async(url,opts={})=>{
    return ok({remote:window.testPath??!!document.getElementById('timeline-app').dataset.turnUrl});
  }
  if(u==='/turn_credentials'){window.turnRequests++;return ok({iceServers:[{urls:(window.turnRequests===1||window.singleTalk)?['turn:turn.example.test:443?transport=udp']:['turn:turn.example.test:443?transport=udp','turns:turn.example.test:443?transport=tcp'],username:'123:1',credential:'test'}],iceTransportPolicy:'relay'});}
+ if(u==='/recording_buffer_status')return ok({used:10485760,memory:{percent:94.9},mode:'ram'});
  if(u.includes('/live_ptz/')){window.ptzRequests.push(new URLSearchParams(opts.body).get('direction'));return ok({ok:true});}
  if(u.includes('/webrtc_offer/')){const p=new URLSearchParams(opts.body);window.testOffers.push({quality:p.get('quality'),offer:p.get('sdp')});return ((window.rejectRTC&&p.get('quality')!=='talk')||(window.rejectTalk&&p.get('quality')==='talk'))?new Response(JSON.stringify({error:'test fallback'}),{status:503}):ok({sdp:'v=0\r\n'});}
  if(u.startsWith('/api/recordings/')){
@@ -452,6 +453,14 @@ with sync_playwright() as p:
     && floating.left>stage.left+30 && full.right<=stage.right && full.top>=stage.top
     && !!document.querySelector('.nvr-player-controls #nvr-live');
   }"""),(lang,page.viewport_size)
+ if os.environ.get('TEST_ROLE')!='user':
+  footer_memory = page.locator('[data-buffer-url]')
+  footer_memory.scroll_into_view_if_needed()
+  page.wait_for_function("document.querySelector('[data-buffer-url]').textContent.includes('94.9%')")
+  assert '10.0 MiB' in footer_memory.inner_text()
+  page.evaluate("window.scrollTo(0,0)")
+ else:
+  assert not page.locator('[data-buffer-url]').count()
  def assert_live_layout_all_widths():
   for width in (1280,768,430,375,320):
    page.set_viewport_size({'width':width,'height':800})
