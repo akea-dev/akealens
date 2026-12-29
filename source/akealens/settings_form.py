@@ -4,12 +4,9 @@ import hmac
 import json
 
 from .runtime_settings import FIELDS, RESTART_KEYS, FACTORY, validate
-from .impact import STORAGE
 
 
 def fields_for(group):
-    if group == 'storage':
-        return [field for field in FIELDS if field.key in STORAGE]
     return [field for field in FIELDS if field.group == group]
 
 

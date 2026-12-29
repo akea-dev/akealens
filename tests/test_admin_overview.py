@@ -667,9 +667,9 @@ class AdminOverview(unittest.TestCase):
         from akealens.impact import GB
         settings = self.state['settings']
         before = settings.snapshot()
-        values = dict(csrf_token='test',tab='advanced',action='save',confirm='yes')
+        values = dict(csrf_token='test',tab='storage',action='save',confirm='yes')
         for f in FIELDS:
-            if f.group=='advanced':
+            if f.group=='storage':
                 v = before[f.key]
                 values[f.key] = str(int(v) if f.kind=='bool' else v)
         values['disk_min_free_gb']='50'
@@ -692,7 +692,7 @@ class AdminOverview(unittest.TestCase):
             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
             page.locator('.settings-actions a').focus()
             page.keyboard.press('Enter')
-            page.wait_for_url('**/settings?tab=advanced')
+            page.wait_for_url('**/settings/storage')
             self.assertIs(settings.snapshot(),before)
             browser.close()
         values['review']=re.search('name="review" value="([^"]+)"',result.text)[1]
@@ -988,8 +988,8 @@ class AdminOverview(unittest.TestCase):
         html=self.admin.get('/settings/storage').get_data(as_text=True)
         self.assertIn('class="value-bar archive-meter" min="0" max="100" value="100.0"',html)
         self.assertIn('Share of total recording storage · <strong data-percent="100.0">', html)
-        self.assertIn('/settings#settings_category_retention',html)
-        self.assertIn('/settings?tab=advanced#settings_category_storage_protection',html)
+        self.assertIn('id="settings_category_retention"',html)
+        self.assertIn('id="settings_category_storage_protection"',html)
         self.assertIn('href="/?view=list"',html)
         with patch('akealens.storage_page.shutil.disk_usage', side_effect=OSError), \
              patch('akealens_storage.local.LocalStorage.inventory', side_effect=OSError):

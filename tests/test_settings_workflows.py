@@ -153,6 +153,18 @@ class Workflow(unittest.TestCase):
                             self.assertEqual(page.locator('html').get_attribute('lang'), lang)
                             self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'),
                                             (width, lang, path))
+                            if path in ('/settings', '/settings?tab=advanced'):
+                                self.assertEqual(page.locator('#local_keep_days,#disk_min_free_gb,#local_quota_gb').count(), 0)
+                                self.assertFalse(page.locator('.settings-page a[href="/settings/storage"]').count())
+                            if path.endswith('effective'):
+                                gap, size = page.evaluate('''() => {
+                                    const nav = document.querySelector('.settings-shortcuts');
+                                    const card = nav.nextElementSibling;
+                                    return [card.getBoundingClientRect().top - nav.getBoundingClientRect().bottom,
+                                            parseFloat(getComputedStyle(card.querySelector('.settings-list small')).fontSize)];
+                                }''')
+                                self.assertGreaterEqual(gap, 15, (width, lang))
+                                self.assertGreaterEqual(size, 12, (width, lang))
                             if path == '/settings':
                                 self.assertTrue(page.locator('#motion_pre_seconds').is_disabled())
                                 page.select_option('#motion_events', 'IsPeople')
@@ -168,6 +180,12 @@ class Workflow(unittest.TestCase):
                                     ram.press('Space')
                                 self.assertEqual(page.input_value('#ram_buffer_mib'), '300')
                                 self.assertTrue(page.locator('#ram_buffer_mib').is_enabled())
+                    for tab, fragment in (('', 'settings_category_retention'),
+                                          ('?tab=advanced', 'settings_category_storage_protection'),
+                                          ('', 'local_quota_gb')):
+                        page.goto(origin + '/settings' + tab + '#' + fragment)
+                        page.wait_for_url('**/settings/storage#' + fragment)
+                        self.assertTrue(page.locator('#' + fragment).is_visible())
                     self.assertFalse(errors, errors)
                     page.close()
             finally:

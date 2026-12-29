@@ -10,9 +10,8 @@
   {% if recorder_state %}<p role="status" class="alert alert-warning">{{ t(recorder_state) }}</p>{% endif %}
   {% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}
   {% if restart_pending %}<p class="alert alert-warning">{{ t('settings_restart_pending') }} <code>docker compose restart</code></p>{% endif %}
-  <nav class="nvr-button-group" aria-label="{{ t('settings_sources') }}">
+  <nav class="nvr-button-group settings-shortcuts" aria-label="{{ t('settings_sources') }}">
     <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page',tab='effective') }}"{% if group=='effective' %} aria-current="page"{% endif %}>{{ t('settings_sources') }}</a>
-    <a class="btn btn-neutral btn-sm" href="{{ url_for('storage_page') }}">{{ t('Speicher') }} · SMB</a>
     <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page',tab='advanced',_anchor='settings_category_live') }}">WebRTC · HLS</a>
     <a class="btn btn-neutral btn-sm" href="{{ url_for('profile', _anchor='profile-audio') }}">{{ t('personal_preferences') }} · {{ t('play_audio') }}</a>
   </nav>
@@ -28,7 +27,7 @@
     {% endif %}
     {% include 'partials/settings_form.html' %}
   {% endif %}
-  <script defer src="{{ url_for('static',filename='impacts.js') }}" data-tools="{{ url_for('setup_checks',tab='tools') }}"></script>
+  <script defer src="{{ url_for('static',filename='impacts.js') }}" data-tools="{{ url_for('setup_checks',tab='tools') }}" data-storage="{{ url_for('storage_page') }}"></script>
 </section>
 <a id="legacy-credentials" href="{{ url_for('admin_credentials') }}" hidden>{{ t('credentials') }}</a>
 <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>

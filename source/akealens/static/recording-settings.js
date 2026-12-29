@@ -16,8 +16,7 @@
     const estimates = [];
     if (Number.isFinite(f.daily) && f.daily > 0) {
       estimates.push(window.akealensT('forecast_growth', {daily:format.format(f.daily)}));
-      const quota = form.elements.local_quota_gb?.valueAsNumber ?? f.quota;
-      const age = form.elements.local_keep_days?.valueAsNumber ?? f.age;
+      const {quota, age} = f;
       if (!f.network && [f.archive, f.work, quota, age].every(v => Number.isFinite(v) && v >= 0)) {
         const days = f.work > 0 ? Math.min(age || Infinity, Math.min(f.archive, quota || Infinity)/f.daily) : 0;
         estimates.push(window.akealensT('forecast_days', {days:format.format(days)}));

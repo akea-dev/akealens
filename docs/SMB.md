@@ -16,7 +16,7 @@ The default is local. There is no NAS poller, mount, extra container, privilege 
 
 ## Retention
 
-**Storage** groups local age, the shared quota and free-space reserve. Review the estimate before applying local changes. The estimate can be incomplete while media are being indexed or when free space is unavailable. Reset here restores exactly these three limits including their installation defaults. General and Advanced keep their original controls and reset scopes for existing users. The SMB form has its own save action. Save local days before choosing Archive. Updating either form can make a previous review stale.
+**Storage** groups local age, the shared quota and free-space reserve. Review the estimate before applying local changes. The estimate can be incomplete while media are being indexed or when free space is unavailable. Reset here restores exactly these three limits including their installation defaults. General and Advanced no longer edit or reset storage limits. Old bookmarks for those controls open the selected field in Storage. The SMB form has its own save action. Save local days before choosing Archive. Updating either form can make a previous review stale.
 
 | Mode | Local MP4 | NAS |
 | --- | --- | --- |

@@ -17,6 +17,7 @@
   {% if group|default('') == 'storage' %}
   <section class="settings-page" id="local-policy">
     <h2 class="h5">{{ t('shared_retention') }}</h2>
+      <p>{{ t("retention_current", keep=t("retention_days", days=keep) if keep else t("unbegrenzt"), quota=(quota|string ~ " GiB") if quota else t("unbegrenzter Speicher")) }}</p>
     <p>{{ t('storage_thresholds') }}</p>
     <p>{{ t('storage_total_age') }}</p>
     {% include 'partials/settings_form.html' %}
@@ -45,14 +46,6 @@
     </ul>
   </section>
   <div class="storage-details-grid">
-    <section class="card app-card">
-      <h2 class="h5">{{ t("shared_retention") }}</h2>
-      <p>{{ t("retention_current", keep=t("retention_days", days=keep) if keep else t("unbegrenzt"), quota=(quota|string ~ " GiB") if quota else t("unbegrenzter Speicher")) }}</p>
-      <div class="nvr-button-group">
-        <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page', _anchor='settings_category_retention') }}">{{ t('settings_category_retention') }}</a>
-        <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page', tab='advanced', _anchor='settings_category_storage_protection') }}">{{ t('settings_category_storage_protection') }}</a>
-      </div>
-    </section>
     <section class="card app-card"><h2 class="h5">{{ t("quarantine_title") }}</h2><p>{{ t("quarantine_usage", count=quarantine_count|default(0), size=quarantine_size|default("–")) }}</p><p class="text-muted mb-0">{{ t("quarantine_note") }}</p></section>
   </div>
   <section class="card app-card"><h2 class="h5">{{ t('Dateiansicht') }}</h2><p class="text-muted">{{ t('archive_utility_help') }}</p><a href="{{ url_for('home',view='list') }}" class="btn btn-neutral btn-sm">{{ t('Dateiansicht') }}</a></section>

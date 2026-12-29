@@ -14,7 +14,7 @@
        or (key in ('max_export_hours','daily_export_retention_minutes') and not values.daily_export_enabled)
        or (key in ('turn_ttl_seconds','turn_tls_enabled') and not values.turn_enabled) %}
     <li>
-      <a href="{{ url_for('setup_checks',tab='tools',_anchor=key) if field.group=='tools' else url_for('settings_page',tab=field.group,_anchor=field.category) }}">{{ t('setting_' ~ key) }}</a>
+      <a href="{{ url_for('setup_checks',tab='tools',_anchor=key) if field.group=='tools' else url_for('storage_page', _anchor=key) if field.group=='storage' else url_for('settings_page',tab=field.group,_anchor=field.category) }}">{{ t('setting_' ~ key) }}</a>
       <small>{{ 'ENV' if origins[key]=='ENV' else t(origins[key]) }}</small>
       <strong>{{ show(key, values[key]) }}</strong>
       {% if inactive %} · {{ t('settings_dormant') }}{% endif %}
