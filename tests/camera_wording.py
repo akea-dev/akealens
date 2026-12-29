@@ -26,6 +26,7 @@ def check(fixture, page, origin, lang, width):
     page.goto(origin + '/cameras/new')
     expect(page.locator('label[for=stream]')).to_have_text(catalog['Video quality'])
     check_help(page, catalog, 'camera_stream', 'Video quality')
+    check_help(page, catalog, 'camera_host', 'Lokale IP-Adresse oder DNS-Name der Kamera')
     page.goto(origin + '/settings?tab=advanced')
     expect(page.locator('label[for=native_audio]')).to_have_text(catalog['setting_native_audio'])
     check_help(page, catalog, 'native_audio', 'setting_native_audio')
