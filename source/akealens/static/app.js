@@ -262,15 +262,21 @@ document.querySelectorAll('[data-camera-auth]').forEach(form => {
     const selector = form.elements.auth;
     const group = form.querySelector('[data-auth-password]');
     const password = form.elements.password;
+    const adoption = form.querySelector('[data-adopt-panel]');
     function selectMethod() {
         const tapo = selector.value === 'tapo';
         group.hidden = !tapo;
         password.disabled = !tapo;
+        if (adoption) adoption.hidden = !tapo || !password.value;
         password.required = tapo && password.hasAttribute('data-required');
         form.querySelectorAll('[data-auth-method]').forEach(detail => {
             detail.hidden = detail.dataset.authMethod !== selector.value;
         });
     }
+    form.addEventListener('submit', event => {
+        if (event.submitter?.name === 'adopt' && !confirm(event.submitter.dataset.warning)) event.preventDefault();
+    });
+    password.addEventListener('input', selectMethod);
     selector.addEventListener('change', selectMethod);
     selectMethod();
 });

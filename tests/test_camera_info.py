@@ -1,4 +1,5 @@
 """Tapo camera control regression coverage without a physical camera."""
+import re
 import sys
 import tempfile
 import unittest
@@ -208,12 +209,133 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.url, data={'action':'read'}).status_code, 400)
         self.control.assert_not_called()
 
+    def revision(self):
+        page = self.client.get('/settings/checks').get_data(as_text=True)
+        return re.search(r'name="tapo_revision" value="([0-9a-f]+)"', page)[1]
+
+    def adopt(self, password, revision=None):
+        return self.post(action='read', auth='tapo', setup='1', password=password,
+                         adopt='yes', tapo_revision=revision or self.revision())
+
+    def test_candidate_checks_are_temporary_for_every_assignment(self):
+        from akealens.db import Database
+        db, vault = self.state['db'], self.state['vault']
+        db.change_credential_default('tapo', None, vault.encrypt('shared-secret'), None, set(), vault=vault)
+        profile = db.credential_default('tapo')
+        gateway = self.state['gateway'] = Mock()
+        for inherit, pinned, individual in [(1, None, None), (0, profile['id'], None),
+                                            (0, None, vault.encrypt('individual-fixture-secret')), (0, None, None)]:
+            with self.subTest(inherit=inherit, pinned=pinned, configured=bool(individual)):
+                with db._lock, db._conn:
+                    db._set_talk_secret(1, individual, inherit, pinned)
+                secret = db.talk_secret(1)
+                if secret:
+                    self.assertEqual(self.post(action='read', auth='tapo', setup='1', password='').status_code, 303)
+                    self.assertEqual(self.control.call_args.args[0]['cloud_password'], vault.decrypt(secret))
+                before = db._all('SELECT * FROM camera_checks')
+                for candidate in ['temporary-fixture', vault.decrypt(secret) if secret else 'first-use']:
+                    response = self.post(action='read', auth='tapo', setup='1', password=candidate)
+                    self.assertEqual(response.status_code, 303)
+                    self.assertEqual(self.control.call_args.args[0]['cloud_password'], candidate)
+                    self.assertNotIn(candidate.encode(), self.client.get('/settings/checks').data)
+                self.control.return_value = {'error':'camera_info_failed'}
+                self.assertEqual(self.adopt('rejected').status_code, 502)
+                self.control.return_value = {'info': {'model':'C210'}}
+                reopened = Database(db.path)
+                try:
+                    camera = reopened.camera_by_id(1)
+                    self.assertEqual((camera['inherit_tapo'], camera['tapo_profile']), (inherit, pinned))
+                    self.assertEqual(reopened.talk_secret(1), secret)
+                    self.assertEqual(reopened._all('SELECT * FROM camera_checks'), before)
+                finally:
+                    reopened.close()
+        gateway.forget.assert_not_called()
+        self.assertEqual(self.adopt('new-fixture').status_code, 303)
+        self.assertEqual(vault.decrypt(db.talk_secret(1)), 'new-fixture')
+        self.assertEqual(db.credential_default('tapo'), profile)
+        gateway.forget.assert_called_once_with(1)
+
+    def test_diagnostic_test_is_default_and_adoption_can_be_cancelled(self):
+        from playwright.sync_api import expect, sync_playwright
+        from threading import Thread
+        from werkzeug.serving import make_server
+
+        db, vault = self.state['db'], self.state['vault']
+        db.change_credential_default('tapo', None, vault.encrypt('original'), None, set(), vault=vault)
+        db.set_talk_secret(1, None, inherit=True)
+        db.save_preferences(1, language='en')
+        server = make_server('127.0.0.1', 0, self.app)
+        self.addCleanup(server.server_close)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        origin = f'http://127.0.0.1:{server.server_port}'
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={'width': 375, 'height': 740}, has_touch=True)
+            page.set_default_timeout(5000)
+            page.goto(origin + '/login?next=/diagnostics')
+            page.fill('#username', 'admin')
+            page.fill('#password', 'admin-test-pw')
+            page.click('form[action="/login"] button[type=submit]')
+            page.locator('#camera-1').evaluate('el => el.open=true')
+            page.locator('[data-camera-auth]').evaluate("el => el.closest('details').open=true")
+            page.select_option('#api-mode-1', 'tapo')
+            page.fill('#api-password-1', 'browser-only-fixture')
+            button = page.locator('[name=adopt]')
+            expect(button).to_be_visible()
+            warnings = []
+
+            def cancel(dialog):
+                warnings.append(dialog.message)
+                dialog.dismiss()
+
+            page.on('dialog', cancel)
+            button.tap()
+            self.assertIn('Test C200', warnings[0])
+            self.assertIn('Default', warnings[0])
+            self.control.assert_not_called()
+            with page.expect_navigation():
+                page.locator('#api-password-1').press('Enter')
+            expect(page.locator('body')).to_contain_text('Saved credentials are unchanged')
+            self.assertEqual(self.control.call_args.args[0]['password'], 'browser-only-fixture')
+            self.assertTrue(db.camera_by_id(1)['inherit_tapo'])
+            self.assertEqual(vault.decrypt(db.talk_secret(1)), 'original')
+            browser.close()
+
+    def test_adoption_checks_exact_source_before_and_after_contact(self):
+        db, vault = self.state['db'], self.state['vault']
+        rev = self.revision()
+        db.change_credential_default('tapo', None, vault.encrypt('shared-secret'), None, set(), vault=vault)
+        db.set_talk_secret(1, None, inherit=True)
+        self.assertEqual(self.adopt('new-fixture', rev).status_code, 409)
+        self.assertEqual(self.adopt('').status_code, 400)
+        self.control.assert_not_called()
+        profile = db.credential_default('tapo')
+
+        def switch(payload):
+            with db._lock, db._conn:
+                db._set_talk_secret(1, None, False, profile['id'])
+            return {'info': {'model':'C200'}}
+
+        self.control.side_effect = switch
+        self.assertEqual(self.adopt('new-fixture').status_code, 409)
+        self.assertEqual(db.camera_by_id(1)['tapo_profile'], profile['id'])
+        self.assertEqual(db.talk_secret(1), profile['password_enc'])
+        self.assertEqual(db._all('SELECT * FROM camera_checks'), [])
+        self.control.side_effect = None
+        self.assertEqual(self.adopt('new-fixture').status_code, 303)
+        self.assertIsNone(db.camera_by_id(1)['tapo_profile'])
+        self.assertEqual(vault.decrypt(db.talk_secret(1)), 'new-fixture')
+        self.assertEqual(db.credential_default('tapo'), profile)
+
     def test_setup_verification_survives_navigation_and_invalidates_on_change(self):
         self.assertEqual(self.viewer.get('/settings/checks').status_code, 403)
         self.assertEqual(self.client.get('/settings/checks').status_code, 200)
         self.control.assert_not_called()
         self.control.return_value['led'] = 'on'
-        self.assertEqual(self.post(action='read', auth='tapo', setup='1', password='candidate').status_code, 303)
+        self.assertEqual(self.adopt('candidate').status_code, 303)
         db, vault = self.state['db'], self.state['vault']
         self.assertEqual(vault.decrypt(db.talk_secret(1)), 'candidate')
         self.control.reset_mock()
@@ -235,7 +357,7 @@ class RouteTests(unittest.TestCase):
         from akealens.camera_info import PASSWORD_MASK
         admin = self.state['db'].user_by_username('local', 'admin')
         self.state['db'].save_preferences(admin['id'], language='en')
-        self.assertEqual(self.post(action='read', auth='tapo', setup='1', password='verified-fixture').status_code, 303)
+        self.assertEqual(self.adopt('verified-fixture').status_code, 303)
         page = self.client.get('/settings/checks').get_data(as_text=True).split('<main', 1)[1]
         self.assertIn('data-check="api" data-state="ok"', page)
         self.assertIn('value="tapo" selected', page)
@@ -281,7 +403,7 @@ class RouteTests(unittest.TestCase):
         self.assertIsNone(AuthGuard(reopened, after_expiry).status('192.168.1.2', manual=True))
         guard.clock = after_expiry = lambda now=guard.clock(): now + 40
         self.control.return_value = {'info': {'model': 'C210'}}
-        page = self.post(action='read', auth='tapo', setup='1', password='corrected-password')
+        page = self.adopt('corrected-password')
         self.assertEqual(page.status_code, 303)
         self.assertEqual(vault.decrypt(db.talk_secret(1)), 'corrected-password')
         self.assertIsNone(db.tapo_auth_state('192.168.1.2'))

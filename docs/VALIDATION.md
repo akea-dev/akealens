@@ -68,6 +68,12 @@ Chromium 149 played 120 frames through two joins with no post-start waiting and 
 
 The HTTP cache test seeds legacy HTML and JavaScript, reloads normally and advances a long-lived tab through a simulated deployment. Chromium mocks cover direct/relay switches, foreground return, late answers, failed probes, 486 and HLS recovery. Test real mobile and mTLS paths as described in the [TURN guide](../TURN-SETUP.md). Physical Pi 4, Tapo, flash wear, actual mobile handoffs, extended power-cut and sustained combined workloads still require field acceptance.
 
+## Settings edits
+
+The General, Advanced and Diagnostic settings forms only change submitted fields. The browser sends an explicit zero when switching a checkbox off. Closing an open section keeps edits in scope. Disabled or hidden options keep their stored values. A reset applies to the selected tab, including inactive options. Unchanged values retain their original source, including explicit overrides equal to an installation default. Existing clients can send partial requests. Reload old browser tabs to pick up the revision check and explicit checkbox handling. Changes that affect storage or interrupt recording still require a fresh impact review.
+
+For regression checks use `test_scoped_settings_updates` and `test_diagnostic_partial_edit` in `tests/test_admin_overview.py`. Test both the original tab and a second administrator's stale tab. Verify an independent reload from disk, disabled fields, deliberate off and zero values, invalid segment lengths, cancellation and changed storage risk. The settings file and the SQLite integrity epoch are separate stores. If the epoch update fails, the handler restores the saved settings file before reconfiguring diagnostics. A hard shutdown between the two writes can still require checking both settings.
+
 ## Automated tests
 
 Use Python 3.15, FFmpeg/ffprobe, and Chromium/Playwright:
@@ -258,6 +264,26 @@ live stream.
 
 
 ### Adaptive camera capacity
+
+The capacity worker uses the smaller of CPU affinity and visible Linux CPU
+quotas, including fractional limits and tighter ancestor limits. An absent
+or unlimited quota leaves affinity in control. If affinity is unavailable the
+fallback is the OS CPU count, or one. A container cannot see stricter limits
+above its mounted cgroup hierarchy. Test again after changing resource limits.
+
+Recorder and simulator share one finalization slot per two effective CPUs
+(rounded down, minimum one). Each admission checks the current limits.
+The worker spaces starts using the same CPU count as its telemetry. With
+eight CPUs visible and a two-CPU quota that means one assembly at a time
+and four starts spaced 0.5 seconds apart. An unrestricted four-core Pi retains
+two slots and 0.15 second spacing for four starts. Workload version 11 marks
+earlier recommendations stale. No CPU or backlog threshold changes.
+
+Run `python -m unittest discover -s tests -p '*capacity*.py'` for the
+controller, shared locks, quota fixtures and worker launch path. Compare
+matching motion waves and continuous rotations with and without limits.
+Check coverage, audio, publication delay, peak and final backlog, CPU
+throttling and the drain period even if a stage is rejected.
 
 Automated tests use fixed telemetry and simulated stage outcomes to check
 the baseline plus four initial streams, growth from one stream to doubling,

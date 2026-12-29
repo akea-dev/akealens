@@ -850,7 +850,7 @@ def execute(config):
             if target and receiver is None:
                 server, port = rtsp_server(config, source, config['parent'])
                 receiver = SegmentReceiver()
-            interval = launch_interval(target, len(os.sched_getaffinity(0)))
+            interval = launch_interval(target, metrics.cores)
             for number in range(len(cameras), target):
                 wait(interval, config['parent'])
                 cameras.append(VirtualCamera(number+1, port, config, source, archive, receiver, budget))

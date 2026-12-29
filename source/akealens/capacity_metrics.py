@@ -47,6 +47,7 @@ def cgroup():
 
 
 def cpu_capacity(folder):
+    """Effective CPUs for both admission and measurements, including fractional quotas."""
     try:
         affinity = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
@@ -59,11 +60,22 @@ def cpu_capacity(folder):
         values = read(parent / 'cpu.max').split()
         if len(values) == 2 and all(v.isdigit() and int(v) > 0 for v in values):
             quotas.append(int(values[0]) / int(values[1]))
-    if not quotas:
-        legacy = root / 'cpu'
-        quota, period = number(read(legacy / 'cpu.cfs_quota_us')), number(read(legacy / 'cpu.cfs_period_us'))
-        if quota and quota > 0 and period and period > 0:
-            quotas.append(quota / period)
+    if not quotas and not (folder / 'cpu.max').exists():
+        groups = (line.split(':', 2) for line in read(PROC / 'self/cgroup').splitlines())
+        location = next((row[2] for row in groups if len(row) == 3 and 'cpu' in row[1].split(',')), '/')
+        for name in ('cpu', 'cpu,cpuacct', 'cpuacct,cpu'):
+            legacy = root / name
+            if not legacy.is_dir():
+                continue
+            task = legacy / location.lstrip('/')
+            for parent in (task, *task.parents):
+                if parent != legacy and legacy not in parent.parents:
+                    break
+                quota = number(read(parent / 'cpu.cfs_quota_us'))
+                period = number(read(parent / 'cpu.cfs_period_us'))
+                if quota and quota > 0 and period and period > 0:
+                    quotas.append(quota / period)
+            break
     return min(affinity, *quotas) if quotas else affinity
 
 
