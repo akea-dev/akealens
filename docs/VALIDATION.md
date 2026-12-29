@@ -415,8 +415,10 @@ The temporary TURN secret is passed through stdin. Never print SDP or credential
 In one authenticated timeline, switch the simulated proxy ingress from
 local to remote and back. Use real ICE statistics and require 15 decoded
 frames per WebRTC connection (direct, relay, direct). On the return path
-reject one offer with HTTP 503, require HLS playback of at least 15 frames
-from the synthetic substream and wait for automatic WebRTC recovery.
+reject one offer with HTTP 503, require at least 15 presented frames from
+the same HLS substream and wait for automatic WebRTC recovery. Sample the
+frame counter during playback because switching back resets it. Exclude
+dropped frames and never add counts across HLS source changes.
 Revoke camera access through the administrator form. Require loss of the
 connected peer and HTTP 404 for the playlist, segment and both start routes.
 The gateway termination hook stops only the disposable Compose service.
