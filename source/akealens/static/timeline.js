@@ -8,7 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let data = null, selected = null, unplacedSelected = null, playToken = 0, requestToken = 0, controller = null;
   let hours = 24, viewStart = 0, cursor = 0, month = null, fetching = false;
   let previewTimer = null, previewId = '', previewRequest = 0, autoNext = true;
-  let clockFormat, dateFormat, lastEventSignature = '', lastCalendarSignature = '';
+  let clockFormat, dateFormat, lastCalendarSignature = '';
   let day = '', playbackPending = false, dragging = false;
   let mode = 'live', liveRun = 0, liveHls = null, liveController = null;
   let liveActive = false, liveWanted = true, pendingDayPlay = false, ptzBusy = false;
@@ -367,7 +367,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function clearCamera(){
     hidePreview();data=null;day='';month=null;regroup();
-    lastEventSignature='';lastCalendarSignature='';
+    lastCalendarSignature='';
     if(actionDialog.open)actionDialog.close();
     for(const id of ['camera-status','summary','index-status','events','unplaced','calendar','date-title','month-title','sync']){
       $(id).replaceChildren();
@@ -380,7 +380,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('original').hidden=true;
     $('files')?.removeAttribute('href');
     $('date').value='';
-    renderDetections(true);renderProvisional();
+    renderActivity(true);
     canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
     document.dispatchEvent(new Event('archive-reset'));
   }
@@ -446,7 +446,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showMode('live');stopLive();stopPlayer();
     $('camera-title').textContent=$('camera').selectedOptions[0].textContent;
     if(!permitted('live'))enterArchive();
-    if(resetDay){day='';data=null;renderDetections(true);lastEventSignature='';lastCalendarSignature='';renderProvisional();refresh(true);}
+    if(resetDay){day='';data=null;renderActivity(true);lastCalendarSignature='';refresh(true);}
     if(!permitted('live'))return;
     video.muted=muted;video.playbackRate=1;video.preload='none';
     $('time').textContent=window.akealensT('LIVE');$('playing').textContent='';$('ptz-state').textContent='';
@@ -925,35 +925,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const provisionalAt = t => provisionalEvents().find(e => e.start <= t && e.end > t);
   const provisionalLabels = {recording: 'timeline_provisional_recording', processing: 'timeline_provisional_processing', delayed: 'timeline_provisional_delayed'};
   const provisionalLabel = state => window.akealensT(provisionalLabels[state]);
-  let provisionalSignature = '';
-  function renderProvisional() {
-    const list = $('provisional-events');
-    if (!list) return;
-    const events = [...new Map(provisionalEvents().filter(e=>!groups.has(groupKey(e)) && !(e.episode && currentEvents().some(p=>p.episode===e.episode))).map(e=>[groupKey(e),e])).values()];
-    const signature = JSON.stringify(events.map(e => [e.id, e.start, e.status]));
-    if (signature !== provisionalSignature) {
-      provisionalSignature = signature;
-      list.replaceChildren(...events.map(e => {
-        const row = document.createElement('div');
-        row.className = 'nvr-provisional-event';
-        row.dataset.recordingId = e.id;
-        const start = document.createElement('strong');
-        start.textContent = time(e.start);
-        const label = document.createElement('small');
-        label.textContent = provisionalLabel(e.status);
-        row.append(start, label);
-        return row;
-      }));
-    }
-    list.hidden = !events.length;
-    const count = $('count');
-    count.textContent = groups.size + events.length;
-    count.classList.toggle('nvr-count-provisional', !!events.length);
-    if (events.length) count.setAttribute('aria-label', window.akealensT('timeline_provisional') + ' · ' + events.length);
-    else count.removeAttribute('aria-label');
-    const empty = $('events').querySelector('[data-empty-events]');
-    if (empty) empty.hidden = !!events.length;
-  }
+  const activity = window.recordingActivity.attach({
+    $, time, durationText, groupKey, openSequence, provisionalLabel, playEvent, draw
+  });
 
   function playableEvents() { return currentEvents().filter(e=>!e.sequence_duplicate&&!e.deleted&&!failedClips.has(e.url)); }
   const actionDialog=$('recording-dialog');
@@ -1148,7 +1122,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const events=playableEvents(), idx=selected ? events.findIndex(e=>e.id===selected.id) : -1;
     $('prev').disabled=!events.length || (selected && idx===0);
     $('next').disabled=!events.length || (selected && !events.some(e=>e.start>=selected.end || e.end>selected.end+.1));
-    for (const b of $('events').querySelectorAll('button')) b.classList.toggle('selected', !!selected && b.dataset.eventId===groupKey(selected));
+    activity.select(selected);
   }
   function setCursor(t, follow=false) {
     cursor=t;$('time').textContent=time(t);
@@ -1304,77 +1278,15 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function previous(){const events=playableEvents();if(!events.length)return;const idx=selected?events.findIndex(e=>e.id===selected.id):-1;const e=idx>0?events[idx-1]:idx===0?null:events.filter(e=>e.start<cursor).pop()||events[0];if(e)playEvent(e,Math.max(e.sequence_start??e.start,data.start));}
   const detectionLabels={motion:'timeline_motion',person:'timeline_person'};
-  let detectionPage=0;
-  function renderDetections(reset=false){
-    if(reset)detectionPage=0;
+  function renderActivity(reset=false) {
     const events=currentEvents(), continuous=events.some(e=>e.continuous);
     document.getElementById('timeline-app').classList.toggle('has-continuous',continuous);
     for(const el of document.querySelectorAll('[data-continuous-legend]'))el.hidden=!continuous;
     canvas.setAttribute('aria-label',window.akealensT(continuous?'Zeitachse':'Zeitachse: rote Bereiche sind Aufnahmen'));
     $('standard-legend').hidden=continuous && !events.some(e=>!e.continuous);
-    const rows=data?.detections || [];
-    $('detections').hidden=!rows.length;
-    $('detection-link').hidden=!rows.length;
-    $('detection-link-count').textContent=rows.length;
-    const enabled=new Set(['motion','person'].filter(k=>$('show-'+k).checked));
-    const filtered=rows.filter(row=>enabled.has(row[2]));
-    if(data)data.visibleDetections=filtered;
-    const size=50, count=filtered.length;
-    detectionPage=Math.min(detectionPage,Math.max(0,Math.ceil(count/size)-1));
-    $('detection-count').textContent=count;
-    $('detection-pages').hidden=count<=size;
-    $('earlier').disabled=detectionPage===0;
-    $('later').disabled=(detectionPage+1)*size>=count;
-    const list=$('detection-list'), frag=document.createDocumentFragment();
-    const stop=count-size*detectionPage;
-    for(const [a,b,kind] of filtered.slice(Math.max(0,stop-size),stop).reverse()){
-      const button=document.createElement('button');
-      button.type='button';button.className=kind;
-      const label=document.createElement('strong'), detail=document.createElement('small');
-      label.textContent=time(a);
-      detail.textContent=window.akealensT(detectionLabels[kind])+' · '+durationText(b-a);
-      button.append(label,detail);
-      button.addEventListener('click',()=>jump(a));
-      frag.append(button);
-    }
-    list.replaceChildren(frag);
-    if(reset)list.scrollTop=0;
-  }
-  $('detection-link').addEventListener('click',()=>{
-    const panel=$('detections');
-    panel.open=true;
-    panel.querySelector('summary').focus({preventScroll:true});
-    panel.scrollIntoView({block:'start'});
-  });
-  for(const kind of ['motion','person']){
-    $('show-'+kind).addEventListener('change',()=>{renderDetections(true);draw();});
-  }
-  for(const [id,step] of [['earlier',-1],['later',1]]){
-    $(id).addEventListener('click',()=>{detectionPage+=step;renderDetections();$('detection-list').scrollTop=0;});
+    activity.render(data, groups, reset);
   }
   function renderEvents() {
-    const events=currentEvents(), signature=JSON.stringify(events.map(e=>[e.id,e.start,e.end,e.approx,e.deleted,e.identity,e.closed,e.sequence_token]));
-    $('count').textContent=groups.size;
-    // Union of recorded intervals, rather than summing overlapping pre-roll.
-    let sum=0,last=data.start;for(const e of events){const a=Math.max(data.start,e.start,last),b=Math.min(data.end,e.end);if(b>a)sum+=b-a;last=Math.max(last,b);}
-    const plural=new Intl.PluralRules(window.akealensLocale).select(groups.size);
-    const key=plural==='one'?'period_one':plural==='few'?'period_few':'summary_events';
-    $('summary').textContent=window.akealensT(key,{duration:durationText(sum),count:groups.size});
-    if(signature!==lastEventSignature){
-      lastEventSignature=signature;
-      const list=$('events'), focused=list.contains(document.activeElement) ? document.activeElement.dataset.eventId : null;
-      const scroll=list.scrollTop, frag=document.createDocumentFragment();
-      for(const parts of [...groups.values()].reverse()){
-        const e=parts[0];
-        const b=document.createElement('button');b.type='button';b.dataset.eventId=groupKey(e);b.classList.toggle('recording-deleted',!!e.deleted);
-        const label=document.createElement('strong');label.textContent=time(Math.max(e.start,data.start))+(e.approx?' ≈':'');
-        const length=document.createElement('small');length.textContent=durationText(parts.total)+(openSequence(e)?' · '+provisionalLabel(provisionalEvents().find(p=>p.episode===e.episode)?.status||'processing'):'')+(e.deleted?' · '+window.akealensT('recording_deleted'):'');b.append(label,length);b.addEventListener('click',()=>{const current=currentEvents().find(x=>x.id===e.id);if(current)playEvent(current,Math.max(current.start,data.start));});frag.append(b);
-      }
-      if(!events.length){const p=document.createElement('p');p.className='nvr-hint';p.dataset.emptyEvents='';p.textContent=window.akealensT('Keine zeitlich zugeordneten Aufnahmen.');frag.append(p);}
-      list.replaceChildren(frag);
-      list.scrollTop=scroll;
-      if(focused) list.querySelector(`[data-event-id="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
-    }
     updateNav();
     $('index-status').textContent=data.indexing ? window.akealensT("indexing_count", {count:data.indexing}) : data.errors ? window.akealensT("index_errors", {count:data.errors}) : '';
     const unplaced=$('unplaced');unplaced.replaceChildren();$('legacy').hidden=!data.unplaced.length;
@@ -1451,7 +1363,7 @@ document.addEventListener('DOMContentLoaded', () => {
     else if(mode==='archive' && !selected && video.getAttribute('src')===null && data.events.length && $('message').textContent===window.akealensT('Aufnahmen werden indiziert.'))message(window.akealensT('Klicke auf die Zeitachse oder ein Ereignis.'));
     if(mode==='live'&&!dragging){cursor=clip(data.now,data.start,data.end);syncClock();}
     if(newDay)document.dispatchEvent(new CustomEvent('archive-day',{detail:data}));
-    renderEvents();renderProvisional();renderCalendar();draw();
+    renderEvents();renderCalendar();draw();
     if(mode==='archive'&&pendingDayPlay){
       if(playableEvents().length){pendingDayPlay=false;const first=playableEvents()[0];playEvent(first,Math.max(data.start,first.start));}
       else if(!data.indexing){pendingDayPlay=false;placeholder(window.akealensT('Keine Aufnahmen'),window.akealensT('An diesem Tag gibt es keine zeitlich zugeordneten Aufnahmen.'));}
@@ -1507,7 +1419,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if(fresh.revision && data?.revision===fresh.revision && !fresh.events){
         Object.assign(data,fresh);
         renderCameraStatus();
-        renderProvisional();
+        activity.render(data, groups);
         if(mode==='live'&&!dragging){cursor=clip(data.now,data.start,data.end);syncClock();}
         draw();
         $('sync').textContent=window.akealensT('Aktuell · ')+time(data.now);
@@ -1515,14 +1427,14 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       const newDay=!data||data.day!==fresh.day||data.camera.id!==fresh.camera.id;
       data=fresh;regroup();day=data.day;clockFormat=new Intl.DateTimeFormat(window.akealensLocale,{timeZone:data.timezone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});dateFormat=new Intl.DateTimeFormat(window.akealensLocale,{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC',calendar:'gregory'});
-      renderDetections(newDay);render(newDay);$('sync').textContent=window.akealensT('Aktuell · ')+time(data.now);
+      renderActivity(newDay);render(newDay);$('sync').textContent=window.akealensT('Aktuell · ')+time(data.now);
     }catch(e){if(token===requestToken){$('sync').textContent=window.akealensT('Aktualisierung fehlgeschlagen');if(!data&&mode==='archive')message(window.akealensT('Archiv nicht erreichbar. Bitte aktualisieren.'));}}
     finally{clearTimeout(timeout);if(token===requestToken)fetching=false;}
   }
   function changeDay(ds){
     hidePreview();if($('files'))$('files').hidden=true;if(!/^\d{4}-\d{2}-\d{2}$/.test(ds))return;
     document.dispatchEvent(new Event('archive-reset'));
-    enterArchive();pendingDayPlay=true;day=ds;data=null;regroup();renderDetections(true);renderProvisional();lastEventSignature='';lastCalendarSignature='';stopPlayer();placeholder(window.akealensT('Archiv wird geladen …'),window.akealensT('Aufzeichnungen des gewählten Tages'));$('events').replaceChildren();$('calendar').replaceChildren();canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);message(window.akealensT('Die Zeitachse wird geladen.'));refresh(true);
+    enterArchive();pendingDayPlay=true;day=ds;data=null;regroup();renderActivity(true);lastCalendarSignature='';stopPlayer();placeholder(window.akealensT('Archiv wird geladen …'),window.akealensT('Aufzeichnungen des gewählten Tages'));$('events').replaceChildren();$('calendar').replaceChildren();canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);message(window.akealensT('Die Zeitachse wird geladen.'));refresh(true);
   }
   function setZoomButtons(){for(const b of document.querySelectorAll('.nvr-zoom')){const active=customSpan===null && Number(b.dataset.hours)===hours;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}}
   for(const b of document.querySelectorAll('.nvr-zoom'))b.addEventListener('click',()=>{customSpan=null;manualWindow=false;hours=Number(b.dataset.hours);setZoomButtons();setWindow(cursor-span()/2);draw();});
