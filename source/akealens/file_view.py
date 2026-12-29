@@ -338,8 +338,10 @@ class Snapshot:
             raw = dict(item, action=self.action, confirm=True, permanent=self.action == "purge",
                        scope_token=scope["token"])
             result = service.request(*args, raw)
-        except FederationError:
-            self.results["failed"] += len(group)
+        except FederationError as error:
+            # No command is sent when the source refuses a preview.
+            key = "skipped" if error.status in (403, 404, 409) else "failed"
+            self.results[key] += len(group)
             return
         for key in ("done", "failed", "unknown"):
             self.results[key] += result[key]
