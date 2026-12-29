@@ -19,7 +19,8 @@ Two Raspberry Pi 4 recorders running 64-bit Linux used [Akealens 1.0.0 RC1](http
 | --- | --- | --- |
 | Firmware | 1.5.7 Build 260918 Rel.63858n | 1.4.1 Build 261028 Rel.60365n |
 | HD / SD in WebRTC | Working in Chrome | Working in Chrome through Federation |
-| HLS fallback | Untested in these checks | Working through Federation |
+| Shared HD HLS | Working | Working through Federation |
+| Emergency HLS on the other profile | Untested in these checks | Untested in these checks |
 | Continuous recording | Working at 1920 × 1080 | Working at 2304 × 1296 |
 | Motion events and event recording | Working, H.264 MOV | Working, H.264 MOV |
 | Person events and People only | Untested | Untested |
@@ -32,7 +33,7 @@ Two Raspberry Pi 4 recorders running 64-bit Linux used [Akealens 1.0.0 RC1](http
 **Working** means the stated check succeeded. **Limited** marks a partial result. **Failed** records an unsuccessful attempt. **Untested** leaves the result open. **N/A** means the feature does not apply to that setup.
 
 - **28 December 2026.** The [deployed RC1 checks](https://github.com/akea-dev/akealens/issues/52#issuecomment-8159159880) covered continuous clips, HD and SD, remote HLS, return audio packets and remote pan and tilt. The return stream was silent. Speaker output still needs an audible test. RC1 offers [directional movement](source/akealens/ptz.py), with [presets requested separately](https://github.com/akea-dev/akealens/issues/84).
-- **29 December 2026.** ONVIF identified the revisions and firmware above. FFprobe found H.264 and G.711 A-law in motion MOV files from both cameras at the listed resolutions. A second recorder simultaneously saved C210 continuous video with AAC in MP4. These samples establish the stream formats. See [field validation](https://github.com/akea-dev/akealens/issues/52) for ongoing coverage checks.
+- **29 December 2026.** ONVIF identified the revisions and firmware above. FFprobe found H.264 and G.711 A-law in motion MOV files from both cameras at the listed resolutions. A second recorder simultaneously saved C210 continuous video with AAC in MP4. The [RC1 comparison](https://github.com/akea-dev/akealens/issues/52#issuecomment-8177047732) also verified H.264 and AAC in two shared HLS segments per camera. These samples establish the stream formats. See [field validation](https://github.com/akea-dev/akealens/issues/52) for ongoing coverage checks.
 
 In a separate C200 test with unspecified firmware, motion sensitivity read back as 80 after requests for 90 or 100. Verify the saved value on your own camera. For C210, check separate motion episodes and person notifications independently. See the [physical test procedure](docs/VALIDATION.md#physical-raspberry-pi-and-camera-acceptance) and [motion policy checks](docs/VALIDATION.md#motion-policy-on-tapo-c200-and-c210).
 

@@ -2,9 +2,10 @@
 
 - [Upgrade from RC1](UPDATE.md) using a stopped snapshot. Schema 27 stays in place. Keep the previous image, keys and snapshot together for rollback.
 - Preserve separate motion episodes whose overlapping pre-roll crosses the same recording format change, including delayed publication and recovery.
-- Retry interrupted SMB retention after an index lock. Check any previously inconsistent archive before discarding backups.
+- Retry interrupted SMB retention after an index lock. Before removing a shorter-lived backup, verify that the required local original is intact. Check any previously inconsistent archive before discarding backups.
 - Review requested and included export times before download. Confirm extra footage and start a new export after changing the selection.
 - Distinguish recording quality, the preferred format and the actual audio path. The camera settings explain when recording resumes after verification.
+- Check [Tapo camera compatibility](COMPATIBILITY.md) by hardware revision and tested feature.
 
 ## Akealens 1.0.0 - Build 26Q4.1-rc.1
 
