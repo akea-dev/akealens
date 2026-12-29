@@ -292,6 +292,8 @@ live stream.
 
 ### Adaptive camera capacity
 
+To compare one fixed load across local images and isolate synchronized clip closures, see the [Pi 4 comparison procedure](PI4-CAPACITY.md).
+
 The capacity worker uses the smaller of CPU affinity and visible Linux CPU
 quotas, including fractional limits and tighter ancestor limits. An absent
 or unlimited quota leaves affinity in control. If affinity is unavailable the
