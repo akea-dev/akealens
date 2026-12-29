@@ -1556,8 +1556,10 @@ class AdminOverview(unittest.TestCase):
         for code in LANGUAGES:
             self.db.save_preferences(self.admin_id, language=code)
             html = self.admin.get('/diagnostics?tab=recording').get_data(as_text=True)
-            self.assertIn(CATALOGS[code]['integrity_enable'], html)
-            self.assertIn(CATALOGS[code]['ui_integrity_paused_help'], html)
+            from markupsafe import escape
+            self.assertIn('id="integrity-monitoring-note"', html)
+            self.assertIn(str(escape(CATALOGS[code]['setting_integrity_enabled'])), html)
+            self.assertIn(f'data-help-text="{escape(CATALOGS[code]["help_integrity_enabled"])}"', html)
             self.assertIn(CATALOGS[code]['integrity_unmonitored'], html)
         self.assertEqual(self.admin.post(url, data={'enabled': '1', 'csrf_token': 'test'}).status_code, 303)
         self.assertTrue(self.state['integrity'].enabled)
