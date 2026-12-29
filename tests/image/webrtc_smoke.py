@@ -108,19 +108,18 @@ def playback(page, mode):
     result = page.evaluate("""async mode => {
       const deadline = performance.now()+80000;
       const video = document.querySelector('video');
+      let source, baseline;
       while(performance.now()<deadline){
-        await new Promise(r=>setTimeout(r,250));
+        await new Promise(r=>setTimeout(r,mode==='hls'?40:250));
         if(video.paused || video.readyState<2) continue;
         if(mode==='hls'){
           if(video.srcObject || !video.currentSrc.startsWith('blob:')) continue;
-          const presented=()=>{
-            const q=video.getVideoPlaybackQuality();
-            return q.totalVideoFrames-q.droppedVideoFrames;
-          };
-          const start=presented();
-          await new Promise(r=>setTimeout(r,1800));
-          const frames=presented()-start;
-          if(frames>=15 && !video.srcObject) return ['hls',frames];
+          // A fast WebRTC recovery resets the video counters. Measure only
+          // advancing frames from the same HLS source before the switch.
+          const q=video.getVideoPlaybackQuality();
+          const presented=q.totalVideoFrames-q.droppedVideoFrames;
+          if(source!==video.currentSrc){source=video.currentSrc;baseline=presented;}
+          if(presented-baseline>=15) return ['hls',presented-baseline];
           continue;
         }
         const pc=window.lastPeer;
