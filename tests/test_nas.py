@@ -1,7 +1,9 @@
 """Network archive policy, media and recovery without requiring a live NAS."""
 
 import hashlib
+import sqlite3
 import unittest
+from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -204,6 +206,174 @@ class NetworkStorage(unittest.TestCase):
         object.__setattr__(self.settings, 'local_keep_days', 10)
         self.assertTrue(self.nas.step())
         self.assertFalse(path.exists())
+
+    def reopen(self):
+        self.db.close()
+        self.db = fixture.Database(self.db.path)
+        self.addCleanup(self.db.close)
+        self.db.migrate()
+        self.nas = NetworkArchive(dict(self.state, db=self.db))
+
+    def test_expiry_writer_lock_restart_and_backup_restore(self):
+        from akealens import backup, backup_restore
+        from akealens.runtime_settings import RuntimeSettings
+        from akealens.startup import installation_keys
+
+        object.__setattr__(self.settings, 'disk_min_free_gb', 0)
+        self.enable()
+        old, keep = self.clip(40), self.clip(1)
+        self.assertTrue(self.nas.step())
+        self.assertTrue(self.nas.step())
+        retained = self.nas.row(keep)
+        proof = receipt_path(keep).read_bytes()
+        backup.create_backup(self.settings, self.root / 'before', '')
+        self.enable(days=30)
+        self.op.reset_mock()
+        with closing(sqlite3.connect(self.index)) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            self.assertFalse(self.nas.step())
+            self.assertEqual(self.nas.row(old)['attempts'], 1)
+            self.assertTrue(receipt_path(old).is_file())
+            self.op.assert_not_called()
+        self.reopen()
+        with patch('akealens.nas.time.time', return_value=self.nas.row(old)['retry'] + 1):
+            self.assertTrue(self.nas.step())
+        self.reopen()
+        self.assertFalse(self.nas.step())
+        self.assertIsNone(self.nas.row(old))
+        self.assertFalse(receipt_path(old).exists())
+        with closing(sqlite3.connect(self.index)) as cache:
+            self.assertEqual(cache.execute('SELECT key FROM durations').fetchall(), [(current_key(keep),)])
+        self.assertEqual(self.nas.row(keep), retained)
+        self.assertEqual(receipt_path(keep).read_bytes(), proof)
+
+        archive = self.root / 'after'
+        backup.create_backup(self.settings, archive, 'test')
+        raw = fixture.Settings(data_dir=self.root / 'restored', storage_local_root=self.settings.local_root,
+                               disk_min_free_gb=0)
+        dst = RuntimeSettings(installation_keys(raw), {})
+        with closing(fixture.Database(dst.data_dir / 'tapo.db')) as db:
+            db.migrate()
+        token = '1' * 32
+        with archive.open('rb') as src:
+            backup.validate_backup(dst, src, 'test', token)
+        backup.queue_restore(dst, token)
+        backup_restore.finish_shutdown(dst, True)
+        backup_restore.begin_startup(raw)
+        self.assertTrue(backup.review_required(raw))
+        backup_restore.commit_startup(raw)
+        dst = RuntimeSettings(installation_keys(raw), {})
+        backup.finish_review(dst)
+        with closing(fixture.Database(dst.data_dir / 'tapo.db')) as db:
+            nas = NetworkArchive(dict(self.state, db=db, settings=dst, vault=fixture.Vault(dst.encryption_key)))
+            self.assertIsNone(nas.row(old))
+            self.assertEqual(nas.row(keep), retained)
+            with patch('akealens.nas.download', return_value=(b for b in [self.data])) as read:
+                nas.stage(keep, self.root / 'staged.mp4', lambda: 0)
+                self.assertEqual(read.call_args.args[1], retained['object'])
+            self.assertEqual((self.root / 'staged.mp4').read_bytes(), self.data)
+
+    def test_interrupted_expiry_after_receipt_unlink(self):
+        # RC1 could leave exactly this state when index cleanup failed.
+        self.enable()
+        path = self.clip(95)
+        self.assertTrue(self.nas.step())
+        original = self.nas.row(path)
+        execute = self.db._run
+
+        def interrupt(sql, args=()):
+            if sql.startswith('DELETE FROM nas_jobs'):
+                raise SystemExit
+            return execute(sql, args)
+
+        with patch.object(self.db, '_run', side_effect=interrupt), self.assertRaises(SystemExit):
+            self.nas.step()
+        self.assertFalse(receipt_path(path).exists())
+        self.reopen()
+        self.assertEqual(self.nas.row(path), original)
+        self.op.reset_mock()
+        self.op.return_value = True
+        self.assertTrue(self.nas.step())
+        self.assertEqual(self.op.call_args.args[1], 'missing')
+        self.assertEqual(self.op.call_args.kwargs['key'], original['object'])
+        self.reopen()
+        self.assertFalse(self.nas.step())
+        self.assertIsNone(self.nas.row(path))
+
+    def test_rc1_stale_job_does_not_block_backups_on_second_index_lock(self):
+        from akealens.backup import create_backup
+
+        object.__setattr__(self.settings, 'disk_min_free_gb', 0)
+        self.enable()
+        path = self.clip(95)
+        self.assertTrue(self.nas.step())
+        receipt_path(path).unlink()
+        self.reopen()
+        self.op.return_value = True
+        with closing(sqlite3.connect(self.index)) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            with self.assertLogs('akealens.storage', 'WARNING'):
+                self.assertTrue(self.nas.step())
+        self.assertIsNone(self.nas.row(path))
+        create_backup(self.settings, self.root / 'after', '')
+
+    def test_outage_and_new_writer_during_expiry_leave_a_retryable_receipt(self):
+        self.enable(mode='archive')
+        path = self.clip(95)
+        self.assertTrue(self.nas.step())
+        proof = receipt_path(path).read_bytes()
+        self.op.side_effect = OSError('nas_offline')
+        self.assertFalse(self.nas.step())
+        with closing(sqlite3.connect(self.index)) as writer:
+            self.assertEqual(writer.execute('SELECT key FROM durations').fetchall(), [(current_key(path),)])
+
+            def remove(cfg, op, **kwargs):
+                self.assertEqual(op, 'remove')
+                writer.execute('BEGIN IMMEDIATE')
+                return True
+
+            self.op.side_effect = remove
+            with patch('akealens.nas.time.time', return_value=self.nas.row(path)['retry'] + 1):
+                self.assertFalse(self.nas.step())
+            self.assertEqual(receipt_path(path).read_bytes(), proof)
+            self.assertEqual(self.nas.row(path)['attempts'], 2)
+        self.reopen()
+        self.op.side_effect = None
+        with patch('akealens.nas.time.time', return_value=self.nas.row(path)['retry'] + 1):
+            self.assertTrue(self.nas.step())
+        self.assertIsNone(self.nas.row(path))
+        self.assertFalse(receipt_path(path).exists())
+
+    def test_missing_proof_cannot_authorize_removal(self):
+        self.enable()
+        path = self.clip(95)
+        self.assertTrue(self.nas.step())
+        receipt_path(path).unlink()
+        self.op.reset_mock()
+        self.op.return_value = False
+        self.assertFalse(self.nas.step())
+        self.op.assert_called_once()
+        self.assertEqual(self.op.call_args.args[1], 'missing')
+        self.assertEqual(self.nas.row(path)['status'], 'remote')
+        self.op.reset_mock()
+        receipt_path(path).write_bytes(b'broken')
+        with patch('akealens.nas.time.time', return_value=self.nas.row(path)['retry'] + 1):
+            self.assertFalse(self.nas.step())
+        self.op.assert_not_called()
+        self.assertEqual(receipt_path(path).read_bytes(), b'broken')
+        self.assertEqual(self.nas.row(path)['status'], 'remote')
+
+    def test_missing_retained_backup_original_is_not_completed_expiry(self):
+        self.enable(mode='backup', days=15)
+        path = self.clip(20)
+        self.assertTrue(self.nas.step())
+        path.unlink()
+        receipt_path(path).unlink()
+        self.op.reset_mock()
+        self.op.return_value = True
+        self.assertFalse(self.nas.step())
+        self.op.assert_not_called()
+        self.assertEqual(self.nas.row(path)['status'], 'copy')
 
     def test_pressure_cannot_evict_a_last_copy_after_short_backup_retention(self):
         self.enable(mode='backup', days='15', overflow='on')

@@ -59,7 +59,12 @@ with tempfile.TemporaryDirectory() as folder:
     for _ in range(2):
         digest = operation(cfg,'upload',source=str(src),key=key,size=src.stat().st_size)
         assert digest == hashlib.sha256(src.read_bytes()).hexdigest()
+    assert operation(cfg,'missing',key=key) is False
     assert b''.join(download(cfg,key,src.stat().st_size,73,300001)) == src.read_bytes()[73:300074]
+    operation(cfg,'remove',key=key)
+    assert operation(cfg,'missing',key=key) is True
+    operation(cfg,'upload',source=str(src),key=key+'.part',size=src.stat().st_size)
+    assert operation(cfg,'missing',key=key) is False
     operation(cfg,'remove',key=key)
     operation(cfg,'remove',key=key)
     print('SMB verify, recovery, range, removal OK')

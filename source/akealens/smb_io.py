@@ -101,6 +101,18 @@ def execute(cfg, op, key='', source=None, size=0, checksum=None, start=0, length
             return dict(details, free=None)
 
     target = ntpath.join(root, *key.split('/'))
+    if op == 'missing':
+        # Reconcile interrupted expiry without deleting anything. A missing
+        # share or day directory is not evidence about this particular clip.
+        smb.stat(ntpath.dirname(target))
+        for candidate in (target, target + '.part'):
+            try:
+                smb.stat(candidate)
+                return False
+            except OSError as exc:
+                if exc.errno != 2:
+                    raise
+        return True
     if op == 'prune_backup':
         from .backup_schedule import NAME
         if not NAME.fullmatch(key) or not checksum:
