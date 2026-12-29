@@ -92,6 +92,52 @@ class ExportIndex(unittest.TestCase):
             with self.assertRaisesRegex(ExportError, 'export_too_many'):
                 self.manager.preflight([one]*(MAX_FILES+1))
 
+    def test_export_wakes_after_last_recorder_even_on_failure(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from recorder import finalization
+
+        waiting = threading.Event()
+        with tempfile.TemporaryDirectory() as root, ThreadPoolExecutor(1) as pool:
+            with patch.object(finalization, 'cpu_capacity', return_value=4):
+                with self.assertRaisesRegex(OSError, 'interrupted'):
+                    with finalization.slot(root):
+                        with finalization.slot(root):
+                            job = pool.submit(finalization.yield_to_recorders, time.monotonic() + 5, waiting.set)
+                            self.assertTrue(waiting.wait(2))
+                            self.assertFalse(job.done())
+                        self.assertFalse(job.done())
+                        raise OSError('interrupted')
+                job.result(timeout=2)
+                finalization.yield_to_recorders(time.monotonic() + 1, lambda: self.fail('idle wait'))
+
+    def test_export_budget_and_deadline_are_not_per_clip(self):
+        from recorder import finalization
+        from akealens.export_core import ExportError
+
+        with finalization.slot():
+            clock = [0.]
+            def advance(seconds):
+                self.assertLessEqual(seconds, .2)
+                clock[0] += seconds
+            with patch.object(finalization, 'monotonic', side_effect=lambda: clock[0]), \
+                    patch.object(finalization._activity, 'wait', side_effect=advance):
+                finalization.yield_to_recorders(200, lambda: None)
+                self.assertAlmostEqual(clock[0], 10.)
+                finalization.yield_to_recorders(10.5, lambda: None)
+                self.assertAlmostEqual(clock[0], 10.5)
+
+            with patch.object(finalization, 'EXPORT_WAIT_SECONDS', .03), \
+                    patch('akealens.export_core.finalization.yield_to_recorders',
+                          wraps=finalization.yield_to_recorders) as wait:
+                with self.assertRaises(ExportError):
+                    concat_files([self.root / 'one', self.root / 'two'], self.root, 0,
+                                 prepare=lambda *_: None)
+                self.assertEqual(wait.call_count, 1)
+            with patch('akealens.export_core.prepare_clip') as prepare:
+                with self.assertRaisesRegex(ExportError, 'Zeitlimit'):
+                    concat_files([self.root / 'clip'], self.root, 0, timeout=.02, prepare=prepare)
+                prepare.assert_not_called()
+
     def add(self, n, *, corrupt=False):
         path = self.archive / f'Tapo {self.day} event 10-{n:02d}-00.mp4'
         if corrupt:

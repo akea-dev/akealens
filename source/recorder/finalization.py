@@ -4,6 +4,7 @@ import fcntl
 from pathlib import Path
 import tempfile
 import threading
+from time import monotonic
 
 from akealens.capacity_metrics import cgroup, cpu_capacity
 
@@ -14,6 +15,29 @@ class Busy(Exception):
 
 _lock = threading.Lock()
 _directory = None
+
+# Each process has its own recorder threads and export worker. Never take
+# a file slot to test availability: even a brief reservation can deny capture.
+_activity = threading.Condition()
+_active = 0
+EXPORT_WAIT_SECONDS = 10
+
+
+def yield_to_recorders(deadline, check_cancelled):
+    """Defer optional work once, within the export's own time budget."""
+    until = min(deadline, monotonic() + EXPORT_WAIT_SECONDS)
+    with _activity:
+        if not _active:
+            return
+    while True:
+        # The callback can acquire an export lock. Keep it outside the
+        # condition used by the recorder to announce entry and completion.
+        check_cancelled()
+        with _activity:
+            remaining = until - monotonic()
+            if not _active or remaining <= 0:
+                return
+            _activity.wait(min(.2, remaining))
 
 
 def directory():
@@ -28,6 +52,7 @@ def directory():
 
 @contextmanager
 def slot(shared=None):
+    global _active
     # One concurrent remux + verification per two CPUs. Keep headroom for
     # ingest, callbacks and playback. Each open owns an independent flock.
     root = Path(shared or directory())
@@ -39,6 +64,14 @@ def slot(shared=None):
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
-            yield
+            with _activity:
+                _active += 1
+            try:
+                yield
+            finally:
+                with _activity:
+                    _active -= 1
+                    if not _active:
+                        _activity.notify_all()
             return
     raise Busy
