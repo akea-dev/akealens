@@ -154,6 +154,11 @@ class AdminOverview(unittest.TestCase):
                     self.assertEqual(len(tabs),1)
                     self.assertEqual(re.findall(r'href="([^"]+)"',tabs[0]),['/settings','/settings?tab=advanced','/settings?tab=effective',
                                       '/admin/backup','/settings/federation','/settings/home-assistant'])
+                elif url == '/settings/storage':
+                    self.assertEqual(len(tabs), 1)
+                    self.assertEqual(re.findall(r'href="([^"]+)"', tabs[0]),
+                                     ['/settings/storage', '/settings/storage?tab=settings'])
+                    self.assertIn('href="/settings/storage" aria-current="page"', tabs[0])
                 else:
                     self.assertEqual(tabs,[])
                 self.assertIn('id="theme-toggle"',drawer)
