@@ -33,6 +33,21 @@ Use the native ARM64 and AMD64 jobs and the RTSP lab for release changes. Distin
 
 RC1 (1.0.0, build 26Q4.1-rc.1, schema 27) is the forward compatibility baseline. Preserve accounts, exclusions, assignments, configuration, archives and pending work. Add consecutive transactional migrations and test fresh installs, upgrades, repeat startup, backup and rollback. See [UPDATE.md](UPDATE.md).
 
-Use focused branches and reviewed pull requests to main. Preserve unpublished work. Use English for project documentation and GitHub. Link issues, explain decisions and limitations, update affected guides and examples, and retain licenses and notices. Close work only when its acceptance criteria are verified.
+Before starting, check the request, issue milestone, affected release lines and intended PR base. Fetch the remote tips. Use short-lived branches and reviewed pull requests. Merge current `develop` into long-running feature branches and retest before integration.
+
+| Work | Start from | PR base |
+|---|---|---|
+| 1.0.0 stabilization and 1.0.x maintenance | Current appropriate `main` revision | `main` |
+| Production hotfix | Compare the shipped tag with `main`. Isolate the fix if they differ. | `main` |
+| Features, refactoring and 1.1-only fixes | Current `develop` | `develop` |
+| Forward integration of stable changes | `main` | `develop` |
+
+Fix shared bugs in the oldest affected supported line first, with a regression test. After every hotfix, verify both ancestry and the actual behavior on `develop`. Explicitly report any pending integration or validation. An urgent 1.0.x fix can ship independently.
+
+Review the meaning of changed interfaces, refactorings and database migrations even after a clean merge. Adapt the fix to the new architecture where needed. Preserve RC1 compatibility and verify upgrades from supported 1.0.x versions.
+
+Follow [branch synchronization](docs/BRANCHES.md). Never use **Update branch** or resolve conflicts on a PR sourced from `main`. Before a release from `develop`, integrate the last relevant `main` commit and pass the release checks. Only an explicitly authorized release PR may bring `develop` into `main`.
+
+Preserve unpublished work. Use English for project documentation and GitHub. Link issues, explain decisions and limitations, update affected guides and examples, and retain licenses and notices. Close work only when its acceptance criteria are verified.
 
 Keep VERSION, BUILD, RELEASE_TAG, application constants, image labels and Compose defaults consistent. Beta and RC releases use the matching moving channel and GitHub prerelease flag. Only stable releases update latest. Never reuse a version tag. Follow [the distribution review](docs/DISTRIBUTION.md) for source, risk, commit, artifact and public digest checks.

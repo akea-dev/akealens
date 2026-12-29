@@ -1,0 +1,116 @@
+name: Sync main into develop
+on:
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Independent image, RTSP variable frame rate lab]
+    branches: [main]
+    types: [completed]
+
+# Each surviving run reconciles BOTH live tips. A queued event may be superseded.
+concurrency:
+  group: sync-main-into-develop-${{ github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository) }}
+  cancel-in-progress: false
+permissions: {}
+
+jobs:
+  plan:
+    if: >-
+      github.repository == 'akea-dev/akealens' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    outputs:
+      main: ${{ steps.tips.outputs.main }}
+      develop: ${{ steps.tips.outputs.develop }}
+      pr: ${{ steps.plan.outputs.pr }}
+      preview: ${{ steps.plan.outputs.preview }}
+      retest: ${{ steps.plan.outputs.retest }}
+      lab: ${{ steps.plan.outputs.lab }}
+    steps:
+      - name: Compare live branches, including on the first run
+        id: tips
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          main=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
+          develop=$(gh api "$repo/git/ref/heads/develop" --jq .object.sha)
+          echo "main=$main" >> "$GITHUB_OUTPUT"
+          echo "develop=$develop" >> "$GITHUB_OUTPUT"
+          printf 'main `%s` → develop `%s`\n' "$main" "$develop" >> "$GITHUB_STEP_SUMMARY"
+          base=$(gh api "$repo/compare/$main...$develop?per_page=1" --jq .merge_base_commit.sha)
+          if [[ "$base" == "$main" ]]; then
+            echo 'Already integrated. No PR or merge needed.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.tips.outputs.pending
+        with:
+          ref: ${{ steps.tips.outputs.main }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Ensure one PR and inspect its tests
+        if: steps.tips.outputs.pending
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN: ${{ steps.tips.outputs.main }}
+          DEVELOP: ${{ steps.tips.outputs.develop }}
+        run: python3 .github/sync.py plan
+
+  # A push to the base alone does not trigger the normal pull_request CI.
+  image:
+    needs: plan
+    if: needs.plan.outputs.retest == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/image-smoke.yml
+    with:
+      sync_sha: ${{ needs.plan.outputs.preview }}
+  timing:
+    needs: plan
+    if: needs.plan.outputs.retest == 'true' && needs.plan.outputs.lab == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/vfr-lab.yml
+    with:
+      sync_sha: ${{ needs.plan.outputs.preview }}
+
+  integrate:
+    needs: [plan, image, timing]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.preview != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.plan.outputs.main }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Recheck the tested pair, reviews and permissions before merging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN: ${{ needs.plan.outputs.main }}
+          DEVELOP: ${{ needs.plan.outputs.develop }}
+          PR: ${{ needs.plan.outputs.pr }}
+          PREVIEW: ${{ needs.plan.outputs.preview }}
+          RETEST: ${{ needs.plan.outputs.retest }}
+          IMAGE: ${{ needs.image.result }}
+          TIMING: ${{ needs.timing.result }}
+        run: python3 .github/sync.py merge

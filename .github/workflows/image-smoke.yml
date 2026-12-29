@@ -1,8 +1,15 @@
 name: Independent image
+# The Actions API indexes PR runs by head SHA alone. Record the tested base too.
+run-name: >-
+  ${{ github.event_name == 'pull_request' &&
+      format('PR #{0} on {1} | {2}', github.event.number, github.event.pull_request.base.sha, github.event.pull_request.title) || '' }}
 on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      sync_sha:
+        description: Verified temporary merge commit for a develop base change
+        type: string
       release:
         type: boolean
         default: false
@@ -24,6 +31,9 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.sync_sha || github.sha }}
+          persist-credentials: false
       - name: Check release metadata before building
         run: python3 tests/image/release.py
       - name: Build locally for the native runner
@@ -31,7 +41,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y skopeo
           docker buildx create --use --driver docker-container
-          docker buildx build --pull --no-cache --provenance=false --build-arg REVISION="$GITHUB_SHA" \
+          docker buildx build --pull --no-cache --provenance=false --build-arg REVISION="$(git rev-parse HEAD)" \
             --output type=oci,dest=candidate.tar -f Dockerfile ./source
           skopeo copy oci-archive:candidate.tar docker-daemon:akealens:smoke
           mkdir evidence
@@ -94,6 +104,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.sync_sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.15'
