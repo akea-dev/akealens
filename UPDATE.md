@@ -136,6 +136,8 @@ The stopped copy includes SQLite sidecars, settings, archive, buffer, pending cl
 
 ## Rollback
 
+**Never open the 1.0.0 recording tree with RC1.** Despite the shared database schema, RC1 can reject a motion journal with a collision slot, quarantine it and discard buffered video. Leave the entire newer tree intact, including pending files, hidden archive markers and journals. Use a separate working copy of the stopped RC1 snapshot and its own keys and archives. Keep access restricted while reconciling newer footage and deletions.
+
 Stop the candidate. Retain its image under a fresh tag and copy the **complete post-upgrade** data, external archives and configuration to a new protected location before changing anything. Preserve recordings made since the snapshot. Retain both snapshots and image tags.
 
 ```bash
