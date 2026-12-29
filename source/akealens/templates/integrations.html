@@ -6,11 +6,11 @@
 <section class="nvr-page settings-page">
   {% set integration_tab = 'integration_settings' %}
   {% include 'partials/integration_tabs.html' %}
-  <div class="settings-grid">
-    <section class="card app-card text-break">
+  <div class="settings-grid integration-grid">
+    <section class="card app-card text-break integration-card">
       <div class="nvr-panel-heading mb-0">
         <div class="setting-help-row">
-          <h2>{{ t('federation_title') }}</h2>
+          <h2><a href="{{ url_for('federation_settings') }}">{{ t('federation_title') }}</a></h2>
           {{ info('integration_sites', t('federation_title'), t('integration_sites') ~ '\n\n' ~ t('integration_roles')) }}
         </div>
         {% if not (outgoing or sharing) %}<span class="text-muted">{{ t('Nicht aktiv') }}</span>{% endif %}
@@ -22,10 +22,10 @@
       </ul>
       {% endif %}
     </section>
-    <section class="card app-card text-break">
+    <section class="card app-card text-break integration-card">
       <div class="nvr-panel-heading mb-0">
         <div class="setting-help-row">
-          <h2>{{ t('ha_title') }}</h2>
+          <h2><a href="{{ url_for('ha_settings') }}">{{ t('ha_title') }}</a></h2>
           {{ info('integration_ha', t('ha_title'), t('integration_ha')) }}
         </div>
         <span class="text-muted">{{ t('ha_active' if configured else 'ha_inactive') }}</span>
@@ -34,6 +34,16 @@
       <p>{{ t('integration_owner') }} · {{ owner_name }}<br>{{ t('Kameras') }} · {{ count }}</p>
       {% include 'partials/ha_contact.html' %}
       {% elif has_token %}<p class="alert alert-warning">{{ t('integration_owner_missing') }}</p>{% endif %}
+    </section>
+    <section class="card app-card text-break integration-card">
+      <div class="nvr-panel-heading mb-0">
+        <div class="setting-help-row">
+          <h2><a href="{{ url_for('settings_page', tab='remote') }}">{{ t('settings_category_remote') }}</a></h2>
+          {{ info('turn_proxy', t('settings_category_remote'), t('help_turn_enabled'), extra=t('turn_proxy_note')) }}
+        </div>
+        <span class="text-muted">{{ t('Aktiv' if turn_enabled else 'Deaktiviert') }}</span>
+      </div>
+      <p>{{ t('turn_configured' if turn_configured else 'turn_status_missing') }}</p>
     </section>
   </div>
 </section>

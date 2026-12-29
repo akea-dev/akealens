@@ -57,7 +57,7 @@ class IntegrationSettings(unittest.TestCase):
             expect(page.locator("[data-integration-tabs] [aria-current=page]")).to_have_attribute("href", path)
             self.assertEqual([a.get_attribute("href") for a in links.all()], [ENTRY, SITES, HOME, REMOTE])
             if path == ENTRY:
-                expect(page.locator(".settings-grid h2 a")).to_have_count(0)
+                expect(page.locator(".integration-card h2 a")).to_have_count(3)
 
         for width in (320, 1280):
             page.set_viewport_size(dict(width=width, height=800))
@@ -73,6 +73,29 @@ class IntegrationSettings(unittest.TestCase):
             check(SITES)
             page.go_forward()
             check(ENTRY)
+            for index, target in enumerate((SITES, HOME, REMOTE)):
+                card = page.locator(".integration-card").nth(index)
+                link = card.locator("h2 a")
+                expect(link).to_have_attribute("href", target)
+                box = card.bounding_box()
+                point = dict(x=box["width"] - 12, y=box["height"] - 12)
+                if width == 320:
+                    card.tap(position=point)
+                else:
+                    link.focus()
+                    self.assertEqual(link.evaluate(
+                        "e => getComputedStyle(e, '::after').outlineStyle"), "solid")
+                    card.hover(position=point)
+                    self.assertNotEqual(link.evaluate(
+                        "e => getComputedStyle(e, '::after').boxShadow"), "none")
+                    card.click(position=point)
+                check(target)
+                page.go_back()
+                check(ENTRY)
+                page.locator(".integration-card h2 a").nth(index).press("Enter")
+                check(target)
+                links.nth(0).tap()
+                check(ENTRY)
             links.nth(2).tap()
             check(HOME)
         self.assertEqual(writes, [])
@@ -113,7 +136,7 @@ class IntegrationSettings(unittest.TestCase):
         fx.db.save_preferences(fx.admin_id, language="en")
         page.set_viewport_size(dict(width=360, height=800))
         page.goto(origin + ENTRY)
-        page.locator(f'main a[href="{HOME}"]').tap()
+        page.locator(f'[data-integration-tabs] a[href="{HOME}"]').tap()
         for field in ("monitor-1", "media-1", "monitor-2", "ptz-2"):
             page.locator(f"[name={field}]").tap()
         save = page.locator("button[value=save]")
@@ -188,7 +211,7 @@ class IntegrationSettings(unittest.TestCase):
         page.on("request", lambda req: posts.append(req.method) if req.method == "POST" else None)
         dialog = page.locator("#setting-help-dialog")
         paths = {
-            ENTRY: ("integration_sites", "integration_ha"),
+            ENTRY: ("integration_sites", "integration_ha", "turn_proxy"),
             HOME: ("ha_permissions",),
             SITES: ("site_name", "integration_roles", "site_ip", "site_host", "site_code",
                     "site_port", "site_pin", "camera_permissions"),
@@ -234,7 +257,11 @@ class IntegrationSettings(unittest.TestCase):
                         else:
                             trigger.press("Enter")
                         expect(dialog).to_be_visible()
-                        self.assertEqual(dialog.locator("#setting-help-text").text_content(), text)
+                        extra = trigger.get_attribute("data-help-extra")
+                        expected = text + "\n\n" + extra if extra else text
+                        self.assertEqual(dialog.locator("#setting-help-text").text_content(), expected)
+                        if path == ENTRY:
+                            expect(page).to_have_url(origin + ENTRY)
                         self.assertTrue(dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
                         dialog.evaluate("""el => {
                             window.helpClosed = new Promise(done => el.addEventListener(
