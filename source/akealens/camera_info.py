@@ -309,9 +309,9 @@ def register(app):
         evidence = state['incidents']
         return render_template('setup_checks.html', incidents=evidence, now=time.time(),
                                ping_enabled=state['ping_history'].enabled,
-                               integrity_enabled=state['integrity'].enabled, integrity_default=INTEGRITY_DEFAULT, explicit_env=state['settings'].explicit_env,
+                               integrity_default=INTEGRITY_DEFAULT, explicit_env=state['settings'].explicit_env,
                                defaults=state['settings'].defaults, load_error=state['settings'].load_error,
-                               modes=MODES, capacities=CAPACITIES, options=state['settings'].snapshot(), credential_sources=db.all_cameras() if tab in ('recorder','logs') else [],
+                               modes=MODES, capacities=CAPACITIES, **state['tools_form'](), credential_sources=db.all_cameras() if tab in ('recorder','logs') else [],
                                reports=evidence.reports() if tab=='recorder' else [], entries=cameras, tab=tab, integrity=integrity,
                                health=state['health'].current,
                                capacity=state['benchmark'].status(request.args.get('quality')),
@@ -331,7 +331,10 @@ def register(app):
     @app.admin_required
     def advanced_diagnostics():
         from .i18n import save_preferences
-        save_preferences(app.current_user()['id'], advanced_diagnostics=int(request.form.get('enabled') == '1'))
+        if 'enabled' in request.form:
+            if request.form.getlist('enabled') not in (['0'], ['1']):
+                abort(400)
+            save_preferences(app.current_user()['id'], advanced_diagnostics=int(request.form['enabled']))
         return redirect(url_for('setup_checks', tab='tools', _anchor='advanced-diagnostics'), code=303)
 
     @app.post('/diagnostics/recording/acknowledge')

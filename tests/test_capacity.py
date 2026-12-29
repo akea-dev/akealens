@@ -711,7 +711,8 @@ class CapacityTest(unittest.TestCase):
                     if discard and recovery == ['cleanup']:
                         raise OSError('Cannot remove test segments')
 
-                with patch('akealens.capacity_worker.Metrics'), patch('akealens.capacity_worker.wait'), \
+                with patch('akealens.capacity_worker.Metrics', return_value=SimpleNamespace(cores=4)), \
+                        patch('akealens.capacity_worker.wait'), \
                         patch('akealens.capacity_worker.rtsp_server', return_value=(Mock(poll=lambda: None), 1234)), \
                         patch('akealens.capacity_worker.SegmentReceiver'), patch('akealens.capacity_worker.VirtualCamera'), \
                         patch('akealens.capacity_worker.run_stage', side_effect=stage), \

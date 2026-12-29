@@ -455,6 +455,8 @@ class AdminOverview(unittest.TestCase):
         self.assertEqual(set(response.get_json()), {'signals','busy','active','errors','lock_ms','upstream_ms','last_rejection','hls_slots'})
         self.assertIn('no-store',response.headers['Cache-Control'])
         self.admin.post('/diagnostics/advanced', data=dict(csrf_token='test'))
+        self.assertEqual(self.admin.get(path).status_code, 200)
+        self.admin.post('/diagnostics/advanced', data=dict(csrf_token='test', enabled='0'))
         self.assertEqual(self.admin.get(path).status_code, 403)
         self.assertNotIn('id="live-history"', self.admin.get('/diagnostics').text)
 
@@ -692,6 +694,50 @@ class AdminOverview(unittest.TestCase):
             self.assertEqual(self.admin.post('/settings',data=values).status_code,302)
             self.assertEqual(settings.disk_min_free_gb,50)
 
+    def test_scoped_settings_updates(self):
+        from akealens.runtime_settings import RuntimeSettings
+        settings = self.state['settings']
+        settings.save({'daily_export_enabled': True, 'motion_post_seconds': 0})
+        form = dict(csrf_token='test', action='save', tab='normal',
+                    motion_events='IsMotion', motion_pre_seconds='12', motion_post_seconds='0',
+                    local_keep_days='30', local_quota_gb='0')
+        with patch('akealens.settings_page.estimate') as estimate:
+            self.assertEqual(self.admin.post('/settings', data=form).status_code, 302)
+            loaded = RuntimeSettings(settings.base)
+            self.assertTrue(loaded.daily_export_enabled)
+            self.assertEqual(loaded.motion_pre_seconds, 12)
+            self.assertEqual(loaded.motion_post_seconds, 0)
+            self.assertEqual(set(loaded.overrides), {'daily_export_enabled', 'motion_pre_seconds',
+                                                     'motion_post_seconds'})
+            revision = re.search('name="revision" value="([^"]+)"', self.admin.get('/settings').text)[1]
+            patch_form = dict(csrf_token='test', action='save', tab='normal', revision=revision)
+            self.admin.post('/settings', data=dict(patch_form, daily_export_enabled='0'))
+            self.assertFalse(RuntimeSettings(settings.base).daily_export_enabled)
+            saved = settings.snapshot()
+            self.admin.post('/settings', data=dict(patch_form, motion_post_seconds='60'))
+            self.assertIs(settings.snapshot(), saved)
+            self.admin.post('/settings', data=dict(form, tab='advanced', buffer_segment_seconds='9',
+                                                   max_clip_seconds='121'))
+            self.assertIs(settings.snapshot(), saved)
+            estimate.assert_not_called()
+
+    def test_diagnostic_partial_edit(self):
+        settings = self.state['settings']
+        form = dict(csrf_token='test', action='save')
+        self.admin.post('/diagnostics/options', data=dict(form, integrity_enabled='1', rec_enabled='1'))
+        self.admin.post('/diagnostics/options', data=dict(form, ping_history='0'))
+        self.assertTrue(self.state['integrity'].enabled)
+        self.assertTrue(settings.rec_enabled)
+        self.assertFalse(settings.ping_history)
+        self.assertTrue(settings.log_keep)
+        with patch.object(self.state['integrity'], 'set_enabled', side_effect=OSError):
+            self.admin.post('/diagnostics/options', data=dict(form, integrity_enabled='0', rec_enabled='0'))
+        self.assertTrue(settings.rec_enabled)
+        self.assertTrue(self.state['incidents'].enabled)
+        self.admin.post('/diagnostics/options', data=dict(form, action='reset'))
+        self.assertFalse(settings.rec_enabled)
+        self.assertFalse(self.state['integrity'].enabled)
+
     def test_diagnostic_settings_save_reset_and_validation(self):
         from akealens.application_log import history
         from akealens.runtime_settings import RuntimeSettings
@@ -708,8 +754,9 @@ class AdminOverview(unittest.TestCase):
                                       rec_enabled='1', log_keep='1'))
         self.assertEqual(set(settings.overrides), {'motion_state_timeout', 'log_mode', 'log_capacity','rec_enabled'})
         for mask in range(8):
-            flags = {key:'1' for i,key in enumerate(('ping_history','integrity_enabled','rec_enabled'))
-                     if mask & (1 << i)}
+            flags = {key:str(int(bool(mask & (1 << i)))) for i,key in
+                     enumerate(('ping_history','integrity_enabled','rec_enabled'))}
+            flags['log_keep'] = '0'
             self.assertEqual(self.admin.post(url, data={**form, **flags}).status_code, 303)
             saved = RuntimeSettings(settings.base)
             self.assertEqual(saved.ping_history, bool(mask & 1))
@@ -1551,6 +1598,22 @@ class AdminOverview(unittest.TestCase):
                             no_overflow()
                         if path.startswith('/settings') and path in ('/settings','/settings?tab=advanced'):
                             form=page.locator('.settings-form')
+                            if path == '/settings':
+                                self.assertEqual(form.evaluate("""f=>{
+                                    const box=f.elements.daily_export_enabled;
+                                    box.checked=false;
+                                    const value=()=>new FormData(f).get(box.name);
+                                    const result=[value()];
+                                    box.disabled=true;
+                                    result.push(value());
+                                    box.disabled=false;
+                                    box.closest('.settings-field').hidden=true;
+                                    result.push(value());
+                                    box.closest('.settings-field').hidden=false;
+                                    box.checked=true;
+                                    result.push(value());
+                                    return result;
+                                }"""), ['0', None, None, '1'])
                             before=form.evaluate('f=>Array.from(new FormData(f).entries())')
                             page.locator('.settings-category').evaluate_all('es=>es.forEach(e=>e.open=false)')
                             self.assertEqual(form.evaluate('f=>Array.from(new FormData(f).entries())'),before)
