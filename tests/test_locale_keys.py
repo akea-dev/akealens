@@ -11,6 +11,7 @@ import jinja2
 from jinja2 import nodes
 from test_i18n import base, i18n
 from akealens.runtime_settings import FIELDS
+from akealens.home_assistant import SCOPES
 from akealens.camera_controls import BABY_LEVELS, CONTROLS, VOLUME
 
 
@@ -20,6 +21,7 @@ class LocaleKeys(unittest.TestCase):
         direct = set()
         generated = {'setting_'+f.key for f in FIELDS} | {'hint_'+f.key for f in FIELDS}
         generated |= {'help_'+f.key for f in FIELDS}
+        generated |= {'ha_' + scope for scope in SCOPES}
         # The shared checkbox macro also renders the SQLite-backed Integrity preference.
         generated |= {'setting_integrity_enabled', 'help_integrity_enabled'}
         generated |= {f.category for f in FIELDS}
