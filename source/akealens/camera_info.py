@@ -13,6 +13,7 @@ import time
 
 from flask import abort, flash, make_response, redirect, render_template, request, url_for
 from .integrity_alerts import digest
+from .i18n import t
 from .camera_controls import CONTROLS, DETECTORS
 from .security import checked_host, UnsafeHost
 from .tapo_local.errors import safe_retry_delay
@@ -493,6 +494,12 @@ def register(app):
                     return check_page(data['error'], status, camera_id, data.get('retry_after'), auth_mode=mode,
                                       app_retry_after=data.get('app_retry_after'))
                 return redirect(url_for('setup_checks', _anchor=f'camera-{camera_id}'), code=303)
+            if request.headers.get('X-Review') == 'camera':
+                if status != 200:
+                    return dict(error=t(data.get('error', 'camera_info_failed'))), status
+                if data.get('message'):
+                    flash(data['message'], 'success' if data['message'] == 'camera_info_saved' else 'warning')
+                return dict(saved=True, target=url_for('camera_view', camera_id=camera_id, _anchor='camera-controls'))
         response = make_response(render_template('camera_view.html', camera=camera, data=data or None,
                                                 auth_mode=mode, configured=bool(secret), controls=CONTROLS), status)
         response.headers['Cache-Control'] = 'private, no-store'

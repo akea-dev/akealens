@@ -24,7 +24,7 @@
 {% set tabs = [('overview','camera_overview'), ('connection','camera_connection'), ('recording','camera_tab_recording'), ('features','camera_features'), ('advanced','camera_tab_advanced')] %}
 <nav class="camera-tabs" data-camera-url="{{ url_for('camera_view',camera_id=camera.id) }}" aria-label="{{ t('Kamera') }}">
   {% for key, label in tabs %}
-    <a href="#{{ key }}" id="tab-{{ key }}" aria-controls="{{ key }}">{{ t(label) }}</a>
+    <a href="#{{ key }}" id="tab-{{ key }}" aria-controls="{{ key }}">{{ t(label) }}<span data-panel-dirty hidden>{{ t('camera_unsaved') }}</span></a>
   {% endfor %}
 </nav>
 <div data-camera-panel id="overview" tabindex="0" aria-labelledby="tab-overview">
@@ -102,6 +102,7 @@
   <h2 class="h5">{{ t("camera_connection") }}</h2>
   <form method="post" action="{{ url_for('camera_update',camera_id=camera.id) }}" class="control-form" data-connection-review>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="connection_version" value="{{ connection_version(camera) if connection_version is defined }}">
     <div class="control-grid">
     <div class="form-group"><div class="setting-help-row"><label for="name">{{ t("Name") }}</label>{{ info('camera_name', t("Name")) }}</div><input class="form-control" id="name" name="name" maxlength="60" required value="{{ camera.name }}"></div>
     <div class="form-group"><div class="setting-help-row"><label for="host">{{ t("Address") }}</label>{{ info('camera_host', t("Address")) }}</div><input class="form-control" id="host" name="host" required value="{{ camera.host }}"></div>
@@ -112,7 +113,7 @@
         <option value="stream1" {% if camera.stream == 'stream1' %}selected{% endif %}>{{ t("High (stream1)") }}</option>
         <option value="stream2" {% if camera.stream == 'stream2' %}selected{% endif %}>{{ t("Low (stream2)") }}</option>
       </select></div>
-    <button class="btn btn-primary btn-round" type="submit">{{ t("camera_save") }}</button>
+    <button class="btn btn-primary btn-round" type="submit">{{ t('Save') }} · {{ t('camera_connection') }}</button>
   </form>
   <details id="network" class="check-details"><summary>{{ t('Netzwerkhinweise') }}</summary>
     <p>{{ t("video port") }} <code>{{ camera.port }}</code> · {{ t("events port") }} <code>{{ camera.onvif_port }}</code></p>
@@ -122,6 +123,14 @@
 
 <section class="card app-card" data-camera-panel id="recording" tabindex="0" aria-labelledby="tab-recording">
   <h2 class="h5">{{ t('settings_category_recording') }}</h2>
+  {% set estimate = storage_forecast(camera) if storage_forecast is defined and not camera.manually_disabled else {} %}
+  {% if estimate %}
+  <div data-camera-forecast='{{ estimate|tojson }}' data-continuous="{{ 1 if defaults.motion_events == 'Continuous' else 0 }}" hidden role="status">
+    <strong data-camera-growth></strong>
+    <span data-combined-growth></span>
+    <small class="text-muted" data-growth-source></small>
+  </div>
+  {% endif %}
   {% if pending %}<p class="alert alert-warning" role="status">{{ t('camera_recording_pending') }}</p>{% endif %}
   {% if defaults.motion_events == 'Continuous' %}
   <p class="mb-0">{{ t('continuous_global') }}</p>
@@ -152,7 +161,7 @@
     {% endfor %}
     <p data-motion-hint>{{ t('camera_recording_hint') }} {{ t('impact_event') }}</p>
     <span data-continuous-hint hidden data-summary="{{ t('continuous_hint') }}"
-          {% if storage_forecast is defined %}data-forecast='{{ storage_forecast(camera)|tojson }}'{% endif %}></span>
+          ></span>
     <div class="nvr-button-group">
       <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('settings_category_recording') }}</button>
       <button class="btn btn-neutral" type="button" data-inherit-recording>{{ t('camera_restore_policy') }}</button>
@@ -175,8 +184,8 @@
 
 <div data-camera-panel id="features" tabindex="0" aria-labelledby="tab-features">
 
-<div class="card app-card" id="orientation" tabindex="-1"><h2 class="h5">{{ t('ptz_orientation') }}</h2>
-<form method="post" action="{{ url_for('camera_orientation',camera_id=camera.id) }}">
+<div class="card app-card" id="orientation" tabindex="-1"><h2 class="h5">Akealens · {{ t('ptz_orientation') }}</h2>
+<form method="post" action="{{ url_for('camera_orientation',camera_id=camera.id) }}" data-camera-local>
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if camera.ptz_inverted %}checked{% endif %}> {{ t('ptz_inverted') }}</label>
 <p class="text-muted">{{ t('ptz_inverted_help') }}</p><button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('ptz_orientation') }}</button></form></div>
@@ -189,6 +198,8 @@
 </div>
 </div>
 {% if not camera.manually_disabled %}
+  <h2 class="h5">{{ t('camera_info_device') }} · {{ camera.name }}</h2>
+  <p class="alert alert-warning">{{ t('camera_physical') }}</p>
   {% include 'camera_info.html' %}
 {% else %}<p>{{ t('camera_disabled') }}</p>{% endif %}
 </div>

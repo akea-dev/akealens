@@ -62,6 +62,8 @@
                                                   : select.form.querySelector('fieldset');
     function update() {
       fields.hidden = fields.disabled = select.dataset.credentialTarget ? select.value !== 'individual' : !!select.value;
+      const note = select.closest('[data-source]')?.querySelector('[data-inheritance]');
+      if (note) note.hidden = select.value !== 'default';
     }
     select.addEventListener('change', update);
     update();
@@ -73,6 +75,33 @@
     audio.addEventListener('change', () => {
       page.querySelector('[data-audio-change]').hidden = initial === audio.value;
     });
+  }
+
+  const forecast = page.querySelector('[data-camera-forecast]');
+  if (forecast) {
+    const data = JSON.parse(forecast.dataset.cameraForecast);
+    const stream = page.querySelector('#stream');
+    const policy = page.querySelector('#motion_events');
+    const number = new Intl.NumberFormat(window.akealensLocale, {maximumFractionDigits:1});
+    function updateGrowth() {
+      forecast.hidden = forecast.dataset.continuous !== '1' && policy?.value !== 'Continuous';
+      if (forecast.hidden) return;
+      const changed = stream.value !== data.stream;
+      const own = changed ? data.fallback_daily : data.camera_daily;
+      const total = data.daily - data.camera_daily + own;
+      const valid = [own, total, data.daily, data.camera_daily].every(v => Number.isFinite(v) && v > 0);
+      const history = !changed && data.historical;
+      forecast.querySelector('[data-camera-growth]').textContent = !valid ?
+        window.akealensT('capacity_unavailable') : window.akealensT('camera_daily', {size:number.format(own)});
+      forecast.querySelector('[data-combined-growth]').textContent = valid ?
+        window.akealensT('camera_combined', {size:number.format(total),
+          count:data.assumed + (changed && data.historical ? 1 : 0)}) : '';
+      forecast.querySelector('[data-growth-source]').textContent = valid ?
+        window.akealensT(history ? 'camera_history' : 'camera_assumption') : '';
+    }
+    stream.addEventListener('change', updateGrowth);
+    policy?.addEventListener('change', updateGrowth);
+    updateGrowth();
   }
 
   // Switching tabs preserves the DOM. Leaving the page or saving another form
@@ -96,6 +125,21 @@
     });
     if (edited) dirty.add(form);
     else dirty.delete(form);
+    if (form.closest('[data-camera-panel]') || form.hasAttribute('data-camera-create')) {
+      let notice = form.querySelector('[data-form-dirty]');
+      if (!notice) {
+        notice = document.createElement('span');
+        notice.dataset.formDirty = '';
+        notice.setAttribute('role', 'status');
+        form.append(notice);
+      }
+      notice.textContent = edited ? window.akealensT('camera_unsaved') : '';
+      notice.hidden = !edited;
+      for (const tag of page.querySelectorAll('[data-panel-dirty]')) {
+        const panel = document.getElementById(tag.parentElement.getAttribute('aria-controls'));
+        tag.hidden = !Array.from(dirty).some(other => panel.contains(other));
+      }
+    }
     if (dirty.size) window.addEventListener('beforeunload', guard);
     else window.removeEventListener('beforeunload', guard);
   }
@@ -114,19 +158,23 @@
       event.preventDefault();
       return;
     }
-    if (!form.matches('[data-connection-review]')) {
+    if (!form.matches('[data-connection-review], [data-camera-create], [data-camera-local], [data-camera-write]')) {
       window.removeEventListener('beforeunload', guard);
       return;
     }
     event.preventDefault();
     if (form.inert) return;
-    const data = new FormData(form);
+    const data = new FormData(form, event.submitter);
+    const orientation = form.elements.ptz_inverted;
+    if (orientation && !orientation.disabled && !orientation.checked) data.set('ptz_inverted', '0');
     const send = async () => {
       const response = await fetch(form.action, {method:'POST', body:data, headers:{'X-Review':'camera'}});
       if (response.redirected) throw Error();
+      if (response.status === 409) return {error:window.akealensT('camera_edit_stale')};
       if (!response.ok) {
+        if (response.headers.get('content-type')?.includes('application/json')) return response.json();
         const error = new DOMParser().parseFromString(await response.text(), 'text/html')
-          .querySelector('#manage-detail > .alert-danger');
+          .querySelector('main .alert-danger');
         if (error) return {error:error.textContent.trim()};
         throw Error();
       }
@@ -143,9 +191,12 @@
       if (result.error) return alert(result.error);
       if (!result.saved) throw Error();
       window.removeEventListener('beforeunload', guard);
-      // Reload even when saving from the camera's canonical URL.
-      if (location.pathname === new URL(form.action).pathname && location.hash === '#connection') location.reload();
-      else location.assign(form.action + '#connection');
+      // A hash-only change does not fetch the saved values or retry notice.
+      const target = new URL(result.target || form.action + '#connection', location.href);
+      if (location.pathname === target.pathname) {
+        history.replaceState(null, '', target);
+        location.reload();
+      } else location.assign(target);
     } catch {
       alert(window.akealensT('settings_invalid'));
     } finally {

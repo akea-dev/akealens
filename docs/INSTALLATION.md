@@ -125,7 +125,7 @@ The container health check covers HTTP and SQLite. Camera reachability and recor
 
 For unattended provisioning, the first startup can instead create an admin from `ADMIN_USERNAME` and `ADMIN_PASSWORD` when no users exist. Skip the interactive command in this case. Remove the bootstrap variables once the account exists and recreate the container to clear them from its environment.
 
-1. Sign in over HTTPS with the new Akealens administrator account. Choose **Cameras → Add camera**. Enter a name, the camera's address and the local camera credentials created in the Tapo app. [Example form](screenshots/camera-new.png).
+1. Sign in over HTTPS with the new Akealens administrator account. Choose **Cameras → Add camera**. Enter a name, the camera's address and the local camera credentials created in the Tapo app. Pick the initial recording quality. Leave Tapo access and mounting options for later if you do not need them. Review any shared defaults shown before saving. [Example form](screenshots/camera-new.png).
 2. Choose **Save camera** and review [camera permissions](#camera-permissions-and-default-credentials) before activation. On **Overview**, select **Test connection and enable recording**. A check in **Diagnostics** only updates the diagnostic results. The optional Tapo account password is separate from the local account.
 3. Verify that the camera is enabled and appears in **Live & Archive**. If you want independent recording checks for the first event, enable **Recording integrity monitoring** in **Diagnostics → Diagnostic settings** before triggering motion.
 4. Walk through the camera's detection area, then let motion stop. Allow for post-roll, segment closure and indexing. Open the event and verify playback before and after the trigger. The ONVIF capability check alone cannot establish event delivery.
@@ -326,6 +326,14 @@ The verifier saves detection facts using local receipt time before deriving its 
 Checks run about once per minute and allow a bounded time for archiving and indexing. They compare actual video from the same camera with expected pre-roll, motion and post-roll. Timing comes from closed video segments and validated playback duration. A loss alert requires missing footage or a continuous gap of at least one second. Separate shorter gaps are never summed. See [timeline timing and coverage](TIMELINE-CLOCK.md) for the handling of older files and uncertain joins. If the archive is inaccessible or audit input is incomplete, results are marked unverified. The recorder and monitor share the notification transport, local clock, media index, host and storage. Physical movement or a transport failure that produces no receivable notification may go undetected.
 
 New recorder segments use fragmented MP4 by default or fragmented MOV with original camera audio. During clip assembly, Akealens reads the video track’s sample timing from segment metadata and skips the media payload. It preserves discontinuities present in the segment clocks and uses the existing archive validation and index. A Healthy monitor can still show Unknown coverage if a clip lacks reliable source timing. An older archive or recovered partial assembly may remain Unknown even when the video is playable. An update keeps existing recordings and audit history and requires no reindexing.
+
+### Camera edits and estimates
+
+Switching camera sections keeps edits in the open page. **Unsaved changes** marks the affected sections. Save the intended form before switching cameras or leaving. A confirmation offers to discard other edits. Akealens never stores a draft password in browser storage. If someone changed the camera or a credential profile, check the current values in another tab before reloading.
+
+**Connection** assigns the local account and optional Tapo password independently. **Camera features** separates local PTZ direction preferences from changes sent to the physical camera. Device writes can also affect the Tapo app and other clients.
+
+**Recording** estimates continuous growth in GiB per day. The combined figure includes the selected camera and other enabled continuous cameras. A recent archive sample may span earlier settings. Changing the proposed stream uses a 3 Mbit/s assumption until saved. Missing samples use the same assumption. These estimates do not predict how long NAS or local storage will retain footage and never change storage policy.
 
 ## Recording audio
 

@@ -72,6 +72,25 @@ class Profiles(unittest.TestCase):
     def status(self, cid):
         return self.db.camera_by_id(cid)
 
+    def test_continuous_estimate_keeps_other_cameras_and_nas_separate(self):
+        from types import SimpleNamespace
+        a = self.add(1, camera_user='local', camera_password='test-only', save_local_default=1)
+        b = self.add(2)
+        for cid in (a, b):
+            self.db.set_camera_status(cid, enabled=1)
+        self.state['settings'].save(dict(motion_events='Continuous'))
+        state = dict(self.state, nas=SimpleNamespace(active=True))
+        with patch('akealens.impact.sample_rate', side_effect=lambda _,c: 125000 if c['id'] == a else None):
+            result = continuous_forecast(state, self.status(a))
+            self.assertTrue(result['historical'])
+            self.assertTrue(result['network'])
+            self.assertAlmostEqual(result['camera_daily'], 125000 * 86400 / 1024**3)
+            self.assertAlmostEqual(result['daily'], result['camera_daily'] + result['fallback_daily'])
+            self.assertEqual(result['assumed'], 1)
+            self.assertEqual(result['names'], ['Test 1', 'Test 2'])
+            self.assertFalse(continuous_forecast(state, self.status(b))['historical'])
+        self.probe.assert_not_called()
+
     def test_default_rotation_pinned_profiles_deactivation_and_restart(self):
         a = self.add(1, camera_user='first', camera_password='local-secret', tapo_password='speaker-secret',
                      save_local_default=1, save_tapo_default=1)

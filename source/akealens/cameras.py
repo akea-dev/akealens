@@ -257,10 +257,25 @@ def register(app):
             abort(404)
         return camera
 
+    @app.template_global()
+    def connection_version(camera=None):
+        # Include the named choices offered in the form. An administrator must
+        # see a new default before a new camera silently starts following it.
+        profiles = [db.profiles(kind) for kind in ('local', 'tapo')]
+        fields = ('id', 'name', 'host', 'enabled', 'manually_disabled', 'username_enc', 'password_enc',
+                  'inherit_local', 'inherit_tapo', 'local_profile', 'tapo_profile')
+        bound = [profiles, [camera[key] for key in fields] if camera else None,
+                 db.talk_secret(camera['id']) if camera else None]
+        return hmac.digest(app.secret_key.encode(), json.dumps(bound, sort_keys=True).encode(), 'sha256').hex()
+
+    def check_version(camera=None):
+        if 'connection_version' in request.form and request.form.getlist('connection_version') != [connection_version(camera)]:
+            abort(409)
+
     def read_form(camera=None):
         form = request.form
         name, host = form.get("name", "").strip(), form.get("host", "").strip()
-        stream = form.get("stream", "stream1")
+        stream = form.get("stream", camera["stream"] if camera else "stream1")
         if not 1 <= len(name) <= 60:
             return None, "Give the camera a name of up to 60 characters."
         if stream not in STREAMS:
@@ -309,6 +324,7 @@ def register(app):
             with state['camera_access_lock']:
                 if (app.current_user(refresh=True) or {}).get('role') != 'admin':
                     abort(403)
+                check_version()
                 camera_id = db.add_camera(0, data["name"], data["host"], rtsp_port, onvif_port, data["stream"],
                                           data["username_enc"], data["password_enc"],
                                           inherit_local=data['local_mode'] == 'default',
@@ -320,6 +336,8 @@ def register(app):
         except ValueError as err:
             return form_page(str(err), 400)
         db.set_camera_status(camera_id, ptz_inverted=int(request.form.get("ptz_inverted") == "1"))
+        if request.headers.get('X-Review') == 'camera':
+            return dict(saved=True, target=url_for('camera_view', camera_id=camera_id))
         return redirect(url_for("camera_view",camera_id=camera_id))
 
     @app.get("/cameras/<int:camera_id>")
@@ -333,6 +351,7 @@ def register(app):
     @app.admin_required
     def camera_update(camera_id):
         camera = owned(camera_id)
+        check_version(camera)
         data, error = read_form(camera)
         if error:
             return render_template("camera_view.html", camera=camera, result=None, error=error, configured=bool(db.talk_secret(camera_id))), 400
@@ -340,7 +359,9 @@ def register(app):
                               or not same_account(vault, data, camera))
         old_tapo = db.talk_secret(camera_id)
         talk_changed = not same_secret(vault, old_tapo, data['tapo_secret'])
-        if connection_changed and camera['enabled']:
+        detach = data['tapo_mode'] == 'individual' and (camera['inherit_tapo'] or camera['tapo_profile'])
+        disruptive = connection_changed and camera['enabled']
+        if disruptive or detach:
             # Bind both assignments and their effective profile versions to
             # this preview. Never send a saved credential to the browser.
             signer = TimestampSigner(app.secret_key, salt='connection-change')
@@ -348,6 +369,8 @@ def register(app):
             try:
                 tokens = [db.profile(kind, data[f'{kind}_mode'] == 'default', data[f'{kind}_profile'])
                           for kind in ('local', 'tapo')]
+                if detach:
+                    tokens.append(db.profile('tapo', camera['inherit_tapo'], camera['tapo_profile']))
             except ValueError:
                 abort(409)
             plan = json.dumps([camera_id, camera['host'], camera['stream'], camera['username_enc'],
@@ -359,13 +382,17 @@ def register(app):
                 approved = False
             if not approved:
                 if request.headers.get('X-Review') == 'camera':
-                    return dict(review=signer.sign(digest).decode(), warning=t('impact_camera'))
+                    warnings = [t('impact_camera')] if disruptive else []
+                    if detach:
+                        warnings.append(t('camera_detach', name=camera['name'], profile=tokens[-1]['name']))
+                    return dict(review=signer.sign(digest).decode(), warning='\n'.join(warnings))
                 return render_template("camera_view.html", camera=camera, result=None, error='impact_camera',
                                        configured=bool(old_tapo)), 409
         with state['camera_access_lock']:
             if (app.current_user(refresh=True) or {}).get('role') != 'admin':
                 abort(403)
             fresh = owned(camera_id)
+            check_version(fresh)
             fields = ('name', 'host', 'stream', 'username_enc', 'password_enc', 'enabled',
                       'manually_disabled', 'inherit_local', 'inherit_tapo', 'local_profile', 'tapo_profile')
             if (any(camera[k] != fresh[k] for k in fields) or db.camera_deletion(camera_id)
@@ -459,7 +486,13 @@ def register(app):
     @app.admin_required
     def camera_orientation(camera_id):
         owned(camera_id)
-        db.set_camera_status(camera_id, ptz_inverted=int(request.form.get('ptz_inverted') == '1'))
+        values = request.form.getlist('ptz_inverted')
+        if values not in (['0'], ['1']):
+            abort(400)
+        db.set_camera_status(camera_id, ptz_inverted=int(values[0]))
+        if request.headers.get('X-Review') == 'camera':
+            flash('camera_settings_saved', 'info')
+            return dict(saved=True, target=url_for('camera_view', camera_id=camera_id, _anchor='features'))
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='features'))
 
     @app.get("/cameras/<int:camera_id>/guide")

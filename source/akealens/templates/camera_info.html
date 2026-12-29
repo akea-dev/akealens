@@ -35,7 +35,7 @@
   {% elif detection is not none %}
   <div class="card app-card">
     <h2 class="h5">{{ t(label) }}</h2>
-    <form method="post" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}">
+    <form method="post" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}" data-camera-write>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="settings-grid">
         <div><label for="{{ kind }}-enabled">{{ t('Status:') }}</label>
@@ -81,7 +81,7 @@
   <div class="card app-card">
     <h2 class="h5">{{ t(group) }}</h2>
     {% for kind in available.keys %}
-    <form method="post" class="mb-3" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}">
+    <form method="post" class="mb-3" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}" data-camera-write>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="confirm" value="yes">
       <label for="control-{{ kind }}">{{ t('cam_' ~ kind) }}</label>

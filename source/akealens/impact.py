@@ -142,12 +142,14 @@ def sample_rate(settings, camera):
 def continuous_forecast(state, selected=None):
     """Advisory continuous archive growth only. Never used by retention."""
     settings = state['settings']
+    all_continuous = selected is None or settings.motion_events == 'Continuous'
     cameras = {c['id']: c for c in state['db'].all_enabled_cameras()
-               if selected is None or c.get('recording', {}).get('motion_events') == 'Continuous'}
+               if all_continuous or c.get('recording', {}).get('motion_events') == 'Continuous'}
     if selected is not None and not selected.get('manually_disabled'):
         cameras[selected['id']] = selected
-    rates = [sample_rate(settings, c) for c in cameras.values()]
-    growth = sum(rate or 3000000/8 for rate in rates) * 86400 / GB
+    samples = {cid: sample_rate(settings, c) for cid, c in cameras.items()}
+    assumed = 3000000 / 8 * 86400 / GB
+    growth = sum(rate * 86400 / GB if rate else assumed for rate in samples.values())
     reserve = max(1, settings.disk_min_free_gb)
 
     def usable(root):
@@ -156,7 +158,12 @@ def continuous_forecast(state, selected=None):
 
     archive = usable(Path(settings.local_root))
     work = usable(settings.data_dir)
-    return dict(names=[c['name'] for c in cameras.values()], assumed=rates.count(None),
+    estimate = {}
+    if selected is not None and selected['id'] in samples:
+        sample = samples[selected['id']]
+        estimate.update(camera_daily=sample * 86400 / GB if sample else assumed, historical=bool(sample),
+                        fallback_daily=assumed, stream=selected['stream'])
+    return dict(names=[c['name'] for c in cameras.values()], assumed=sum(v is None for v in samples.values()), **estimate,
                 daily=growth, archive=archive, work=work, reserve=reserve,
                 quota=settings.local_quota_gb, age=settings.local_keep_days,
                 network=bool(state.get('nas') and state['nas'].active))
