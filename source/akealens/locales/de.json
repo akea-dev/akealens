@@ -100,7 +100,7 @@
   "activity_title": "Aktivität",
   "activity_all": "Alle",
   "activity_recordings": "Aufnahmen",
-  "activity_empty": "Wähle Bewegung oder Person, um Erkennungen anzuzeigen.",
+  "activity_empty": "Wähle einen Erkennungstyp, um die Einträge anzuzeigen.",
   "activity_grouping": "Erkennungen desselben Typs bilden bei bis zu 30 Sekunden Pause eine Gruppe. Die Dauer endet mit der letzten Erkennung.",
   "timeline_detections": "Erkennungen",
   "camera_recording_hint": "„Nur Personen“ erfordert Bewegungs- und Personenmeldungen der Kamera.",

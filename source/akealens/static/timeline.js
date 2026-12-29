@@ -1279,10 +1279,13 @@ document.addEventListener('DOMContentLoaded', () => {
   function previous(){const events=playableEvents();if(!events.length)return;const idx=selected?events.findIndex(e=>e.id===selected.id):-1;const e=idx>0?events[idx-1]:idx===0?null:events.filter(e=>e.start<cursor).pop()||events[0];if(e)playEvent(e,Math.max(e.sequence_start??e.start,data.start));}
   const detectionLabels={motion:'timeline_motion',person:'timeline_person'};
   function renderActivity(reset=false) {
-    const events=currentEvents(), continuous=events.some(e=>e.continuous);
-    document.getElementById('timeline-app').classList.toggle('has-continuous',continuous);
-    for(const el of document.querySelectorAll('[data-continuous-legend]'))el.hidden=!continuous;
-    canvas.setAttribute('aria-label',window.akealensT(continuous?'Zeitachse':'Zeitachse: rote Bereiche sind Aufnahmen'));
+    const events=currentEvents(), continuous=events.some(e=>e.continuous&&!e.deleted);
+    const markers=continuous||!!data?.detections?.length;
+    root.classList.toggle('has-markers',markers);
+    root.querySelector('[data-continuous-legend]').hidden=!continuous;
+    root.querySelector('[data-marker-legend=motion]').hidden=!continuous;
+    root.querySelector('[data-marker-legend=person]').hidden=!markers;
+    canvas.setAttribute('aria-label',window.akealensT(markers?'Zeitachse':'Zeitachse: rote Bereiche sind Aufnahmen'));
     $('standard-legend').hidden=continuous && !events.some(e=>!e.continuous);
     activity.render(data, groups, reset);
   }

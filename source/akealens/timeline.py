@@ -70,27 +70,40 @@ def _intervals(path, day, seconds, pre, meta):
     return []
 
 
+def marker_kinds(record):
+    """Use only the mode evidenced by the recording, never the current policy."""
+    if record.get('continuous'):
+        return ('motion', 'person')
+    if record.get('recording_mode') == 'motion':
+        return ('person',)
+    return ()
+
+
 def visible_detections(events, detections, *, until=math.inf):
-    """Project one camera's receipts onto its ordered, visible continuous video.
+    """Project one camera's receipts onto its ordered, visible recordings.
 
     Ranges use elapsed seconds, even across a clock change. Each kind starts a
     new group after a coverage break or more than 30 seconds of quiet. A quiet
     interval extends the display only once another actual detection arrives.
     """
-    coverage = []
+    ranges = {'motion': [], 'person': []}
     for event in events:
-        if not event.get('continuous') or event.get('deleted') or event.get('sequence_duplicate'):
+        if event.get('deleted') or event.get('sequence_duplicate'):
             continue
         left, right = event['start'], min(event['end'], until)
         if left >= right:
             continue
-        if coverage and left <= coverage[-1][1]:
-            coverage[-1][1] = max(right, coverage[-1][1])
-        else:
-            coverage.append([left, right])
+        for kind in marker_kinds(event):
+            coverage = ranges[kind]
+            if coverage and left <= coverage[-1][1]:
+                coverage[-1][1] = max(right, coverage[-1][1])
+            else:
+                coverage.append([left, right])
 
     result = []
-    for kind in ('motion', 'person'):
+    for kind, coverage in ranges.items():
+        if not coverage:
+            continue
         cursor = 0
         group = None
         for start, end in sorted((a, b) for a, b, k in detections if k == kind):
@@ -621,10 +634,14 @@ def register(app):
                                 neighbour_ranges.popitem(last=False)
                         if not ranges and folder_day == day:
                             unplaced.append({'title': path.name, 'url': ref, 'reason': 'Keine eindeutigen Kapitelzeiten', **action})
-                        if metadata and metadata.get('continuous'):
-                            action['continuous'] = True
+                        if metadata:
+                            if metadata.get('continuous'):
+                                action['continuous'] = True
+                            elif metadata.get('recording_mode') in ('motion', 'person'):
+                                action['recording_mode'] = metadata['recording_mode']
                             if not deleted:
-                                detections.extend(metadata.get('detections', ()))
+                                kinds = marker_kinds(action)
+                                detections.extend(r for r in metadata.get('detections', ()) if r[2] in kinds)
                         for group_index, (ts, length, offset, approx, motion) in enumerate(ranges):
                             if length <= 0 or ts >= end or ts + length <= start:
                                 continue

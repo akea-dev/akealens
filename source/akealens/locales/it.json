@@ -100,7 +100,7 @@
   "activity_title": "Attività",
   "activity_all": "Tutto",
   "activity_recordings": "Registrazioni",
-  "activity_empty": "Seleziona movimento o persona per visualizzare i rilevamenti.",
+  "activity_empty": "Seleziona un tipo di rilevazione per visualizzare le voci.",
   "activity_grouping": "Le rilevazioni dello stesso tipo vengono raggruppate se la pausa non supera 30 secondi. La durata termina con l’ultima rilevazione.",
   "timeline_detections": "Rilevamenti",
   "camera_recording_hint": "Solo persone richiede notifiche di movimento e di persone dalla telecamera.",

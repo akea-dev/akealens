@@ -392,11 +392,23 @@ Available from Beta 12. Under **Settings → Recording → Recording policy**, s
 - Pre-roll and post-roll are inactive during 24/7 recording. In motion modes each duration follows **System default** independently until you clear its checkbox. Changes apply between motion episodes, after any post-roll.
 - The recorder saves the same stream without waiting for ONVIF notifications. The clip duration and closed video segment boundaries determine file rotation. The default target is two minutes. Finalized files use normal retention and SMB rules. Check available storage before enabling this mode. A 3 Mbit/s stream produces about 32.4 GB of video per day, plus audio, temporary working space and container overhead.
 - The timeline shows continuous footage in blue, motion in orange and people in red. A person takes visual priority when detections overlap. Markers appear after the file is archived and indexed. They are stored in the existing timeline sidecar and follow the recording through retention.
+
+### Recordings and detections in Activity
+
+Activity uses each clip's historical recording mode. A day can include several modes, even on one camera. Changing the current rule leaves all previous recordings as they were.
+
+| Recording mode when captured | Entries when available |
+| --- | --- |
+| Continuous (24/7) | Recording, motion and person detections |
+| All motion | Recording and person detections. The recording itself represents motion. |
+| People only | Recording. Each recording already represents a qualifying event. |
+| Older event recording with unknown mode | Recording. Earlier event clips lack the mode and person intervals needed for additional markers. |
+
 - Expand **Activity** for the selected camera and day. The newest items come first, 50 per page. Choose a recording to start at its beginning. Choose a person or motion entry to jump directly to that moment. The **Detections** shortcut above the timeline opens this list with only detections visible.
 - On days with detections, switch between **All**, **Recordings** and **Detections**. Motion and person checkboxes also control the timeline markers. The browser remembers your choices separately for each signed-in account when local storage is available. Other devices keep their own preferences.
 - The badge counts entries in the current view. The recording total counts playable groups separately. Overlapping intervals count only once towards recorded time. Detections, pending items and deleted footage add no recorded time. An in-progress recording can be playable before all its parts are ready. Entries waiting for their first playable part show their status without a play button.
 - The timeline and Activity group detections separately for each camera and each type. A person detection joins the preceding person group if it begins within 30 seconds of the latest actual stop, including exactly 30 seconds. Motion follows the same rule independently. A group spans the first start through the last actual stop, including any pauses between detections. No extra time is added at the end. For example, person detections at 02:26:42, 02:26:44 and 02:26:49 with a final stop at 02:27:11 appear as one 29-second entry.
-- Groups can cross consecutive files within the visible day. A gap in playable continuous video splits a group. Hidden recordings do not contribute detections. The filters, counts and timeline use the same groups on existing and new footage. Grouping leaves original notifications, recording triggers, clip boundaries and integrity checks unchanged.
+- Groups can cross consecutive files within the visible day while the video supports that kind of marker. A gap in playable footage splits a group. Hidden recordings do not contribute detections. The filters, counts and timeline use the same groups on existing and new footage. Grouping leaves original notifications, recording triggers, clip boundaries and integrity checks unchanged.
 - An ONVIF interruption can leave footage without markers. A stream outage, shutdown or storage shortage can leave gaps. Existing reconnect and restart recovery resume recording when possible. The optional Recording Integrity monitor checks reported motion windows and does not certify uninterrupted coverage of an entire day.
 
 ## Motion recording
