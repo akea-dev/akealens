@@ -5,9 +5,9 @@
 <section class="nvr-page admin-overview storage-page">
 
   {% set editing = group|default('') == 'storage' %}
-  <nav class="settings-tabs" aria-label="{{ t('Speicher') }}">
-    <a class="btn btn-neutral btn-sm" href="{{ url_for('storage_page') }}"{% if not editing %} aria-current="page"{% endif %}>{{ t('camera_overview') }}</a>
-    <a class="btn btn-neutral btn-sm" href="{{ url_for('storage_page',tab='settings') }}"{% if editing %} aria-current="page"{% endif %}>{{ t('Einstellungen') }}</a>
+  <nav class="settings-tabs" data-section-tabs aria-label="{{ t('Speicher') }}">
+    <a class="btn btn-sm" href="{{ url_for('storage_page') }}"{% if not editing %} aria-current="page"{% endif %}>{{ t('camera_overview') }}</a>
+    <a class="btn btn-sm" href="{{ url_for('storage_page',tab='settings') }}"{% if editing %} aria-current="page"{% endif %}>{{ t('Einstellungen') }}</a>
   </nav>
   {% if editing %}
   {% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}

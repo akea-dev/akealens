@@ -1648,6 +1648,25 @@ class AdminOverview(unittest.TestCase):
                              '/cameras/new', f'/cameras/{self.cid}', '/admin/credentials', '/diagnostics?tab=performance', '/profile', '/?view=list'):
                     with self.subTest(lang=lang,path=path):
                         render(self.admin,path)
+                        if path in ('/settings/users', '/settings', '/settings/storage', '/settings/checks',
+                                    '/admin/credentials', f'/cameras/{self.cid}') or path.startswith('/diagnostics?'):
+                            nav = page.locator('nav[data-section-tabs]')
+                            self.assertEqual(nav.count(), 1)
+                            active = nav.locator('[aria-current=page], [aria-selected=true]')
+                            self.assertEqual(active.count(), 1)
+                            self.assertTrue(active.is_visible())
+                            self.assertTrue(nav.evaluate('''bar => {
+                                const current = bar.querySelector('[aria-current=page], [aria-selected=true]');
+                                const selected = getComputedStyle(current);
+                                return Array.from(bar.children).every(link => {
+                                    const style = getComputedStyle(link);
+                                    return style.borderRadius === selected.borderRadius &&
+                                        parseFloat(style.borderRadius) > 0 &&
+                                        link.getBoundingClientRect().height >= 44 &&
+                                        (link === current || (style.backgroundColor !== selected.backgroundColor &&
+                                            parseFloat(style.borderWidth) > 0));
+                                });
+                            }'''), (lang, path))
                         if path == '/diagnostics?tab=recording':
                             self.assertTrue(page.locator('a[href*="tools#integrity-monitoring-note"]').is_visible())
                         if path == '/profile':
@@ -1718,6 +1737,7 @@ class AdminOverview(unittest.TestCase):
                             self.assertEqual(tabs.count(), 5)
                             for tab in tabs.all():
                                 tab.tap()
+                                self.assertEqual(tab.get_attribute('aria-selected'), 'true')
                                 panel_id = tab.get_attribute('aria-controls')
                                 self.assertEqual(page.locator('[role=tabpanel]:visible').get_attribute('id'), panel_id)
                                 for width in (320, 768, 1280):

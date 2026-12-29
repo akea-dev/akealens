@@ -1,6 +1,6 @@
-<nav class="nvr-button-group" aria-label="{{ t('security') }}">
+<nav data-section-tabs aria-label="{{ t('security') }}">
   {% for endpoint,label in [('admin','Users'), ('admin_roles','roles'), ('admin_credentials','credentials')] %}
-    <a class="btn btn-{{ 'primary' if security_tab == endpoint else 'neutral' }} btn-sm"
+    <a class="btn btn-sm"
        {% if security_tab == endpoint %}aria-current="page"{% endif %} href="{{ url_for(endpoint) }}">{{ t(label) }}</a>
   {% endfor %}
 </nav>

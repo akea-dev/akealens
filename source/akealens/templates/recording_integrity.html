@@ -210,7 +210,7 @@
       {% endif %}
     </article>
   {% else %}<p>{{ t('integrity_no_events') }}</p>{% endfor %}
-    <nav class="diagnostics-tabs" aria-label="{{ t('integrity_history') }}">
+    <nav class="diagnostics-history" aria-label="{{ t('integrity_history') }}">
       {% set show = 'anomalies' if integrity.anomalies else 'all' %}
       {% if integrity.offset %}
         <a href="{{ url_for('setup_checks', tab='recording', days=integrity.days, camera=integrity.camera, show=show, _anchor='incidents', offset=[0, integrity.offset-30]|max) }}">{{ t('integrity_previous') }}</a>
