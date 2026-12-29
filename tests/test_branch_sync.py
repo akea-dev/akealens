@@ -117,7 +117,7 @@ class SyncTest(unittest.TestCase):
         with self.assertRaises(sync.Waiting):
             self.plan()
         self.status = 'action_required'
-        with self.assertRaisesRegex(sync.Blocked, 'action_required'):
+        with self.assertRaisesRegex(sync.Waiting, 'Approve workflows'):
             self.plan()
         self.status = 'success'
         self.plan()
@@ -125,6 +125,23 @@ class SyncTest(unittest.TestCase):
             with self.assertRaisesRegex(sync.Blocked, 'review'):
                 sync.reconcile('merge', self.main, self.develop)
         self.assertEqual(len(self.writes), 1)
+
+    def test_new_pr_waits_for_ci_and_plain_title_cannot_authorize_a_merge(self):
+        with patch.object(sync, 'api', return_value={'workflow_runs': []}):
+            with self.assertRaisesRegex(sync.Waiting, 'opened'):
+                sync.check_ci(7, self.main, self.develop, False, opened=True)
+            with self.assertRaisesRegex(sync.Blocked, 'Missing'):
+                sync.check_ci(7, self.main, self.develop, False)
+        run = self.request('actions/runs?')['workflow_runs'][0]
+        run.update(display_title='Merge stable changes from main into develop',
+                   conclusion='action_required', pull_requests=[{'number': 7}])
+        with patch.object(sync, 'api', return_value={'workflow_runs': [run]}):
+            with self.assertRaisesRegex(sync.Waiting, 'Approve workflows'):
+                sync.check_ci(7, self.main, self.develop, False)
+            run['conclusion'] = 'success'
+            with self.assertRaisesRegex(sync.Blocked, 'Missing'):
+                sync.check_ci(7, self.main, self.develop, False)
+        self.assertFalse(self.writes)
 
     def test_permissions_and_lab_fail_closed(self):
         with patch.object(sync, 'api', side_effect=[[], sync.Blocked('HTTP 403'), []]):

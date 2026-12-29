@@ -66,13 +66,10 @@ jobs:
         run: bash tests/image/lan_setup.sh
       - name: Fresh install, media and restart
         run: bash tests/image/smoke.sh
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check upgrades on the native candidate
+        uses: ./.github/actions/check-upgrades
         with:
-          ref: 143db58feea967b683251cbc0bf97a0688081c1a # v1.0.0-rc.1
-          path: before
-          persist-credentials: false
-      - name: Upgrade from RC1 (baseline and previous release)
-        run: bash tests/image/smoke.sh before/source
+          image: akealens:smoke
       - name: Inventory and scan the tested image
         if: ${{ !cancelled() && hashFiles('candidate.tar') != '' }}
         run: bash tests/image/audit.sh
