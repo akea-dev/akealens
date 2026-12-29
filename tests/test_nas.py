@@ -124,7 +124,7 @@ class NetworkStorage(unittest.TestCase):
         ctx = CameraContext("camera-1", "offline", data_dir=self.settings.data_dir / "spool",
                             disk_min_free_gb=1)
         ctx.ensure_dirs()
-        budget = MemoryBudget(self.settings, ctx.data_dir / "ram", lambda _: False)
+        budget = MemoryBudget(self.settings, ctx.data_dir / "ram", lambda _: False, constraints=lambda: ())
         spool = SegmentSpool(ctx, budget)
         self.addCleanup(spool.close)
         name = "20260101_000000Z.mp4"
@@ -139,6 +139,7 @@ class NetworkStorage(unittest.TestCase):
         self.assertEqual(self.nas.row(clip)["attempts"], 1)
         self.assertEqual(clip.read_bytes(), self.data)
         self.assertEqual(spool.completed, 1)
+        self.assertEqual(spool.reason, "memory_unknown")
         self.assertEqual((ctx.buffer_dir / name).read_bytes(), b"firstlast")
 
     def test_outage_restart_guard_and_verification(self):
