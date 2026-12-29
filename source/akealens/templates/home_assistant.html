@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from 'setting_help.html' import info with context %}
 {% block title %}Home Assistant · Akealens{% endblock %}
 {% block page_title %}Home Assistant{% endblock %}
 {% macro rights(key, selected) -%}
@@ -53,12 +54,13 @@
       </div>
     {% else %}
       {% if configured %}
-      <p>{{ t('ha_request') }} · {{ contact or t('integration_unverified') }}</p>
-      {% if not recent %}<p class="settings-hint">{{ t('ha_check') }}</p>{% endif %}
+      {% include 'partials/ha_contact.html' %}
       {% endif %}
       {% if rows %}
-      <p>{{ t('ha_help') }}</p>
-      <p class="settings-hint">{{ t('ha_scopes') }}</p>
+      <div class="setting-help-row">
+        <strong>{{ t('camera_permissions') }}</strong>
+        {{ info('ha_permissions', t('camera_permissions'), t('integration_ha') ~ '\n\n' ~ t('ha_help') ~ '\n\n' ~ t('ha_scopes')) }}
+      </div>
       <div class="settings-grid">
         {% for camera in rows %}
         {% set key = camera.id|string %}
