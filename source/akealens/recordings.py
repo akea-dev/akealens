@@ -240,8 +240,6 @@ def register(app):
                         abort(409)
                 else:
                     files = [(day, path, key)]
-                if remote:
-                    remote.validate(files, index)
                 markers = deletion_rows(db, camera_id)
                 # A previous identity is not a license to purge hidden footage.
                 if user['role'] != 'admin' and any(is_deleted(markers, p, k) for _, p, k in files):
@@ -249,6 +247,8 @@ def register(app):
                 if action == 'scope' or 'scope_token' in raw:
                     scope = action_scope(camera, index, files, settings)
                     if action == 'scope':
+                        if remote:
+                            remote.validate(files, index)
                         scope['actions'] = recording_actions(camera['grants'], user['role'],
                                                              is_deleted(markers, path, key))
                         return jsonify(scope)
@@ -266,6 +266,9 @@ def register(app):
                 if (action != 'restore' or expected is not None) and _has_pending_source(
                         camera_data_dir(settings, camera) / 'events', files):
                     return jsonify(error='recording_action_failed'), 409
+                if remote:
+                    # Recheck the signed selection after the pending-directory scan.
+                    remote.validate(files, index)
                 # Commit visibility for the entire selection before irreversible I/O.
                 with db._lock, db._conn:
                     # A session can be revoked while reading episode metadata.

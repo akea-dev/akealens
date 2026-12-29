@@ -412,6 +412,8 @@ class RemoteDeletion(unittest.TestCase):
         self.start()
         command = self.confirm("purge")
         self.post(dict(command, status=True), 409)
+        self.post(dict(command, status="true"), 400)
+        self.post(dict(command, status=1), 400)
         with patch.object(self.fed, "post", side_effect=FederationError()):
             self.assertEqual(self.post(command, 202)["unknown"], 1)
         self.assertEqual(self.post(command, 202)["unknown"], 1)
@@ -472,4 +474,19 @@ class RemoteDeletion(unittest.TestCase):
             self.fed.refresh(self.fed.config["out"][self.site])
         self.post(files, 503, url="/api/files")
         self.post(dict(op="open"), url="/api/files")
+        self.assertFalse(self.remote.db._all("SELECT * FROM recording_deletions"))
+
+    def test_media_replaced_during_pending_scan_keeps_replacement_and_sidecars(self):
+        from timeline_metadata import metadata_path
+        self.start()
+        command = self.confirm("purge")
+
+        def external_replacement(*_):
+            self.clip.write_bytes(b"replacement")
+            return False
+
+        with patch("akealens.recordings._has_pending_source", side_effect=external_replacement):
+            self.post(command, 409)
+        self.assertEqual(self.clip.read_bytes(), b"replacement")
+        self.assertTrue(metadata_path(self.clip).is_file())
         self.assertFalse(self.remote.db._all("SELECT * FROM recording_deletions"))

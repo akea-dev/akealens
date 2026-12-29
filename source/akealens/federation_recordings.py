@@ -236,7 +236,7 @@ class RemoteRecordings:
 
     def view(self, site, camera_id, day, name):
         raw = request.get_json(silent=True)
-        if not isinstance(raw, dict):
+        if not isinstance(raw, dict) or type(raw.get("status", False)) is not bool:
             abort(400)
         return self.perform(site, camera_id, day, name, raw)
 
