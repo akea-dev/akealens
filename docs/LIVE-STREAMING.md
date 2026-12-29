@@ -66,14 +66,14 @@ For [#98](https://github.com/akea-dev/akealens/issues/98), run the default deskt
 
 An additional isolated Linux run used two signed-in Chromium viewers, go2rtc 1.11.0, synthetic H.264/PCMA RTSP at 15 fps (640×360 recording and 320×180 viewing), and FFmpeg stream copy to MOV. The test rotated the feed registration twice, held the HLS manifest in a test player and accelerated LAN probes. WebRTC returned 409, 409, then 200. Over the next 15.5 seconds the two peers decoded 231 and 226 more frames. Ten failed HD registrations reused the advancing SD playlist. Two RTSP connections remained, including recording. The 24.54-second recording decoded with a maximum video DTS interval of 72 ms. This test simulated the source changes and timeout. It did not measure phone handover or physical talkback.
 
-An isolated two-viewer handover check on the development branch used the same synthetic profiles, Chromium at 375 × 800, a second desktop viewer, go2rtc, coturn 4.19.2 and a PCMA test receiver. The test switched trusted ingress metadata and immediately requested a timeline refresh. ICE statistics verified direct and relay paths. The following times exclude the wait for a scheduled poll.
+An isolated two-viewer handover check at `c19cf9c` used the same synthetic profiles, Chromium 160 at 375 × 800, a second desktop viewer, go2rtc 1.11.0, coturn 4.19.2 and a PCMA test receiver. The test switched trusted ingress metadata and immediately requested a timeline refresh. ICE statistics verified direct and relay paths. The following times exclude the wait for a scheduled poll.
 
 | Transition | First presented frame | Talk enabled | First 10 PCMA packets after a new tap |
 | --- | ---: | ---: | ---: |
-| Direct to TURN/UDP | 1,056 ms | 1,212 ms | 1,655 ms |
-| TURN/UDP to direct | 618 ms | 793 ms | 1,668 ms |
+| Direct to TURN/UDP | 1,076 ms | 1,200 ms | 1,666 ms |
+| TURN/UDP to direct | 619 ms | 788 ms | 1,655 ms |
 
-Each new peer remained connected for another 15.5 seconds. The unchanged viewer decoded 561 additional frames during the run. Two camera RTSP connections remained, including the recorder. The 40.27-second MOV decoded through 605 video packets with a maximum DTS interval of 72 ms. This single run establishes initial packet delivery to a synthetic receiver. Phone mobility, mobile-network delay, sustained speaker output and audible speech still need field testing.
+Each new peer remained connected for another 15.5 seconds. The unchanged viewer decoded 562 additional frames during the run. Two camera RTSP connections remained, including the recorder. The 40.21-second MOV decoded through 604 video packets with a maximum DTS interval of 73 ms. This single run establishes initial packet delivery to a synthetic receiver. Phone mobility, mobile-network delay, sustained speaker output and audible speech still need field testing.
 
 With production response headers and a simulated audible autoplay denial in this Chromium check, **Enable audio** had no clickable area at both 375×800 and 1280×800. Focusing the button and pressing Enter restored sound. The separate [maintenance issue #95](https://github.com/akea-dev/akealens/issues/95) tracks this limitation. The normal media controls may still be available.
 
