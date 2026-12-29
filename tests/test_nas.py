@@ -727,7 +727,7 @@ class NetworkStorage(unittest.TestCase):
                 form = page.locator('#nas-form')
                 expect(form.locator('[name=host]')).to_be_hidden()
                 option = form.locator('[name=overflow]')
-                help_text = form.locator('#nas-overflow-help')
+                help_text = form.locator('[data-help-key=nas_overflow]')
                 for lang in (*[code for code in fixture.LANGUAGES if code != 'en'], 'en'):
                     self.db.save_preferences(self.admin_id, language=lang)
                     page.reload()
@@ -741,7 +741,11 @@ class NetworkStorage(unittest.TestCase):
                             continue
                         label = catalog['nas_overflow_' + mode]
                         expect(form.get_by_role('checkbox', name=label, exact=True)).to_be_visible()
-                        expect(help_text.locator('span:visible')).to_have_text(catalog['nas_overflow_' + mode + '_help'])
+                        self.assertNotIn(catalog['nas_overflow_' + mode + '_help'], form.inner_text())
+                        help_text.click()
+                        expect(page.locator('#setting-help-text')).to_have_text(catalog['nas_overflow_' + mode + '_help'])
+                        expect(page.locator('#setting-help-title')).to_have_text(label)
+                        page.keyboard.press('Escape')
                         if mode == 'backup' and not option.is_checked():
                             option.check()
                         expect(option).to_be_checked()

@@ -587,6 +587,11 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .setting-help-dialog-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px}
 .setting-help-dialog-heading h2{font-size:1.13rem;line-height:1.4;margin:5px 0 0;overflow-wrap:anywhere;color:var(--ink)}
 .setting-help-close{display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;background:transparent;border:1px solid var(--line);color:var(--ink);border-radius:8px;font-size:24px;line-height:1;cursor:pointer}
+@media (max-width:350px) {
+    [data-section-tabs] > a.btn { font-size:.8125rem; padding-inline:.25rem; }
+    .setting-help-dialog-heading { gap:.5rem; }
+    .setting-help-dialog-heading h2 { font-size:1rem; }
+}
 #setting-help-text{font-size:1rem;line-height:1.65;white-space:pre-line;overflow-wrap:anywhere;margin:0 0 16px}
 .setting-help-done{float:right;margin:0;min-height:44px}
 @media(pointer:coarse){.setting-help-trigger{flex-basis:44px;width:44px;height:44px}}
@@ -904,7 +909,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 #app-logs.expanded #log-text { max-height: 75vh; }
 #app-logs .form-control { width: auto; max-width: 100%; }
 #app-logs .settings-actions { flex-wrap: wrap; }
-.settings-field [data-impact][hidden], [data-continuous-hint][hidden], [data-motion-hint][hidden] { display: none; }
+.settings-field #clip-count[hidden], [data-continuous-hint][hidden], [data-motion-hint][hidden] { display: none; }
 
 .settings-actions .btn { white-space: normal; overflow-wrap: anywhere; }
 

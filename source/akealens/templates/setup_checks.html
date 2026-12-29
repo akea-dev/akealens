@@ -165,7 +165,8 @@
     </summary>
     <div class="setup-disclosure-body">
       {% if turn_available %}
-      <p class="text-muted">{{ t('turn_check_note') }}</p>
+      {% from 'setting_help.html' import info as turn_info with context %}
+      {{ turn_info('turn_check', 'TURN', t('turn_check_note')) }}
       {% endif %}
       {% if turn_busy %}<p class="alert alert-danger" role="alert">{{ t('turn_busy') }}</p>{% endif %}
       <ul class="check-list">
@@ -191,7 +192,8 @@
                 <form method="post" action="{{ url_for('setup_turn_external', _anchor='remote-access') }}">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <input type="hidden" name="revision" value="{{ turn_revision }}">
-                  <p class="text-muted">{{ t('turn_manual_help') }}</p>
+                  {% from 'setting_help.html' import info as turn_info with context %}
+                  {{ turn_info('turn_manual', t('turn_manual_action'), t('turn_manual_help')) }}
                   <label class="check-confirm"><input type="checkbox" name="external" value="yes"> {{ t('turn_manual_confirm') }}</label>
                   <fieldset class="check-media">
                     <legend>{{ t('turn_manual_select') }}</legend>

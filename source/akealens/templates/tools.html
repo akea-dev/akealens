@@ -10,7 +10,7 @@
     <div class="settings-field" {% if key=='rec_enabled' %}id="recorder-diagnostics" data-enabled="{{ incidents.enabled|int }}"{% elif key=='integrity_enabled' %}id="integrity-monitoring-note"{% endif %}>
       {{ checkbox(key, checked) }}
       <small class="text-muted settings-hint">{{ t('default') }}: {{ t('Aktiv' if default_value else 'Deaktiviert') }}</small>
-      {% if key=='integrity_enabled' and not checked %}<small class="settings-hint">{{ t('integrity_enable') }} · {{ t('integrity_unmonitored') }} · {{ t('ui_integrity_paused_help') }}</small>{% endif %}
+      {% if key=='integrity_enabled' and not checked %}<small class="settings-hint">{{ t('integrity_unmonitored') }}</small>{% endif %}
     </div>
     {% endfor %}
   {% endcall %}

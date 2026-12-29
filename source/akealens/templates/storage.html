@@ -12,9 +12,10 @@
   {% if editing %}
   {% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}
   <section class="settings-page" id="local-policy">
-    <h2 class="h5">{{ t('shared_retention') }}</h2>
-    <p>{{ t('storage_thresholds') }}</p>
-    <p>{{ t('storage_total_age') }}</p>
+    {% from 'setting_help.html' import info with context %}
+    <h2 class="h5">{{ t('shared_retention') }}
+      {{ info('retention_policy', t('shared_retention'), t('storage_thresholds'), extra=t('storage_total_age')) }}
+    </h2>
     {% include 'partials/settings_form.html' %}
   </section>
   {% with edit_nas=true %}{% include 'network.html' %}{% endwith %}

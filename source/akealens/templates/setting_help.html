@@ -1,6 +1,6 @@
 {# Shared setting help. Keep buttons outside labels so they never toggle form inputs. #}
-{% macro info(key, label, help_text=none) -%}
-<button type="button" class="setting-help-trigger" data-help-key="{{ key }}" data-help-title="{{ label }}" data-help-text="{{ help_text or t('help_'+key) }}" aria-label="{{ t('help_for', field=label) }}" aria-haspopup="dialog" aria-controls="setting-help-dialog"><span aria-hidden="true">?</span></button>
+{% macro info(key, label, help_text=none, extra=none) -%}
+<button type="button" class="setting-help-trigger" data-help-key="{{ key }}" data-help-title="{{ label }}" data-help-text="{{ help_text or t('help_'+key) }}" {% if extra %}data-help-extra="{{ extra }}" {% endif %}aria-label="{{ t('help_for', field=label) }}" aria-haspopup="dialog" aria-controls="setting-help-dialog"><span aria-hidden="true">?</span></button>
 {%- endmacro %}
 
 {% macro category_card(category, load_error) %}
@@ -13,20 +13,20 @@
       </fieldset>
       {% if category == 'settings_category_remote' %}
       <div class="settings-category-details">
-        <h4 class="settings-detail-heading">TURN</h4><p>{{ t('turn_configured' if turn_configured else 'turn_not_configured') }}</p>{% if turn_host %}<p><code>{{ turn_host }}</code></p>{% endif %}<p class="text-muted">{{ t('turn_proxy_note') }}</p>
+        <h4 class="settings-detail-heading">TURN {{ info('turn_proxy', 'TURN', t('turn_proxy_note')) }}</h4><p>{{ t('turn_configured' if turn_configured else 'turn_not_configured') }}</p>{% if turn_host %}<p><code>{{ turn_host }}</code></p>{% endif %}
       </div>
       {% endif %}
     </details>
 {% endmacro %}
 
-{% macro checkbox(key, checked, disabled=false) %}
-        <div class="setting-help-row"><label class="settings-check settings-label"><input type="checkbox" id="{{ key }}" name="{{ key }}" value="1" {% if disabled %}disabled{% endif %}{% if checked %}checked{% endif %}> {{ t('setting_'+key) }}</label>{{ info(key, t('setting_'+key)) }}</div>
+{% macro checkbox(key, checked, disabled=false, extra=none) %}
+        <div class="setting-help-row"><label class="settings-check settings-label"><input type="checkbox" id="{{ key }}" name="{{ key }}" value="1" {% if disabled %}disabled{% endif %}{% if checked %}checked{% endif %}> {{ t('setting_'+key) }}</label>{{ info(key, t('setting_'+key), extra=extra) }}</div>
 {% endmacro %}
 
 {% macro save_actions(load_error) %}
     <div class="card app-card settings-save-card">
       <fieldset {% if load_error %}disabled{% endif %}>
-      <div class="settings-actions"><button class="btn btn-primary" name="action" value="save" type="submit">{{ t('Einstellungen speichern') }}</button><button class="btn btn-neutral" name="action" value="reset" type="submit" formnovalidate>{{ t('settings_reset') }}</button>{{ info('settings_reset', t('settings_reset')) }}</div>
+      <div class="settings-actions"><button class="btn btn-primary" name="action" value="save" type="submit">{{ t('Einstellungen speichern') }}</button><button class="btn btn-neutral" name="action" value="reset" type="submit" formnovalidate>{{ t('settings_reset') }}</button>{{ info('settings_reset', t('settings_reset'), extra=t('settings_scope')) }}</div>
       </fieldset>
     </div>
 {% endmacro %}

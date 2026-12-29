@@ -1,4 +1,13 @@
 {% from 'setting_help.html' import info, category_card, checkbox, save_actions with context %}
+  {% set details = {
+        'ram_buffer_enabled': t('hint_ram_buffer_mib'),
+        'go2rtc_enabled': t('settings_hls_only'),
+        'motion_sync_enabled': t('hint_motion_sync_enabled'),
+        'turn_enabled': t('hint_turn_enabled'),
+        'turn_tls_enabled': t('hint_turn_tls_enabled'),
+        'daily_export_enabled': t('export_load'),
+        'max_clip_seconds': t('settings_clip_target') ~ '\n' ~ t('impact_rotate')
+      } %}
   <form method="post" action="{{ url_for('settings_save') }}" class="settings-form">
     {% if group=='advanced' %}<input type="hidden" data-saved-export value="{{ values.daily_export_enabled|int }}">{% endif %}
     <script defer src="{{ url_for('static', filename='settings-intent.js') }}"></script>
@@ -11,9 +20,14 @@
         <p>{{ t('settings_dormant') }} · <a href="{{ url_for('settings_page', _anchor='settings_category_export') }}">{{ t('setting_daily_export_enabled') }}</a></p>
       {% endif %}
       {% for field in fields|selectattr('category','equalto',category) %}
+      {% set extra = details.get(field.key, '') %}
+      {% if field.kind in ('int','float') %}
+        {% set limits = t('setting_range') ~ ' ' ~ field.low ~ '–' ~ field.high ~ ' · ' ~ t('setting_step') ~ ' ' ~ ('0.001' if field.kind=='float' else 1) %}
+        {% set extra = [extra, limits]|select|join('\n') %}
+      {% elif field.kind=='ip' %}{% set extra=t('private_ip_format') %}{% endif %}
       <div class="settings-field" data-option="{{ field.key }}">
         {% if field.kind == 'events' %}
-        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ t('setting_'+field.key) }}</label>{{ info(field.key, t('setting_'+field.key)) }}</div>
+        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ t('setting_'+field.key) }}</label>{{ info(field.key, t('setting_'+field.key), extra=extra) }}</div>
         <select class="form-control" id="{{ field.key }}" name="{{ field.key }}">
           <option value="IsMotion" {% if values[field.key] == 'IsMotion' %}selected{% endif %}>{{ t('recording_policy_all_motion') }}</option>
           <option value="IsPeople" {% if values[field.key] == 'IsPeople' %}selected{% endif %}>{{ t('recording_policy_people_only') }}</option>
@@ -35,50 +49,30 @@
         {% elif field.kind == 'bool' %}
         {% if field.key == 'ping_history' %}<input type="hidden" name="ping_present" value="1">{% endif %}
         {% if field.key == 'turn_tls_enabled' %}
-        {{ checkbox(field.key, values[field.key] and separate_turn_host, not separate_turn_host) }}
-        <small class="settings-hint">{{ turn_host if separate_turn_host else t('hint_turn_tls_enabled') }}</small>
+        {{ checkbox(field.key, values[field.key] and separate_turn_host, not separate_turn_host, extra=extra) }}
         {% else %}
-        {{ checkbox(field.key, values[field.key]) }}
+        {{ checkbox(field.key, values[field.key], extra=extra) }}
         {% endif %}
         {% else %}
-        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ t('setting_'+field.key) }}</label>{{ info(field.key, t('setting_'+field.key)) }}</div>
+        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ t('setting_'+field.key) }}</label>{{ info(field.key, t('setting_'+field.key), extra=extra) }}</div>
         <input class="form-control" {% if field.kind!='ip' %}required{% endif %} id="{{ field.key }}" name="{{ field.key }}" value="{{ values[field.key] }}" {% if field.kind == 'ip' %}type="text" inputmode="decimal" maxlength="15"{% else %}type="number" min="{{ field.low }}" max="{{ field.high }}" step="{{ '0.001' if field.kind=='float' else '1' }}"{% endif %}>
         {% endif %}
         {% if field.key == 'max_clip_seconds' %}
-        <small class="settings-hint">{{ t('settings_clip_target') }}</small>
-        <small class="settings-hint" id="clip-count" role="status"></small>
+        <small class="settings-hint" id="clip-count" role="status" hidden
+               data-range="{{ t('setting_range') }}" data-note="{{ t('settings_clip_target') }}&#10;{{ t('impact_rotate') }}"></small>
         <button type="button" id="clip-suggest" class="btn btn-neutral btn-sm" hidden></button>
         {% endif %}
         <small class="text-muted settings-hint">{{ t('default') }}: {% if field.key == 'native_audio' %}{{ 'G.711' if defaults.native_audio else 'AAC' }}{% elif field.kind=='bool' %}{{ t('Aktiv' if defaults[field.key] else 'Deaktiviert') }}{% elif field.kind=='events' %}{{ t('recording_policy_continuous' if defaults[field.key] == 'Continuous' else 'recording_policy_people_only' if defaults[field.key] == 'IsPeople' else 'recording_policy_all_motion') }}{% else %}{{ defaults[field.key] if defaults[field.key] != '' else '–' }}{% endif %}
-          {% if field.kind in ('int','float') %}
-            · {{ t('setting_range') }} <span id="range-{{ field.key }}">{{ field.low }}–{{ field.high }} · {{ t('setting_step') }} {{ '0.001' if field.kind=='float' else 1 }}</span>
-          {% elif field.kind=='ip' %} · {{ t('private_ip_format') }}
-          {% endif %}
         </small>
-        {% if field.key == 'ram_buffer_enabled' %}
-          <small class="settings-hint">{{ t('hint_ram_buffer_mib') }}</small>
-          {% if buffer %}
+        {% if field.key == 'ram_buffer_enabled' and buffer %}
           <p class="settings-hint">{{ t('settings_current') }} · {{ (buffer.effective / 1048576)|round(1) }} MiB
-            {% if buffer.reason %} · {{ t('capacity_buffer_reason_' ~ buffer.reason) }}{% endif %}
-            · {{ t('capacity_buffer_fallbacks') }} {{ buffer.fallbacks }}</p>
-          {% endif %}
-        {% elif field.key == 'go2rtc_enabled' %}
-          <small class="settings-hint">{{ t('settings_hls_only') }}</small>
-        {% elif field.key == 'motion_sync_enabled' %}
-          <small class="settings-hint">{{ t('hint_motion_sync_enabled') }}</small>
-        {% elif field.key == 'turn_enabled' %}
-          <small class="settings-hint">{{ t('hint_turn_enabled') }} · {{ t('hint_turn_tls_enabled') }}</small>
-        {% elif field.key == 'daily_export_enabled' %}
-          <a href="{{ url_for('settings_page', tab='advanced', _anchor='settings_category_export') }}">{{ t('setting_max_export_hours') }} · {{ t('setting_daily_export_retention_minutes') }}</a>
-        {% endif %}
-        {% if field.key != 'motion_events' %}
-        <small hidden class="settings-hint" data-impact>{{ t('impact_event' if field.key in ('motion_pre_seconds','motion_post_seconds','motion_state_timeout') else 'impact_rotate' if field.key=='max_clip_seconds' else 'export_load' if field.key=='daily_export_enabled' else 'hint_'+field.key) }}</small>
+          {% if buffer.reason %} · {{ t('capacity_buffer_reason_' ~ buffer.reason) }}{% endif %}
+          · {{ t('capacity_buffer_fallbacks') }} {{ buffer.fallbacks }}</p>
         {% endif %}
       </div>
 
       {% endfor %}
     {% endcall %}
     {% endfor %}
-    <p class="settings-hint">{{ t('settings_scope') }}</p>
     {{ save_actions(load_error) }}
   </form>

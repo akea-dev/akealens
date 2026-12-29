@@ -8,14 +8,16 @@
   document.addEventListener('click', event => {
     const trigger = event.target.closest('.setting-help-trigger');
     if (!trigger) return;
+    const text = [trigger.dataset.helpText, trigger.dataset.helpExtra].filter(Boolean).join('\n\n');
     if (typeof dialog.showModal !== 'function') {
-      window.alert(trigger.dataset.helpTitle + '\n\n' + trigger.dataset.helpText);
+      window.alert(trigger.dataset.helpTitle + '\n\n' + text);
       return;
     }
     opener = trigger;
     dialog.querySelector('#setting-help-title').textContent = trigger.dataset.helpTitle;
-    dialog.querySelector('#setting-help-text').textContent = trigger.dataset.helpText;
+    dialog.querySelector('#setting-help-text').textContent = text;
     if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
     dialog.querySelector('.setting-help-close').focus();
   });
   dialog.querySelector('.setting-help-close').addEventListener('click', close);
@@ -26,7 +28,9 @@
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();
   });
   dialog.addEventListener('close', () => {
-    if (opener && opener.isConnected) opener.focus();
+    // A queued close must not steal focus from another field or a newly opened dialog.
+    if (dialog.open) return;
+    if (opener?.isConnected && document.activeElement === document.body) opener.focus();
     opener = null;
   });
 })();
