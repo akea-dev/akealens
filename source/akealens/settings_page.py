@@ -13,9 +13,11 @@ def register(app):
     state = app.extensions['akealens']
     settings, db = state['settings'], state['db']
 
-    def stale(token):
-        # Pre-upgrade clients have no revision and may submit partial updates.
-        return 'revision' in request.form and request.form['revision'] != token
+    def stale(token, reset):
+        # Only a reset implicitly addresses fields absent from the payload.
+        # A legacy partial save can still update its explicitly supplied fields.
+        submitted = request.form.getlist('revision')
+        return (reset or bool(submitted)) and submitted != [token]
 
     @app.get('/settings')
     @app.admin_required
@@ -95,8 +97,8 @@ def register(app):
                     current = settings.snapshot()
                     previous = dict(settings.overrides)
                     integrity = state['integrity']
-                    if stale(revision(app.secret_key, 'tools', current, previous, integrity.enabled)):
-                        flash('impact_stale', 'danger')
+                    if stale(revision(app.secret_key, 'tools', current, previous, integrity.enabled), reset):
+                        flash('settings_reset_stale' if reset else 'impact_stale', 'danger')
                         return redirect(url_for('setup_checks', tab='tools'), 303)
                     updated, _ = proposal(request.form, fields, current, previous, reset)
                     enabled = integrity.enabled
@@ -231,8 +233,8 @@ def register(app):
             current = settings.snapshot()
             overrides = dict(settings.overrides)
             original = revision(app.secret_key, group, current, overrides)
-        if stale(original):
-            flash('impact_stale', 'danger')
+        if stale(original, action == 'reset'):
+            flash('settings_reset_stale' if action == 'reset' else 'impact_stale', 'danger')
             return redirect(target)
         try:
             overrides, payload = proposal(request.form, fields, current, overrides, action == 'reset')

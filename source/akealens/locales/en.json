@@ -1324,6 +1324,7 @@
   "impact_cpu": "The next HLS stream will use more CPU.",
   "impact_remote": "Remote live view and talk may become unavailable.",
   "impact_same": "No changes.",
+  "settings_reset_stale": "Nothing was reset. Review the current fields on this page before resetting again.",
   "impact_stale": "The review has changed or expired. Check again before saving.",
   "impact_review": "Review changes",
   "impact_used": "Archive usage",

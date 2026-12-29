@@ -747,6 +747,10 @@ class AdminOverview(unittest.TestCase):
             self.assertIs(settings.snapshot(), saved)
             estimate.assert_not_called()
 
+    def reset_revision(self, group='tools'):
+        url = '/diagnostics?tab=tools' if group == 'tools' else '/settings?tab=' + group
+        return re.search('name="revision" value="([^"]+)"', self.admin.get(url).text)[1]
+
     def test_diagnostic_partial_edit(self):
         settings = self.state['settings']
         form = dict(csrf_token='test', action='save')
@@ -760,7 +764,7 @@ class AdminOverview(unittest.TestCase):
             self.admin.post('/diagnostics/options', data=dict(form, integrity_enabled='0', rec_enabled='0'))
         self.assertTrue(settings.rec_enabled)
         self.assertTrue(self.state['incidents'].enabled)
-        self.admin.post('/diagnostics/options', data=dict(form, action='reset'))
+        self.admin.post('/diagnostics/options', data=dict(form, action='reset', revision=self.reset_revision()))
         self.assertFalse(settings.rec_enabled)
         self.assertFalse(self.state['integrity'].enabled)
 
@@ -792,7 +796,7 @@ class AdminOverview(unittest.TestCase):
             self.assertFalse(saved.log_keep)
             self.assertEqual((history.mode, history.rows.maxlen), (2, 2500))
         self.admin.post(url, data=form)
-        self.assertEqual(self.admin.post(url, data=dict(csrf_token='test',action='reset')).status_code, 303)
+        self.assertEqual(self.admin.post(url, data=dict(csrf_token='test',action='reset',revision=self.reset_revision())).status_code, 303)
         self.assertFalse(self.state['integrity'].enabled)
         self.assertEqual(settings.overrides, {'motion_state_timeout':360})
         self.assertEqual((history.mode, history.rows.maxlen), (0, 5000))
@@ -817,7 +821,7 @@ class AdminOverview(unittest.TestCase):
             self.assertIn('no-store',response.headers['Cache-Control'])
             self.assertEqual(self.viewer.get('/diagnostics/logs?txt=1').status_code,403)
         finally:
-            self.admin.post(url,data=dict(csrf_token='test',action='logs',reset='1'))
+            self.admin.post(url,data=dict(csrf_token='test',action='logs',reset='1',revision=self.reset_revision()))
 
     def test_console_matches_export_and_never_shows_raw_topic(self):
         from akealens.application_log import history
@@ -1059,7 +1063,7 @@ class AdminOverview(unittest.TestCase):
             form[key]='-1'
             self.assertEqual(self.admin.post('/settings',data=form).status_code,302)
             self.assertEqual(settings.snapshot()[key],changed)
-            submit({'csrf_token':'test','tab':group,'action':'reset'})
+            submit({'csrf_token':'test','tab':group,'action':'reset','revision':self.reset_revision(group)})
             self.assertEqual(settings.snapshot()[key],settings.defaults[key])
 
     def test_setup_order_and_benchmark_access(self):

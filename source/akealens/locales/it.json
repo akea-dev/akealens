@@ -1324,6 +1324,7 @@
   "impact_cpu": "Il prossimo flusso HLS userà più CPU.",
   "impact_remote": "Diretta e interfono da remoto potrebbero non essere disponibili.",
   "impact_same": "Nessuna modifica.",
+  "settings_reset_stale": "Nessuna impostazione ripristinata. Controlla i campi attuali in questa pagina prima di riprovare.",
   "impact_stale": "Anteprima cambiata o scaduta. Verifica di nuovo.",
   "impact_review": "Verifica modifiche",
   "impact_used": "Spazio archivio",
