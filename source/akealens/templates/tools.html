@@ -9,6 +9,8 @@
   </form>
 {% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}
 <form method="post" action="{{ url_for('diagnostic_options') }}" class="settings-form">
+    <script defer src="{{ url_for('static', filename='settings-intent.js') }}"></script>
+    <input type="hidden" name="revision" value="{{ revision }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% call category_card('settings_category_monitoring', load_error) %}
     {% for key, checked, default_value in [('ping_history',ping_enabled,defaults.ping_history), ('integrity_enabled',integrity_enabled,integrity_default), ('rec_enabled',incidents.enabled,defaults.rec_enabled)] %}

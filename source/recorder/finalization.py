@@ -1,10 +1,11 @@
 """Share a small number of clip assembly slots across the app and its lab worker."""
 from contextlib import contextmanager
 import fcntl
-import os
 from pathlib import Path
 import tempfile
 import threading
+
+from akealens.capacity_metrics import cgroup, cpu_capacity
 
 
 class Busy(Exception):
@@ -30,7 +31,9 @@ def slot(shared=None):
     # One concurrent remux + verification per two CPUs. Keep headroom for
     # ingest, callbacks and playback. Each open owns an independent flock.
     root = Path(shared or directory())
-    for number in range(max(1, len(os.sched_getaffinity(0)) // 2)):
+    # Recheck visible limits at admission. A changed quota can reduce future
+    # parallelism without interrupting an assembly that already owns a lock.
+    for number in range(max(1, int(cpu_capacity(cgroup())) // 2)):
         with (root / str(number)).open('a') as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)

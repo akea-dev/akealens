@@ -5,17 +5,45 @@ window.liveMonitor=function(video,root,context){
   const now=()=>performance.now();
   let report, until=0, expiry, running=false, lastServer=-Infinity, fetching=false;
   const cameras=new Map();
+  const samples=new Set(['media','rtp','talk-rtp','server']);
+  const elapsed=()=>Math.min(300000,Math.round(now()-until+300000));
+  function trim({events,coverage}){
+    if(events.length<=360)return;
+    // Thin dense telemetry first. Keep a sample of each kind per five-second
+    // window where space allows, leaving recent detail and transitions intact.
+    const seen=new Map();
+    let firstSample=-1;
+    let index=events.findIndex(({stage,elapsedMs},i)=>{
+      if(!samples.has(stage))return false;
+      if(firstSample<0)firstSample=i;
+      if(i===events.length-1)return false;
+      const windowId=Math.floor(elapsedMs/5000);
+      if(seen.get(stage)===windowId)return true;
+      seen.set(stage,windowId);
+      return false;
+    });
+    if(index<0)index=firstSample;
+    if(index>=0)coverage.omittedSamples++;
+    else{
+      // Even a continuous error storm must fit. Preserve the initial
+      // negotiation and the most recent events, with visible sequence gaps.
+      index=12;
+      coverage.omittedEvents++;
+    }
+    events.splice(index,1);
+  }
   function record(stage,fields={}){
     if(!running||now()>=until)return;
     try{
       const {camera,...safe}=context();
       if(!cameras.has(camera))cameras.set(camera,cameras.size+1);
-      report.events.push({utc:new Date().toISOString(),elapsedMs:Math.round(now()-until+300000),
-        camera:cameras.get(camera),stage,...safe,...fields});
-      if(report.events.length>360)report.events.shift();
+      report.events.push({utc:new Date().toISOString(),elapsedMs:elapsed(),
+        camera:cameras.get(camera),stage,...safe,...fields,sequence:++report.coverage.observed});
+      trim(report);
     }catch{} // Diagnostic storage never participates in playback decisions.
   }
   function finish(){
+    if(running)report.coverage.durationMs=elapsed();
     running=false;clearTimeout(expiry);
     start.textContent=window.akealensT('live_report');
   }
@@ -39,6 +67,7 @@ window.liveMonitor=function(video,root,context){
       if(running){finish();return;}
       cameras.clear();
       report={version:root.dataset.version,build:root.dataset.build,
+        coverage:{durationMs:0,observed:0,omittedSamples:0,omittedEvents:0},
         browser:navigator.userAgent.match(/(?:Edg|Firefox|Chrome|Version)\/\d+/)?.[0]||null,events:[]};
       running=true;until=now()+300000;lastServer=-Infinity;
       expiry=setTimeout(finish,300000);save.hidden=false;
@@ -46,13 +75,14 @@ window.liveMonitor=function(video,root,context){
       record('start');
     };
     save.onclick=()=>{
+      if(running)report.coverage.durationMs=elapsed();
       const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
       const link=document.createElement('a');link.href=url;link.download='akealens-live.json';link.click();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
     };
   }
   async function server(){
-    if(!running||fetching||now()-lastServer<10000)return;
+    if(!running||now()>=until||fetching||now()-lastServer<10000)return;
     lastServer=now();fetching=true;
     const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),3000);
     try{

@@ -29,6 +29,7 @@ COPY recorder/ /app/recorder/
 COPY akealens_storage/ /app/akealens_storage/
 COPY tapo_web/ /app/tapo_web/
 COPY licenses/ /app/licenses/
+COPY requirements.txt requirements-camera.txt constraints.txt /app/
 COPY --from=notices /notices/ /app/licenses/go/
 COPY akealens_motion.py akealens_recorder.py camera_context.py camera_recovery.py camera_worker.py coverage_map.py durable_files.py event_receipt.py join_evidence.py motion_policy.py mp4_coverage.py recording_activity.py recording_buffer.py recording_stop.py recording_validation.py segment_clock.py timeline_index.py timeline_metadata.py /app/
 RUN cd /app && /opt/akealens-camera/bin/python -c "from akealens.tapo_local.client import Camera"

@@ -4,8 +4,10 @@ image=${IMAGE:-akealens:smoke}
 out=${REPORT_DIR:-"$PWD/evidence"}
 mkdir -p "$out"
 cmp LICENSE source/licenses/LICENSE
-cmp THIRD_PARTY_NOTICES.md source/licenses/THIRD_PARTY_NOTICES.md
+python3 tests/image/notices.py
 run() { docker run --rm --network none --read-only --cap-drop ALL "$image" "$@"; }
+docker run --rm -i --network none --read-only --cap-drop ALL "$image" python - --image < tests/image/notices.py
+run cat licenses/THIRD_PARTY_NOTICES.md | cmp source/licenses/THIRD_PARTY_NOTICES.md -
 docker image inspect "$image" --format '{{.Architecture}} {{.Id}} {{.Size}}' > "$out/image.txt"
 run bash -ec '
  for f in benchmark-fixture.mp4 benchmark-fixture-2k.mp4; do

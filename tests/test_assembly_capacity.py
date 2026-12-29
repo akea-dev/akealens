@@ -1,4 +1,5 @@
 import json
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import queue
@@ -13,6 +14,7 @@ from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / 'source'
 sys.path.insert(0, str(SOURCE))
+from akealens import capacity_metrics, capacity_worker
 from akealens.capacity_worker import PublicationProgress, VirtualCamera, WorkspaceBudget, coverage
 from akealens_motion import controller
 from camera_context import CameraContext
@@ -21,6 +23,74 @@ from recording_activity import RecordingActivity
 
 
 class AssemblyCapacity(unittest.TestCase):
+    def test_quota_controls_metrics_admission_and_actual_launch_waits(self):
+        from unittest.mock import Mock
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # Read real files from a synthetic hierarchy. Only the kernel sources
+        # are substituted, including the visible parent of this container.
+        self.enterContext(patch.object(capacity_metrics, 'SYS', root))
+        self.enterContext(patch.object(capacity_metrics, 'PROC', root))
+        (root / 'self').mkdir()
+        (root / 'self/cgroup').write_text('0::/group/task\n')
+        group = root / 'fs/cgroup/group/task'
+        group.mkdir(parents=True)
+        (group / 'cpu.stat').write_text('usage_usec 0\n')
+        (group / 'cpu.max').write_text('max 100000\n')
+        (group.parent / 'cpu.max').write_text('200000 100000\n')
+        self.enterContext(patch('os.sched_getaffinity', return_value=range(8)))
+        result = root / 'result.json'
+        result.write_text(json.dumps(dict(schema=1, real=0, profile='quick', stages=[])))
+        config = dict(result=str(result), source=str(root), archive=str(root), ram=str(root),
+                      ram_enabled=False, ram_mib=16, probe_web=False, parent=os.getpid(), rotation=120,
+                      reference=dict(mode='IsMotion', pre=0, post=5, audio='aac'),
+                      segment=5, reserve=1.75, deadline=time.monotonic() + 600)
+        observed = []
+
+        def stage(run, cfg, metrics, path, archive, budget, cameras, *args):
+            observed.append(metrics.sample()['effective_cores'])
+            return dict(real=0, simulated=len(cameras), complete=True, metrics={})
+
+        with patch.object(capacity_worker, 'wait') as wait, \
+                patch.object(capacity_worker, 'rtsp_server', return_value=(Mock(poll=lambda: None), 1234)), \
+                patch.object(capacity_worker, 'SegmentReceiver'), patch.object(capacity_worker, 'VirtualCamera'), \
+                patch.object(capacity_worker, 'run_stage', side_effect=stage), patch.object(capacity_worker, 'unload'):
+            self.assertEqual(capacity_worker.execute(config)['status'], 'completed')
+        self.assertEqual(observed, [2, 2])
+        self.assertEqual([call.args[0] for call in wait.call_args_list if call.args[0]], [.5] * 4)
+        with finalization.slot(root), self.assertRaises(finalization.Busy):
+            with finalization.slot(root):
+                self.fail('second assembly admitted under a two-CPU quota')
+
+    def test_effective_fractional_affinity_unlimited_and_unknown_limits(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(capacity_metrics, 'SYS', root))
+        self.enterContext(patch.object(capacity_metrics, 'PROC', root))
+        group = root / 'fs/cgroup'
+        group.mkdir(parents=True)
+        maximum = group / 'cpu.max'
+        for cpus, limit, expected, slots in [
+            (8, '200000 100000', 2, 1), (8, '50000 100000', .5, 1),
+            (8, '390000 100000', 3.9, 1), (8, '430000 100000', 4.3, 2),
+            (4, 'max 100000', 4, 2), (4, None, 4, 2), (2, '600000 100000', 2, 1),
+            (6, '100 0', 6, 3), (1, 'bad', 1, 1)
+        ]:
+            with self.subTest(cpus=cpus, limit=limit), patch('os.sched_getaffinity', return_value=range(cpus)), \
+                    ExitStack() as stack:
+                if limit is None:
+                    maximum.unlink()
+                else:
+                    maximum.write_text(limit)
+                self.assertEqual(capacity_metrics.cpu_capacity(capacity_metrics.cgroup()), expected)
+                for _ in range(slots):
+                    stack.enter_context(finalization.slot(root))
+                with self.assertRaises(finalization.Busy):
+                    stack.enter_context(finalization.slot(root))
+        with patch('os.sched_getaffinity', side_effect=OSError), patch('os.cpu_count', return_value=None):
+            self.assertEqual(capacity_metrics.cpu_capacity(group), 1)
+            with finalization.slot(root):
+                pass
+
     def test_disk_limit_tracks_free_space_without_double_charging_or_counting_tmpfs(self):
         mib = 1024**2
         with tempfile.TemporaryDirectory() as root:
@@ -53,11 +123,32 @@ class AssemblyCapacity(unittest.TestCase):
             self.assertEqual(budget.report()['archive']['limit_mib'], 100)
             self.assertEqual(budget.report()['recorder']['limit_mib'], 3976)
 
+    def test_legacy_combined_controller_with_unlimited_child(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(capacity_metrics, 'SYS', root))
+        self.enterContext(patch.object(capacity_metrics, 'PROC', root))
+        self.enterContext(patch('os.sched_getaffinity', return_value=range(6)))
+        (root / 'self').mkdir()
+        (root / 'self/cgroup').write_text('5:cpu,cpuacct:/group/task\n')
+        group = root / 'fs/cgroup/cpu,cpuacct/group/task'
+        group.mkdir(parents=True)
+        for folder, quota in [(group, -1), (group.parent, 150000)]:
+            (folder / 'cpu.cfs_quota_us').write_text(str(quota))
+            (folder / 'cpu.cfs_period_us').write_text('100000')
+        self.assertEqual(capacity_metrics.cpu_capacity(capacity_metrics.cgroup()), 1.5)
+        with finalization.slot(root), self.assertRaises(finalization.Busy):
+            with finalization.slot(root):
+                self.fail('second assembly admitted under a fractional quota')
+
     def test_capacity_child_competes_with_the_real_process_and_releases_on_exit(self):
-        with tempfile.TemporaryDirectory() as root, patch('os.sched_getaffinity', return_value=range(4)):
+        with tempfile.TemporaryDirectory() as root, patch('os.sched_getaffinity', return_value=range(4)), \
+                patch.object(capacity_metrics, 'SYS', Path(root)):
             code = """
 from recorder import finalization
 import os, sys
+from akealens import capacity_metrics
+from pathlib import Path
+capacity_metrics.SYS = Path(sys.argv[1])
 os.sched_getaffinity = lambda _: range(4)
 try:
     with finalization.slot(sys.argv[1]):

@@ -1,5 +1,4 @@
 """Limited ONVIF pan/tilt. All service calls stay on the validated camera address."""
-import dataclasses
 import re
 import time
 from urllib.parse import urlsplit
@@ -55,8 +54,6 @@ def discover(ctx, call):
 
 def move_camera(ctx, direction, call=soap, sleep=time.sleep):
     x, y = DIRECTIONS[direction]
-    # Existing SOAP implementation inserts username into XML without escaping.
-    ctx = dataclasses.replace(ctx, user=escape(ctx.user))
     service, token, relative = discover(ctx, call)
     profile = f'<ProfileToken>{token}</ProfileToken>'
     ns = f'xmlns="{PTZ}" xmlns:tt="{SCHEMA}"'
