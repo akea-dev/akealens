@@ -140,7 +140,7 @@
         <div id="nvr-detections" hidden>
           <div id="nvr-activity-view" role="group" aria-label="{{ t('activity_title') }}">
             {% for key in ('all', 'recordings', 'detections') %}
-            <button class="btn btn-sm btn-neutral" type="button" value="{{ key }}">{{ t('timeline_detections' if key=='detections' else 'activity_' ~ key) }}</button>
+            <button class="btn btn-sm btn-neutral" type="button" value="{{ key }}">{{ t('timeline_detections' if key=='detections' else 'activity_all' if key=='all' else 'activity_recordings') }}</button>
             {% endfor %}
           </div>
           <div class="nvr-button-group nvr-activity-kinds">
