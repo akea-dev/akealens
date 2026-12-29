@@ -328,6 +328,8 @@
   "capacity_advice_recording": "Revisa los errores de segmento y la cola de grabación.",
   "setting_ram_buffer_enabled": "Activar búfer en RAM",
   "hint_ram_buffer_enabled": "Reduce las escrituras entre eventos de movimiento.",
+  "buffer_live_spill": "Escrituras temporales de cámaras reales",
+  "buffer_simulated_spill": "Escrituras temporales de cámaras simuladas",
   "buffer_spill": "Escrituras temporales en disco",
   "buffer_transitions": "Cambios de modo del búfer",
   "buffer_overall": "Uso máximo de RAM total",

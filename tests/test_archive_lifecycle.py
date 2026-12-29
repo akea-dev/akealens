@@ -109,6 +109,36 @@ class ArchiveLifecycle(unittest.TestCase):
         self.assertFalse(self.archive.exists())
         self.assertIsNone(self.db.camera_by_id(self.cid))
 
+    def test_only_committed_deletion_releases_named_and_anonymous_segments(self):
+        from akealens.supervisor import Supervisor
+        from camera_context import CameraContext
+        from recording_buffer import MemoryBudget, SegmentSpool
+        from types import SimpleNamespace
+        ctx = CameraContext('camera', 'localhost', data_dir=self.work)
+        ctx.ensure_dirs()
+        ram = self.root / 'ram'
+        ram.mkdir()
+        budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=True), ram,
+                              mounted=lambda _: True, constraints=lambda: [('linux', 2**30, 2**29)])
+        spool = SegmentSpool(ctx, budget)
+        spool.receive('20261212_110000Z.mp4', [bytes(4096)])
+        with patch.object(spool, '_file', side_effect=OSError('no inodes')):
+            spool.receive('20261212_110010Z.mp4', [bytes(225280)])
+        anon = next(iter(spool.anonymous.values()))[0]
+        spool.close()
+        supervisor = Mock(buffer_budget=budget)
+        supervisor.forget_deleted_buffer.side_effect = lambda p: Supervisor.forget_deleted_buffer(supervisor, p)
+        with patch.object(self.db, 'delete_camera', return_value=False), self.assertRaises(OSError):
+            self.delete(supervisor)
+        self.assertEqual(budget.used, 229376)
+        self.assertFalse(anon.stream.closed)
+        self.assertTrue(spool.ram_dir.is_dir())
+        self.delete(supervisor)
+        self.assertEqual(budget.used, 0)
+        self.assertTrue(anon.stream.closed)
+        self.assertFalse(spool.ram_dir.exists())
+        self.assertFalse(budget.owners or budget.anonymous)
+
     def test_interrupted_staged_deletion(self):
         other = self.archive.with_name('camera-999')
         other.mkdir()

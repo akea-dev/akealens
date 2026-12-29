@@ -191,12 +191,29 @@ class SegmentDirectory:
 
 
 class SegmentSpool:
+    @staticmethod
+    def owner_key(buffer_dir):
+        return hashlib.sha256(os.fsencode(buffer_dir.resolve())).hexdigest()
+
+    @classmethod
+    def forget_deleted(cls, budget, buffer_dir):
+        """Final removal only, after the worker stopped and DB deletion committed."""
+        key = cls.owner_key(buffer_dir)
+        budget.unregister(key)
+        folder = budget.path / key
+        if not budget.mounted(budget.path) or folder.is_symlink() or not folder.is_dir():
+            return
+        for path in folder.iterdir():
+            if FILE_RE.fullmatch(path.name) or path.match(".incoming-*.part"):
+                path.unlink(missing_ok=True)
+        folder.rmdir()
+
     def __init__(self, ctx, budget):
         self.ctx = ctx
         self.diagnostics: Stream | None = None
         self.budget = budget
         self.token = secrets.token_hex(24)
-        key = hashlib.sha256(os.fsencode(ctx.buffer_dir.resolve())).hexdigest()
+        key = self.owner_key(ctx.buffer_dir)
         self.ram_dir = budget.path / key
         self.owner = key
         self.lock = threading.RLock()
@@ -294,6 +311,15 @@ class SegmentSpool:
             return "allocation_failed", stream, reserved
         return None, other, reserved
 
+    def _target(self, reason):
+        # Report the open segment, including a prefix currently moving to disk.
+        with self.lock:
+            if reason and reason != "disabled" and self.mode != "disk":
+                self.observe("fallback")
+            self.budget.transition(self.reason, reason)
+            self.mode = "disk" if reason else "ram"
+            self.reason = reason
+
     def _receive(self, name, chunks):
         if not HTTP_NAME.fullmatch(f"/{self.token}/{name}"):
             raise ValueError("invalid segment name")
@@ -319,6 +345,7 @@ class SegmentSpool:
                 if not self.reserve_available():
                     raise OSError(errno.ENOSPC, "persistent recording reserve reached")
                 stream = self._file(self.ctx.buffer_dir)
+            self._target(reason)
             peak_write = 0
             for data in chunks:
                 write_start = time.monotonic()
@@ -342,6 +369,7 @@ class SegmentSpool:
                             raise OSError(errno.ENOSPC, "persistent recording reserve reached")
                         disk = self._file(self.ctx.buffer_dir)
                         try:
+                            self._target(reason)
                             stream.seek(0)
                             left = total
                             while left:
@@ -381,11 +409,6 @@ class SegmentSpool:
                 if ram:
                     self.ram_files[name] = (target, reserved)
                     reserved = 0
-                if reason and reason != "disabled" and self.mode != "disk":
-                    self.observe("fallback")
-                self.budget.transition(self.reason, reason)
-                self.mode = "ram" if ram else "disk"
-                self.reason = reason
                 self.completed += 1
                 self.accepted_bytes += total
                 self.last_completed = time.time()

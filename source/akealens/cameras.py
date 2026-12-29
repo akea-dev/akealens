@@ -87,6 +87,11 @@ def remove_camera_files(settings, db, camera, supervisor, user_id):
         db.nas.wake.set()
     if not db.delete_camera(user_id, cid):
         raise OSError("camera deletion could not be finalized")
+    if supervisor:
+        try:
+            supervisor.forget_deleted_buffer(work / CameraContext.buffer_name)
+        except OSError:
+            log.exception("could not purge temporary segments for deleted camera %s", cid)
 
 
 def prefers_native_audio(camera, settings):

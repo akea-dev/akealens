@@ -328,6 +328,8 @@
   "capacity_advice_recording": "Проверьте ошибки сегментов и очередь записи.",
   "setting_ram_buffer_enabled": "Включить буфер в ОЗУ",
   "hint_ram_buffer_enabled": "Снижает число записей на диск между событиями движения.",
+  "buffer_live_spill": "Временная запись реальных камер",
+  "buffer_simulated_spill": "Временная запись имитируемых камер",
   "buffer_spill": "Временная запись на диск",
   "buffer_transitions": "Смены режима буфера",
   "buffer_overall": "Пиковая общая загрузка ОЗУ",

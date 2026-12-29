@@ -217,7 +217,9 @@ class CapacityBrowser(unittest.TestCase):
                      reasons=['cpu_throttle'], warnings=['busy_core'], recording=[],
                      stop='cpu_protection', phase='validating', recovery='passed', cpu_protection=[dict(
                          seconds=6.2, samples=3, thresholds={'cpu_throttle': 12}, peaks={'cpu_throttle': 30})],
-                     buffer={'peak': 5432100, 'fallbacks': 0}, observed_ingress_mbit_s=6.2, complete=False)
+                     buffer={'peak': 5432100, 'fallbacks': 1, 'spill_bytes': 455988,
+                             'live_spill_bytes': 455988, 'simulated_spill_bytes': 0, 'transitions': 1,
+                             'fallback_reasons': {'memory_pressure': 1}}, observed_ingress_mbit_s=6.2, complete=False)
         report = dict(status='capacity_reached', profile='full', quality='2k', ended=10, legacy=True,
                       stale=True, highest=5, recommended=3, stages=[stage], reasons=stage['reasons'])
         state = dict(run=report, quality='2k', active=False, configured=2, enabled=2, buffer=None,

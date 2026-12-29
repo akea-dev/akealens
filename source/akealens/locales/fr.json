@@ -328,6 +328,8 @@
   "capacity_advice_recording": "Vérifiez les erreurs de segments et la file d’enregistrement.",
   "setting_ram_buffer_enabled": "Activer le tampon en RAM",
   "hint_ram_buffer_enabled": "Réduit les écritures entre les événements de mouvement.",
+  "buffer_live_spill": "Écriture temporaire des caméras réelles",
+  "buffer_simulated_spill": "Écriture temporaire des caméras simulées",
   "buffer_spill": "Écritures temporaires sur disque",
   "buffer_transitions": "Changements de mode du tampon",
   "buffer_overall": "Pic global de mémoire utilisée",

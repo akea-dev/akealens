@@ -328,6 +328,8 @@
   "capacity_advice_recording": "检查片段错误和录制积压。",
   "setting_ram_buffer_enabled": "启用内存缓冲区",
   "hint_ram_buffer_enabled": "减少移动事件之间的磁盘写入。",
+  "buffer_live_spill": "真实摄像机临时写盘量",
+  "buffer_simulated_spill": "模拟摄像机临时写盘量",
   "buffer_spill": "临时磁盘写入量",
   "buffer_transitions": "缓冲模式切换次数",
   "buffer_overall": "总内存使用率峰值",

@@ -203,6 +203,10 @@
               <div><dt>{{ t('capacity_buffer_fallbacks') }}</dt><dd>{{ stage.buffer.fallbacks }}</dd></div>
               {% if stage.buffer.spill_bytes is defined %}
                 <div><dt>{{ t('buffer_spill') }}</dt><dd>{{ stage.buffer.spill_bytes }} B</dd></div>
+                {% if stage.buffer.live_spill_bytes is defined %}
+                  <div><dt>{{ t('buffer_live_spill') }}</dt><dd>{{ stage.buffer.live_spill_bytes }} B</dd></div>
+                  <div><dt>{{ t('buffer_simulated_spill') }}</dt><dd>{{ stage.buffer.simulated_spill_bytes }} B</dd></div>
+                {% endif %}
                 <div><dt>{{ t('buffer_transitions') }}</dt><dd>{{ stage.buffer.transitions }}</dd></div>
                 {% if stage.buffer.peak_memory %}
                   <div><dt>{{ t('buffer_overall') }}</dt><dd>{{ stage.buffer.peak_memory.percent|round(2) }}% · {{ t('health_scope_' ~ stage.buffer.peak_memory.scope) }}</dd></div>

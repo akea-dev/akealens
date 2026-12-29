@@ -366,6 +366,10 @@ class Supervisor:
             if camera_id in self.running:
                 raise OSError("camera worker still stopping")
 
+    def forget_deleted_buffer(self, buffer_dir):
+        if self.buffer_budget is not None:
+            SegmentSpool.forget_deleted(self.buffer_budget, buffer_dir)
+
     def _cleanup_spool(self, worker):
         if self.segment_receiver and worker.ctx.segment_spool:
             self.segment_receiver.unregister(worker.ctx.segment_spool)
@@ -378,7 +382,7 @@ class Supervisor:
             cameras = {cid: dict(entry["worker"].ctx.segment_spool.snapshot(), name=entry["worker"].ctx.name)
                        for cid, entry in self.running.items()}
         status = self.buffer_budget.snapshot()
-        # A stream already on disk stays there until its segment closes.
+        # Recovery applies to the next segment. A current disk upload wins.
         for camera in cameras.values():
             if camera["mode"] == "disk":
                 status["mode"] = "disk"

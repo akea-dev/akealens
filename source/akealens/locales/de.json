@@ -328,6 +328,8 @@
   "capacity_advice_recording": "Prüfe Segmentfehler und den Aufnahmerückstau.",
   "setting_ram_buffer_enabled": "RAM-Puffer aktivieren",
   "hint_ram_buffer_enabled": "Reduziert Festplattenzugriffe zwischen Bewegungsereignissen.",
+  "buffer_live_spill": "Auslagerung echter Kameras",
+  "buffer_simulated_spill": "Auslagerung simulierter Kameras",
   "buffer_spill": "Temporär auf Datenträger geschrieben",
   "buffer_transitions": "Wechsel des Puffermodus",
   "buffer_overall": "Höchste RAM-Gesamtauslastung",

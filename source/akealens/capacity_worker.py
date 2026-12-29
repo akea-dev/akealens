@@ -705,7 +705,7 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
                     cpu_protection=safety.tripped,
                     warnings=warnings(info), metrics=info, steady_cpu={key: normal.get(key) for key in
                         ('cpu', 'container_cpu')}, steady_samples=len(steady),
-                    recording=health, buffer=budget.snapshot(), publication=publication.summary(),
+                    recording=health, buffer=budget.stage_snapshot(), publication=publication.summary(),
                     storage=safety.storage.report(),
                     drain_seconds=round(seconds - intake, 2),
                     seconds_over_95=round(sum(s['interval'] for s in samples if (s['cpu'] or 0) > 95), 2),

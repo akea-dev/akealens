@@ -34,7 +34,7 @@ STREAMS = {
 }
 RUN_LIMIT = {'quick': 15 * 60, 'full': 35 * 60}
 TELEMETRY_TIMEOUT = 14  # The worker publishes a checkpoint about every six seconds.
-BUILD = 12  # increment when workload/threshold definitions change
+BUILD = 13  # increment when workload/threshold definitions change
 WORK = '.akealens-capacity-work'
 WORK_MARKER = '.akealens-capacity-test'
 FIXTURE_DIR = Path(__file__).resolve().parent.parent
@@ -141,7 +141,13 @@ def clean_work(paths):
 
 def make_work(path):
     path.mkdir(mode=0o700, parents=True)
-    (path / WORK_MARKER).touch(mode=0o600)
+    try:
+        (path / WORK_MARKER).touch(mode=0o600, exist_ok=False)
+    except OSError:
+        # Only roll back the empty directory that this call just created.
+        # Never recursively remove an unmarked workspace.
+        path.rmdir()
+        raise
 
 
 class Benchmark:
@@ -362,7 +368,7 @@ class Benchmark:
                 try:
                     make_work(ram)
                 except OSError:
-                    log.warning('Benchmark RAM workspace unavailable; using disk')
+                    log.warning('Benchmark tmpfs workspace unavailable, trying anonymous RAM')
             descriptors = [lock.fileno()]
             budget = getattr(self.state.get('supervisor'), 'buffer_budget', None)
             admission = budget.share() if budget is not None else None

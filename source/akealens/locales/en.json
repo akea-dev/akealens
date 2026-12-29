@@ -328,6 +328,8 @@
   "capacity_advice_recording": "Inspect segment errors and recording backlog.",
   "setting_ram_buffer_enabled": "Enable RAM buffer",
   "hint_ram_buffer_enabled": "Reduce persistent writes between motion events.",
+  "buffer_live_spill": "Real camera spill",
+  "buffer_simulated_spill": "Simulated camera spill",
   "buffer_spill": "Temporary disk writes",
   "buffer_transitions": "Buffer mode changes",
   "buffer_overall": "Peak overall RAM usage",

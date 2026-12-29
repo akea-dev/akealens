@@ -328,6 +328,8 @@
   "capacity_advice_recording": "ตรวจสอบข้อผิดพลาดของส่วนวิดีโอและคิวการบันทึก",
   "setting_ram_buffer_enabled": "เปิดใช้บัฟเฟอร์ RAM",
   "hint_ram_buffer_enabled": "ลดการเขียนดิสก์ระหว่างเหตุการณ์เคลื่อนไหว",
+  "buffer_live_spill": "การเขียนข้อมูลชั่วคราวจากกล้องจริง",
+  "buffer_simulated_spill": "การเขียนข้อมูลชั่วคราวจากกล้องจำลอง",
   "buffer_spill": "ข้อมูลชั่วคราวที่เขียนลงดิสก์",
   "buffer_transitions": "จำนวนครั้งที่เปลี่ยนโหมดบัฟเฟอร์",
   "buffer_overall": "การใช้ RAM รวมสูงสุด",

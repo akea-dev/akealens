@@ -630,6 +630,20 @@ class CapacityTest(unittest.TestCase):
             self.assertEqual(manager.status('2k')['run']['reasons'], ['worker_error'])
             self.assertIsNone(manager.status('1080p')['run'])
 
+    def test_marker_inode_exhaustion_rolls_back_only_our_empty_directory(self):
+        import errno
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/WORK
+            with patch.object(Path, 'touch', side_effect=OSError(errno.ENOSPC, 'no inodes')):
+                with self.assertRaises(OSError) as error:
+                    make_work(path)
+            self.assertEqual(error.exception.errno, errno.ENOSPC)
+            self.assertFalse(path.exists())
+            make_work(path)
+            with self.assertRaises(FileExistsError):
+                make_work(path)
+            self.assertTrue(path.is_dir())
+
     def test_parallel_managers_share_the_file_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = self.state(Path(tmp))

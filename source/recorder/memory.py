@@ -13,6 +13,8 @@ MIB = 1024 ** 2
 RAM_PATH = Path("/run/akealens-recording")
 RECOVERY_SECONDS = 5
 _STATE = struct.Struct("=dd")  # -1 for RAM, 0 for disk, positive for start of recovery
+_REASONS = ("memory_pressure", "memory_unknown", "allocation_failed", "recovering")
+_LIVE = struct.Struct("=" + "Q" * (3 + len(_REASONS)))
 
 
 def memory_constraints(proc=Path("/proc"), root=Path("/sys/fs/cgroup")):
@@ -46,29 +48,27 @@ def memory_constraints(proc=Path("/proc"), root=Path("/sys/fs/cgroup")):
             folder = base / location.lstrip("/")
             if ".." in location.split("/"):
                 return ()
-            if not (folder / usage).exists():
-                # Containers can see a namespace-relative root, not the host path.
-                folder = base
-            if not (folder / usage).exists():
-                if controllers or any((root / key).exists() for key in limits) or (
-                        "memory" in (root / "cgroup.controllers").read_text().split()):
-                    return ()
-                continue
+            # A delegated leaf need not expose a memory controller. Its
+            # parents can still constrain every process in the subtree.
+            observed = False
             while True:
-                if not (folder / usage).exists():
-                    if any((folder / limit_name).exists() for limit_name in limits):
-                        return ()
-                else:
+                try:
                     used = int((folder / usage).read_text())
-                    if used < 0:
-                        return ()
-                    for limit_name in limits:
-                        path = folder / limit_name
-                        if not path.exists():
-                            if folder == base and not controllers and not (base / "memory.max").exists():
-                                continue  # real unified hierarchy root has no limits
-                            return ()
-                        value = path.read_text().strip()
+                except FileNotFoundError:
+                    used = None
+                if used is not None and used < 0:
+                    return ()
+                values = []
+                for limit_name in limits:
+                    try:
+                        values.append((folder / limit_name).read_text().strip())
+                    except FileNotFoundError:
+                        continue
+                if values:
+                    if used is None or len(values) != len(limits):
+                        return ()  # an advertised limit cannot be evaluated
+                    observed = True
+                    for value in values:
                         if value == "max":
                             continue
                         limit = int(value)
@@ -76,9 +76,13 @@ def memory_constraints(proc=Path("/proc"), root=Path("/sys/fs/cgroup")):
                             return ()
                         if limit < 1 << 60:
                             result.append(("cgroup", limit, max(0, limit - used)))
+                elif used is not None and (controllers or folder != base):
+                    return ()
                 if folder == base:
                     break
                 folder = folder.parent
+            if not observed and (controllers or "memory" in (root / "cgroup.controllers").read_text().split()):
+                return ()
         return tuple(result)
     except (OSError, ValueError, IndexError, KeyError):
         return ()
@@ -133,6 +137,18 @@ class Admission:
         finally:
             fcntl.lockf(self.fd, fcntl.LOCK_UN, 2, 0)
 
+    def live_counts(self, values=None):
+        # One producer publishes lifetime counters. The benchmark only reads
+        # them at stage boundaries. A separate byte avoids blocking admission.
+        fcntl.lockf(self.fd, fcntl.LOCK_EX, 1, 2)
+        try:
+            if values is None:
+                return _LIVE.unpack(os.pread(self.fd, _LIVE.size, _STATE.size))
+            if os.pwrite(self.fd, _LIVE.pack(*values), _STATE.size) != _LIVE.size:
+                raise OSError("short live counter write")
+        finally:
+            fcntl.lockf(self.fd, fcntl.LOCK_UN, 1, 2)
+
     def store(self, since, now):
         self.state = since, now
         if self.fd is not None:
@@ -180,7 +196,14 @@ class MemoryBudget:
 
     def share(self):
         with self.lock:
-            return self.admission.share()
+            fd = self.admission.share()
+            self._publish_live()
+            return fd
+
+    def _publish_live(self):
+        if self.admission.fd is not None and not self.admission.worker:
+            self.admission.live_counts((self.spill_bytes, self.fallbacks, self.transitions,
+                                        *(self.fallback_reasons.get(r, 0) for r in _REASONS)))
 
     def register(self, token):
         with self.lock:
@@ -241,15 +264,19 @@ class MemoryBudget:
         with self.lock:
             if reason != "disabled":
                 self.spill_bytes += size
+                self._publish_live()
 
     def transition(self, previous, reason):
         with self.lock:
+            if previous == reason:
+                return
             if bool(previous) != bool(reason):
                 self.transitions += 1
-            if reason and reason != "disabled" and previous != reason:
+            if reason and reason != "disabled":
                 if not previous or previous == "disabled":
                     self.fallbacks += 1
                 self.fallback_reasons[reason] = self.fallback_reasons.get(reason, 0) + 1
+            self._publish_live()
 
     def reset_observation(self):
         with self.lock:
@@ -257,6 +284,26 @@ class MemoryBudget:
             self.peak_memory = None
             self.fallbacks = self.spill_bytes = self.transitions = 0
             self.fallback_reasons = {}
+            if self.admission.worker:
+                self.live_start = self.admission.live_counts()
+
+    def stage_snapshot(self):
+        """Combine exactly this stage's live delta with its synthetic uploads."""
+        result = self.snapshot()
+        result["simulated_spill_bytes"] = result["spill_bytes"]
+        result["live_spill_bytes"] = 0
+        if self.admission.worker:
+            current = self.admission.live_counts()
+            spill, fallbacks, transitions, *reasons = (v - start for v, start in zip(current, self.live_start))
+            result["live_spill_bytes"] = spill
+            result["spill_bytes"] += spill
+            result["fallbacks"] += fallbacks
+            result["transitions"] += transitions
+            counts = result["fallback_reasons"]
+            for key, count in zip(_REASONS, reasons):
+                if count:
+                    counts[key] = counts.get(key, 0) + count
+        return result
 
     def snapshot(self):
         self.poll(force=True)

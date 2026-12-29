@@ -328,6 +328,8 @@
   "capacity_advice_recording": "Controlla gli errori dei segmenti e la coda di registrazione.",
   "setting_ram_buffer_enabled": "Attiva buffer RAM",
   "hint_ram_buffer_enabled": "Riduce le scritture tra gli eventi di movimento.",
+  "buffer_live_spill": "Scritture temporanee delle telecamere reali",
+  "buffer_simulated_spill": "Scritture temporanee delle telecamere simulate",
   "buffer_spill": "Scritture temporanee su disco",
   "buffer_transitions": "Cambi di modalità del buffer",
   "buffer_overall": "Picco di utilizzo complessivo della RAM",

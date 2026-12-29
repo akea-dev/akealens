@@ -217,3 +217,89 @@ with (root/'virtual').open('wb') as f:
             self.assertIn(('cgroup', 1536*MIB, 86*MIB), constraints)
             self.scopes = constraints
             self.assertIsNone(self.budget.poll(force=True))
+
+    def test_counterless_leaf_still_checks_each_parent_and_fails_closed(self):
+        proc, root = self.root/'proc', self.root/'cgroup'
+        (proc/'self').mkdir(parents=True)
+        (proc/'self/cgroup').write_text('0::/slice/service/leaf\n')
+        (proc/'meminfo').write_text('MemTotal: 4096 kB\nMemAvailable: 2048 kB\n')
+        (root/'slice/service/leaf').mkdir(parents=True)
+        for directory, used in [(root, 400), (root/'slice', 951)]:
+            (directory/'memory.current').write_text(str(used))
+            (directory/'memory.high').write_text('max')
+            (directory/'memory.max').write_text('1000')
+        self.scopes = memory_constraints(proc, root)
+        self.assertIn(('cgroup', 1000, 49), self.scopes)
+        self.assertEqual(self.budget.poll(force=True), 'memory_pressure')
+        (root/'slice/memory.current').unlink()
+        self.scopes = memory_constraints(proc, root)
+        self.assertEqual(self.budget.poll(force=True), 'memory_unknown')
+
+    def test_open_disk_segment_keeps_actual_target_until_next_upload(self):
+        import threading
+        from akealens.supervisor import Supervisor
+        spool = self.camera()
+        worker = SimpleNamespace(ctx=SimpleNamespace(segment_spool=spool, name='live'))
+        supervisor = SimpleNamespace(buffer_budget=self.budget, lock=threading.Lock(),
+                                     running={1: dict(worker=worker)},
+                                     local_state={'disk_low': False})
+        def mode():
+            return Supervisor.buffer_status(supervisor)['mode']
+        def initial():
+            self.assertEqual(spool.snapshot()['mode'], 'disk')
+            yield b'first'
+            self.scopes = [('linux', 1000*MIB, 150*MIB)]
+            for _ in range(6):
+                self.now += 1
+                self.budget.poll(force=True)
+            self.assertEqual(self.budget.snapshot()['mode'], 'ram')
+            self.assertEqual(mode(), 'disk')
+            yield b'last'
+        self.scopes = [('linux', 1000*MIB, 49*MIB)]
+        spool.receive('20261212_110000Z.mp4', initial())
+        def crossing():
+            self.assertEqual(mode(), 'ram')
+            yield b'prefix'
+            self.scopes = [('linux', 1000*MIB, 50*MIB)]
+            yield b'spill'
+            self.assertEqual(spool.snapshot()['mode'], 'disk')
+            self.assertEqual(spool.snapshot()['reason'], 'memory_pressure')
+            yield b'end'
+        spool.receive('20261212_110010Z.mp4', crossing())
+        self.assertEqual((spool.ctx.buffer_dir/'20261212_110010Z.mp4').read_bytes(), b'prefixspillend')
+        self.assertEqual(self.budget.snapshot()['fallbacks'], 2)
+
+    def test_real_only_and_mixed_stage_deltas_cross_process(self):
+        live = self.camera()
+        self.scopes = [('linux', 1000*MIB, 49*MIB)]
+        live.receive('20261212_100000Z.mp4', [b'not part of stage'])
+        fd = self.budget.share()
+        code = '''import sys
+from recorder.memory import MemoryBudget
+from akealens.capacity import finish
+from types import SimpleNamespace
+b = MemoryBudget(SimpleNamespace(ram_buffer_enabled=True), shared_fd=int(sys.argv[1]),
+                 constraints=lambda: [('linux',1000,49)])
+for amount, live in [(0,455988), (0,0), (57,61)]:
+    b.reset_observation()
+    print("ready", flush=True)
+    assert input() == "written"
+    if amount:
+        b.spill("memory_pressure", amount)
+    stage = b.stage_snapshot()
+    assert stage["live_spill_bytes"] == live and stage["simulated_spill_bytes"] == amount
+    assert stage["spill_bytes"] == amount+live
+    result = finish(dict(stages=[dict(real=2, simulated=4, complete=True, buffer=stage)]), "completed")
+    assert result["recommended"] == 5
+    assert result["highest_with_fallback"] == (6 if live else None)
+    assert result["highest_without_fallback"] == (None if live else 6)
+'''
+        with subprocess.Popen([sys.executable, '-c', code, str(fd)], text=True, pass_fds=(fd,),
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              env=dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]/'source'))) as child:
+            for index, size in enumerate((455988, 0, 61)):
+                self.assertEqual(child.stdout.readline().strip(), 'ready')
+                if size:
+                    live.receive(f'20261212_11000{index}Z.mp4', [bytes(size)])
+                print('written', file=child.stdin, flush=True)
+            self.assertEqual(child.wait(timeout=10), 0)
