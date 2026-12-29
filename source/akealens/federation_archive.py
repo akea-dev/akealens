@@ -88,8 +88,9 @@ def register(app, fed):
     def delegate(peer, cid, action, view, **options):
         """Re-use only the named read/control views under a non-admin scope.
 
-        The nested context has no cookies or browser-provided identity. Access to
-        deleted recordings and administrative actions stays local to the edge.
+        The nested context has no cookies or browser-provided identity. Hidden
+        recordings and restoration stay at the source. The controller adds
+        links only for explicitly authorized actions.
         """
         owner = fed._owner(peer)
         if not owner:

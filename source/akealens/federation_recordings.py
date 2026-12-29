@@ -8,6 +8,7 @@ import time
 from collections import OrderedDict
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import date
 
 from flask import abort, jsonify, request, session
 from werkzeug.exceptions import HTTPException
@@ -62,7 +63,12 @@ class Tickets:
             while self.entries and next(iter(self.entries.values())).created < now - 600:
                 self.entries.popitem(last=False)
             if len(self.entries) >= 2048:
-                abort(429)
+                # Prefer evicting a receipt to refusing a large selection. An
+                # evicted token is unknown and can never become a command.
+                finished = next((k for k, v in self.entries.items() if v.result is not None), None)
+                if not finished:
+                    abort(429)
+                self.entries.pop(finished)
             token = secrets.token_urlsafe(32)
             self.entries[token] = Ticket(owner, scope, now)
             return token
@@ -85,12 +91,12 @@ class Tickets:
 
 
 class SourceAccess:
-    """Use the pairing owner for attribution, never for windowing or admin privileges."""
+    """Use the pairing owner for attribution and apply the non-admin visibility rules."""
 
-    def __init__(self, fed, peer, cid, viewer, expected=None):
+    def __init__(self, fed, peer, cid, viewer, expected=None, *, reviewed=None):
         self.fed, self.peer, self.cid = fed, peer, cid
         self.audit = f"site {peer['site']} viewer {viewer[:16]}"
-        self.expected = expected
+        self.expected, self.reviewed = expected, reviewed
         self.deadline = time.monotonic() + 10
 
     def viewer(self):
@@ -124,14 +130,22 @@ class SourceAccess:
                     nas.verify(job, path, local=path.is_file())
                 elif marker.exists():
                     abort(409)
+                meta = read_metadata(path)
+                # A lost/damaged sidecar must not turn an episode fragment into
+                # a standalone clip. An unindexed file may still be publishing.
+                row = cache.execute("SELECT episode FROM durations LEFT JOIN episode_parts USING(key) "
+                                    "WHERE key=?", (key,)).fetchone()
+                if (not row or row[0] != (meta or {}).get("episode_id")
+                        or (not meta and metadata_path(path).exists())):
+                    abort(409)
+                ident = media_identity(archive_stat(path))
                 if self.expected is not None:
-                    meta = read_metadata(path)
-                    ident = media_identity(archive_stat(path))
                     media = indexed_media(cache, key, ident, meta)
                     if not meta or not media or not media.seconds:
                         abort(409)
-                    proofs.append(proof(recording_identity(path, key), ident[0], signature(metadata_value(meta))))
-        if self.expected is not None and selection(proofs) != self.expected:
+                proofs.append(proof(recording_identity(path, key), ident[0], signature(metadata_value(meta))))
+        self.fingerprint = selection(proofs)
+        if any(value is not None and value != self.fingerprint for value in (self.expected, self.reviewed)):
             abort(409)
 
 
@@ -141,6 +155,10 @@ def target(data):
             or not isinstance(name, str) or len(name) > 255 or not NAME_RE.fullmatch(name)
             or not isinstance(identity, str) or not DIGEST.fullmatch(identity)
             or episode is not None and (not isinstance(episode, str) or not re.fullmatch("[0-9a-f]{32}", episode))):
+        abort(400)
+    try:
+        date.fromisoformat(day)
+    except ValueError:
         abort(400)
     return day, name, identity, episode
 
@@ -180,7 +198,7 @@ class RemoteRecordings:
             if isinstance(response, tuple):
                 abort(409)
             scope = response.get_json()
-            token = self.source.issue(owner, dict(scope, proof=expected))
+            token = self.source.issue(owner, dict(scope, proof=expected, fingerprint=access.fingerprint))
             return dict(scope, token=token, timezone=archive_zone())
         if op not in ("commit", "status"):
             abort(400)
@@ -192,7 +210,8 @@ class RemoteRecordings:
         count = entry.scope["count"]
         if first:
             raw = dict(action=method, confirm=True, identity=identity, episode=episode, scope_token=entry.scope["token"])
-            access = SourceAccess(self.fed, peer, cid, viewer, entry.scope["proof"])
+            access = SourceAccess(self.fed, peer, cid, viewer, entry.scope["proof"],
+                                  reviewed=entry.scope["fingerprint"])
             try:
                 response = apply(cid, day, name, raw, remote=access)
                 done = response[0].get_json().get("completed", 0) if isinstance(response, tuple) else count
@@ -203,15 +222,17 @@ class RemoteRecordings:
         return dict(entry.result or outcome(count, unknown=count), token=token)
 
     def credentials(self, site, cid, action):
-        user = self.app.current_user(refresh=True)
-        if not user:
-            abort(403)
-        peer = self.fed.authorize(user["id"], site, cid, action, user=user)
-        camera = self.fed._snapshot(peer).get(cid)
-        if not camera or not camera.get("files"):
-            abort(403)
-        viewer = hashlib.sha256((session["sid"] + peer["auth"] + user["role"]).encode()).hexdigest()
-        return peer, camera, viewer
+        with self.fed.lock, self.fed.db._lock:
+            user = self.app.current_user(refresh=True)
+            if not user:
+                abort(403)
+            peer = self.fed.authorize(user["id"], site, cid, action, user=user)
+            camera = self.fed._snapshot(peer).get(cid)
+            if not camera or not camera.get("files"):
+                abort(403)
+            binding = (session["sid"], user["id"], user["created_at"], user["role"], peer["auth"])
+            viewer = hashlib.sha256(repr(binding).encode()).hexdigest()
+            return peer, camera, viewer
 
     def view(self, site, camera_id, day, name):
         raw = request.get_json(silent=True)
@@ -239,7 +260,7 @@ class RemoteRecordings:
             abort(403)
         data = dict(source=site, viewer=viewer, day=day, name=name,
                     identity=raw.get("identity"), episode=raw.get("episode"))
-        owner = (site, cid, viewer, *target(data))
+        owner = (site, cid, viewer, peer["name"], camera["name"], *target(data))
 
         def check():
             if self.credentials(site, cid, "archive" if preview else method)[2] != viewer:

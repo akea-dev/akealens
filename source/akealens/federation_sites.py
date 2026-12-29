@@ -339,6 +339,7 @@ class Federation:
             ):
                 raise FederationError(409)
             ZoneInfo(_name(data["timezone"]))
+            recordings = type(data.get("recordings")) is int and data["recordings"] == 1
             cameras = {}
             for cam in data["cameras"][:256]:
                 cid = cam["id"]
@@ -349,8 +350,8 @@ class Federation:
                     "name": _name(cam["name"]),
                     "enabled": cam["enabled"] is True,
                     "status": _name(cam["status"]),
-                    "files": data.get("recordings") == 1,
-                    "grants": _actions(cam["grants"], local=data.get("recordings") == 1),
+                    "files": recordings,
+                    "grants": _actions(cam["grants"], local=recordings),
                     "segment": _name(cam.get("segment", "initializing")),
                 }
             snap = {

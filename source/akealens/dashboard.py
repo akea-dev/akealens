@@ -117,7 +117,7 @@ def register(app):
                   if row.get("files") and "archive" in row["grants"]] if fed and 'legacy' not in request.args else []
         if 'camera' in request.args and selected not in {c['id'] for c in cameras}:
             selected = request.args['camera']
-            if selected not in {f"{c['site']}.{c['id']}" for c in remote}:
+            if not (selected == "all" and remote) and selected not in {f"{c['site']}.{c['id']}" for c in remote}:
                 abort(404)
         if 'day' in request.args:
             from datetime import date

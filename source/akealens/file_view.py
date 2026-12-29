@@ -144,7 +144,7 @@ class Snapshot:
         reserve(self.slot, limit)
         self.sql.execute(f'PRAGMA max_page_count={limit//self.page_size}')
 
-    def collect(self, db, settings, camera, lo, hi, storage):
+    def collect(self, db, settings, camera, lo, hi, storage, *, limit=None):
         cid = camera['id']
         index = camera_data_dir(settings, camera) / 'timeline-index.sqlite3'
         if not index.is_file() or db.camera_deletion(cid):
@@ -180,6 +180,8 @@ class Snapshot:
                 self.preflight()
                 self.sql.executemany("""INSERT INTO clips(cid,key,device,digest,start,stop,bytes,episode)
                                         VALUES(?,?,?,?,?,?,?,?)""", rows)
+                if limit and self.sql.total_changes > limit:
+                    return
                 if self.sql.total_changes > 150000:
                     abort(413)
 
@@ -200,7 +202,7 @@ class Snapshot:
             abort(409)
         if service.credentials(site, remote_id, "archive")[2] != viewer:
             abort(403)
-        self.destinations[cid] = (site, remote_id, viewer)
+        self.destinations[cid] = (site, remote_id, viewer, camera["site_name"], camera["name"])
         seen = set()
         for offset in range(0, len(data["rows"]), 512):
             rows = []
@@ -243,7 +245,7 @@ class Snapshot:
                              start=stamp(row['start']), selected=bool(row['selected']),
                              url=f'/media/{cid}/{day}/{quote(path.name)}'))
             if cid in self.destinations:
-                site, remote_id, _ = self.destinations[cid]
+                site, remote_id = self.destinations[cid][:2]
                 rows[-1].update(site=site, url=url_for("federation_media", site=site, camera_id=remote_id,
                                                        day=day.isoformat(), name=path.name))
         # Intersect the permissions of the entire selection, including other
@@ -294,7 +296,8 @@ class Snapshot:
                 'SELECT cid,min(start),max(stop),count(*) FROM clips WHERE queued=1 GROUP BY cid'):
             if action not in methods[cid]:
                 abort(403)
-            scope.append(dict(camera=names[cid], start=stamp(start), end=stamp(stop), count=n))
+            scope.append(dict(camera=names[cid], start=stamp(start), end=stamp(stop), count=n,
+                              site=self.destinations[cid][0] if cid in self.destinations else None))
         self.ticket = secrets.token_urlsafe()
         self.action = action
         self.previous = self.uncertain = None
@@ -322,11 +325,12 @@ class Snapshot:
         from .federation_recordings import selection
 
         first = group[0]
-        site, remote_id, viewer = self.destinations[first["cid"]]
+        site, remote_id, viewer, site_name, camera_name = self.destinations[first["cid"]]
         args = site, remote_id, path.parent.name, path.name
         item = dict(episode=first["episode"], identity=first["key"].rsplit("|", 3)[1])
         try:
-            if service.credentials(site, remote_id, self.action)[2] != viewer:
+            peer, camera, current = service.credentials(site, remote_id, self.action)
+            if (current, peer["name"], camera["name"]) != (viewer, site_name, camera_name):
                 abort(403)
             scope = service.request(*args, dict(item, action="scope"), proof=selection(r["digest"] for r in group))
             if scope["count"] != len(group) or self.action not in scope["actions"]:
@@ -390,13 +394,13 @@ class Snapshot:
 REMOTE_LIMIT = 10000
 
 
-def collect_local(snap, state, camera, lo, hi):
+def collect_local(snap, state, camera, lo, hi, *, limit=None):
     from types import SimpleNamespace
     from .storage import build, resolve
     db, settings = state['db'], state['settings']
     storage = build(resolve(settings, db, state['vault'], camera['user_id']), settings,
                     SimpleNamespace(data_dir=camera_data_dir(settings, camera), playlist_prefix='Tapo'))
-    snap.collect(db, settings, camera, lo, hi, storage)
+    snap.collect(db, settings, camera, lo, hi, storage, limit=limit)
 
 
 def shared_files(state, cid, data):
@@ -409,7 +413,7 @@ def shared_files(state, cid, data):
     if not camera:
         abort(404)
     snap = Snapshot(None, False)
-    collect_local(snap, state, camera, lo, hi)
+    collect_local(snap, state, camera, lo, hi, limit=REMOTE_LIMIT)
     if snap.sql.execute("SELECT count(*) FROM clips").fetchone()[0] > REMOTE_LIMIT:
         return {"large": True}
     rows = []
@@ -522,9 +526,12 @@ def register_files(app, apply):
                 abort(409)
         with snap.lock, snap.sql:
             methods = {c['id']: recording_actions(c['grants'], user['role'], snap.hidden) for c in cameras}
-            for slot, (site, remote_id, viewer) in snap.destinations.items():
+            for slot, (site, remote_id, viewer, site_name, camera_name) in snap.destinations.items():
+                if op in ("execute", "status"):
+                    # Recheck in the operation itself, preserving earlier batch counts.
+                    continue
                 peer, cam, current = fed.recordings.credentials(site, remote_id, "archive")
-                if current != viewer:
+                if (current, peer["name"], cam["name"]) != (viewer, site_name, camera_name):
                     abort(403)
                 grants = fed._grants(user, peer, cam)
                 names[slot] = peer["name"] + " · " + cam["name"]
