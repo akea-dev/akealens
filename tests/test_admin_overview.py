@@ -274,7 +274,7 @@ class AdminOverview(unittest.TestCase):
     def test_create_edit_duplicate_reassign_and_delete_role(self):
         url = '/settings/roles'
         key = f'camera-local.{self.cid}'
-        self.assertEqual(self.admin.get(url + '?role=new').text.split('data-rights>')[1].count('checked'), 6)
+        self.assertEqual(self.admin.get(url + '?role=new').text.split('data-rights>')[1].count('checked'), 0)
         new = self.role_form('new', name='Lobby', **{key: ['live', 'export']})
         self.admin.post(url, data=new)
         role = next(key for key, name in self.db.role_names().items() if name == 'Lobby')
@@ -349,7 +349,17 @@ class AdminOverview(unittest.TestCase):
                         local = path.startswith('/settings/roles')
                         if local:
                             self.assertEqual(page.locator('[data-right][value=purge]:checked').count(), 0)
-                            self.assertEqual(page.locator('[data-right][value=delete]:checked').count(), 2)
+                            self.assertFalse(page.locator('[data-right]:checked').count())
+                            preset = page.locator('[data-presets]').first
+                            preset.locator('[data-preset="live"]').tap()
+                            self.assertEqual(page.locator('[data-right]:checked').count(), 1)
+                            self.assertTrue(page.locator('[data-right][value=live]').first.is_checked())
+                            preset.locator('[data-preset="live archive"]').press('Space')
+                            self.assertEqual(page.locator('[data-right]:checked').count(), 2)
+                            self.assertTrue(page.locator('[data-right][value=archive]').first.is_checked())
+                            self.assertNotIn(CATALOGS[lang]['recording_purge'], preset.locator('output').inner_text())
+                            preset.locator('[data-preset=""]').tap()
+                            self.assertEqual(preset.locator('output').inner_text(), CATALOGS[lang]['role_none'])
                         else:
                             self.assertFalse(page.locator('[data-right][value=purge],[data-right][value=delete]').count())
                             page.locator('details:has(button[value=issue]) > summary').first.tap()

@@ -44,7 +44,6 @@ def check(fixture, page, origin, lang, width):
     expect(notice).to_have_text(catalog['camera_audio_change'])
     page.select_option('#native_audio', 'inherit')
     expect(notice).to_be_hidden()
-    page.locator('#tab-connection').tap()
     check_help(page, catalog, 'camera_stream', 'Video quality')
     probe.assert_not_called()
     messages = []
@@ -59,8 +58,9 @@ def check(fixture, page, origin, lang, width):
             probe.return_value = ProbeResult(ok, ok, ok, 'ok' if ok else 'unavailable')
             page.select_option('#stream', stream)
             with page.expect_navigation():
-                page.locator('[data-connection-review] button[type=submit]').tap()
-            assert messages.pop() == catalog['impact_camera'] and not messages
+                page.locator('[data-recording-review] button[type=submit]').tap()
+            warning = messages.pop()
+            assert catalog['impact_camera'] in warning and catalog['Video quality'] in warning and stream in warning and not messages
             row = db.camera_by_id(cid)
             assert row['stream'] == stream and bool(row['enabled']) == ok
             assert bool(row['resume_after_check']) != ok
