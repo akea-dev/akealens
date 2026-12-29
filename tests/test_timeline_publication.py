@@ -41,17 +41,42 @@ class ContinuousDetections(unittest.TestCase):
                 [(211, 2), (204, 3), (198, 1), (31, 2), (27, 3), (22, 2), (20, 1)]]
         self.assertEqual(visible_detections(parts, rows), [[20, 33, 'motion'], [198, 213, 'motion']])
 
-    def test_motion_quiet_period_restarts_at_each_stop(self):
-        parts = [dict(start=0, end=150, continuous=True)]
-        rows = [[0, 5, 'motion'], [40, 45, 'motion'], [41, 42, 'motion'], [80, 81, 'motion'],
-                [90, 91, 'person'], [95, 96, 'person'], [116.01, 120, 'motion']]
+    def test_each_kind_restarts_its_own_window_at_the_last_real_stop(self):
+        parts = [dict(start=t, end=t+30, continuous=True) for t in range(0, 150, 30)]
+        for kind in ('motion', 'person'):
+            with self.subTest(kind=kind):
+                rows = [[a, b, kind] for a, b in [(35, 45), (0, 5), (40, 42), (75, 81),
+                                                   (35, 45), (111.001, 115), (112, 120)]]
+                markers = visible_detections(parts, rows)
+                self.assertEqual(markers, [[0, 81, kind], [111.001, 120, kind]])
+                self.assertEqual(visible_detections(parts, markers), markers)
+
+    def test_subsecond_person_and_motion_remain_independent(self):
+        # Seconds since 02:26:00. The first detection displays as zero seconds.
+        rows = [[42, 42.1, 'person'], [44, 45, 'person'], [49, 71, 'person'],
+                [39, 40, 'motion'], [72, 74, 'motion']]
+        parts = [dict(start=0, end=100, continuous=True)]
         self.assertEqual(visible_detections(parts, rows),
-                         [[0, 81, 'motion'], [90, 91, 'person'], [95, 96, 'person'], [116.01, 120, 'motion']])
+                         [[39, 40, 'motion'], [42, 71, 'person'], [72, 74, 'motion']])
 
     def test_detections_cannot_fill_a_gap_or_reveal_deleted_video(self):
         parts = [dict(start=a, end=a+5, continuous=True, deleted=a==5) for a in (0,5,12)]
         self.assertEqual(visible_detections(parts, [[-1, 20, 'motion'], [6, 9, 'person']]),
                          [[0, 5, 'motion'], [12, 17, 'motion']])
+        parts = [dict(start=0, end=5, continuous=True), dict(start=4, end=12),
+                 dict(start=5.001, end=11, continuous=True)]
+        rows = [[2, 4, 'motion'], [6, 8, 'motion'], [1, 10, 'person']]
+        self.assertEqual(visible_detections(parts, rows),
+                         [[1, 5, 'person'], [2, 4, 'motion'], [5.001, 10, 'person'], [6, 8, 'motion']])
+
+    def test_repeated_and_skipped_clock_hours_use_elapsed_time(self):
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo('Europe/Zurich')
+        for day, hour in [('2024-03-31', 1), ('2024-10-27', 2)]:
+            start = datetime.fromisoformat(day + f'T0{hour}:59:55').replace(tzinfo=zone).timestamp()
+            parts = [dict(start=start, end=start+120, continuous=True)]
+            rows = [[start, start+2, 'person'], [start+32, start+33, 'person']]
+            self.assertEqual(visible_detections(parts, rows), [[start, start+33, 'person']])
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
@@ -278,8 +303,7 @@ class TimelinePublication(unittest.TestCase):
         self.assertEqual(len(result['events']), 3)
         self.assertTrue(all(e['continuous'] for e in result['events']))
         self.assertEqual(result['detections'], [[start+8, start+18, 'motion'],
-                                               [start+9, start+11, 'person'],
-                                               [start+14, start+15, 'person']])
+                                               [start+9, start+15, 'person']])
         self.assertFalse(self.timeline(self.viewer, self.cameras[1]).get('detections'))
 
     def test_publish_and_first_read_reuse_validation_for_multiple_cameras(self):

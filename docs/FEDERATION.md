@@ -34,6 +34,8 @@ Site B sets the maximum available rights. The same selection controls work when 
 
 ## Access and playback
 
+For continuous footage, the source groups person and motion detections independently across playable files using the same [30-second rule](INSTALLATION.md#continuous-recording) as the local timeline. A newer controller can group individual detections from older sources. It cannot split motion markers already combined under the older 35-second rule. Update the source for consistent grouping on existing footage.
+
 - Live access includes incoming audio. PTZ and microphone access each require live access plus their own grant. The camera must support the requested control. Set up the talkback secret locally in Site B first. Microphone permission is requested at the browser's Site A origin.
 - Archive access allows playback. Anyone with playback access can save the original video bytes. The separate export grant enables the download controls and lets Akealens assemble a new clip. Enable exports at Site B and grant both privileges. A job belongs to the initiating viewer session and pairing. Existing export limits, checks and temporary storage apply at Site B.
 - Open **Live & Archive** in Site A, select the Site B group and choose a camera. Live media starts on demand. HLS is receive-only. The calendar and export selection use the recording site's local day. The edge resolves local disk or [SMB](SMB.md) footage, with previews and HTTP range requests proxied through Site A.

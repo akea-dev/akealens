@@ -11,10 +11,12 @@ from zoneinfo import ZoneInfo
 
 from flask import Response, abort, g, request, session, url_for
 from werkzeug.test import EnvironBuilder
+from timeline_metadata import valid_detections
 
 from .federation_transport import FederationError
 from .live import SEGMENT
 from .media import NAME_RE
+from .timeline import DETECTION_GAP_SECONDS, visible_detections
 
 PREFIX = "/federation/<site>"
 LIVE = PREFIX + "/cameras/<int:camera_id>/live"
@@ -132,6 +134,8 @@ def register(app, fed):
             payload["camera"]["offline_ids"] = []
             payload["camera"].pop("grants", None)
             payload.pop("remote_access", None)
+            if payload.get("detections"):
+                payload["detection_gap_seconds"] = DETECTION_GAP_SECONDS
             for item in payload.get("events", []) + payload.get("unplaced", []):
                 item.pop("action_url", None)
             return payload
@@ -337,6 +341,12 @@ def register(app, fed):
                 },
             )
             try:
+                # Older sources sent individual person markers. Use only the
+                # ranges they shared, never infer receipts inside an old group.
+                if payload.get("detections") and payload.pop("detection_gap_seconds", None) != DETECTION_GAP_SECONDS:
+                    if not valid_detections(payload["detections"]):
+                        abort(502)
+                    payload["detections"] = visible_detections(payload["events"], payload["detections"])
                 payload["camera"]["offline_ids"] = []
                 for item in payload.get("events", []) + payload.get("unplaced", []):
                     item.pop("action_url", None)

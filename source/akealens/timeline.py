@@ -21,7 +21,6 @@ from types import SimpleNamespace
 from flask import abort, jsonify, request, Response, url_for
 from .sequences import annotate, playback_groups, adjacent
 from coverage_map import align_rotation_edges, estimated_clock, groups, media_position
-from motion_policy import Episode
 from akealens_storage.base import VIDEO_SUFFIXES
 from timeline_metadata import metadata_path, archive_stat, archive_exists, file_key, read_metadata
 from timeline_index import (INVALID_RETRY_SECONDS, connect_index, current_key, indexed_media,
@@ -34,7 +33,7 @@ from .storage import build, resolve
 from .recordings import deletion_rows, is_deleted, recording_identity
 
 log = logging.getLogger('akealens.timeline')
-MOTION_QUIET_SECONDS = 35
+DETECTION_GAP_SECONDS = 30
 EVENT = re.compile(r'\bevent (\d{2})-(\d{2})-(\d{2})(?:_(\d{1,18}))?\.(?:mp4|mov)$')
 
 
@@ -71,23 +70,32 @@ def _intervals(path, day, seconds, pre, meta):
     return []
 
 
-def visible_detections(events, detections):
-    """Intersect local receipts with playable video, even across GOP/file edges."""
+def visible_detections(events, detections, *, until=math.inf):
+    """Project one camera's receipts onto its ordered, visible continuous video.
+
+    Ranges use elapsed seconds, even across a clock change. Each kind starts a
+    new group after a coverage break or more than 30 seconds of quiet. A quiet
+    interval extends the display only once another actual detection arrives.
+    """
     coverage = []
     for event in events:
-        if not event.get('continuous') or event.get('deleted'):
+        if not event.get('continuous') or event.get('deleted') or event.get('sequence_duplicate'):
             continue
-        left, right = event['start'], event['end']
+        left, right = event['start'], min(event['end'], until)
+        if left >= right:
+            continue
         if coverage and left <= coverage[-1][1]:
             coverage[-1][1] = max(right, coverage[-1][1])
         else:
             coverage.append([left, right])
 
     result = []
-    for kind, post in (('motion', MOTION_QUIET_SECONDS), ('person', 0)):
+    for kind in ('motion', 'person'):
         cursor = 0
-        episode = None
+        group = None
         for start, end in sorted((a, b) for a, b, k in detections if k == kind):
+            if end <= start:
+                continue
             while cursor < len(coverage) and coverage[cursor][1] <= start:
                 cursor += 1
             for index in range(cursor, len(coverage)):
@@ -95,14 +103,11 @@ def visible_detections(events, detections):
                 if left >= end:
                     break
                 a, b = max(start, left), min(end, right)
-                # Never resume across a gap in playable video. The deadline
-                # controls grouping only; show the last actual stop in the UI.
-                if episode is None or episode.start < left or episode.elapsed(a):
-                    episode = Episode(a, qualified=True)
-                    result.append([a, b, kind])
-                if episode.stopped is None or b > episode.stopped:
-                    episode.stop(b, post)
-                    result[-1][1] = b
+                if group is None or group[0] < left or a > group[1] + DETECTION_GAP_SECONDS:
+                    group = [a, b, kind]
+                    result.append(group)
+                else:
+                    group[1] = max(group[1], b)
                 if b == right:
                     # Later rows start no earlier and cannot extend this range.
                     cursor = index + 1
@@ -306,6 +311,7 @@ class Snapshot:
     signature: list
     zone: str
     expires: float
+    sampled_at: float
     recheck_at: float
     revision: str
     archive: dict
@@ -426,7 +432,7 @@ def register(app):
         with snapshot_lock:
             previous = entry = snapshots.get(cache_key)
             if (entry and entry.zone == archive_zone() and entry.signature == signature and entry.expires > time.monotonic()
-                    and entry.recheck_at > time.time()):
+                    and entry.sampled_at <= time.time() < entry.recheck_at):
                 snapshots.move_to_end(cache_key)
             else:
                 entry = None
@@ -452,7 +458,7 @@ def register(app):
                             and previous.zone == zone and previous.archive == archive):
                         revision = previous.revision
                     snapshots[cache_key] = Snapshot(tuple(folders[1:]), signature, zone, time.monotonic() + 120,
-                                                    recheck_at, revision, archive)
+                                                    time.time(), recheck_at, revision, archive)
                     if len(snapshots) > 16:
                         snapshots.popitem(last=False)
         else:
@@ -479,8 +485,6 @@ def register(app):
                             if e.get('mapping') else now-e['start'])
                 return dict(e, end=now, duration=duration)
             archive = dict(archive, events=[current(e) for e in archive['events'] if e['start'] < now])
-            if archive.get('detections'):
-                archive['detections'] = visible_detections(archive['events'], archive['detections'])
             revision = uuid.uuid4().hex
         provisional = []
         worker = getattr(supervisor, 'running', {}).get(camera_id, {}).get('worker')
@@ -656,7 +660,11 @@ def register(app):
             item.pop('_head', None)
         archive = dict(days=days, events=events, unplaced=unplaced, indexing=waiting, errors=errors)
         if detections:
-            archive['detections'] = visible_detections(events, detections)
+            # Project before grouping. Clipping a finished group during a pause
+            # would make a future detection appear to have already extended it.
+            archive['detections'] = visible_detections(events, detections, until=observed_at)
+            if end > observed_at and any(b > observed_at for _, b, _ in detections):
+                recheck_at = min(recheck_at, observed_at)
         if waiting:
             # Index completion invalidates this snapshot directly. Keep a
             # shorter fallback for queues that could not accept all the work.

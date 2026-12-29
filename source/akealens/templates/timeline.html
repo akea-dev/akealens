@@ -147,7 +147,7 @@
             {% for kind in ('motion', 'person') %}
             <label class="settings-check"><input type="checkbox" id="nvr-show-{{ kind }}" checked> {{ t('timeline_' ~ kind) }}</label>
             {% endfor %}
-            <small>{{ t('timeline_detections') }} · <span id="nvr-detection-count"></span></small>
+            <small title="{{ t('activity_grouping') }}">{{ t('timeline_detections') }} · <span id="nvr-detection-count"></span><span class="sr-only"> · {{ t('activity_grouping') }}</span></small>
           </div>
         </div>
         <div class="nvr-events" id="nvr-events"></div>

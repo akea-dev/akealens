@@ -101,6 +101,7 @@
   "activity_all": "All",
   "activity_recordings": "Recordings",
   "activity_empty": "Select motion or person to show detections.",
+  "activity_grouping": "Detections of the same type form a group when pauses are at most 30 seconds. The duration ends with the last detection.",
   "timeline_detections": "Detections",
   "camera_recording_hint": "People only requires both motion and person notifications from the camera.",
   "camera_recording_pending": "Change pending until the current episode and post-roll end.",
