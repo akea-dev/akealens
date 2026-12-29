@@ -165,16 +165,38 @@ class LiveManager:
                 with self.lock:
                     self._failed = {k:t for k,t in self._failed.items() if k[0] != cid}
 
+    def _ready_shared(self, camera_id, profile, source_tag, gateway):
+        # Called under the camera lock after a registration failure. A process
+        # still in its startup grace period need not have a playable playlist.
+        for selected in dict.fromkeys((profile, 'SD')):
+            stream = self._current((camera_id, selected, 'shared'))
+            if (not stream or stream.source_tag != source_tag or stream.generation is None
+                    or stream.generation is not gateway.proc):
+                continue
+            try:
+                with (stream.directory / 'index.m3u8').open('rb') as handle:
+                    playlist = handle.read(8192)
+            except OSError:
+                continue
+            if playlist.startswith(b'#EXTM3U') and playlist.count(b'#EXTINF:') >= 2:
+                stream.touched = self.clock()
+                return stream.token
+        return None
+
     def start(self, camera_id, ctx, profile=FACTORY['hls_profile'], *, gateway=None, shared_only=False):
         with self.camera_lock(camera_id):
             with self.lock:
                 cameras = {k[0] for k in self._streams}
                 if camera_id not in cameras and len(cameras) >= self.limit():
                     return None
-            source_tag = hmac.digest(self._key, ctx.rtsp_url().encode(), 'sha256')
+            # The key already includes the live profile. Changing only the
+            # recorder preference leaves the camera and its credentials intact.
+            endpoint = camera_source(ctx, 'SD').rtsp_url()
+            source_tag = hmac.digest(self._key, endpoint.encode(), 'sha256')
             for key in self.keys(camera_id):
                 old = self._current(key)
-                if old and old.source_tag != source_tag:
+                if old and (old.source_tag != source_tag or
+                            (old.route == 'emergency' and old.profile != emergency_profile(ctx))):
                     self._remove(old)
             with self.lock:
                 if self.closed.is_set():
@@ -195,6 +217,8 @@ class LiveManager:
                         generation = gateway.proc
                         restream = f'rtsp://127.0.0.1:8554/{name}'
                 except Exception:
+                    if token := self._ready_shared(camera_id, profile, source_tag, gateway):
+                        return token
                     log.info('Shared live source unavailable, trying opposite recording profile')
             if not restream:
                 if shared_only:

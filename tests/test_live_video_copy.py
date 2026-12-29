@@ -155,6 +155,51 @@ class LiveVideoCopyTests(unittest.TestCase):
             manager.invalidate([1])
             self.assertFalse(manager.keys())
 
+    def test_hd_registration_timeout_prefers_ready_shared_sd(self):
+        import threading
+        from unittest.mock import Mock
+        from akealens.live import LiveManager
+        ctx = CameraContext(name='test', host='192.0.2.20', stream='stream1')
+        for outcome in ('current', 'new_profile', 'missing', 'stale', 'startup', 'old_gateway',
+                        'different_camera', 'new_credentials'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as d:
+                popen = Mock(side_effect=lambda *a, **kw: Mock(poll=lambda: None))
+                manager = LiveManager(Path(d), popen=popen)
+                gateway = Mock(enabled=True, lock=threading.RLock())
+                gateway.proc.poll.return_value = None
+                gateway.source.return_value = 'camera_1_sd'
+                try:
+                    if outcome != 'missing':
+                        sd = manager.start(1, ctx, 'SD', gateway=gateway)
+                        playlist = manager.stream_for(1, sd).directory / 'index.m3u8'
+                        if outcome != 'startup':
+                            playlist.write_bytes(b'#EXTM3U\n#EXTINF:1,\na.ts\n#EXTINF:1,\nb.ts\n')
+                        if outcome == 'stale':
+                            os.utime(playlist, (1,1))
+                        if outcome == 'old_gateway':
+                            gateway.proc = Mock(poll=lambda: None)
+                    current = ctx
+                    if outcome == 'different_camera':
+                        current = replace(ctx, host='192.0.2.21')
+                    elif outcome == 'new_profile':
+                        current = replace(ctx, stream='stream2')
+                    elif outcome == 'new_credentials':
+                        current = replace(ctx, password='rotated')
+                    gateway.source.side_effect = TimeoutError()
+                    probe = manager.start(1, current, 'HD', gateway=gateway, shared_only=True)
+                    tokens = {manager.start(1, current, 'HD', gateway=gateway) for _ in range(10)}
+                    self.assertEqual(len(tokens), 1)
+                    token = tokens.pop()
+                    if outcome in ('current', 'new_profile'):
+                        self.assertEqual((token, probe), (sd, sd))
+                        self.assertEqual(popen.call_count, 1)
+                    else:
+                        self.assertIsNone(probe)
+                        self.assertEqual(manager.stream_for(1, token).route, 'emergency')
+                        self.assertEqual(popen.call_count, 1 if outcome == 'missing' else 2)
+                finally:
+                    manager.close()
+
     def test_sd_recorder_uses_direct_hd_emergency_copy(self):
         from unittest.mock import Mock
         from akealens.live import LiveManager
