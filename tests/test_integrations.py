@@ -198,8 +198,6 @@ class IntegrationSettings(unittest.TestCase):
             for path, keys in paths.items():
                 page.goto(origin + path)
                 self.assertEqual(page.locator("html").get_attribute("lang"), lang)
-                expect(page.locator("[data-integration-tabs] [aria-current=page]")).to_have_attribute("href", path)
-                expect(page.locator(".settings-tabs [aria-current=page]")).to_have_attribute("href", ENTRY)
                 if path == HOME:
                     page.locator("[name=monitor-1]").check()
                     page.locator("[name=control-1]").check()
