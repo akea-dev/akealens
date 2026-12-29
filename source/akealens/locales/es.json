@@ -1324,6 +1324,7 @@
   "impact_cpu": "La próxima transmisión HLS usará más CPU.",
   "impact_remote": "El vídeo en directo y el audio bidireccional remotos podrían dejar de funcionar.",
   "impact_same": "Sin cambios.",
+  "settings_reset_stale": "No se ha restablecido ningún ajuste. Revisa los campos actuales de esta página antes de volver a intentarlo.",
   "impact_stale": "La vista previa ha cambiado o caducado. Revísala de nuevo.",
   "impact_review": "Revisar cambios",
   "impact_used": "Espacio del archivo",

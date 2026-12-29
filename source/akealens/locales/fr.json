@@ -1324,6 +1324,7 @@
   "impact_cpu": "Le prochain flux HLS sollicitera davantage le processeur.",
   "impact_remote": "La vidéo en direct et l’interphone à distance risquent de devenir indisponibles.",
   "impact_same": "Aucune modification.",
+  "settings_reset_stale": "Aucun réglage réinitialisé. Vérifiez les champs actuels de cette page avant de réessayer.",
   "impact_stale": "L’aperçu a changé ou expiré. Vérifiez à nouveau.",
   "impact_review": "Vérifier les modifications",
   "impact_used": "Espace occupé par les archives",

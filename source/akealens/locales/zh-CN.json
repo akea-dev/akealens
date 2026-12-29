@@ -1324,6 +1324,7 @@
   "impact_cpu": "下次 HLS 直播将占用更多 CPU 资源。",
   "impact_remote": "远程直播和对讲可能无法使用。",
   "impact_same": "没有更改。",
+  "settings_reset_stale": "未重置任何设置。请检查本页当前的字段后再重试。",
   "impact_stale": "预览已更新或过期，请重新核对。",
   "impact_review": "核对更改",
   "impact_used": "存档占用",
