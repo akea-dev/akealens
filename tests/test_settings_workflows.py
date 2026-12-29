@@ -61,6 +61,42 @@ class Workflow(unittest.TestCase):
         self.assertFalse(new.go2rtc_enabled)
         self.state['probe'].assert_not_called()
 
+    def test_unversioned_or_stale_reset_does_not_expand_after_upgrade(self):
+        expected = dict(motion_pre_seconds=11, local_keep_days=4, max_export_hours=7,
+                        daily_export_retention_minutes=90, hls_max_cameras=3)
+        self.settings.save(expected)
+        saved = self.settings.path.read_bytes()
+        supervisor = Mock()
+        with patch.dict(self.state, supervisor=supervisor), patch('akealens.settings_page.estimate') as estimate, \
+                patch.object(self.settings, '_commit') as commit:
+            for group in ('normal', 'advanced', 'remote', 'storage'):
+                token = editor(self.settings, self.app.secret_key, group)['revision']
+                # A 50f6548 reset contains the old tab and fields, but no revision.
+                form = dict(csrf_token='test', tab=group, action='reset')
+                if group == 'normal':
+                    form.update(motion_events='IsMotion', motion_pre_seconds='11',
+                                motion_post_seconds='25', local_keep_days='4')
+                elif group == 'advanced':
+                    form.update(max_export_hours='7', daily_export_retention_minutes='90')
+                for extra in ({}, {'revision': ''}, {'revision': 'obsolete'},
+                              {'revision': [token, 'obsolete']}):
+                    response = self.admin.post('/settings', data=form | extra)
+                    self.assertEqual(response.status_code, 302)
+                    self.assertEqual(self.settings.path.read_bytes(), saved)
+            self.admin.post('/diagnostics/options', data=dict(csrf_token='test', action='reset'))
+            commit.assert_not_called()
+            estimate.assert_not_called()
+            supervisor.wake.set.assert_not_called()
+        restarted = RuntimeSettings(self.settings.base, {})
+        self.assertEqual(restarted.overrides, expected)
+        origins = editor(restarted, self.app.secret_key, 'normal')['origins']
+        self.assertTrue(all(origins[k] == 'settings_override' for k in expected))
+        # Legacy partial saves remain valid and cannot reset other fields.
+        self.admin.post('/settings', data=dict(csrf_token='test', tab='normal', action='save',
+                                               motion_pre_seconds='12'))
+        self.assertEqual(RuntimeSettings(self.settings.base, {}).overrides,
+                         dict(expected, motion_pre_seconds=12))
+
     def test_moved_settings_have_isolated_editors_and_resets(self):
         settings = self.settings
         general = dict(motion_pre_seconds=0, daily_export_enabled=False,
@@ -99,7 +135,9 @@ class Workflow(unittest.TestCase):
         general['daily_export_enabled'] = True
         for tab, expected in [('advanced', general | storage | dict(turn_ttl_seconds=600)),
                               ('remote', general | storage), ('normal', storage)]:
-            response = self.admin.post('/settings', data=dict(csrf_token='test', tab=tab, action='reset'))
+            token = editor(self.settings, self.app.secret_key, tab)['revision']
+            response = self.admin.post('/settings', data=dict(csrf_token='test', tab=tab, action='reset',
+                                                              revision=token))
             self.assertEqual(response.status_code, 302)
             self.assertEqual(RuntimeSettings(settings.base, {}).overrides, expected)
 
@@ -126,7 +164,8 @@ class Workflow(unittest.TestCase):
         self.assertTrue(self.admin.post('/settings', data=args).location.endswith('/settings/storage?tab=settings'))
         self.assertEqual(self.settings.local_keep_days, 0)
         self.assertEqual(self.settings.disk_min_free_gb, 0)
-        args = dict(csrf_token='test', action='reset', tab='storage')
+        args = dict(csrf_token='test', action='reset', tab='storage',
+                    revision=editor(self.settings, self.app.secret_key, 'storage')['revision'])
         review = self.admin.post('/settings', data=args)
         args['review'] = re.search('name="review" value="([^"]+)"', review.text)[1]
         self.assertEqual(self.admin.post('/settings', data=args).status_code, 302)

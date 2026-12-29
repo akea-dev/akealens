@@ -1324,6 +1324,7 @@
   "impact_cpu": "Der nächste HLS-Stream benötigt mehr CPU-Leistung.",
   "impact_remote": "Livebild und Gegensprechen können aus der Ferne ausfallen.",
   "impact_same": "Keine Änderungen.",
+  "settings_reset_stale": "Es wurde nichts zurückgesetzt. Prüfe die aktuellen Felder auf dieser Seite vor dem erneuten Zurücksetzen.",
   "impact_stale": "Die Vorschau hat sich geändert oder ist abgelaufen. Bitte erneut prüfen.",
   "impact_review": "Änderungen prüfen",
   "impact_used": "Archivbelegung",
