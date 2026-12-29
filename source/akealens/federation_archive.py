@@ -338,11 +338,14 @@ def register(app, fed):
             )
             try:
                 payload["camera"]["offline_ids"] = []
+                can_manage = any(fed.allowed(uid, site, camera_id, method)
+                                 for method in ("delete", "purge"))
                 for item in payload.get("events", []) + payload.get("unplaced", []):
                     item.pop("action_url", None)
-                    item["url"] = url_for(
-                        "federation_media", site=site, **_recording_link(item["url"], camera_id)
-                    )
+                    link = _recording_link(item["url"], camera_id)
+                    item["url"] = url_for("federation_media", site=site, **link)
+                    if can_manage and not item.get("deleted"):
+                        item["action_url"] = url_for("federation_recording", site=site, **link)
                     if item.get("preview"):
                         item["preview"] = url_for(
                             "federation_preview",

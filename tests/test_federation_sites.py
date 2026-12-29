@@ -409,7 +409,7 @@ class FederationTest(unittest.TestCase):
         edit = {"csrf_token": "test", "operation": "share", "site": self.fed.config["site"],
                 "revision": stamp(self.issuer), "camera-1": "live"}
         self.assertEqual(self.issuer.post("/settings/federation", data=edit).status_code, 302)
-        self.assertEqual(self.remote.config["in"][edit["site"]]["grants"]["1"], ["archive", "live"])
+        self.assertEqual(self.remote.config["in"][edit["site"]]["grants"]["1"], ["archive", "delete", "live", "purge"])
         edit["off-camera-1"] = "archive"
         self.assertEqual(self.issuer.post("/settings/federation", data=edit).status_code, 302)
         self.assertEqual(self.remote.config["in"][edit["site"]]["grants"]["1"], ["live"])

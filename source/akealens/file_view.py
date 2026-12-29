@@ -13,13 +13,14 @@ import weakref
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from flask import abort, jsonify, request, session
+from flask import abort, jsonify, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 from recording_validation import media_identity
 from timeline_index import connect_index, current_key, indexed_media, metadata_value
 from timeline_metadata import archive_stat, read_metadata
 from .cameras import camera_data_dir
+from .federation_transport import FederationError
 from .media import NAME_RE
 from .recordings import deletion_rows, is_deleted, recording_actions, recording_identity
 from .timeline import archive_zone
@@ -114,6 +115,9 @@ class Snapshot:
         self.expiry = time.monotonic() + 600
         self.ticket = None
         self.version = 0
+        self.destinations = {}
+        self.previous = None
+        self.uncertain = None
         # Private temporary database, spills to disk and disappears on close.
         self.sql = sqlite3.connect('', check_same_thread=False)
         # Eviction may overlap another request holding this snapshot. Keep
@@ -179,6 +183,48 @@ class Snapshot:
                 if self.sql.total_changes > 150000:
                     abort(413)
 
+    def collect_remote(self, service, cid, camera, lo, hi):
+        from .federation_recordings import DIGEST, target
+
+        site, remote_id = camera["site"], camera["id"]
+        peer, _, viewer = service.credentials(site, remote_id, "archive")
+        try:
+            data = service.fed.post(peer, remote_id, "recordings",
+                                    dict(operation="files", source=site, viewer=viewer, lo=lo, hi=hi))
+        except FederationError as exc:
+            abort(exc.status)
+        if data.get("large"):
+            abort(413)
+        if (data.get("name") != camera["name"] or data.get("cid") != remote_id
+                or not isinstance(data.get("rows"), list) or len(data["rows"]) > REMOTE_LIMIT):
+            abort(409)
+        if service.credentials(site, remote_id, "archive")[2] != viewer:
+            abort(403)
+        self.destinations[cid] = (site, remote_id, viewer)
+        seen = set()
+        for offset in range(0, len(data["rows"]), 512):
+            rows = []
+            for row in data["rows"][offset:offset+512]:
+                if not isinstance(row, dict):
+                    abort(502)
+                day, name, identity, episode = target(row)
+                start, stop, size, digest = (row.get(k) for k in ("start", "stop", "size", "proof"))
+                if (type(start) not in (int, float) or type(stop) not in (int, float)
+                        or not 0 < start < stop < 253402214400 or start >= hi or stop <= lo
+                        or type(size) is not int or not 0 < size < 2**63
+                        or not isinstance(digest, str) or not DIGEST.fullmatch(digest)
+                        or (day, name) in seen):
+                    abort(502)
+                seen.add((day, name))
+                # An opaque digest replaces the local inode. Never interpret this key on disk.
+                key = f"{day}/{name}|{identity}|{size}|0"
+                rows.append((cid, key, 0, digest, start, stop, size, episode))
+            self.preflight()
+            self.sql.executemany("INSERT INTO clips(cid,key,device,digest,start,stop,bytes,episode) "
+                                 "VALUES(?,?,?,?,?,?,?,?)", rows)
+            if self.sql.total_changes > 150000:
+                abort(413)
+
     def totals(self, column='selected'):
         return dict(self.sql.execute(f'SELECT count(*) AS count,coalesce(sum(bytes),0) AS bytes '
                                      f'FROM clips WHERE {column}=1').fetchone())
@@ -196,6 +242,10 @@ class Snapshot:
                              name=path.name, size=row['bytes'],
                              start=stamp(row['start']), selected=bool(row['selected']),
                              url=f'/media/{cid}/{day}/{quote(path.name)}'))
+            if cid in self.destinations:
+                site, remote_id, _ = self.destinations[cid]
+                rows[-1].update(site=site, url=url_for("federation_media", site=site, camera_id=remote_id,
+                                                       day=day.isoformat(), name=path.name))
         # Intersect the permissions of the entire selection, including other
         # pages. Never split a mixed selection into different operations.
         selected = self.totals()
@@ -247,15 +297,59 @@ class Snapshot:
             scope.append(dict(camera=names[cid], start=stamp(start), end=stamp(stop), count=n))
         self.ticket = secrets.token_urlsafe()
         self.action = action
-        self.results = dict(done=0, skipped=0, failed=0)
+        self.previous = self.uncertain = None
+        self.results = dict(done=0, skipped=0, failed=0, unknown=0)
         return jsonify(ticket=self.ticket, scope=scope, **summary)
 
-    def execute(self, body, apply):
+    def reconcile(self, body, service):
+        if not self.previous or body.get("ticket") != self.previous or body.get("action") != self.action:
+            abort(409)
+        if self.uncertain:
+            args, raw = self.uncertain
+            try:
+                result = service.request(*args, dict(raw, status=True))
+            except (FederationError, HTTPException):
+                pass
+            else:
+                if not result["unknown"]:
+                    self.uncertain = None
+                    self.results["unknown"] = 0
+                    for key in ("done", "failed"):
+                        self.results[key] += result[key]
+        return jsonify(ticket=self.ticket, **self.results), 202 if self.uncertain else 200
+
+    def execute_remote(self, service, group, path):
+        from .federation_recordings import selection
+
+        first = group[0]
+        site, remote_id, viewer = self.destinations[first["cid"]]
+        args = site, remote_id, path.parent.name, path.name
+        item = dict(episode=first["episode"], identity=first["key"].rsplit("|", 3)[1])
+        try:
+            if service.credentials(site, remote_id, self.action)[2] != viewer:
+                abort(403)
+            scope = service.request(*args, dict(item, action="scope"), proof=selection(r["digest"] for r in group))
+            if scope["count"] != len(group) or self.action not in scope["actions"]:
+                abort(409)
+            raw = dict(item, action=self.action, confirm=True, permanent=self.action == "purge",
+                       scope_token=scope["token"])
+            result = service.request(*args, raw)
+        except FederationError:
+            self.results["failed"] += len(group)
+            return
+        for key in ("done", "failed", "unknown"):
+            self.results[key] += result[key]
+        if result["unknown"]:
+            self.uncertain = args, raw
+            self.results["skipped"] += self.totals("queued")["count"]
+            self.sql.execute("UPDATE clips SET queued=0 WHERE queued=1")
+
+    def execute(self, body, apply, service):
         if (not self.ticket or body.get('ticket') != self.ticket or body.get('confirm') is not True
                 or body.get('action') != self.action or
                 (self.action == 'purge' and body.get('permanent') is not True)):
             abort(409)
-        self.ticket = None
+        self.previous, self.ticket = self.ticket, None
         for _ in range(BATCH):
             row = self.sql.execute('SELECT * FROM clips WHERE queued=1 LIMIT 1').fetchone()
             if not row:
@@ -272,6 +366,9 @@ class Snapshot:
             path = Path(row['key'].rsplit('|', 3)[0])
             raw = dict(action=self.action, confirm=True, episode=episode, identity=recording_identity(path, row['key']))
             try:
+                if cid in self.destinations:
+                    self.execute_remote(service, group, path)
+                    break  # at most one pair of network requests per browser step
                 response = apply(cid, path.parent.name[-10:], path.name, raw, {r['key']: r for r in group}, self.hidden)
                 if isinstance(response, tuple):
                     complete = response[0].get_json().get('completed', 0)
@@ -281,11 +378,48 @@ class Snapshot:
                     self.results['done'] += len(group)
             except HTTPException:
                 self.results['skipped'] += len(group)
+                if cid in self.destinations:
+                    break
             if len(group) > 1:
                 break
         if self.sql.execute('SELECT 1 FROM clips WHERE queued=1').fetchone():
             self.ticket = secrets.token_urlsafe()
-        return jsonify(ticket=self.ticket, **self.results)
+        return jsonify(ticket=self.ticket, **self.results), 202 if self.uncertain else 200
+
+
+REMOTE_LIMIT = 10000
+
+
+def collect_local(snap, state, camera, lo, hi):
+    from types import SimpleNamespace
+    from .storage import build, resolve
+    db, settings = state['db'], state['settings']
+    storage = build(resolve(settings, db, state['vault'], camera['user_id']), settings,
+                    SimpleNamespace(data_dir=camera_data_dir(settings, camera), playlist_prefix='Tapo'))
+    snap.collect(db, settings, camera, lo, hi, storage)
+
+
+def shared_files(state, cid, data):
+    """Return bounded, indexed, visible rows only. No absolute keys or hidden media."""
+    from .federation_recordings import proof
+    lo, hi = data.get("lo"), data.get("hi")
+    if type(lo) not in (int, float) or type(hi) not in (int, float) or not -1e12 <= lo < hi <= 1e12:
+        abort(400)
+    camera = state["db"].camera_by_id(cid)
+    if not camera:
+        abort(404)
+    snap = Snapshot(None, False)
+    collect_local(snap, state, camera, lo, hi)
+    if snap.sql.execute("SELECT count(*) FROM clips").fetchone()[0] > REMOTE_LIMIT:
+        return {"large": True}
+    rows = []
+    for row in snap.sql.execute("SELECT * FROM clips"):
+        path = Path(row["key"].rsplit("|", 3)[0])
+        identity = recording_identity(path, row["key"])
+        rows.append(dict(day=path.parent.name[-10:], name=path.name, identity=identity,
+                         start=row["start"], stop=row["stop"], size=row["bytes"], episode=row["episode"],
+                         proof=proof(identity, row["device"], row["digest"])))
+    return dict(name=camera["name"], cid=cid, rows=rows)
 
 
 def register_files(app, apply):
@@ -331,9 +465,23 @@ def register_files(app, apply):
         owner = (user['id'], user['role'], session['sid'],
                  [(c['id'], c['name'], c['grants']) for c in cameras])
         op, key = body.get('op'), body.get('key')
+        fed = state["federation"]
         if op == 'open':
             camera = body.get('camera')
-            if camera is not None and (type(camera) is not int or camera not in names):
+            remote = []
+            if isinstance(camera, str):
+                if body.get("hidden") is True:
+                    abort(403)
+                with fed.lock:
+                    visible = fed.inventory(user["id"])
+                    if camera == "all" and any(fed.connection_status(site) != "Online"
+                                               for site in fed._visible_sites(user)):
+                        abort(503)
+                remote = [c for c in visible if c.get("files") and "archive" in c["grants"]
+                          and camera in ("all", f"{c['site']}.{c['id']}")]
+                if not remote:
+                    abort(404)
+            elif camera is not None and (type(camera) is not int or camera not in names):
                 abort(404)
             hidden = body.get('hidden') is True
             if hidden and user['role'] != 'admin':
@@ -349,16 +497,13 @@ def register_files(app, apply):
             snap = Snapshot(owner, hidden)
             with snap.sql:
                 for cid in sorted(names):
-                    if camera in (None, cid):
+                    if camera in (None, cid, "all"):
                         current = db.camera_for_user(user['id'], cid, 'archive')
                         if not current:
                             abort(403)
-                        from types import SimpleNamespace
-                        from .storage import build, resolve
-                        settings = state['settings']
-                        storage = build(resolve(settings, db, state['vault'], current['user_id']), settings,
-                                        SimpleNamespace(data_dir=camera_data_dir(settings, current), playlist_prefix='Tapo'))
-                        snap.collect(db, settings, current, lo, hi, storage)
+                        collect_local(snap, state, current, lo, hi)
+                for slot, row in enumerate(remote, 1):
+                    snap.collect_remote(fed.recordings, -slot, row, lo, hi)
                 # Reserve space before both index builds. SQLite also enforces
                 # the per-view high-water mark while statements are running.
                 snap.preflight(4*MIB + snap.sql.total_changes*64)
@@ -377,6 +522,15 @@ def register_files(app, apply):
                 abort(409)
         with snap.lock, snap.sql:
             methods = {c['id']: recording_actions(c['grants'], user['role'], snap.hidden) for c in cameras}
+            for slot, (site, remote_id, viewer) in snap.destinations.items():
+                peer, cam, current = fed.recordings.credentials(site, remote_id, "archive")
+                if current != viewer:
+                    abort(403)
+                grants = fed._grants(user, peer, cam)
+                names[slot] = peer["name"] + " · " + cam["name"]
+                methods[slot] = recording_actions(grants, "user", False)
+                if "export" in grants:
+                    exportable.add(slot)
             if op != 'open' and snap.version != body.get('version'):
                 abort(409)
             if op in ('select', 'prepare', 'execute'):
@@ -386,7 +540,9 @@ def register_files(app, apply):
             elif op == 'prepare':
                 return snap.prepare(body, names, methods)
             elif op == 'execute':
-                return snap.execute(body, apply)
+                return snap.execute(body, apply, fed.recordings)
+            elif op == 'status':
+                return snap.reconcile(body, fed.recordings)
             elif op == 'cancel':
                 snap.ticket = None
             elif op not in ('open','page'):

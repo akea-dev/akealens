@@ -112,8 +112,13 @@ def register(app):
         cameras = [c for c in cameras if 'archive' in c['grants']]
         from .timeline import archive_zone
         selected = request.args.get('camera',type=int)
+        fed = state.get("federation")
+        remote = [row for row in fed.inventory(uid)
+                  if row.get("files") and "archive" in row["grants"]] if fed and 'legacy' not in request.args else []
         if 'camera' in request.args and selected not in {c['id'] for c in cameras}:
-            abort(404)
+            selected = request.args['camera']
+            if selected not in {f"{c['site']}.{c['id']}" for c in remote}:
+                abort(404)
         if 'day' in request.args:
             from datetime import date
             try:
@@ -123,7 +128,8 @@ def register(app):
                 abort(400)
         if 'legacy' not in request.args:
             return render_template('dashboard.html', cameras=cameras, can_add_camera=can_add,
-                                   archive=archive_zone(), selected=selected, day=request.args.get('day',''))
+                                   archive=archive_zone(), selected=selected, day=request.args.get('day',''),
+                                   remote_cameras=remote)
         resolved = resolve(settings, db, vault, uid)
         groups, pending, problem = [], [], None
         for camera in db.cameras_for_user(uid, 'archive'):
