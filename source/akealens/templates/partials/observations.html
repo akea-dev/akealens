@@ -1,5 +1,5 @@
 {% macro when(observation) -%}
-  {{ observation.time }}{% if not observation.recent %} · {{ t('integration_older') }}{% endif %}
+  <span class="integration-time">{{ observation.time }}</span>{% if not observation.recent %} · {{ t('integration_older') }}{% endif %}
 {%- endmacro %}
 
 {% macro peer_status(status, verified) -%}

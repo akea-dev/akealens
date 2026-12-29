@@ -539,6 +539,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 
 /* Stretch a native link across the status card. Keep help above the hit area. */
 .integration-grid { grid-template-columns:repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }
+.integration-time { display:inline-block; max-width:100%; }
 .integration-card { position:relative; isolation:isolate; }
 .integration-card h2 a { color:inherit; text-decoration:none; }
 .integration-card h2 a::after {
