@@ -1,6 +1,6 @@
 # Image distribution review
 
-The public [RC1 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1) lists the GHCR image digests for Linux AMD64 and ARM64 and links to the corresponding source archive. See the [installation guide](IMAGES.md) for Docker Compose templates.
+The first stable release [v1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) lists the GHCR image digests for Linux AMD64 and ARM64 and links to the corresponding source archive. See the [installation guide](IMAGES.md) for Docker Compose templates.
 
 ## Weekly maintenance
 
@@ -60,7 +60,7 @@ Review changed or unknown terms and separately downloaded components against the
 
 ## Promotion after maintainer authorization
 
-1. Require passing regression, browser, native, upgrade and RTSP checks on main. Review the candidates with the maintainer before tagging or publishing. Test fresh installation and upgrade from RC1 on both architectures. RC1 is also the previous release for 1.0.0. Keep both checks when the versions diverge.
+1. Require passing regression, browser, native, upgrade and RTSP checks on main. Review the candidates with the maintainer before tagging or publishing. Both native builds and both anonymous installation jobs run a fresh install and the [same upgrade checks](../.github/actions/check-upgrades/action.yml). Keep RC1 and 1.0.0 pinned separately. Before the next release, add the previous stable version if distinct, using its full tag commit, a separate checkout path and a matching tag check. Run each distinct upgrade once per image.
 2. Before enabling publication configure a random repository CANDIDATE_KEY for archive encryption and a protected ghcr-production environment with a required reviewer. Keep DISTRIBUTION_REVIEW environment-scoped. Without these credentials the workflow cannot promote an image.
 3. After explicit authorization, tag the approved main commit with RELEASE_TAG and manually dispatch Publish reviewed images on main. Inspect the exact native artifacts before allowing the protected job to proceed. A new build requires a new review.
 4. After release authorization, make the verified source archive and checksums publicly downloadable before approving the protected job. Mark image verification as pending on the release page. Match the prerelease flag to the release plan. Set DISTRIBUTION_REVIEW as JSON with commit and run strings, X64 and ARM64 manifest digests including sha256 prefixes, risk.X64 and risk.ARM64 equal to the respective risk.json SHA-256 hex hashes, source equal to the public bundle HTTPS URL and sha256 equal to its hex digest. Set approved, security_reviewed and distribution_reviewed to true only after those checks pass. Refuse promotion if evidence is missing.

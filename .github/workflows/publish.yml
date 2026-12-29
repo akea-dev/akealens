@@ -55,16 +55,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: 143db58feea967b683251cbc0bf97a0688081c1a # v1.0.0-rc.1
-          path: before
-          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: evidence-${{ runner.arch }}
           path: evidence
       - name: Pull anonymously and verify native configuration
+        id: pull
         run: |
           export DOCKER_CONFIG="$(mktemp -d)"
           export IMAGE="ghcr.io/akea-dev/akealens:$(cat RELEASE_TAG)"
@@ -74,4 +70,9 @@ jobs:
           bash tests/image/traefik_setup.sh
           bash tests/image/lan_setup.sh
           bash tests/image/smoke.sh
-          bash tests/image/smoke.sh before/source
+          echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+      - name: Check upgrades on the anonymously pulled release
+        uses: ./.github/actions/check-upgrades
+        with:
+          image: ${{ steps.pull.outputs.image }}

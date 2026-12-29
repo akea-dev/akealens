@@ -18,9 +18,11 @@ GitHub's [PR merge API](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull
 
 Keep the default token read-only. The planning job requests pull request write access to open a PR. If creation is disabled, a maintainer can [open it manually](https://github.com/akea-dev/akealens/compare/develop...main?expand=1) and let the same checks and merge gates run. To enable creation with `GITHUB_TOKEN`, an administrator can enable **Allow GitHub Actions to create and approve pull requests** under **Settings → Actions → General → Workflow permissions**, subject to organization policy. The setting covers both operations across the repository. This workflow never approves reviews. No release credentials are required.
 
-GitHub can [require approval for PR workflows triggered by the token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). Review the changes, then use **Approve workflows to run** on the PR if shown. This is separate from a code review. Leave protection rules in place. Resolve requested changes and obtain required reviews. For missing or failing tests, inspect the linked runs, correct the cause and rerun the affected CI. A draft, conflict, missing result or unclear permissions keeps the integration open.
+GitHub can [require approval for PR workflows triggered by the token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). Review the changes, then use **Approve workflows to run** on the PR if shown. This is separate from a code review. The coordinator can finish its planning job successfully while waiting for approval. Check the PR and the summary. Completing CI triggers another check of both tips. Leave protection rules in place. Resolve requested changes and obtain required reviews. For missing or failing tests, inspect the linked runs, correct the cause and rerun the affected CI. A draft, conflict, missing result or unclear permissions keeps the integration open.
 
-After resolving a blocker, use **Actions → Sync main into develop → Run workflow** on `main`, or run the following after the workflow lands on the default branch.
+If the repository setting is unavailable, check the [organization's workflow permissions](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization). The coordinator calls the merge API directly after its checks. It does not require GitHub's separate auto-merge setting.
+
+After resolving a blocker, use **Actions → Sync main into develop → Run workflow** on `main`, or run the following from a local checkout.
 
 ```sh
 gh workflow run sync.yml --repo akea-dev/akealens --ref main

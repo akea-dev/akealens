@@ -55,7 +55,7 @@ def ensure_pr():
                                'Review the combined CI and approve pending workflows if appropriate. '
                                '**Never use Update branch or resolve conflicts here.** '
                                f'See [recovery steps]({URL}/blob/main/docs/BRANCHES.md).')
-            return created['number']
+            return created['number'], True
         except Blocked as error:
             prs = api(path)  # A maintainer may have opened it concurrently.
             if not prs:
@@ -63,7 +63,7 @@ def ensure_pr():
                               'or check Allow GitHub Actions to create and approve pull requests.') from error
     if len(prs) != 1:
         raise Blocked('Ambiguous PR list. Inspect open main to develop PRs.')
-    return prs[0]['number']
+    return prs[0]['number'], False
 
 
 def checked_pr(number, main, develop):
@@ -103,24 +103,33 @@ def needs_lab(files):
     return False
 
 
-def check_ci(number, main, develop, lab):
+def check_ci(number, main, develop, lab, *, opened=False):
     """Return True when successful checks apply to an older base and need repeating."""
     data = api(f'actions/runs?event=pull_request&head_sha={main}&per_page=100')
     prefix = f'PR #{number} on '
     runs = [r for r in data['workflow_runs']
             if r['head_sha'] == main and r['head_branch'] == 'main'
-            and r['head_repository']['full_name'] == REPO and r['display_title'].startswith(prefix)]
+            and r['head_repository']['full_name'] == REPO]
     retest = False
     for workflow, required in JOBS.items():
-        matching = [r for r in runs if r['path'] == f'.github/workflows/{workflow}']
+        # GitHub uses the plain PR title until someone approves a bot-created run.
+        # The PR association can identify a wait, never a successful test.
+        matching = [r for r in runs if r['path'] == f'.github/workflows/{workflow}'
+                    and (r['display_title'].startswith(prefix) or
+                         (r['conclusion'] == 'action_required' and
+                          any(pr['number'] == number for pr in r.get('pull_requests', []))))]
         if not matching:
             if workflow == LAB and not lab:
                 continue
+            if opened and not runs:
+                raise Waiting(f'PR #{number} opened. Check workflow approval while {workflow} starts.')
             raise Blocked(f'Missing {workflow}. Check PR workflow approval and trigger filters.')
         run = max(matching, key=lambda r: r['id'])
         run_id = run['id']
         state = run['conclusion'] or run['status']
         report(f'[{workflow}]({URL}/actions/runs/{run_id}) — {state}')
+        if state == 'action_required':
+            raise Waiting(f'Inspect PR #{number} and select **Approve workflows to run** if appropriate.')
         if run['status'] in ('queued', 'in_progress', 'pending', 'waiting', 'requested'):
             raise Waiting(f'{workflow} is {state}. Check pending workflow approvals. '
                           'Completion triggers reconciliation.')
@@ -186,14 +195,14 @@ def check_reviews(number, main):
 
 
 def reconcile(stage, main, develop):
-    number = ensure_pr() if stage == 'plan' else int(os.environ['PR'])
+    number, opened = ensure_pr() if stage == 'plan' else (int(os.environ['PR']), False)
     report(f'[PR #{number}]({URL}/pull/{number}) · main {main} → develop {develop}')
     pr = checked_pr(number, main, develop)
     preview = pr['merge_commit_sha']
     if parents(preview) != [develop, main]:
         raise Blocked('Unexpected merge parents. Wait for GitHub to refresh the preview.')
     lab = needs_lab(api(f'compare/{develop}...{main}?per_page=1')['files'])
-    retest = check_ci(number, main, develop, lab)
+    retest = check_ci(number, main, develop, lab, opened=opened)
     if stage == 'plan':
         report(f'Merge preview {preview}. ' + ('Base changed. Repeating CI.' if retest else 'PR tests passed.'))
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:

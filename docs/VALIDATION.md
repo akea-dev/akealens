@@ -92,13 +92,16 @@ browser behavior. Browser mocks do not send actual camera or TURN packets.
 The [image workflow](../.github/workflows/image-smoke.yml) runs on pull requests and manual dispatch. It builds the independent image for
 native AMD64 and ARM64, tests fresh and upgraded fixtures, authenticated
 HTTP/media, bounded tmpfs recording with an isolated RTSP publisher, restart/SIGTERM,
-dependency versions and coturn/private relay. Both native runners seed the upgrade fixture from the pinned RC1 revision, which is also the previous release for 1.0.0. Use that same checkout for local cross-version tests. For later releases test both the baseline and the previous version.
+dependency versions and coturn/private relay. The [shared action](../.github/actions/check-upgrades/action.yml) runs on both native candidates and again on the [public images](../.github/workflows/publish.yml) after promotion. Each upgrade seeds an isolated volume with historical application sources inside the image under test. The candidate starts on that data, verifies the fixture, restarts and verifies it again. This exercises data compatibility with the candidate's dependencies. A full deployment rehearsal with the original image and a stopped snapshot remains a separate test.
+
+Use clean checkouts of [RC1](https://github.com/akea-dev/akealens/commit/143db58feea967b683251cbc0bf97a0688081c1a) and [1.0.0](https://github.com/akea-dev/akealens/commit/25c3136217dc1283f822d94709b885669778e048) for local cross-version tests. Both use schema 27, but motion journal handling differs. Add the previous stable release when distinct.
 Run container checks locally on an isolated Docker host:
 
 ```sh
 docker build --pull --no-cache -t akealens:smoke -f Dockerfile ./source
 bash tests/image/smoke.sh
-bash tests/image/smoke.sh /path/to/pre-upgrade-checkout/source
+bash tests/image/smoke.sh /path/to/v1.0.0-rc.1/source
+bash tests/image/smoke.sh /path/to/v1.0.0/source
 bash tests/image/turn_smoke.sh
 bash tests/image/shared_proxy_smoke.sh
 python tests/image/single_proxy_smoke.py  # Linux, Docker, OpenSSL and HTTP/2-enabled curl
