@@ -8,6 +8,8 @@ A manually disabled camera is unavailable for live sessions, controls and record
 
 ## Connect an installation
 
+Open **?** next to **Camera permissions** to check the requirements for live video and the effects of sharing media. The form shows changes to existing grants before you apply them. If no recent request is available, the **?** next to the last successful status request suggests what to check.
+
 1. In Akealens, sign in as an administrator and open **Settings → Integrations → Home Assistant**. Existing links to `/settings/home-assistant` still work. Select **Monitor** to share a local camera and reveal the optional **Control**, **Media** and **PTZ** permissions for that camera. Create the token and copy it now. It is displayed only once.
 2. From the matching Akealens release, copy the entire [`custom_components/akealens`](../custom_components/akealens) directory into the Home Assistant configuration directory. The resulting file should be `/config/custom_components/akealens/manifest.json` on a standard container installation. Restart Home Assistant after installing or updating these files.
 3. In Home Assistant go to **Settings → Devices & services → Add integration → Akealens**. Enter the server's base URL, such as `https://nvr.example.net`, and the dedicated token. Use the actual destination URL. Requests do not follow redirects.

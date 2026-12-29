@@ -6,7 +6,7 @@ A viewer signs in to Site A. Site A requests the selected camera's data from Sit
 
 Open the [editable network diagram](diagrams/federation.drawio) in diagrams.net. Its three pages show the network paths, the live and talkback sequence, and a two-Raspberry-Pi test plan.
 
-RC1 enforces each role within the source site's grants. A remote archive grant never authorizes hiding or deleting recordings. Manually disabling a source camera ends live access and controls while preserving authorized archive access. Recheck grants on both sides after upgrades. Revoking an active WebRTC session can cause other viewers to reconnect when the shared gateway restarts.
+Each role operates within the source site's grants. Archive playback alone never authorizes hiding or deleting recordings. Manually disabling a source camera ends live access and controls while preserving authorized archive access. Recheck grants on both sides after upgrades. Revoking an active WebRTC session can cause other viewers to reconnect when the shared gateway restarts.
 
 ## Network checklist
 
@@ -24,13 +24,15 @@ Use HTTPS for both admin interfaces and for the browser microphone. The receivin
 
 ## Pair two installations
 
+Use the **?** next to a connection field to check the address, certificate or port requirements. The **?** next to **Camera permissions** explains which actions depend on other grants and how the two sites limit access. Opening help keeps the current entries and does not contact the remote site.
+
 1. Sign in as administrator in Site B and open **Settings → Integrations → Federation**. Existing links to `/settings/federation` still work. Save a local site name once. Expand **Share local cameras** and select the cameras and actions to share. Generate a pairing code. Send it and the displayed site ID securely to the Site A administrator. Each code is single-use, valid for five minutes. Generating a new code replaces the previous one.
 2. In Site A open **Settings → Integrations → Federation**. Save Site A's own name. Expand **Add remote site**, enter Site B's private IPv4 address, the HTTPS hostname used by its certificate or proxy and the code. The hostname is used for TLS and the HTTP Host header. The socket always connects to the supplied IP. Leaving the hostname blank requires an IP certificate or a verified pin. Only RFC 1918 addresses and ports 443 or 1024–65535 are accepted.
 3. By default the controller checks the certificate chain and hostname using its system trust store. With a self-signed or private certificate, enter the SHA-256 fingerprint of the actual server leaf certificate under **Advanced**. Obtain it independently from the server administrator, for example using `openssl x509 -in server.crt -noout -fingerprint -sha256` on the server's certificate file. An explicit pin replaces chain and host validation with an exact certificate match. Akealens verifies it before sending sensitive data. A mismatched pin blocks the connection.
 4. Select **Verify site**. Compare the site ID with the value displayed in Site B, check the name and endpoint, then confirm in the same signed-in browser. Both sites retain a protected pairing credential. The API uses signed requests with a timestamp, a fresh nonce and a short replay cache. It does not use browser cookies to authorize a peer.
-5. Review the discovered cameras. Site A administrators and the default User role automatically receive the actions shared by Site B. Use **Security → Roles** on Site A to restrict User or grant selected rights to custom roles. Review who has the User role before sharing sensitive cameras.
+5. Review the discovered cameras. Site A administrators and the default User role automatically receive shared live, talk, PTZ, playback and export rights. Use **Security → Roles** on Site A to restrict User or grant selected rights to custom roles. Review who has the User role before sharing sensitive cameras. [Changes to recordings](#changing-recordings-at-the-source) always require a separate grant on both sites.
 
-Site B sets the maximum available rights. The same selection controls work when creating and editing a share. Select all cameras, a site, a camera or a single function. Expand **Advanced settings** on an existing connection to see the site ID and technical details. The controller keeps each role's choices by site and camera ID when a site is offline, a grant disappears or a site is paired again with the same identity. A rebuilt site with a different identity counts as a new site.
+Site B sets the maximum available rights. The same selection controls work when creating and editing a share. Select all cameras, a site, a camera or a single function. Expand **Advanced settings** on an existing connection to see the site ID and technical details. Site A keeps ordinary role settings by site and camera ID during outages and when pairing again with the same identity. A rebuilt site with a different identity counts as a new site.
 
 ## Access and playback
 
@@ -38,13 +40,27 @@ Site B sets the maximum available rights. The same selection controls work when 
 - Archive access allows playback. Anyone with playback access can save the original video bytes. The separate export grant enables the download controls and lets Akealens assemble a new clip. Enable exports at Site B and grant both privileges. A job belongs to the initiating viewer session and pairing. Existing export limits, checks and temporary storage apply at Site B.
 - Open **Live & Archive** in Site A, select the Site B group and choose a camera. Live media starts on demand. HLS is receive-only. The calendar and export selection use the recording site's local day. The edge resolves local disk or [SMB](SMB.md) footage, with previews and HTTP range requests proxied through Site A.
 - The receiving site rechecks its grant on each operation. The controller checks the signed-in user's session and permissions. Removing a grant blocks subsequent requests using a previously copied URL. In-flight streams recheck authorization. Revoking an active WebRTC session can restart the shared gateway and briefly interrupt other live viewers. Video already delivered to a browser cannot be recalled.
-- Camera administration and recording deletion remain local. Federation does not run a second recorder or mirror the archive.
+- Camera administration remains local. Federation does not run a second recorder or mirror the archive.
+
+## Changing recordings at the source
+
+1. At Site B, open the incoming share under **Settings → Integrations → Federation**. Select **Archive** for the camera and explicitly check **Hide recording**, **Delete permanently**, both or neither. Save the share.
+2. At Site A, refresh the site and open **Security → Roles**. Select the intended role, review the affected accounts and grant the required method for that camera. Confirm with your administrator password. Even the Administrator role needs this step. Bulk selectors and role duplication never grant either remote method.
+3. In **Live & Archive** at Site A, select the remote camera and play an event. Use the recording action button and check the site, camera, time zone and affected parts. The timeline shows Site B's time. **Hide recording** keeps files under normal retention. Only an administrator signed in at Site B can see and restore hidden recordings there. **Delete permanently** requires explicit confirmation and cannot be undone.
+
+Site B applies its own recording protections and metadata cleanup. For recordings on [SMB](SMB.md), confirmation covers the source operation and queuing the removal. The NAS copy can remain on disk until the destination is available again and the queued job finishes. Check the storage queue at Site B for completion.
+
+Revoke the method on either site to stop further access. A temporary outage or removal of the source grant can leave a stored controller choice inactive. Review the role before granting access again. Upgrades and newly discovered cameras start without either method. The controller stores these choices with the pairing. Pairing again, including after a configuration restore, requires a fresh grant. With older peers, existing supported functions remain available and the controller omits remote File View and recording changes.
+
+In **File View**, choose one remote camera or **All local and compatible remote cameras**. The default group stays local. Filters and confirmation times use Site A's time zone, so check the date when crossing a time zone boundary. Each search supports up to 10,000 indexed files per remote camera and 150,000 in total. Narrow the range on HTTP 413. If a visible site is unavailable, a combined search can return HTTP 503. Select a reachable camera or restore the connection. Review the count and time range per camera before confirming. A mixed selection offers only methods available for every recording.
+
+If a response is lost, the controller can query the original operation's status without repeating it. Check completed, skipped, failed and unconfirmed counts. A remaining unconfirmed result stops further batches. Verify the source archive before taking any further action, particularly after a restart or a lost connection. Never assume a missing response means the recording survived.
 
 ## Operations and recovery
 
 Use **Refresh** to check HTTPS, API v1, authentication and camera discovery. The panel shows last successful contact in UTC, response time, software version, time zone, free local storage, camera states and recording segment health. It does not certify the audio path. Check live video, HLS fallback, microphone with an actual listener, archive seek and export separately.
 
-Opening the integrations or Federation settings page uses cached status only. **Live & Archive** loads local cameras immediately. It updates remote choices in the background when opened, when returning to a tab and normally every 30 seconds while visible. Cached grants expire after 75 seconds. A failed inventory refresh hides the affected cameras and retries back off to five minutes. Use **Refresh** under **Settings → Integrations → Federation** to retry sooner. The controller supports up to 12 remote sites with up to 256 discovered cameras per site. API v1 rejects incompatible versions. A failed request never triggers a recording deletion or a scan of the other site's disk.
+Opening the integrations or Federation settings page uses cached status only. **Live & Archive** loads local cameras immediately. It updates remote choices in the background when opened, when returning to a tab and normally every 30 seconds while visible. Cached grants expire after 75 seconds. A failed inventory refresh hides the affected cameras and retries back off to five minutes. Use **Refresh** under **Settings → Integrations → Federation** to retry sooner. The controller supports up to 12 remote sites with up to 256 discovered cameras per site. API v1 rejects incompatible versions. Discovery never deletes recordings or scans the other site's disk.
 
 The sharing site shows the administrator responsible for each connection and flags saved permissions that are unavailable due to account status, a disabled camera, missing talk credentials or disabled exports. Each user on the controller also needs permission there. When a pairing or camera changes while another administrator edits permissions, the stale form is rejected. Review the current values before submitting again.
 
@@ -58,5 +74,7 @@ The sharing site shows the administrator responsible for each connection and fla
 The initial version uses an administrator-provided HTTPS endpoint. Automatic certificate provisioning, client certificate enrollment and VPN management are outside the application. Browser TURN credentials, camera authentication and site pairing credentials are separate.
 
 ## Validation
+
+`tests/test_federation_recordings.py` and `tests/test_federation_actions_ui.py` cover both grants, mixed selections, lost responses and source-side recovery with disposable data. See the [two-process recording tests](measurements/federation-recordings.md).
 
 `tests/test_federation_sites.py` runs two isolated Flask installations over loopback TLS with a temporary certificate. Tests cover scoped discovery, identity confirmation, replay rejection, revocation, range playback, previews, indexing and FFmpeg exports. Chromium exercises live HLS, archive playback, download and revocation with synthetic video and a simulated PTZ controller. To exercise the packaged HLS.js player in a source checkout, point `HLS_JS` at a local copy of the bundled script. A real camera speaker, VPN impairments, NAS availability and long recording runs require separate field verification. See [Validation](VALIDATION.md).

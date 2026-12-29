@@ -88,8 +88,9 @@ def register(app, fed):
     def delegate(peer, cid, action, view, **options):
         """Re-use only the named read/control views under a non-admin scope.
 
-        The nested context has no cookies or browser-provided identity. Access to
-        deleted recordings and administrative actions stays local to the edge.
+        The nested context has no cookies or browser-provided identity. Hidden
+        recordings and restoration stay at the source. The controller adds
+        links only for explicitly authorized actions.
         """
         owner = fed._owner(peer)
         if not owner:
@@ -338,11 +339,14 @@ def register(app, fed):
             )
             try:
                 payload["camera"]["offline_ids"] = []
+                can_manage = any(fed.allowed(uid, site, camera_id, method)
+                                 for method in ("delete", "purge"))
                 for item in payload.get("events", []) + payload.get("unplaced", []):
                     item.pop("action_url", None)
-                    item["url"] = url_for(
-                        "federation_media", site=site, **_recording_link(item["url"], camera_id)
-                    )
+                    link = _recording_link(item["url"], camera_id)
+                    item["url"] = url_for("federation_media", site=site, **link)
+                    if can_manage and not item.get("deleted"):
+                        item["action_url"] = url_for("federation_recording", site=site, **link)
                     if item.get("preview"):
                         item["preview"] = url_for(
                             "federation_preview",

@@ -80,6 +80,10 @@ class IntegrationSettings(unittest.TestCase):
         save = page.locator("button[value=save]")
         save.tap()
         token = page.locator("input[readonly]").input_value()
+        page.locator("[data-help-key=ha_request]").tap()
+        expect(page.locator("#setting-help-text")).to_contain_text("Check the server URL")
+        self.assertNotIn(token, page.locator("#setting-help-dialog").inner_text())
+        page.keyboard.press("Escape")
 
         def state():
             return fx.app.test_client().get("/api/ha/v1/state", headers={"Authorization": "Bearer " + token})
@@ -90,6 +94,7 @@ class IntegrationSettings(unittest.TestCase):
         page.goto(origin + ENTRY)
         self.assertNotIn(token, page.content())
         expect(page.locator("main")).to_contain_text("UTC")
+        expect(page.locator("[data-help-key=ha_request]")).to_have_count(0)
         page.goto(origin + HOME)
         page.locator("[name=monitor-1]").tap()
         expect(page.locator("[data-revoke]").first).to_be_visible()
@@ -133,3 +138,77 @@ class IntegrationSettings(unittest.TestCase):
         with page.expect_response(lambda r: r.url.endswith(SITES) and r.request.method == "POST"):
             page.locator("button[value=revoke]").tap()
         self.assertFalse(fed.config["in"])
+
+    def test_contextual_help_preserves_edits_and_returns_focus(self):
+        from playwright.sync_api import expect
+
+        fx = self.fx
+        page, origin = fx.camera_browser()
+        errors, posts = [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("request", lambda req: posts.append(req.method) if req.method == "POST" else None)
+        dialog = page.locator("#setting-help-dialog")
+        paths = {
+            ENTRY: ("integration_sites", "integration_ha"),
+            HOME: ("ha_permissions",),
+            SITES: ("site_name", "integration_roles", "site_ip", "site_host", "site_code",
+                    "site_port", "site_pin", "camera_permissions"),
+            "/settings/roles?role=new": ("role", "role_name", "camera_permissions"),
+            "/settings/users": ("username", "role"),
+            "/profile": ("play_audio", "active_sessions"),
+        }
+        for lang in overview.LANGUAGES:
+            fx.db.save_preferences(fx.admin_id, language=lang)
+            for path, keys in paths.items():
+                page.goto(origin + path)
+                self.assertEqual(page.locator("html").get_attribute("lang"), lang)
+                if path == HOME:
+                    page.locator("[name=monitor-1]").check()
+                    page.locator("[name=control-1]").check()
+                    expect(page.locator("[data-policy-warning]").first).to_be_visible()
+                elif path == SITES:
+                    page.locator("main details").evaluate_all("nodes => nodes.forEach(n => n.open = true)")
+                    page.locator("#site-host").fill("example.org")
+                    page.locator("#site-code").fill("a" * 43)
+                elif path == "/settings/users":
+                    page.locator("[data-manage-open=add-user]").click()
+                    page.locator("#add-user [name=username]").fill("new-user")
+                elif path.startswith("/settings/roles"):
+                    page.locator("#role-name").fill("Test role")
+                    page.locator("[data-right][value=live]").first.check()
+                    expect(page.locator("[data-camera-row] output").first).to_be_visible()
+                controls = page.locator("form input,form select")
+                values = "nodes => nodes.map(e => [e.name, e.value, e.checked])"
+                before = controls.evaluate_all(values)
+                for width in (320, 1280):
+                    page.set_viewport_size(dict(width=width, height=800))
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"),
+                                    (lang, path, width))
+                    for key in keys:
+                        trigger = page.locator(f'[data-help-key="{key}"]').first
+                        text = trigger.get_attribute("data-help-text")
+                        self.assertTrue(text and not text.startswith("help_"), (lang, path, key))
+                        self.assertNotIn(text, page.locator("main").inner_text())
+                        self.assertEqual(trigger.get_attribute("type"), "button")
+                        if width == 320:
+                            trigger.tap()
+                        else:
+                            trigger.press("Enter")
+                        expect(dialog).to_be_visible()
+                        self.assertEqual(dialog.locator("#setting-help-text").text_content(), text)
+                        self.assertTrue(dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
+                        dialog.evaluate("""el => {
+                            window.helpClosed = new Promise(done => el.addEventListener(
+                                'close', () => done(true), {once: true}));
+                        }""")
+                        if width == 320:
+                            dialog.locator(".setting-help-close").tap()
+                        else:
+                            page.keyboard.press("Escape")
+                        page.evaluate("window.helpClosed")
+                        expect(dialog).to_be_hidden()
+                        expect(trigger).to_be_focused()
+                self.assertEqual(controls.evaluate_all(values), before)
+        self.assertFalse(errors)
+        self.assertFalse(posts)
+        fx.state["probe"].assert_not_called()

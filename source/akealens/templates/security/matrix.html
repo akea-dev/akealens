@@ -1,4 +1,13 @@
+{% from 'setting_help.html' import info with context %}
 {% macro matrix(sites, selected, readonly=false, share=false) %}
+{% set help = f.choose ~ '\n\n' ~ t('role_delete_help') %}
+{% if share or sites|length > 1 %}
+  {% set help = help ~ '\n\n' ~ t('integration_roles') ~ '\n\n' ~ t('remote_delete_rights') %}
+{% endif %}
+<div class="setting-help-row">
+  <strong>{{ t('camera_permissions') }}</strong>
+  {{ info('camera_permissions', t('camera_permissions'), help) }}
+</div>
 <div class="rights{% if 'purge' in actions %} rights-local{% endif %}" data-rights>
   <div class="rights-row rights-head">
     <label class="settings-check"><input type="checkbox" data-bulk="all" disabled>{{ t('camera_permissions_all') }}</label>
@@ -15,11 +24,13 @@
         <div class="rights-row" data-camera-row>
           <label class="settings-check"><input type="checkbox" data-bulk="camera" disabled><strong>{{ camera.name }}</strong></label>
           {% for action in actions %}
+            {% set specific = (share or site.id != 'local') and action in ('delete', 'purge') %}
             <label class="settings-check{% if action not in available %} rights-missing{% endif %}">
               <input type="checkbox" name="camera-{{ key }}" value="{{ action }}" data-right
+                {% if specific %}data-individual{% endif %}
                 aria-label="{{ camera.name }} · {{ f[action] }}{% if action not in available %} · {{ t('role_unavailable') }}{% endif %}"
                 {% if action in available and action in selected.get(key,[]) %}checked{% endif %}
-                {% if readonly or action not in available %}disabled{% endif %}>
+                {% if (readonly and not specific) or action not in available %}disabled{% endif %}>
               <span>{{ f[action] }}</span>
             </label>
           {% endfor %}

@@ -1,0 +1,4 @@
+<div class="setting-help-row">
+  <span>{{ t('ha_request') }} · {{ contact or t('integration_unverified') }}{% if contact and not recent %} · {{ t('integration_unverified') }}{% endif %}</span>
+  {% if not recent %}{{ info('ha_request', t('ha_request'), t('ha_check')) }}{% endif %}
+</div>
