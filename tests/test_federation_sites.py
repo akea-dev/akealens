@@ -377,6 +377,9 @@ class FederationTest(unittest.TestCase):
             follow_redirects=True,
         )
         self.assertIn(self.remote.config["site"].encode(), page.data)
+        # Verify the pin through a trusted channel before confirming. This
+        # warning stays visible even when the field help remains closed.
+        self.assertIn(f'SHA-256 · {self.addr["pin"]}</p><p class="alert alert-warning">', page.text)
         self.assertFalse(self.remote.config["in"])
         self.assertNotIn(code.encode(), page.data)
         pair = {"ticket": self.fed.pending[2], "operation": "pair", "csrf_token": "test"}

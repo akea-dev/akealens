@@ -175,6 +175,9 @@ class Workflow(unittest.TestCase):
                             if page.locator('form.settings-form').count():
                                 self.assertNotIn('ENV', page.locator('form.settings-form').inner_text())
                                 self.assertFalse(page.locator('.settings-source').count())
+                                self.assertNotIn(CATALOGS[lang]['setting_step'] + ' 1', page.locator('form.settings-form').inner_text())
+                                for key in ('setting_range', 'settings_scope'):
+                                    self.assertNotIn(CATALOGS[lang][key], page.locator('form.settings-form').inner_text())
                             if path == '/settings':
                                 self.assertTrue(page.locator('#motion_pre_seconds').is_disabled())
                                 page.select_option('#motion_events', 'IsPeople')
@@ -182,6 +185,26 @@ class Workflow(unittest.TestCase):
                                 self.assertEqual(page.input_value('#motion_pre_seconds'), '0')
                             elif path.endswith('advanced'):
                                 self.assertTrue(page.locator('#max_export_hours').is_disabled())
+                                segment = page.locator('#buffer_segment_seconds')
+                                segment.fill('7')
+                                clip = page.locator('#max_clip_seconds')
+                                clip.fill('126')
+                                trigger = page.locator('[data-help-key=max_clip_seconds]')
+                                trigger.tap() if width == 320 else trigger.press('Enter')
+                                help_text = page.locator('#setting-help-text').inner_text()
+                                self.assertIn('35–1799', help_text)
+                                self.assertIn(CATALOGS[lang]['setting_step'] + ' 7', help_text)
+                                self.assertIn('18', help_text)
+                                page.keyboard.press('Escape')
+                                page.locator('[data-help-key=buffer_segment_seconds]').press('Enter')
+                                self.assertIn(CATALOGS[lang]['help_buffer_segment_seconds'],
+                                              page.locator('#setting-help-text').inner_text())
+                                page.keyboard.press('Escape')
+                                clip.fill('127')
+                                self.assertTrue(page.locator('#clip-count').is_visible())
+                                self.assertTrue(page.locator('#clip-suggest').is_visible())
+                                clip.fill('126')
+                                self.assertTrue(page.locator('#clip-count').is_hidden())
                                 ram = page.locator('#ram_buffer_enabled')
                                 self.assertTrue(page.locator('#ram_buffer_mib').is_disabled())
                                 if width == 320:

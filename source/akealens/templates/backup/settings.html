@@ -1,16 +1,22 @@
 {% extends "base.html" %}
+{% from 'setting_help.html' import info with context %}
 {% block title %}{{ t('backup_title') }} · Akealens{% endblock %}
 {% block page_title %}{{ t('backup_title') }}{% endblock %}
 {% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
 {% macro encryption(value) %}<strong class="{{ 'text-muted' if value else 'backup-warning' }}">{{ bt('encrypted' if value else 'plain') }}</strong>{% endmacro %}
-{% macro password_fields(existing=false) %}
+{% macro password_fields(existing=false, scheduled=false) %}
 <div class="backup-passwords">
   <div class="storage-details-grid">
-    <label>{{ bt('password') }}<input class="form-control" name="backup_password" type="password" autocomplete="new-password"></label>
+    <div>
+      <div class="setting-help-row">
+        <label for="backup-password-{{ 'schedule' if scheduled else 'manual' }}">{{ bt('password') }}</label>
+        {{ info('backup_password', bt('password'), bt('recommend'), extra=bt('keep_password' if existing else 'optional')) }}
+      </div>
+      <input class="form-control" id="backup-password-{{ 'schedule' if scheduled else 'manual' }}" name="backup_password" type="password" autocomplete="new-password">
+    </div>
     <label>{{ t('repeat_password') }}<input class="form-control" name="confirmation" type="password" autocomplete="new-password"></label>
   </div>
   <label><input type="checkbox" data-show> {{ bt('show') }}</label>
-  <p class="text-muted">{{ bt('recommend') }} {{ bt('keep_password' if existing else 'optional') }}</p>
   {% if existing %}<label><input type="checkbox" name="disable_encryption" value="1"> {{ bt('disable') }}</label>{% endif %}
   <input name="confirm_clear" type="hidden" value="">
 </div>
@@ -50,8 +56,7 @@
   </section>
   {% else %}
   <section class="card app-card">
-    <h2 class="h5">{{ bt('manual') }}</h2>
-    <p>{{ bt('includes') }}</p>
+    <h2 class="h5">{{ bt('manual') }} {{ info('backup_includes', bt('manual'), bt('includes')) }}</h2>
     {% if report.manual %}<p>{{ bt('last') }} · {{ report.manual|session_date }} · {{ encryption(report.manual_encrypted) }}</p>{% endif %}
     <form method="post" action="{{ url_for('backup_download') }}" data-backup>
       {{ csrf() }}
@@ -88,9 +93,14 @@
             <label>{{ t('nas_host') }}<input class="form-control" name="host" value="{{ report.host|default('') }}" required></label>
             <label>{{ t('nas_share') }}<input class="form-control" name="share" value="{{ report.share|default('') }}" required></label>
             <label>{{ t('Username') }}<input class="form-control" name="user" autocomplete="off"></label>
-            <label>SMB · {{ t('Password') }}<input class="form-control" type="password" name="password" autocomplete="new-password"></label>
+            <div>
+              <div class="setting-help-row">
+                <label for="backup-destination-password">SMB · {{ t('Password') }}</label>
+                {% if report.host %}{{ info('backup_destination', t('Username') ~ ' / ' ~ t('Password'), t('Leave empty to keep the current one')) }}{% endif %}
+              </div>
+              <input class="form-control" type="password" id="backup-destination-password" name="password" autocomplete="new-password">
+            </div>
           </div>
-          {% if report.host %}<p class="text-muted">{{ t('Username') }} / {{ t('Password') }} · {{ t('Leave empty to keep the current one') }}</p>{% endif %}
           <p><label><input type="checkbox" name="require_encryption" value="1" {% if report.require_encryption %}checked{% endif %}> SMB · {{ t('nas_require') }}</label></p>
         </div>
         <label>{{ t('nas_folder') }}<input class="form-control" name="folder" value="{{ report.folder|default('') }}"></label>
@@ -107,9 +117,15 @@
             </select>
           </label>
           <label>{{ bt('time') }} · {{ zone }}<input class="form-control" type="time" name="clock" value="{{ report.clock }}" required></label>
-          <label>{{ bt('keep') }}<input class="form-control" type="number" name="keep" min="1" max="365" value="{{ report.keep }}" required></label>
+          <div>
+            <div class="setting-help-row">
+              <label for="backup-keep">{{ bt('keep') }}</label>
+              {{ info('backup_keep', bt('keep'), t('setting_range') ~ ' 1–365') }}
+            </div>
+            <input class="form-control" type="number" id="backup-keep" name="keep" min="1" max="365" value="{{ report.keep }}" required>
+          </div>
         </div>
-        {{ password_fields(report.encrypted) }}
+        {{ password_fields(report.encrypted, scheduled=true) }}
         <button type="submit" class="btn btn-primary" name="action" value="save">{{ bt('enable') }}</button>
       </form>
     </details>
@@ -119,9 +135,11 @@
     <form method="post" action="{{ url_for('backup_validate') }}" id="backup-restore" data-upload="{{ url_for('backup_upload') }}" data-limit="{{ limit }}">
       {{ csrf() }}
       <input type="hidden" name="upload">
-      <label>{{ bt('file') }} (≤ {{ limit // 1048576 }} MiB)
-        <input class="form-control" type="file" accept=".akeabackup" required>
-      </label>
+      <div class="setting-help-row">
+        <label for="backup-import-file">{{ bt('file') }}</label>
+        {{ info('backup_format', bt('file'), '.akeabackup ≤ ' ~ (limit // 1048576) ~ ' MiB') }}
+      </div>
+      <input id="backup-import-file" class="form-control" type="file" accept=".akeabackup" required>
       <div class="backup-passwords" hidden>
         <label>{{ bt('password') }}<input class="form-control" name="backup_password" type="password" autocomplete="off" disabled></label>
         <label><input type="checkbox" data-show> {{ bt('show') }}</label>

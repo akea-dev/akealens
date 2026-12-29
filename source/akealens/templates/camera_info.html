@@ -3,9 +3,9 @@
 {% set data = data or (verified.data if verified else {}) %}
 <section id="camera-controls" aria-label="{{ t('camera_info_title') }}">
   <div class="card app-card">
-    <h2 class="h5">{{ t('camera_info_connection') }}</h2>
-    <p>{{ t('setting_motion') }} · {{ t('cam_audio') }} · {{ t('cam_image') }}</p>
-    <p class="text-muted">{{ t('camera_info_intro') }}</p>
+    <div class="setting-help-row"><h2 class="h5">{{ t('camera_info_connection') }}</h2>
+      {{ info('camera_api', t('camera_info_connection'),
+              [t('camera_info_intro'), t('setup_api_help')]|join('\n\n')) }}</div>
     <p>{{ t('Address') }}: <code>{{ camera.host }}:443</code></p>
     {% if verified %}
     <p>{{ t('setup_stale' if observations is defined and observations.stale else 'setup_verified') }} · {{ t('camera_info_tapo_account' if setup.mode=='tapo' else 'camera_info_local_account') }} · {{ verified.at|session_date }}</p>
@@ -13,7 +13,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="btn btn-primary" name="action" value="read">{{ t('camera_info_read') }}</button>
     </form>
-    {% else %}<p>{{ t('setup_api_help') }}</p>{% endif %}
+    {% else %}<p>Tapo API · {{ t('health_state_unverified') }}</p>{% endif %}
     <a href="{{ url_for('setup_checks', _anchor='camera-' ~ camera.id) }}">{{ t('diagnostics') }}</a>
     {% set auth_feedback = data if data.error else setup.auth_block %}
     {% if auth_feedback and auth_feedback.error %}<p class="alert alert-danger mt-3" role="alert">{{ t(auth_feedback.error) }}{% if auth_feedback.retry_after %} {{ t('camera_info_retry_after', seconds=auth_feedback.retry_after) }}{% elif auth_feedback.app_retry_after %} {{ t('camera_info_app_retry_after', seconds=auth_feedback.app_retry_after) }}{% endif %}</p>{% endif %}
@@ -38,7 +38,8 @@
     <form method="post" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}" data-camera-write>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="settings-grid" data-detector>
-        <div><label for="{{ kind }}-enabled">{{ t('Status:') }}</label>
+        <div><div class="setting-help-row"><label for="{{ kind }}-enabled">{{ t('Status:') }}</label>
+            {{ info('detector_' ~ kind, t(label), t('camera_detector_dependency')) }}</div>
           <select id="{{ kind }}-enabled" name="enabled" class="form-control">
             <option value="on" {% if detection.enabled %}selected{% endif %}>{{ t('Aktiv') }}</option>
             <option value="off" {% if not detection.enabled %}selected{% endif %}>{{ t('Deaktiviert') }}</option>
@@ -53,7 +54,9 @@
           </select>
         </div>
         {% elif detection.sensitivity is not none %}
-        <div><label for="{{ kind }}-sensitivity">{{ t('camera_info_sensitivity') }}</label>
+        <div><div class="setting-help-row"><label for="{{ kind }}-sensitivity">{{ t('cam_sensitivity') }}</label>
+            {{ info(kind ~ '_sensitivity', t('cam_sensitivity'),
+                    t('setting_range') ~ ' 1–10. ' ~ t('camera_info_sensitivity_note', value=detection.sensitivity)) }}</div>
           <select id="{{ kind }}-sensitivity" name="sensitivity" class="form-control">
             {% if detection.sensitivity not in range(10,101,10) %}
             <option value="" selected>{{ t('camera_info_sensitivity_keep',value=detection.sensitivity) }}</option>
@@ -62,7 +65,6 @@
             <option value="{{ level*10 }}" {% if detection.sensitivity==level*10 %}selected{% endif %}>{{ level }}</option>
             {% endfor %}
           </select>
-          <small class="text-muted">{{ t('camera_info_sensitivity_note',value=detection.sensitivity) }}</small>
         </div>
         {% endif %}
       </div>
@@ -79,13 +81,19 @@
   {% endfor %}
   {% if available.keys %}
   <div class="card app-card">
-    <h2 class="h5">{{ t(group) }}</h2>
+    <div class="setting-help-row"><h2 class="h5">{{ t(group) }}</h2>
+      {{ info('device_' ~ group, t(group), t('camera_mic_dependency' if group == 'cam_audio' else 'camera_night_dependency')) }}</div>
     {% for kind in available.keys %}
     {% set inactive = kind in ('mic_volume', 'mic_noise') and data.mic_mute == 'on' or kind == 'night_vision' and data.day_night == 'off' %}
     <form method="post" class="mb-3" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}" data-camera-write{% if inactive %} hidden{% endif %}>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="confirm" value="yes">
-      <label for="control-{{ kind }}">{{ t('cam_' ~ kind) }}</label>
+      <div class="setting-help-row">
+        <label for="control-{{ kind }}">{{ t('cam_' ~ kind) }}</label>
+        {% if kind in ('mic_volume','speaker_volume') %}
+          {{ info('cam_' ~ kind, t('cam_' ~ kind), t('setting_range') ~ ' 0–100') }}
+        {% endif %}
+      </div>
       {% if kind in ('mic_volume','speaker_volume') %}
       <input class="form-control" type="number" id="control-{{ kind }}" name="value" min="0" max="100" required value="{{ data[kind] }}">
       {% else %}

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from 'setting_help.html' import info with context %}
 {% block title %}{{ f.title }} · Akealens{% endblock %}
 {% block page_title %}{{ f.title }}{% endblock %}
 {% macro fields(site='') %}
@@ -8,7 +9,6 @@
 {% endmacro %}
 {% from 'security/matrix.html' import matrix with context %}
 {% macro grants(cameras, selected) %}
-<p class="settings-hint">{{ t('remote_delete_rights') }}</p>
 {{ matrix([dict(id='local',name=t('local_cameras'),cameras=cameras)],selected,share=true) }}
 {% endmacro %}
 {% block content %}
@@ -21,7 +21,7 @@
     <h2 class="h5">{{ f.review }}</h2>
     <p>{{ review.name }} · {{ review.site }}</p>
     <p>HTTPS · {{ review.host }} · {{ review.ip }} · TCP {{ review.port }} · API v1</p>
-    {% if review.pin %}<p class="text-break">SHA-256 · {{ review.pin }}</p>{% endif %}
+    {% if review.pin %}<p class="text-break">SHA-256 · {{ review.pin }}</p><p class="alert alert-warning">{{ f.verify }}</p>{% endif %}
     <form method="post">{{ fields() }}
       <input type="hidden" name="ticket" value="{{ review.ticket }}">
       <button class="btn btn-primary" name="operation" value="pair">{{ f.connect }}</button>
@@ -38,9 +38,13 @@
   {% endif %}
   <form method="post" class="card app-card">
     {{ fields() }}
-    <label class="settings-label">{{ f.name }}<input class="form-control" maxlength="64" pattern=".*\S.*" name="name" value="{{ fed.local_name }}" required></label>
+    <div class="setting-help-row"><label class="settings-label" for="site-name">{{ f.name }}</label>{{ info('site_name', f.name) }}</div>
+    <input id="site-name" class="form-control" maxlength="64" pattern=".*\S.*" name="name" value="{{ fed.local_name }}" required>
     <button type="submit" name="operation" value="rename" class="btn btn-neutral btn-sm">{{ t('Save') }}</button>
-    <p class="settings-hint">{{ t('integration_roles') }} <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a></p>
+    <div class="setting-help-row">
+      <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a>
+      {{ info('integration_roles', t('roles'), t('integration_roles') ~ '\n\n' ~ t('remote_delete_rights')) }}
+    </div>
   </form>
   {% for site,peer in config.out.items() %}
   {% set snap=snapshots.get(site,{}) %}
@@ -85,20 +89,33 @@
   {% endfor %}
   <div class="card app-card">
     <details><summary class="h5">{{ f.add }}</summary>
-    <p>{{ f.pair }}</p>
     <form method="post" autocomplete="off">
       {{ fields() }}
       <div class="settings-grid">
-        <label>{{ f.ip }}<input class="form-control" name="ip" placeholder="10.0.0.10" maxlength="15" required data-private-ip></label>
-        <label>{{ f.host }}<input class="form-control" name="host" placeholder="example.org" maxlength="254"></label>
-        <label>{{ f.code }}<input class="form-control" name="code" type="password" autocomplete="off" pattern="[a-zA-Z0-9_\-]{43}" maxlength="43" required></label>
+        <div>
+          <div class="setting-help-row"><label for="site-ip">{{ f.ip }}</label>{{ info('site_ip', f.ip, f.pair ~ '\n\nIPv4 · 10.x.x.x / 172.16–31.x.x / 192.168.x.x') }}</div>
+          <input id="site-ip" class="form-control" name="ip" placeholder="10.0.0.10" maxlength="15" required data-private-ip>
+        </div>
+        <div>
+          <div class="setting-help-row"><label for="site-host">{{ f.host }}</label>{{ info('site_host', f.host) }}</div>
+          <input id="site-host" class="form-control" name="host" placeholder="example.org" maxlength="254">
+        </div>
+        <div>
+          <div class="setting-help-row"><label for="site-code">{{ f.code }}</label>{{ info('site_code', f.code, f.pair ~ '\n\n' ~ f.valid) }}</div>
+          <input id="site-code" class="form-control" name="code" type="password" autocomplete="off" pattern="[a-zA-Z0-9_\-]{43}" maxlength="43" required>
+        </div>
       </div>
       <details><summary>{{ t('settings_advanced') }}</summary>
         <div class="settings-grid">
-          <label>HTTPS · TCP · 443 / 1024–65535<input class="form-control" name="port" type="number" value="443" min="443" max="65535" data-https-port></label>
-          <label>{{ f.pin }}<input class="form-control" name="pin" placeholder="SHA-256" maxlength="95" pattern="(:*[a-fA-F0-9]){64}:*"></label>
+          <div>
+            <div class="setting-help-row"><label for="site-port">{{ t('site_port') }}</label>{{ info('site_port', t('site_port'), t('default') ~ ' · 443\n\nTCP · 443 / 1024–65535') }}</div>
+            <input id="site-port" class="form-control" name="port" type="number" value="443" min="443" max="65535" data-https-port>
+          </div>
+          <div>
+            <div class="setting-help-row"><label for="site-pin">{{ f.pin }}</label>{{ info('site_pin', f.pin, f.verify) }}</div>
+            <input id="site-pin" class="form-control" name="pin" placeholder="SHA-256" maxlength="95" pattern="(:*[a-fA-F0-9]){64}:*">
+          </div>
         </div>
-        <p class="settings-hint">{{ f.verify }}</p>
       </details>
       <button name="operation" value="prepare" class="btn btn-primary">{{ f.review }}</button>
     </form>
@@ -107,7 +124,6 @@
   {% if rows %}
   <div class="card app-card">
     <details><summary class="h5">{{ f.sharing }}</summary>
-    <p>{{ f.choose }}</p>
     <form method="post">
       {{ fields() }}{{ grants(rows,{}) }}
       <button name="operation" value="issue" class="btn btn-primary">{{ f.generate }}</button>

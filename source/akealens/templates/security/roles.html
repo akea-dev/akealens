@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% from 'security/matrix.html' import matrix with context %}
+{% from 'setting_help.html' import info with context %}
 {% from 'manage_widgets.html' import admin_password, csrf with context %}
 {% block title %}{{ t('roles') }} · Akealens{% endblock %}
 {% block page_title %}{{ t('security') }}{% endblock %}
@@ -20,28 +21,23 @@
     <input type="hidden" name="role" value="{{ role }}">
     <input type="hidden" name="revision" value="{{ revision }}">
     <div class="nvr-panel-heading">
-      <h2>{{ t('role_new') if role == 'new' else names[role] }}</h2>
+      <div class="setting-help-row">
+        <h2>{{ t('role_new') if role == 'new' else names[role] }}</h2>{{ info('role', t('Role')) }}
+      </div>
       {% if role not in ['admin','user','new'] and not duplicate %}
       <a class="btn btn-neutral btn-sm" href="{{ url_for('admin_roles', role=role, copy=1) }}">{{ t('role_copy') }}</a>
       {% endif %}
     </div>
     {% if role not in ['admin','user'] %}
-    <label class="settings-field">{{ t('Name') }}
-      <input class="form-control" name="name" maxlength="80" required value="{{ names[role] if role != 'new' and not duplicate else '' }}">
-    </label>
+    <div class="settings-field">
+      <div class="setting-help-row"><label for="role-name">{{ t('Name') }}</label>{{ info('role_name', t('Name')) }}</div>
+      <input id="role-name" class="form-control" name="name" maxlength="80" required value="{{ names[role] if role != 'new' and not duplicate else '' }}">
+    </div>
     {% endif %}
     {% if not duplicate and role != 'new' %}
     <p><strong>{{ t('role_members') }}</strong> ·
       {% for name, active in members %}{{ name }}{% if not active %} ({{ t('deactivated') }}){% endif %}{{ ', ' if not loop.last }}{% else %}–{% endfor %}
     </p>
-    {% endif %}
-    <p class="settings-hint">{{ t('help_role') }}</p>
-    {% if role != 'admin' %}
-    <p class="settings-hint">{{ f.choose }}</p>
-    <p class="settings-hint">{{ t('role_delete_help') }}</p>
-    {% endif %}
-    {% if sites|length > 1 %}
-    <p class="settings-hint">{{ t('remote_delete_rights') }}</p>
     {% endif %}
     <p><strong>{{ t('role_future') }}</strong> · {{ t('local_cameras') }} ·
       {% for right in actions if right in future %}{{ f[right] }}{{ ', ' if not loop.last }}{% else %}{{ t('role_none') }}{% endfor %}

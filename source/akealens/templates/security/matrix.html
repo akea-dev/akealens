@@ -1,4 +1,13 @@
+{% from 'setting_help.html' import info with context %}
 {% macro matrix(sites, selected, readonly=false, share=false) %}
+{% set help = f.choose ~ '\n\n' ~ t('role_delete_help') %}
+{% if share or sites|length > 1 %}
+  {% set help = help ~ '\n\n' ~ t('integration_roles') ~ '\n\n' ~ t('remote_delete_rights') %}
+{% endif %}
+<div class="setting-help-row">
+  <strong>{{ t('camera_permissions') }}</strong>
+  {{ info('camera_permissions', t('camera_permissions'), help) }}
+</div>
 <div class="rights{% if 'purge' in actions %} rights-local{% endif %}" data-rights>
   <div class="rights-row rights-head">
     <label class="settings-check"><input type="checkbox" data-bulk="all" disabled>{{ t('camera_permissions_all') }}</label>

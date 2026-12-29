@@ -68,7 +68,7 @@ class LocaleKeys(unittest.TestCase):
                         direct.add(arg.value)
                     elif isinstance(arg, nodes.CondExpr):
                         direct.update(branch.value for branch in (arg.expr1, arg.expr2) if isinstance(branch,nodes.Const) and isinstance(branch.value,str))
-                elif call.node.name == 'info':
+                elif call.node.name == 'info' and len(call.args) < 3 and not any(k.key == 'help_text' for k in call.kwargs):
                     branches = (arg.expr1, arg.expr2) if isinstance(arg, nodes.CondExpr) else (arg,)
                     generated.update('help_' + k.value for k in branches if isinstance(k, nodes.Const))
         # Both account types use shared label and help macros.

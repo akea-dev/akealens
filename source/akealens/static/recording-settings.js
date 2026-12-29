@@ -79,16 +79,21 @@
     const s=segment.valueAsNumber, c=clip.valueAsNumber;
     const valid=segment.validity.valid && Number.isInteger(c) && c>=5*s && c<=1800 && c%s===0;
     const error=valid?'':window.akealensT('clip_dependency');
+    const help=clip.form.querySelector('[data-help-key="max_clip_seconds"]');
+    let range='';
     if(segment.validity.valid){
       clip.min=5*s;clip.max=Math.floor(1800/s)*s;clip.step=s;
-      document.getElementById('range-max_clip_seconds').textContent =
+      range=count.dataset.range+' '+
         clip.min+'–'+clip.max+' · '+window.akealensT('setting_step')+' '+s;
       suggest.value=Math.min(+clip.max,Math.max(+clip.min,Math.ceil((c||Number(clip.defaultValue))/s)*s));
       suggest.textContent=window.akealensT('clip_use',{seconds:suggest.value});
     }
     for(const input of [clip,segment])input.setAttribute('aria-invalid',String(!valid));
     clip.setCustomValidity(error);
-    count.textContent=error || window.akealensT('clip_count',{count:c/s});
+    count.textContent=error;
+    count.hidden=valid;
+    help.dataset.helpExtra=[count.dataset.note, range, valid ? window.akealensT('clip_count',{count:c/s}) : error]
+      .filter(Boolean).join('\n');
     suggest.hidden=valid || !segment.validity.valid;
     clip.form.querySelector('[value="save"]').disabled=!valid;
   }

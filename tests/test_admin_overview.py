@@ -1358,7 +1358,11 @@ class AdminOverview(unittest.TestCase):
         expect(page.locator('#motion_pre_seconds')).to_be_visible()
         expect(page.locator('[name=inherit_motion_post_seconds]')).to_be_checked()
         page.goto(f'{origin}/cameras/{second}#network')
-        expect(page.locator('#network ol')).to_be_visible()
+        expect(page.locator('#setting-help-dialog')).to_be_visible()
+        expect(page.locator('#setting-help-text')).to_contain_text(
+            CATALOGS['en']['network_ports'].format(rtsp=554, onvif=2020))
+        page.keyboard.press('Escape')
+        expect(page.locator('#network [data-help-key=camera_host]')).to_be_focused()
         self.state['probe'].assert_not_called()
         self.state['tapo_control'].assert_not_called()
 
@@ -1452,7 +1456,7 @@ class AdminOverview(unittest.TestCase):
         from akealens.camera_info import CONTROL_LOCK
         volume = page.locator('#control-mic_volume')
         volume.fill('57')
-        submit = page.locator('form:has(#control-mic_volume) button')
+        submit = page.locator('form:has(#control-mic_volume) button[name=action]')
         messages = []
         def dismiss(dialog):
             messages.append(dialog.message)
@@ -1516,7 +1520,7 @@ class AdminOverview(unittest.TestCase):
         expect(profile).to_contain_text('Front')
         page.fill('#profiles-local details[open] input[name=password]', 'replacement-password')
         profile.locator('input[name=confirm]').check()
-        profile.locator('button').click()
+        profile.locator('button[type=submit]').click()
         expect(page.locator('.alert-success')).to_be_visible()
         page.goto(f'{origin}/cameras/{cid}#connection')
         for secret in ('account-password', 'talk-password', 'replacement-password'):
@@ -1552,8 +1556,10 @@ class AdminOverview(unittest.TestCase):
         for code in LANGUAGES:
             self.db.save_preferences(self.admin_id, language=code)
             html = self.admin.get('/diagnostics?tab=recording').get_data(as_text=True)
-            self.assertIn(CATALOGS[code]['integrity_enable'], html)
-            self.assertIn(CATALOGS[code]['ui_integrity_paused_help'], html)
+            from markupsafe import escape
+            self.assertIn('id="integrity-monitoring-note"', html)
+            self.assertIn(str(escape(CATALOGS[code]['setting_integrity_enabled'])), html)
+            self.assertIn(f'data-help-text="{escape(CATALOGS[code]["help_integrity_enabled"])}"', html)
             self.assertIn(CATALOGS[code]['integrity_unmonitored'], html)
         self.assertEqual(self.admin.post(url, data={'enabled': '1', 'csrf_token': 'test'}).status_code, 303)
         self.assertTrue(self.state['integrity'].enabled)

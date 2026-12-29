@@ -73,7 +73,7 @@
   // Never put a large multipart body in the server's small /tmp RAM disk.
   const file = restore.querySelector('[type=file]');
   const status = restore.querySelector('output');
-  const button = restore.querySelector('button');
+  const button = restore.querySelector('button[type=submit]');
   const password = restore.elements.backup_password;
   file.addEventListener('change', async () => {
     button.disabled = true;

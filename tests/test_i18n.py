@@ -75,7 +75,7 @@ def render_all():
                             incidents=SimpleNamespace(mode=(0,()),errors=0,enabled=recorder)))
                         assert disabled.count('class="settings-check settings-label"') == 4
                         html += disabled
-                    for key in ('diag_tools','rec_snapshot','log_title','integrity_enable'):
+                    for key in ('diag_tools','rec_snapshot','log_title','setting_integrity_enabled','help_integrity_enabled','integrity_unmonitored'):
                         assert str(escape(i18n.t(key))) in html,(lang,key)
                 if file.name=='settings_review.html':
                     assert str(escape(i18n.t('impact_delete'))) in html

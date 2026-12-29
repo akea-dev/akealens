@@ -20,7 +20,14 @@
     confirmation.hidden = !risk;
     fields.confirm.required = risk;
     fields.confirm.checked = false;
-    for (const text of descriptions) text.hidden = text.dataset.overflowMode !== mode;
+    for (const text of descriptions) {
+      text.hidden = text.dataset.overflowMode !== mode;
+      if (text.hidden) continue;
+      const help = overflow.querySelector('[data-help-key=nas_overflow]');
+      help.dataset.helpTitle = text.textContent;
+      help.dataset.helpText = text.dataset.description;
+      help.setAttribute('aria-label', text.dataset.label);
+    }
     output.textContent = '';
   }
   form.addEventListener('input', event => { if (event.target !== fields.confirm) update(); });
