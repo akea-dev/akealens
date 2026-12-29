@@ -53,6 +53,7 @@
     </form>
     {% endif %}
   </div>
+  {% if camera.resume_after_check %}<p class="alert alert-warning" role="status">{{ t('camera_recheck') }}</p>{% endif %}
   {% if camera.last_error %}<p class="text-muted">{{ t("Last problem:") }} {{ t(camera.last_error) }}</p>{% endif %}
   <p data-recording-mode="{{ current_mode }}">
     {{ t('setting_motion_events') }} · <strong>{{ policies[current_mode] }}</strong>
@@ -107,11 +108,6 @@
     <div class="form-group"><div class="setting-help-row"><label for="host">{{ t("Address") }}</label>{{ info('camera_host', t("Address")) }}</div><input class="form-control" id="host" name="host" required value="{{ camera.host }}"></div>
     </div>
     {{ assignments(camera) }}
-    <div class="form-group"><div class="setting-help-row"><label for="stream">{{ t("Video quality") }}</label>{{ info('camera_stream', t("Video quality")) }}</div>
-      <select class="form-control" id="stream" name="stream">
-        <option value="stream1" {% if camera.stream == 'stream1' %}selected{% endif %}>{{ t("High (stream1)") }}</option>
-        <option value="stream2" {% if camera.stream == 'stream2' %}selected{% endif %}>{{ t("Low (stream2)") }}</option>
-      </select></div>
     <button class="btn btn-primary btn-round" type="submit">{{ t("camera_save") }}</button>
   </form>
   <details id="network" class="check-details"><summary>{{ t('Netzwerkhinweise') }}</summary>
@@ -123,14 +119,29 @@
 <section class="card app-card" data-camera-panel id="recording" tabindex="0" aria-labelledby="tab-recording">
   <h2 class="h5">{{ t('settings_category_recording') }}</h2>
   {% if pending %}<p class="alert alert-warning" role="status">{{ t('camera_recording_pending') }}</p>{% endif %}
-  {% if defaults.motion_events == 'Continuous' %}
-  <p class="mb-0">{{ t('continuous_global') }}</p>
-  {% else %}
-  <form method="post" action="{{ url_for('camera_recording', camera_id=camera.id) }}" class="control-form">
+  <form method="post" action="{{ url_for('camera_recording', camera_id=camera.id) }}" class="control-form" data-recording-review>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="recording_version" value="{{ recording_version(camera, defaults) if recording_version is defined }}">
+    <div class="form-group"><div class="setting-help-row"><label for="stream">{{ t("Video quality") }}</label>{{ info('camera_stream', t("Video quality")) }}</div>
+      <select class="form-control" id="stream" name="stream">
+        <option value="stream1" {% if camera.stream == 'stream1' %}selected{% endif %}>{{ t("High (stream1)") }}</option>
+        <option value="stream2" {% if camera.stream == 'stream2' %}selected{% endif %}>{{ t("Low (stream2)") }}</option>
+      </select></div>
+    <div class="setting-help-row"><label for="native_audio">{{ t('setting_native_audio') }}</label>{{ info('camera_audio', t('setting_native_audio')) }}</div>
+    <select class="form-control" name="native_audio" id="native_audio" data-default="{{ 1 if defaults.native_audio else 0 }}">
+      <option value="inherit"{% if 'native_audio' not in camera.recording %} selected{% endif %}>{{ t('camera_system_default') }} ({{ 'G.711' if defaults.native_audio else 'AAC' }})</option>
+      <option value="0"{% if camera.recording.get('native_audio') == 0 %} selected{% endif %}>{{ t('audio_compatible') }}</option>
+      <option value="1"{% if camera.recording.get('native_audio') %} selected{% endif %}>{{ t('audio_native') }}</option>
+    </select>
+    {% if audio %}{{ audio_status(audio) }}{% endif %}
+    <small data-audio-change hidden>{{ t('camera_audio_change') }}</small>
+    {% if defaults.motion_events == 'Continuous' %}
+    <p>{{ t('continuous_global') }}</p>
+    <p>{{ t('camera_saved_policy') }} · {{ policies[camera.recording.motion_events] if camera.recording.motion_events else t('camera_system_default') }}</p>
+    {% else %}
     {% for field in fields %}
       {% set key = field.key %}
-      {% if field.kind == 'events' %}{% set default = t('default') ~ ' · ' ~ policies[defaults[key]] %}{% endif %}
+      {% if field.kind == 'events' %}{% set default = t('camera_system_default') ~ ' · ' ~ policies[defaults[key]] %}{% endif %}
       <div{% if field.kind != 'events' %} data-motion-timing{% endif %}>
       <div class="setting-help-row"><label for="{{ key }}">{{ t('setting_' ~ key) }}</label>{{ info(key, t('setting_' ~ key)) }}</div>
       {% if field.kind == 'events' %}
@@ -153,23 +164,13 @@
     <p data-motion-hint>{{ t('camera_recording_hint') }} {{ t('impact_event') }}</p>
     <span data-continuous-hint hidden data-summary="{{ t('continuous_hint') }}"
           {% if storage_forecast is defined %}data-forecast='{{ storage_forecast(camera)|tojson }}'{% endif %}></span>
+    {% endif %}
     <div class="nvr-button-group">
       <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('settings_category_recording') }}</button>
+      {% if defaults.motion_events != 'Continuous' %}
       <button class="btn btn-neutral" type="button" data-inherit-recording>{{ t('camera_restore_policy') }}</button>
+      {% endif %}
     </div>
-  </form>
-  {% endif %}
-  <form method="post" action="{{ url_for('camera_audio', camera_id=camera.id) }}" class="control-form">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="setting-help-row"><label for="native_audio">{{ t('setting_native_audio') }}</label>{{ info('camera_audio', t('setting_native_audio')) }}</div>
-    <select class="form-control" name="native_audio" id="native_audio">
-      <option value="inherit"{% if 'native_audio' not in camera.recording %} selected{% endif %}>{{ t('camera_system_default') }} ({{ 'G.711' if defaults.native_audio else 'AAC' }})</option>
-      <option value="0"{% if camera.recording.get('native_audio') == 0 %} selected{% endif %}>{{ t('audio_compatible') }}</option>
-      <option value="1"{% if camera.recording.get('native_audio') %} selected{% endif %}>{{ t('audio_native') }}</option>
-    </select>
-    {% if audio %}{{ audio_status(audio) }}{% endif %}
-    <small data-audio-change hidden>{{ t('camera_audio_change') }}</small>
-    <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('setting_native_audio') }}</button>
   </form>
 </section>
 

@@ -270,6 +270,21 @@ class NativeMedia(unittest.TestCase):
         join(self.mov[-1:], tail)
         self.assertEqual(layout(tail).frames, 2)
 
+    def test_unacknowledged_native_prefix_is_rebuilt_with_all_original_audio(self):
+        event = self.event(2, 6, pre=2, final=True)
+        for i, path in enumerate(self.mov[:3]):
+            shutil.copyfile(path, self.ctx.buffer_dir / filename(2*i))
+        self.assertTrue(save_clip(self.ctx, event))
+        target = clip_target(self.ctx, event)
+        shutil.copyfile(self.mov[0], target)
+        self.assertEqual(self.recover_episode(event), [target])
+        self.assertTrue(save_pending(self.ctx))
+        self.drain_at(60)
+        self.assertTrue(save_pending(self.ctx))
+        published, = self.ctx.storage.root.rglob('*.mov')
+        for kind in ('v', 'a'):
+            self.assertEqual(packets(published, kind), [h for part in self.mov[:3] for h in packets(part, kind)])
+
     def drain_at(self, at):
         stop = threading.Event()
         ticks = 0

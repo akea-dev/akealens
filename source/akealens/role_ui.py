@@ -37,7 +37,7 @@ def _review(state, role, names):
             key = f"{site['id']}.{camera['id']}"
             catalog.append((key, camera["name"], camera["grants"]))
             if role == "new":
-                selected[key] = [right for right in camera["grants"] if right != "purge"]
+                selected[key] = []
             else:
                 selected[key] = grant(policy, role, site["id"], camera["id"])
     revision = hashlib.sha256(json.dumps([role, names.get(role), members, policy, catalog],
@@ -63,7 +63,8 @@ def register_roles(app, role_names):
                 review["selected"][key] = [right for right in rights if right != "purge"]
         return render_template("security/roles.html", names=names, duplicate=duplicate,
                                f=dict(labels(), delete=t("recording_delete"), purge=t("recording_purge")),
-                               actions=LOCAL_ACTIONS, **review)
+                               actions=LOCAL_ACTIONS, future=grant({}, "new" if duplicate else role, "local", 0),
+                               **review)
 
     @app.post("/settings/roles")
     @app.admin_required
