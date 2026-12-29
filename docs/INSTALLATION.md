@@ -297,7 +297,7 @@ For each local camera, **Hide recording** and **Delete permanently** are indepen
 | No | Yes | Delete with an irreversible deletion warning |
 | Yes | Yes | Choose a method and confirm the result |
 
-Start with **Live only** or **Live and archive** for each selected camera. A preset replaces all editable rights for that camera, including any permission to delete. **No access** clears them. Use the matrix below to add individual rights or edit several cameras. The preview follows those changes. A sharing site can withhold a camera or action. Unavailable grants remain stored and may apply again when sharing resumes. Inactive accounts do not receive access until reactivated.
+The summary beneath each camera follows the matrix selection. A sharing site can withhold a camera or action. Unavailable grants remain stored and may apply again when sharing resumes. Inactive accounts do not receive access until reactivated.
 
 Check **Affected accounts**, enter your administrator password and save. Changing an account's role signs it out. Changing a role's rights invalidates existing media grants and can interrupt active streams. Refresh an open tab to see newly available cameras. Reassign every account before deleting a custom role. The two built-in roles cannot be renamed or deleted. Keep at least one active local administrator.
 
