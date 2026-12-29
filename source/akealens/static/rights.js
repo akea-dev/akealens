@@ -21,17 +21,7 @@ for (const matrix of document.querySelectorAll('[data-rights]')) {
     bulk.disabled = !editable.length;
     groups.set(bulk, editable.length ? editable : scope);
   }
-  const previews = new Map();
-  for (const [row, rights] of rows) {
-    const output = row.querySelector('.rights-preview output');
-    if (output) previews.set(output, Object.values(rights).filter(box => !box.disabled));
-  }
   function refresh() {
-    for (const [preview, boxes] of previews) {
-      const text = boxes.filter(box => box.checked).map(box =>
-        box.closest('label').querySelector('span').textContent).join(', ') || preview.dataset.empty;
-      if (preview.textContent !== text) preview.textContent = text;
-    }
     for (const [bulk, scope] of groups) {
       const count = scope.filter(box => box.checked).length;
       bulk.checked = count > 0 && count === scope.length;
