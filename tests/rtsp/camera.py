@@ -12,6 +12,15 @@ server.set_address("127.0.0.1")
 server.set_service(sys.argv[1])
 factory = GstRtspServer.RTSPMediaFactory.new()
 factory.set_shared(True)
+if os.getenv('RTSP_TEST_STABLE_CLOCK') == '1':
+    class TimingMedia(GstRtspServer.RTSPMedia):
+        def do_setup_rtpbin(self, rtpbin):
+            # Keep RTCP sender reports on the synthetic media clock even
+            # when a VM corrects its wall clock during the delivery hold.
+            rtpbin.set_property('ntp-time-source', 'running-time')
+            return rtpbin.get_property('ntp-time-source').value_nick == 'running-time'
+
+    factory.set_media_gtype(TimingMedia.__gtype__)
 factory.set_launch("""( videotestsrc name=numbered is-live=true pattern=ball !
     video/x-raw,width=640,height=360,framerate=15/1,format=I420 !
     x264enc tune=zerolatency speed-preset=ultrafast bitrate=600 key-int-max=15 !

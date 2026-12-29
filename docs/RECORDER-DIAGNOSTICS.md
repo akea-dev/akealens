@@ -74,7 +74,9 @@ python tests/rtsp/run.py during --extended
 python tests/rtsp/run.py rotate --extended
 ```
 
-The timing fixture holds four seconds of TCP data, then separately drops 15 input frames. On a spare Pi compare normal runs with and without extended mode at equal load. Compare CPU seconds, peak RSS, output blocks, selected and published frames and publication latency. These process metrics exclude separate FFmpeg processes. Check that enabling the mode itself never launches another recorder.
+The timing fixture holds four seconds of TCP data, then separately drops 15 input frames. Only this fixture uses the GStreamer pipeline's running time for RTCP sender reports. A host wall-clock adjustment during a test could otherwise move the reference for both tracks. The receiver still uses the selected recorder clock. Leave the source clock disabled on a real camera until its timing has been validated, including audio and sender reports.
+
+On a spare Pi compare normal runs with and without extended mode at equal load. Compare CPU seconds, peak RSS, output blocks, selected and published frames and publication latency. These process metrics exclude separate FFmpeg processes. Check that enabling the mode itself never launches another recorder.
 
 ## Live application logs
 
