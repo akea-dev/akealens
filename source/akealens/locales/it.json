@@ -67,7 +67,7 @@
   "export_too_many": "Oltre 3000 file selezionati. Esporta un intervallo più breve.",
   "period_few": "{duration} di registrazione · {count} periodi continui",
   "period_one": "{duration} di registrazione · {count} periodo continuo",
-  "help_advanced_diagnostics": "Mostra il rapporto in diretta di cinque minuti e la cronologia delle connessioni di questa scheda. Avvia il rapporto manualmente nella vista in diretta. Questa preferenza vale solo per il tuo account amministratore.",
+  "help_advanced_diagnostics": "Mostra il rapporto in diretta di cinque minuti e la cronologia delle connessioni di questa scheda. Avvia il rapporto manualmente nella vista in diretta. Questa preferenza vale solo per il tuo account amministratore. Il file JSON contiene fino a 360 voci. Dà priorità all’avvio, ai cambi di connessione e agli errori. Indica la durata e il numero di voci omesse.",
   "advanced_diagnostics": "Diagnostica avanzata",
   "forecast_days": "Spazio per circa {days} giorni",
   "forecast_growth": "Circa {daily} GiB al giorno",

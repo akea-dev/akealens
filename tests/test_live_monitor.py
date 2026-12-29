@@ -6,6 +6,76 @@ import unittest
 
 @unittest.skipUnless(importlib.util.find_spec('playwright'), 'requires Chromium')
 class LiveMonitor(unittest.TestCase):
+    def test_five_minute_report_keeps_startup_handover_and_failures(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.set_content('<button id="nvr-report"></button><button id="nvr-save-report"></button>')
+            page.add_script_tag(path=Path(__file__).resolve().parents[1]/'source/akealens/static/live-monitor.js')
+            page.evaluate("""() => {
+              window.t=0; window.requests=0; performance.now=()=>t;
+              window.setInterval=fn=>{window.tick=fn;return 1;};
+              window.fetch=async()=>{requests++;return {ok:true,json:async()=>({signals:3,token:'private'})}};
+              window.akealensT=k=>k;
+              window.video={paused:false,currentTime:0};
+              const pc={connectionState:'connected',iceConnectionState:'connected',getStats:async()=>new Map([
+                ['v',{type:'inbound-rtp',kind:'video',bytesReceived:t,framesDecoded:t,ip:'192.0.2.1'}]])};
+              window.monitor=liveMonitor(video,{dataset:{admin:'1'}},()=>({camera:'secret',run:1}));
+              monitor.watch(pc,()=>{throw Error('unexpected stall')},()=>{});
+              window.advance=async end=>{
+                while(t<end){
+                  t+=1000;video.currentTime++;
+                  if([19000,148000,267000].includes(t)){
+                    monitor.record('peer',{state:'disconnected'});
+                    monitor.record('transport failure');
+                    monitor.record('HLS');
+                    monitor.record('access changed');
+                    monitor.record('selected',{path:'TURN/UDP'});
+                  }
+                  tick();await Promise.resolve();await Promise.resolve();
+                }
+              };
+            }""")
+
+            def download():
+                import json
+                with page.expect_download() as data:
+                    page.click('#nvr-save-report')
+                raw = data.value.path().read_text(encoding="utf-8")
+                for forbidden in ('secret', 'private', '192.0.2.1'):
+                    self.assertNotIn(forbidden, raw)
+                return json.loads(raw)
+
+            page.click('#nvr-report')
+            page.evaluate("monitor.record('connect'); monitor.record('answer'); advance(5000)")
+            short = download()
+            self.assertEqual(len(short["events"]), 14)
+            page.evaluate("advance(300000)")
+            self.assertEqual(page.evaluate("requests"), 30)
+            self.assertFalse(page.evaluate("monitor.enabled()"))
+            full = download()
+            events = full["events"]
+            self.assertEqual(len(events), 360)
+            stages = [e["stage"] for e in events]
+            self.assertEqual(stages[:3], ["start", "connect", "answer"])
+            for stage in ("peer", "transport failure", "HLS", "access changed", "selected"):
+                self.assertEqual(stages.count(stage), 3)
+            self.assertEqual([e["elapsedMs"] for e in events if e["stage"] == "peer"], [19000,148000,267000])
+            self.assertEqual(events[-1]["elapsedMs"], 299000)
+            self.assertEqual(short["coverage"]["durationMs"], 5000)
+            self.assertEqual(short["coverage"]["omittedSamples"], 0)
+            coverage = full["coverage"]
+            self.assertEqual(coverage["observed"], 3 + 299 * 2 + 15 + 30)
+            self.assertEqual(coverage["durationMs"], 300000)
+            self.assertEqual(coverage["omittedSamples"], coverage["observed"] - 360)
+            self.assertEqual(coverage["omittedEvents"], 0)
+            self.assertEqual([e["sequence"] for e in events], sorted({e["sequence"] for e in events}))
+            self.assertEqual(events[-1]["sequence"], coverage["observed"])
+            for stage in ("rtp", "media"):
+                self.assertEqual({e["elapsedMs"] // 10000 for e in events if e["stage"] == stage}, set(range(30)))
+            browser.close()
+
     def test_diagnostic_preference_and_history_across_tabs(self):
         from playwright.sync_api import sync_playwright
         scripts = Path(__file__).resolve().parents[1] / "source/akealens/static"
@@ -86,6 +156,10 @@ class LiveMonitor(unittest.TestCase):
             page.click('#nvr-save-report')
             page.wait_for_function("!!window.report")
             self.assertEqual(page.evaluate("JSON.parse(report).events.length"),360)
+            self.assertEqual(page.evaluate("JSON.parse(report).events[0].stage"), "start")
+            self.assertGreater(page.evaluate("JSON.parse(report).coverage.omittedEvents"), 0)
+            self.assertEqual(page.evaluate("JSON.parse(report).events.at(-1).sequence"),
+                             page.evaluate("JSON.parse(report).coverage.observed"))
             for forbidden in ('secret-name','192.0.2.1','expired','hidden'):
                 self.assertNotIn(forbidden,page.evaluate('report'))
             page.evaluate('''async()=>{
