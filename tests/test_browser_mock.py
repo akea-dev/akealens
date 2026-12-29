@@ -340,6 +340,15 @@ with sync_playwright() as p:
  if not remote and not mobile:
   check_abandoned_hls(b,page,serve)
  # Same document and camera, changing authoritative ingress, no Network Information API required.
+ page.evaluate("""() => {
+   const stats=RTCPeerConnection.prototype.getStats;
+   RTCPeerConnection.prototype.getStats=function(){
+     // The first video sample starts the progress check. An apparently active
+     // microphone button would still ignore a tap until a later sample.
+     this.disabledDuringCheck ??= document.getElementById('nvr-talk').disabled;
+     return stats.call(this);
+   };
+ }""")
  for path in (not remote, remote):
   if path==remote:
    page.evaluate('''(path)=>{
@@ -355,6 +364,8 @@ with sync_playwright() as p:
       'WebRTC · HD'+(path?' · TURN/UDP':' · '+akealensT('rtc_direct'))""",arg=path,timeout=5000)
   assert page.evaluate('peers.filter(p=>p.connectionState!=="closed").length===1 && !micTracks.length')
   assert page.evaluate('peers.at(-1).config.iceServers.length')==int(path)
+  assert page.evaluate('peers.at(-1).disabledDuringCheck')
+  assert page.locator('#nvr-talk').is_enabled()
  assert page.evaluate('turnRequests')==int(remote)+1
  if mobile:
   assert not page.locator('#nvr-calendar-panel').evaluate('(e)=>e.open')
@@ -1005,6 +1016,7 @@ with sync_playwright() as p:
   }""")
   page.select_option('#nvr-quality','sd')
   page.wait_for_function('!!window.pendingOffer')
+  assert page.locator('#nvr-talk').is_disabled()
   page.evaluate('offlineIds=[1];testTimelinePoll()')
   page.wait_for_function("document.querySelector('#nvr-empty-title').textContent===akealensT('camera_offline')")
   page.evaluate('pendingOffer(new Response("",{status:503}))')
