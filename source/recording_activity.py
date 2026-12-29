@@ -22,6 +22,7 @@ class Activity:
     phase: str
     since: float
     episode: str | None = None
+    recording_mode: str | None = None
 
 
 class RecordingActivity:
@@ -50,11 +51,11 @@ class RecordingActivity:
             return any(item.phase in ('recording', 'postroll') and item.start <= now <= item.end
                        for item in self.events.values())
 
-    def track(self, id_, start, end, phase, now, episode=None):
+    def track(self, id_, start, end, phase, now, episode=None, recording_mode=None):
         with self.lock:
             previous = self.events.get(id_)
             since = previous.since if previous and previous.phase == phase else now
-            self.events[id_] = Activity(id_, start, end, phase, since, episode)
+            self.events[id_] = Activity(id_, start, end, phase, since, episode, recording_mode)
             self.events.move_to_end(id_)
             if len(self.events) > LIMIT:
                 self.events.popitem(last=False)
@@ -127,5 +128,10 @@ class RecordingActivity:
                 status, cutoff = ('delayed' if delayed else 'processing'), now
             left, right = max(start, item.start), min(end, item.end, now, cutoff)
             if left < right:
-                visible.append({**({'episode': item.episode} if item.episode else {}), 'id': item.id, 'start': left, 'end': right, 'status': status})
+                row = dict(id=item.id, start=left, end=right, status=status)
+                if item.episode:
+                    row['episode'] = item.episode
+                if item.recording_mode:
+                    row['recording_mode'] = item.recording_mode
+                visible.append(row)
         return sorted(visible, key=lambda item: item['start'], reverse=True)
