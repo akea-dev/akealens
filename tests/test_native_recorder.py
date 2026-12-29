@@ -24,6 +24,7 @@ from camera_context import CameraContext
 from mp4_coverage import audio_boundary, segment_profile
 from recorder.command import ffmpeg_cmd
 from recorder.audio import RecordingAudio, recorded_audio
+from recorder.journal import event_id, snapshot
 from recorder.native import FormatBoundary, expected_content, layout
 from recording_activity import RecordingActivity, recording_id
 from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool, recover_transfers
@@ -266,9 +267,7 @@ class NativeMedia(unittest.TestCase):
         join(self.mov[-1:], tail)
         self.assertEqual(layout(tail).frames, 2)
 
-    def recover_episode(self, event):
-        journal = self.ctx.data_dir/'motion-journal.json'
-        journal.write_text(json.dumps(dict(active=None, pending=[vars(event)])))
+    def drain_at(self, at):
         stop = threading.Event()
         ticks = 0
 
@@ -279,10 +278,62 @@ class NativeMedia(unittest.TestCase):
                 stop.set()
             raise queue.Empty
 
-        with patch('akealens_motion.time.time', return_value=BASE+20):
+        with patch('akealens_motion.time.time', return_value=BASE+at):
             controller(self.ctx, SimpleNamespace(get=tick), stop)
+
+    def recover_episode(self, event):
+        journal = self.ctx.data_dir/'motion-journal.json'
+        journal.write_text(json.dumps(dict(active=None, pending=[vars(event)])))
+        self.drain_at(20)
         self.assertEqual(json.loads(journal.read_text())['pending'], [])
         return sorted(pending_recordings(self.ctx))
+
+    def test_retry_before_format_split_holds_only_the_same_episodes_rotations(self):
+        from akealens.recordings import episode_files
+
+        for i, src in enumerate((self.mov[0], self.mp4[1], self.mp4[2], self.mov[3])):
+            shutil.copyfile(src, self.ctx.buffer_dir / filename(2*i, src.suffix))
+        first = replace(self.event(0, 4, pre=0), episode_start=BASE)
+        tail = replace(first, start=BASE+4, end=BASE+6, continuation=True, part=1, final=True)
+        other = replace(first, start=BASE+6, end=BASE+8, episode_start=BASE+6, episode_id='b'*32, final=True)
+        journal = self.ctx.data_dir/'motion-journal.json'
+        journal.write_text(json.dumps(snapshot(None, [first, tail, other], [], {event_id(first): (1, BASE+45)})))
+
+        self.drain_at(20)
+        self.assertTrue(save_pending(self.ctx))
+        self.assertEqual([p['part'] for p in json.loads(journal.read_text())['pending']], [0, 1])
+        published, = self.ctx.storage.root.rglob('*.m??')
+        self.assertEqual(read_metadata(published)['episode_id'], other.episode_id)
+        self.drain_at(55)
+        self.assertTrue(save_pending(self.ctx))
+        self.assertEqual(json.loads(journal.read_text()), {'active': None, 'pending': []})
+        index = self.ctx.data_dir/'timeline-index.sqlite3'
+        parts = [read_metadata(path) for _, path, _ in episode_files(index, self.ctx.storage, first.episode_id)]
+        self.assertEqual([(m['part'], m['final'], m['motion']-BASE, m['requested_end']-BASE) for m in parts],
+                         [(0, False, 0, 2), (1, False, 2, 4), (2, True, 4, 6)])
+
+    def test_shutdown_cannot_publish_a_tail_before_its_predecessor_splits(self):
+        from recording_stop import Drain, StopBudget
+
+        for i, src in enumerate((self.mov[0], self.mp4[1], self.mp4[2])):
+            shutil.copyfile(src, self.ctx.buffer_dir / filename(2*i, src.suffix))
+        first = replace(self.event(0, 4, pre=0), episode_start=BASE)
+        tail = replace(first, start=BASE+4, end=BASE+6, continuation=True, part=1, final=True)
+        journal = self.ctx.data_dir/'motion-journal.json'
+        journal.write_text(json.dumps(snapshot(None, [first, tail], [], {})))
+        settings = SimpleNamespace(ram_buffer_enabled=False, ram_buffer_mib=4)
+        spool = SegmentSpool(self.ctx, MemoryBudget(settings, self.root/'ram', lambda _: False))
+        self.addCleanup(spool.close)
+        drain = Drain()
+        drain.request(StopBudget(), 'shutdown')
+        drain.cutoff = BASE+6
+        stop = threading.Event()
+        stop.set()
+        controller(replace(self.ctx, segment_spool=spool, drain=drain), queue.Queue(), stop)
+        self.assertTrue(drain.durable)
+        self.assertEqual([p['part'] for p in json.loads(journal.read_text())['pending']], [0, 1])
+        self.assertEqual(len(segments(self.ctx)), 3)
+        self.assertFalse(list(self.ctx.storage.root.rglob('*.m??')))
 
     def test_audio_loss_and_return_inside_one_mp4_episode(self):
         # Reconnect with the microphone disabled, then restore it in the
@@ -437,3 +488,68 @@ class NativeMedia(unittest.TestCase):
         self.assertFalse(pending.exists())
         archived = self.ctx.storage.root.rglob('*.mov')
         self.assertCountEqual([read_metadata(path)['part'] for path in archived], [0, 1])
+
+    def test_replay_keeps_hidden_archive_identity_when_earlier_name_becomes_free(self):
+        from akealens.recordings import deletion_identity, episode_files, is_deleted
+        from timeline_index import current_key, discard_media
+
+        shutil.copyfile(self.mov[0], self.ctx.buffer_dir / filename(0))
+        first = replace(self.event(0, 2, pre=0, final=True), episode_start=BASE)
+        second = replace(first, episode_id='b'*32)
+        self.assertTrue(save_clip(self.ctx, first))
+        self.assertTrue(save_pending(self.ctx))
+        storage = self.ctx.storage
+        original, = storage.root.rglob('*.mov')
+        self.assertTrue(save_clip(self.ctx, second))
+        pending = clip_target(self.ctx, second)
+        unlink = Path.unlink
+
+        def stop_after_publication(path, *args, **kwargs):
+            if path == pending:
+                raise SystemExit
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, 'unlink', stop_after_publication), self.assertRaises(SystemExit):
+            save_pending(self.ctx)
+        hidden, = (path for path in storage.root.rglob('*.mov') if path != original)
+        index = self.ctx.data_dir/'timeline-index.sqlite3'
+        key = current_key(hidden)
+        markers = {str(hidden): {'identity': deletion_identity(hidden, key)}}
+        discard_media(index, [current_key(original)])
+        day = original.parent.name[-10:]
+        storage.remove(day, original.name)
+
+        for _ in range(2):
+            self.assertTrue(save_pending(self.ctx))
+        self.assertFalse(pending.exists())
+        self.assertEqual(list(storage.root.rglob('*.mov')), [hidden])
+        self.assertTrue(is_deleted(markers, hidden))
+        self.assertEqual(list(episode_files(index, storage, second.episode_id)), [(day, hidden, key)])
+        self.assertFalse(list(pending.parent.glob('.*.archive')))
+
+    def test_archive_collision_binds_before_copy_and_rejects_bad_offsets(self):
+        shutil.copyfile(self.mp4[1], self.ctx.buffer_dir / filename(0, '.mp4'))
+        first = replace(self.event(0, 2, pre=0, final=True), episode_start=BASE)
+        second = replace(first, episode_id='b'*32)
+        self.assertTrue(save_clip(self.ctx, first))
+        self.assertTrue(save_pending(self.ctx))
+        storage = self.ctx.storage
+        original, = storage.root.rglob('*.mp4')
+        self.assertTrue(save_clip(self.ctx, second))
+        pending = clip_target(self.ctx, second)
+        with patch.object(storage, 'put', side_effect=SystemExit), self.assertRaises(SystemExit):
+            save_pending(self.ctx)
+        marker, = pending.parent.glob('.*.archive')
+        self.assertEqual(marker.read_bytes(), b'1')
+        storage.remove(original.parent.name[-10:], original.name)
+        for bad in (b'0', b'128', b'xxx'):
+            marker.write_bytes(bad)
+            self.assertFalse(save_pending(self.ctx))
+            self.assertTrue(pending.is_file())
+            self.assertFalse(list(storage.root.rglob('*.mp4')))
+        marker.write_bytes(b'1')
+        self.assertTrue(save_pending(self.ctx))
+        archived, = storage.root.rglob('*.mp4')
+        self.assertEqual(int(recording_id(archived.name)), event_id(second)+1)
+        self.assertEqual(read_metadata(archived)['episode_id'], second.episode_id)
+        self.assertFalse(marker.exists())

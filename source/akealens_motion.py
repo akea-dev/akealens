@@ -9,6 +9,7 @@ import queue
 import re
 import secrets
 import socket
+import stat
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 import subprocess
@@ -1175,6 +1176,17 @@ def controller(ctx, events, stop, report=_ignore):
             raise OSError("No persisted video for motion event at " +
                           datetime.fromtimestamp(clip.start).isoformat(timespec="seconds"))
 
+    def pending_assemblies():
+        # Rotations are queued in order. Even a retry can discover a format
+        # boundary and renumber its successors. Other episodes are independent.
+        seen = set()
+        for item in pending:
+            if item.episode_id:
+                if item.episode_id in seen:
+                    continue
+                seen.add(item.episode_id)
+            yield item
+
     last_prune = retry_storage_at = 0.0
     last_tick = None
     dirty = True
@@ -1402,7 +1414,7 @@ def controller(ctx, events, stop, report=_ignore):
                 clip, future = job
                 job = None
             elif not job:
-                for candidate in pending:
+                for candidate in pending_assemblies():
                     failures, retry_at = retries.get(event_id(candidate), (0, 0))
                     closed_split = candidate.episode_id and not candidate.final and spool
                     complete_at = 0 if candidate.interrupted or closed_split else candidate.end + ctx.segment + 3
@@ -1511,7 +1523,7 @@ def controller(ctx, events, stop, report=_ignore):
                         and spool and ctx.storage and not plan.immediate):
                     tail = pending[-1]
                     try:
-                        if save_clip(ctx, tail):
+                        if any(item is tail for item in pending_assemblies()) and save_clip(ctx, tail):
                             pending.pop()
                             target = clip_target(ctx, tail)
                             acknowledgements[str(event_id(tail))] = target
@@ -1557,18 +1569,42 @@ class ArchiveConflict(StorageError):
     """One occupied destination must not stall unrelated publications."""
 
 
+def archive_offset(marker):
+    try:
+        info = marker.lstat()
+    except FileNotFoundError:
+        return 0
+    if stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 3:
+        raw = marker.read_bytes()
+        if raw.isdigit() and 1 <= int(raw) < 128:
+            # The previous attempt may have failed to sync the marker rename.
+            sync_dir(marker.parent)
+            return int(raw)
+    raise ArchiveConflict("Invalid archive offset; pending source retained")
+
+
 def archive_destination(folder, title, clip, metadata):
     """Resolve already archived episodes, including conflicting RC1 pending files."""
+    marker = None
+    reserved = 0
+    if metadata and metadata.get('episode_id'):
+        marker = clip.with_name(f".{clip.name}.{metadata['episode_id']}.{metadata['part']}.archive")
+        reserved = archive_offset(marker)
     # Identical pre-roll bytes can belong to different episodes. Never
     # conflate them, even on hard links. Check the sidecar before the bytes.
-    for _ in range(128):
+    prefix, _, stamp = title.rpartition('_')
+    for offset in range(reserved, 128):
+        if offset:
+            if not stamp.isdigit() or int(stamp) + offset >= 10**18:
+                raise ArchiveConflict("Existing archive differs; pending source retained")
+            title = f"{prefix}_{int(stamp) + offset}"
         dest = folder / (title + clip.suffix)
         local = dest.exists()
         if dest.is_symlink() or (local and not dest.is_file()):
             raise ArchiveConflict("Invalid archive destination; pending source retained")
         remote = not local and dest.with_suffix(clip.suffix + '.nas').exists()
         if not local and not remote:
-            return title, dest
+            break
         previous = read_metadata(dest) or {}
         if not metadata or not metadata.get('episode_id'):
             if previous.get('episode_id'):
@@ -1580,15 +1616,17 @@ def archive_destination(folder, title, clip, metadata):
             if previous != metadata:
                 raise ArchiveConflict("Existing archive metadata differs; pending source retained")
             break
-        prefix, _, stamp = title.rpartition('_')
-        if not stamp.isdigit() or int(stamp) >= 10**18 - 1:
-            raise ArchiveConflict("Existing archive differs; pending source retained")
-        title = f"{prefix}_{int(stamp) + 1}"
+        if reserved:
+            raise ArchiveConflict("Reserved archive name changed owner; pending source retained")
     else:
         raise ArchiveConflict("No free archive filename; pending source retained")
     if remote:
         raise ArchiveConflict("Already archived on NAS; pending source retained")
-    return title, dest
+    if offset and not reserved:
+        # Pin this part's name before publication. A retry must find even
+        # a hidden copy when a preceding archive has since been removed.
+        write_json(marker, offset)
+    return title, dest, marker if offset else None
 
 
 def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
@@ -1674,7 +1712,8 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
                 continue
             publication_started = time.monotonic()
             # Never overwrite a finalized archive with an unrelated clip.
-            title, dest = archive_destination(ctx.storage._folder(f"{when:%Y-%m-%d}"), title, clip, metadata)
+            folder = ctx.storage._folder(f"{when:%Y-%m-%d}")
+            title, dest, marker = archive_destination(folder, title, clip, metadata)
             if dest.exists():
                 if not dest.samefile(clip):
                     if dest.stat().st_size != clip.stat().st_size:
@@ -1720,6 +1759,10 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
                 except Exception:
                     log.warning('Timeline index queue unavailable; recovery will retry')
             clip.unlink(missing_ok=True)
+            if marker is not None:
+                # Retire the binding only once the source unlink is durable.
+                sync_dir(day_dir)
+                marker.unlink(missing_ok=True)
             metadata_path(clip).unlink(missing_ok=True)
             history.event('storage','Clip saved',ctx,clip=id_,target='local',duration=media.seconds,
                           size=source_identity[2],elapsed=time.monotonic()-publication_started)
