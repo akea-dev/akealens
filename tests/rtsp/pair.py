@@ -24,6 +24,9 @@ def run():
         uid=db.add_user('local','admin','Admin','admin')
         state=dict(db=db,settings=settings)
         audit=RecordingIntegrity(state)
+        # New installations leave monitoring off. This lab must exercise
+        # admission, a busy SQLite writer and recovery for both cameras.
+        audit.set_enabled(True)
         audit.start()
         rec=SegmentReceiver()
         stack.callback(rec.close)
@@ -66,6 +69,7 @@ def run():
         with closing(sqlite3.connect(db.path)) as lock:
             lock.execute('BEGIN IMMEDIATE')
             audit.drain()
+            assert audit.retries and len(audit.pending)==len(workers)
             for cid,ctx,q,w in workers:
                 for i in range(100):ctx.segment_spool.observe('segment',root/'absent.mp4')
             audit.next_stream_flush=0
@@ -93,6 +97,7 @@ def run():
             assert w.drain.durable and not w.alive
             clips=list(ctx.storage.root.rglob('*.mp4'))
             assert len(clips) >= 2
+            assert sum(bool(read_metadata(p).get('final')) for p in clips if p in indexed)==1
             for p in clips:
                 decode(p)
                 meta = read_metadata(p)
@@ -100,9 +105,12 @@ def run():
                 print("segment coverage", cid, meta.get("part"), meta.get("segments"), meta.get("gaps"))
             print(cid,len(clips),[read_metadata(p).get('gaps',[]) for p in clips],ctx.segment_spool.diagnostics.summary())
         assert browser.wait(timeout=45)==0
-        receipts=db._one('select count(*) as n from detection_events')['n']
+        receipts=[(r['camera'],r['state']) for r in db._all(
+            'SELECT camera,state FROM detection_events ORDER BY camera,id')]
         print('indexed',len(indexed),'receipts',receipts,'fallbacks',budget.snapshot()['fallbacks'])
-        assert receipts==4
+        assert receipts==[(cid,active) for cid,*_ in workers for active in (1,0)]
+        assert not audit.pending and not audit.failures
+        assert budget.snapshot()['fallbacks']>0
 
 
 if __name__ == '__main__':

@@ -35,7 +35,7 @@ def bridge(listener, port, burst):
 def measure(native, loss=False):
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        with patch.dict(os.environ, RTSP_TEST_DROP='1' if loss else '0'):
+        with patch.dict(os.environ, RTSP_TEST_STABLE_CLOCK='1', RTSP_TEST_DROP='1' if loss else '0'):
             _, port = camera(stack, 0)
         listener = stack.enter_context(socket.socket())
         listener.bind(('127.0.0.1', 0))

@@ -381,6 +381,9 @@ keep this separate from deployed data. The four cases check publication,
 reconnect between events, a gap during motion and sequenced clip rotation.
 The last JSON line reports clip count, completed segments and gap lengths
 in seconds. A nonzero exit indicates failure, including a missing dependency.
+The decode check requires increasing video packet DTS in the stored file.
+It preserves variable cadence on a 90 kHz video time base at the null sink
+so that rounding to the nominal frame rate cannot merge nearby timestamps.
 Motion enters the worker queue directly. Real ONVIF delivery needs separate
 field validation. Never infer Pi capacity or a recovery deadline from this run.
 
@@ -595,10 +598,12 @@ PYTHONPATH=tests python -m unittest test_file_view test_recording_deletion
 timeout 160 python tests/rtsp/pair.py
 ```
 
-The paired exercise starts two local RTSP cameras, induces SQLite contention,
+The paired exercise enables integrity monitoring on a disposable database,
+starts two local RTSP cameras, induces SQLite contention,
 saturates the optional observation queues, forces RAM fallback and runs a
 separate growing-episode Chromium fixture at 1× and 8× during rotation.
-It checks durable stop, decode and receipt count. Inspect printed segment
+It checks a pending retry while locked, exactly one start and one stop
+receipt per camera after recovery, durable stop and decode. Inspect printed segment
 intervals and gaps separately. A passing process alone cannot certify continuity.
 A media request close to a diagnostic observation may be a download or
 prefetch. Neither its timing nor the separate browser fixture proves playback
