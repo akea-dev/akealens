@@ -9,7 +9,7 @@
     {% for key, checked, default_value in [('ping_history',ping_enabled,defaults.ping_history), ('integrity_enabled',integrity_enabled,integrity_default), ('rec_enabled',incidents.enabled,defaults.rec_enabled)] %}
     <div class="settings-field" {% if key=='rec_enabled' %}id="recorder-diagnostics" data-enabled="{{ incidents.enabled|int }}"{% elif key=='integrity_enabled' %}id="integrity-monitoring-note"{% endif %}>
       {{ checkbox(key, checked) }}
-      <small class="text-muted settings-hint">{{ t('default') }}{% if key in explicit_env %} (ENV){% endif %}: {{ t('Aktiv' if default_value else 'Deaktiviert') }}</small>
+      <small class="text-muted settings-hint">{{ t('default') }}: {{ t('Aktiv' if default_value else 'Deaktiviert') }}</small>
       {% if key=='integrity_enabled' and not checked %}<small class="settings-hint">{{ t('integrity_enable') }} · {{ t('integrity_unmonitored') }} · {{ t('ui_integrity_paused_help') }}</small>{% endif %}
     </div>
     {% endfor %}
@@ -24,12 +24,12 @@
         <option value="{{ value }}" {% if value==options[key] %}selected{% endif %}>{{ caption }}</option>
         {% endfor %}
       </select>
-      <small class="text-muted settings-hint">{{ t('default') }}{% if key in explicit_env %} (ENV){% endif %}: {{ modes[defaults[key]] if key=='log_mode' else defaults[key] }}</small>
+      <small class="text-muted settings-hint">{{ t('default') }}: {{ modes[defaults[key]] if key=='log_mode' else defaults[key] }}</small>
     </div>
     {% endfor %}
     <div class="settings-field">
       {{ checkbox('log_keep', options.log_keep) }}
-      <small class="text-muted settings-hint">{{ t('default') }}{% if 'log_keep' in explicit_env %} (ENV){% endif %}: {{ t('Aktiv' if defaults.log_keep else 'Deaktiviert') }}</small>
+      <small class="text-muted settings-hint">{{ t('default') }}: {{ t('Aktiv' if defaults.log_keep else 'Deaktiviert') }}</small>
     </div>
   {% endcall %}
   {{ save_actions(load_error) }}

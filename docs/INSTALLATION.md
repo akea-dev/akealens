@@ -63,7 +63,7 @@ Compose reads `.env` to bind ports and construct the ONVIF callback URL. The ser
 
 ### Recording and system settings
 
-Use **Settings → Effective settings** to find overrides and follow a link to the relevant editor. The summary distinguishes installation defaults, explicit ENV values, saved changes and camera exceptions. Addresses and credentials stay out of the summary. Recording policies describe the requested configuration. A current event can finish under the preceding policy. Global 24/7 temporarily takes precedence over a saved people-only rule. Changing it back reactivates that rule. **Profile** holds personal playback preferences.
+Use **Settings → Effective settings** to find overrides and follow a link to the relevant editor. Select **Show where values come from** to distinguish installation defaults and saved changes. Camera exceptions appear separately. Addresses and credentials stay out of the summary. Recording policies describe the requested configuration. A current event can finish under the preceding policy. Global 24/7 temporarily takes precedence over a saved people-only rule. Changing it back reactivates that rule. **Profile** holds personal playback preferences.
 
 Leave recording engine settings at their existing values unless a measurement suggests a change. The default six-second segment and 120-second rotation target avoid frequent file boundaries. Rotation needs at least five whole segments and at most 1800 seconds. The suggested adjustment requires an explicit choice. Keyframes and interrupted streams can change the duration on disk. Saved and ENV targets remain in place. A segment change requires a recorder restart.
 

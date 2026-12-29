@@ -3,7 +3,7 @@ import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from flask import redirect, render_template
+from flask import redirect, render_template, request
 from .retention import local_storages
 from .quarantine import quarantine_usage
 from .cameras import camera_data_dir
@@ -24,6 +24,9 @@ def register(app):
     @app.get('/settings/storage')
     @app.admin_required
     def storage_page():
+        if request.args.get('tab') == 'settings':
+            # Policy edits need no archive enumeration or duration lookups.
+            return render_template('storage.html', **editor(settings, app.secret_key, 'storage'))
         user = app.current_user()
         keep, quota = settings.local_keep_days, settings.local_quota_gb
         path = Path(settings.local_root)
@@ -82,7 +85,7 @@ def register(app):
                 problem = True
         for camera in cameras:
             camera['share'] = round(100 * camera['bytes'] / usage, 1) if usage else None
-        return render_template('storage.html', **editor(settings, app.secret_key, 'storage'), quarantine_count=quarantine_count,
+        return render_template('storage.html', quarantine_count=quarantine_count,
                                extra=size_label(unresolved) if unresolved and not problem else None,
                                quarantine_size=size_label(quarantine_bytes), disk=disk, disk_percent=round(100 * disk.used / disk.total, 1) if disk and disk.total else None,
                                disk_total=size_label(disk.total) if disk else '–', disk_used=size_label(disk.used) if disk else '–',

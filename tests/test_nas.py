@@ -723,7 +723,7 @@ class NetworkStorage(unittest.TestCase):
                 page.context.add_cookies(
                     [dict(name='session', value=self.admin.get_cookie('session').value, url=origin)]
                 )
-                page.goto(origin + '/settings/storage')
+                page.goto(origin + '/settings/storage?tab=settings')
                 form = page.locator('#nas-form')
                 expect(form.locator('[name=host]')).to_be_hidden()
                 option = form.locator('[name=overflow]')

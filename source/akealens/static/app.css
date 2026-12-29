@@ -917,17 +917,12 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 
 .settings-shortcuts { margin-block-end:16px; row-gap:.5rem; }
 .settings-shortcuts .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
-.settings-links:not(:empty) { margin-block-end:1rem; }
-.settings-links { display:flex; flex-wrap:wrap; gap:.4rem 1rem; }
-.settings-links a, .settings-list li { padding:.4rem 0; overflow-wrap:anywhere; }
+.settings-list li { padding:.4rem 0; overflow-wrap:anywhere; }
 .settings-list { list-style:none; margin:0; padding:0; }
 .settings-list li + li { border-top:1px solid var(--line); }
 .settings-list li { display:flex; flex-wrap:wrap; align-items:baseline; gap:.25rem .625rem; }
 .settings-list li > * { min-width:0; }
-.settings-list small, .settings-field .settings-source {
-  display:inline-block; align-self:baseline; color:var(--ink); background:var(--nvr-soft);
-  font-size:.8125rem; line-height:1.4; font-weight:600; padding:.125rem .4rem;
-  border-radius:5px; max-width:100%; overflow-wrap:anywhere;
-}
+#show-setting-sources:not(:checked) ~ .settings-list .settings-origin { display:none; }
+.settings-list .settings-origin { color:var(--muted); font-size:.875rem; line-height:1.4; }
 .settings-field[hidden] { display:none !important; }
 .settings-field h3 { overflow-wrap:anywhere; }

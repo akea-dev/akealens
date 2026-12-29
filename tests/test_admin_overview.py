@@ -694,7 +694,7 @@ class AdminOverview(unittest.TestCase):
             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
             page.locator('.settings-actions a').focus()
             page.keyboard.press('Enter')
-            page.wait_for_url('**/settings/storage')
+            page.wait_for_url('**/settings/storage?tab=settings')
             self.assertIs(settings.snapshot(),before)
             browser.close()
         values['review']=re.search('name="review" value="([^"]+)"',result.text)[1]
@@ -990,8 +990,13 @@ class AdminOverview(unittest.TestCase):
         html=self.admin.get('/settings/storage').get_data(as_text=True)
         self.assertIn('class="value-bar archive-meter" min="0" max="100" value="100.0"',html)
         self.assertIn('Share of total recording storage · <strong data-percent="100.0">', html)
-        self.assertIn('id="settings_category_retention"',html)
-        self.assertIn('id="settings_category_storage_protection"',html)
+        self.assertNotIn('id="nas-form"', html)
+        self.assertNotIn('id="local_keep_days"', html)
+        with patch('akealens.storage_page.local_storages', side_effect=AssertionError):
+            policy = self.admin.get('/settings/storage?tab=settings').text
+        self.assertIn('id="settings_category_retention"', policy)
+        self.assertIn('id="settings_category_storage_protection"', policy)
+        self.assertIn('id="nas-form"', policy)
         self.assertIn('href="/?view=list"',html)
         with patch('akealens.storage_page.shutil.disk_usage', side_effect=OSError), \
              patch('akealens_storage.local.LocalStorage.inventory', side_effect=OSError):

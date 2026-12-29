@@ -70,7 +70,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(review.status_code, 200)
         self.assertIs(self.settings.snapshot(), before)
         args['review'] = re.search('name="review" value="([^"]+)"', review.text)[1]
-        self.assertTrue(self.admin.post('/settings', data=args).location.endswith('/settings/storage'))
+        self.assertTrue(self.admin.post('/settings', data=args).location.endswith('/settings/storage?tab=settings'))
         self.assertEqual(self.settings.local_keep_days, 0)
         self.assertEqual(self.settings.disk_min_free_gb, 0)
         args = dict(csrf_token='test', action='reset', tab='storage')
@@ -148,7 +148,7 @@ class Workflow(unittest.TestCase):
                     page.on('pageerror', lambda error: errors.append(str(error)))
                     for lang in CATALOGS:
                         self.db.save_preferences(self.admin_id, language=lang)
-                        for path in ('/settings', '/settings?tab=advanced', '/settings?tab=effective', '/settings/storage'):
+                        for path in ('/settings', '/settings?tab=advanced', '/settings?tab=effective', '/settings/storage', '/settings/storage?tab=settings'):
                             page.goto(origin + path)
                             self.assertEqual(page.locator('html').get_attribute('lang'), lang)
                             self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'),
@@ -158,6 +158,9 @@ class Workflow(unittest.TestCase):
                                 self.assertFalse(page.locator('.settings-page a[href="/settings/storage"]').count())
                                 self.assertFalse(page.locator('.settings-page a[href^="/profile"]').count())
                             if path.endswith('effective'):
+                                self.assertTrue(page.locator('.settings-origin').first.is_hidden())
+                                page.locator('#show-setting-sources').check()
+                                self.assertTrue(page.locator('.settings-origin').first.is_visible())
                                 gap, size = page.evaluate('''() => {
                                     const nav = document.querySelector('.settings-shortcuts');
                                     const card = nav.nextElementSibling;
@@ -166,6 +169,9 @@ class Workflow(unittest.TestCase):
                                 }''')
                                 self.assertGreaterEqual(gap, 15, (width, lang))
                                 self.assertGreaterEqual(size, 12, (width, lang))
+                            if page.locator('form.settings-form').count():
+                                self.assertNotIn('ENV', page.locator('form.settings-form').inner_text())
+                                self.assertFalse(page.locator('.settings-source').count())
                             if path == '/settings':
                                 self.assertTrue(page.locator('#motion_pre_seconds').is_disabled())
                                 page.select_option('#motion_events', 'IsPeople')
@@ -185,7 +191,7 @@ class Workflow(unittest.TestCase):
                                           ('?tab=advanced', 'settings_category_storage_protection'),
                                           ('', 'local_quota_gb')):
                         page.goto(origin + '/settings' + tab + '#' + fragment)
-                        page.wait_for_url('**/settings/storage#' + fragment)
+                        page.wait_for_url('**/settings/storage?tab=settings#' + fragment)
                         self.assertTrue(page.locator('#' + fragment).is_visible())
                     page.goto(origin + '/diagnostics?tab=tools#advanced-diagnostics')
                     page.wait_for_url('**/profile#advanced-diagnostics')

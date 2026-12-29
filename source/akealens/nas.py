@@ -701,4 +701,4 @@ def register(app):
                 message += f' SMB {details["dialect"]} · {label}'
             return jsonify(message=message, ok=ok, security=details if ok else None)
         flash(msg, 'success' if ok else 'danger')
-        return redirect('/settings/storage#nas')
+        return redirect('/settings/storage?tab=settings#nas')

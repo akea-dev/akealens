@@ -6,6 +6,8 @@
 {%- endmacro %}
 <section class="card app-card">
   <h2 class="h5">{{ t('settings_sources') }}</h2>
+  <input type="checkbox" id="show-setting-sources">
+  <label for="show-setting-sources">{{ t('settings_show_sources') }}</label>
   <ul class="settings-list">
   {% for field in all_fields if field.kind != 'ip' and origins[field.key] != 'settings_factory' %}
     {% set key=field.key %}
@@ -14,9 +16,9 @@
        or (key in ('max_export_hours','daily_export_retention_minutes') and not values.daily_export_enabled)
        or (key in ('turn_ttl_seconds','turn_tls_enabled') and not values.turn_enabled) %}
     <li>
-      <a href="{{ url_for('setup_checks',tab='tools',_anchor=key) if field.group=='tools' else url_for('storage_page', _anchor=key) if field.group=='storage' else url_for('settings_page',tab=field.group,_anchor=field.category) }}">{{ t('setting_' ~ key) }}</a>
-      <small>{{ 'ENV' if origins[key]=='ENV' else t(origins[key]) }}</small>
+      <a href="{{ url_for('setup_checks',tab='tools',_anchor=key) if field.group=='tools' else url_for('storage_page', tab='settings', _anchor=key) if field.group=='storage' else url_for('settings_page',tab=field.group,_anchor=field.category) }}">{{ t('setting_' ~ key) }}</a>
       <strong>{{ show(key, values[key]) }}</strong>
+      <small class="settings-origin">{{ t('settings_environment' if origins[key]=='ENV' else origins[key]) }}</small>
       {% if inactive %} · {{ t('settings_dormant') }}{% endif %}
       {% if key in startup and startup[key]!=values[key] %} · {{ t('settings_restart_pending') }} · {{ t('settings_current') }} {{ show(key,startup[key]) }}{% endif %}
     </li>

@@ -221,7 +221,7 @@ def register(app):
         group = request.form.get('tab')
         if group not in ('normal', 'advanced', 'storage'): abort(400)
         fields = fields_for(group)
-        target = url_for('storage_page') if group == 'storage' else url_for('settings_page', tab=group)
+        target = url_for('storage_page', tab='settings') if group == 'storage' else url_for('settings_page', tab=group)
         diagnostics = app.extensions['akealens']['turn_checks']
         action = request.form.get('action')
         if action not in ('save', 'reset'):

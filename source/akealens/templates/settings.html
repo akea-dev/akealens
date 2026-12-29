@@ -17,16 +17,9 @@
   {% if group == 'effective' %}
     {% include 'partials/settings_sources.html' %}
   {% else %}
-    {% if origins is defined %}
-    <div class="settings-links">
-      {% for field in fields if origins[field.key] != 'settings_factory' %}
-        <a href="#{{ field.category }}">{{ t('setting_' ~ field.key) }} · {{ 'ENV' if origins[field.key]=='ENV' else t(origins[field.key]) }}</a>
-      {% endfor %}
-    </div>
-    {% endif %}
     {% include 'partials/settings_form.html' %}
   {% endif %}
-  <script defer src="{{ url_for('static',filename='impacts.js') }}" data-tools="{{ url_for('setup_checks',tab='tools') }}" data-storage="{{ url_for('storage_page') }}"></script>
+  <script defer src="{{ url_for('static',filename='impacts.js') }}" data-tools="{{ url_for('setup_checks',tab='tools') }}" data-storage="{{ url_for('storage_page', tab='settings') }}"></script>
 </section>
 <a id="legacy-credentials" href="{{ url_for('admin_credentials') }}" hidden>{{ t('credentials') }}</a>
 <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>
