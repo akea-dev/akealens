@@ -32,6 +32,8 @@ Two motion episodes can span the same recording format change. Their pre-roll ca
 
 The controller checks the episode and part before accepting an existing assembly. A filename collision can add a small integer offset to the numeric suffix. The journal records this optional `slot` before assembly retries. Media times, source selection and the timeline sidecar stay unchanged. A retry can discover a format boundary and change the part numbers that follow. Later rotations of that episode wait for the earlier assembly, including during shutdown. Independent episodes can proceed.
 
+The recorder reserves each pending name through archive cleanup. If another episode needs the same name before both the video and its timing sidecar are removed, the controller keeps its journal entry and retries. Other names remain available.
+
 Publication checks ownership even for pending RC1 files. If an archive name is occupied, a private `.archive` file beside the pending clip records the chosen offset before copying. Recovery uses that name even if a preceding clip has since been deleted. This keeps a hidden recording under its existing identity. Preserve the complete pending directory, including hidden files. If ownership or the offset is uncertain, or only a NAS receipt remains for the destination, the pending source stays available for review.
 
 Keep the matching stopped snapshot for [rollback](../UPDATE.md#rollback). RC1 cannot read a journal containing `slot`. Preserve newer media and pending work separately. The fix cannot reconstruct footage that RC1 already discarded.

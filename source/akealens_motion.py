@@ -17,6 +17,7 @@ import math
 from xml.sax.saxutils import escape
 import threading
 import time
+import weakref
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -826,11 +827,28 @@ class OccupiedName(FileExistsError):
     """Ask the controller to journal a different filename before assembly."""
 
 
+_pending_names = weakref.WeakValueDictionary()
+_pending_registry = threading.Lock()
+
+
+def _pending_lock(ctx, id_):
+    # MOV and MP4 share the controller's numeric name. Keep it reserved until
+    # both video and sidecar are retired, even across a directory sync.
+    with _pending_registry:
+        return _pending_names.setdefault((ctx.events_dir, id_), threading.Lock())
+
+
 def save_clip(ctx, event):
     # Keep the same admission policy for background work and shutdown tails.
     # Never wait on a semaphore while holding the controller or drain budget.
     with finalization.slot(ctx.finalization_dir):
-        return _save_clip(ctx, event)
+        name_lock = _pending_lock(ctx, str(event_id(event)))
+        if not name_lock.acquire(blocking=False):
+            raise finalization.Busy
+        try:
+            return _save_clip(ctx, event)
+        finally:
+            name_lock.release()
 
 
 def _save_clip(ctx, event):
@@ -1630,10 +1648,11 @@ def archive_destination(folder, title, clip, metadata):
 
 
 def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
-    """Publish completed clips. Return None when the archive lock is busy."""
+    """Publish completed clips. Return None when a busy resource needs a short retry."""
     if ctx.storage is None:
         raise StorageError("local archive not configured")
     healthy = True
+    deferred = False
     activity = ctx.recording_activity
     if retries is None:
         retries = {}
@@ -1703,7 +1722,12 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
             continue
         # Avoid blocking worker shutdown during camera deletion. Serialize
         # final publication and pending-source unlink with web mutations.
+        name_lock = _pending_lock(ctx, id_)
+        if not name_lock.acquire(blocking=False):
+            deferred = True
+            continue
         if lock is not None and not lock.acquire(blocking=False):
+            name_lock.release()
             return None
         try:
             if (clip.is_symlink() or verification_key(clip) != source_key
@@ -1785,10 +1809,11 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
             report("error", reason)
             healthy = False
         finally:
+            name_lock.release()
             if lock is not None:
                 lock.release()
     # The recorder may be writing a new clip here. Never remove its directory.
-    return healthy and not retries
+    return None if deferred else healthy and not retries
 
 
 def archive_loop(ctx, stop, report=_ignore, interval=60):

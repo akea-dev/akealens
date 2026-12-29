@@ -1,4 +1,5 @@
 """Recorder-side native MOV validation, offline H.264 and G.711 camera inputs."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -21,7 +22,9 @@ from akealens_motion import (Event, assembly_part, clip_target, controller, join
                              recover_interrupted, save_clip, save_pending, segments)
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
+from durable_files import sync_file
 from mp4_coverage import audio_boundary, segment_profile
+from recorder import finalization
 from recorder.command import ffmpeg_cmd
 from recorder.audio import RecordingAudio, recorded_audio
 from recorder.journal import event_id, snapshot
@@ -553,3 +556,60 @@ class NativeMedia(unittest.TestCase):
         self.assertEqual(int(recording_id(archived.name)), event_id(second)+1)
         self.assertEqual(read_metadata(archived)['episode_id'], second.episode_id)
         self.assertFalse(marker.exists())
+
+    def test_pending_name_reuse_waits_for_sidecar_cleanup_only_at_that_name(self):
+        for src in (self.mov[0], self.mp4[1]):
+            with self.subTest(suffix=src.suffix):
+                root = self.root / src.suffix[1:]
+                ctx = replace(self.ctx, data_dir=root, archive_lock=threading.RLock(),
+                              storage=LocalStorage(root/'archive', 'Tapo'))
+                ctx.ensure_dirs()
+                for at in (0, 2):
+                    shutil.copyfile(src, ctx.buffer_dir / filename(at, src.suffix))
+                first = replace(self.event(0, 2, pre=0, final=True), episode_start=BASE)
+                second = replace(first, episode_id='b'*32)
+                third = replace(first, episode_id='c'*32)
+                other = replace(first, episode_id='d'*32, start=BASE+2, end=BASE+4, episode_start=BASE+2)
+                self.assertTrue(save_clip(ctx, first))
+                self.assertTrue(save_pending(ctx))
+                self.assertTrue(save_clip(ctx, second))
+                pending = clip_target(ctx, second)
+                removed, resume = threading.Event(), threading.Event()
+                unlink = Path.unlink
+
+                def pause_cleanup(path, *args, **kwargs):
+                    result = unlink(path, *args, **kwargs)
+                    if path == pending:
+                        removed.set()
+                        self.assertTrue(resume.wait(10))
+                    return result
+
+                with patch.object(Path, 'unlink', pause_cleanup), ThreadPoolExecutor(1) as pool:
+                    archive = pool.submit(save_pending, ctx)
+                    try:
+                        self.assertTrue(removed.wait(10))
+                        self.assertFalse(pending.exists())
+                        self.assertEqual(read_metadata(pending)['episode_id'], second.episode_id)
+                        with self.assertRaises(finalization.Busy):
+                            save_clip(ctx, third)
+                        self.assertTrue(save_clip(ctx, other))
+                    finally:
+                        resume.set()
+                    self.assertTrue(archive.result(timeout=10))
+                self.assertTrue(save_clip(ctx, third))
+                self.assertEqual(read_metadata(pending)['episode_id'], third.episode_id)
+
+                # A sweep during replay must still publish the independent clip.
+                def sweep(path):
+                    if path == pending:
+                        self.assertIsNone(save_pending(ctx))
+                    sync_file(path)
+
+                with patch('akealens_motion.sync_file', sweep):
+                    self.assertTrue(save_clip(ctx, third))
+                self.assertEqual(list(pending_recordings(ctx)), [pending])
+                self.assertTrue(save_pending(ctx))
+                self.assertFalse(list(pending_recordings(ctx)))
+                self.assertFalse(list(pending.parent.glob('.*.archive')))
+                self.assertCountEqual([read_metadata(p)['episode_id'] for p in ctx.storage.root.rglob('*.m??')],
+                                      [item.episode_id for item in (first, second, third, other)])
