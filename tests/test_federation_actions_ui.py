@@ -255,3 +255,37 @@ class FederatedArchiveUI(unittest.TestCase):
         self.assertTrue(fx.clip.is_file())
         self.assertEqual(fx.client.get(fx.timeline).json["events"], [])
         self.assertTrue(fx.issuer.get("/api/timeline/1?day=" + fx.day).json["events"][0]["deleted"])
+
+    def test_dialog_does_not_steal_keyboard_focus_on_delayed_paint(self):
+        from playwright.sync_api import expect
+
+        fx, page = self.fx, self.page
+        fx.fed.db.save_preferences(fx.admin, language="es")
+        fx.assign(("purge",))
+        fx.publish()
+        self.files()
+        # Reproduce a delayed first paint after the asynchronous scope response.
+        # Keyboard input may already have started before the next animation frame.
+        page.evaluate("""() => {
+            const next = window.requestAnimationFrame.bind(window), pending = [];
+            window.requestAnimationFrame = callback => {
+                if (!document.getElementById('file-confirm').open) return next(callback);
+                pending.push(callback);
+            };
+            window.paint = () => {
+                window.requestAnimationFrame = next;
+                for (const callback of pending) callback(performance.now());
+            };
+        }""")
+        page.locator("#file-rows button[aria-label]").tap()
+        expect(page.locator("#file-scope")).to_contain_text("Thailand · edge camera")
+        checkbox = page.locator("#file-danger input")
+        checkbox.focus()
+        page.keyboard.down("Space")
+        page.evaluate("window.paint()")
+        page.keyboard.up("Space")
+        expect(checkbox).to_be_focused(timeout=1500)
+        expect(checkbox).to_be_checked()
+        expect(page.locator("#file-apply")).to_be_enabled()
+        page.locator("#file-cancel").click()
+        self.assertTrue(fx.clip.exists())

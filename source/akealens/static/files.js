@@ -45,7 +45,13 @@
       if (remote() && error.message === '503') reason = window.akealensT('remote_files_unavailable');
       if (remote() && error.message === '413') reason = window.akealensT('remote_files_range');
       result.textContent += ' ' + reason;
-    } finally { root.inert=false; dialog.inert=false; busy=false; }
+    } finally {
+      root.inert=false;
+      dialog.inert=false;
+      busy=false;
+      // Restore focus before the next input, even when painting is delayed.
+      if(dialog.open && ticket)el('cancel').focus();
+    }
   }
   function reset(){
     state=null;
@@ -167,7 +173,6 @@
     el('apply').hidden=false;
     el('apply').textContent=window.akealensT(softOnly?'recording_user_delete':'recording_'+action);
     el('apply').disabled=action==='purge';
-    requestAnimationFrame(()=>el('cancel').focus());
   });}
   el('danger').onchange=e=>{el('apply').disabled=!e.target.checked;};
   el('apply').onclick=()=>run(async()=>{
