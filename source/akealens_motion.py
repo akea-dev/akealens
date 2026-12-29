@@ -36,7 +36,9 @@ from timeline_metadata import metadata_path, read_metadata, write_metadata
 from akealens_recorder import log
 from recording_buffer import disk_segments, segment_start
 from event_receipt import Receipt, local_receipt
-from motion_policy import Episode, PERSON, MotionPolicy, MotionReceipt, MOTION_SOURCES, people_only, property_name
+from motion_policy import PERSON, MotionReceipt, MOTION_SOURCES, people_only, property_name
+from recorder.transitions import RecordingTransitions, detection_slice
+from recorder.pending import PendingClips, QUARANTINE_AFTER
 from coverage_map import tolerance
 from join_evidence import annotate, correct_tails, JoinEvidence, partition
 from mp4_coverage import (GAP_TOLERANCE, MAX_COVERAGE_RANGES, audio_boundary,
@@ -50,8 +52,6 @@ from timeline_index import current_key, store_duration
 SUBSCRIPTION_SECONDS = 300
 MAX_UNQUALIFIED_SECONDS = 1800
 MAX_UNQUALIFIED_BYTES = 512 * 1024**2
-# Keep camera classification chatter off the durable motion control path.
-PERSON_CHECKPOINT_SECONDS = 5
 # An object identity cannot be supplied as the name of an ONVIF property.
 EXTERNAL_TRIGGER = object()
 
@@ -508,57 +508,6 @@ def onvif_loop(ctx, events, stop, report=_ignore):
 
 # ---------- ring buffer and events ----------
 
-def detection_slice(rows, left, right):
-    return [[max(start, left), min(end, right), kind] for start, end, kind in rows
-            if max(start, left) < min(end, right)]
-
-
-class DetectionTrack:
-    """Bound markers by ONVIF freshness, independent of pre/post-roll and video rotation."""
-
-    def __init__(self):
-        self.open = {}
-
-    def update(self, rows, policy, now, *, classifications=False, observed=None):
-        changed = False
-        person, receipt = policy.states.get(PERSON, (False, None))
-        signals = {'motion': policy.active_receipt, 'person': receipt if person else None}
-        if classifications:
-            del signals['motion']
-        for kind, signal in signals.items():
-            active = signal and now.elapsed_since(signal) < policy.timeout
-            current = self.open.get(kind)
-            if current and (not active or current[1] < now.wall):
-                current[1] = min(current[1], now.wall)
-                self.open.pop(kind)
-                if current[1] <= current[0]:
-                    rows.remove(current)
-                current = None
-                changed = True
-            if active:
-                expiry = signal.wall + policy.timeout
-                if current:
-                    current[1] = expiry
-                elif len(rows) < 1024:
-                    # A subscription's initial state may predate this event.
-                    # Only a real rising edge starts an All Motion marker.
-                    if classifications and not (observed and observed.name == PERSON
-                                                and observed.kind == 'transition'
-                                                and observed.reason == 'classification'):
-                        continue
-                    self.open[kind] = [now.wall, expiry, kind]
-                    rows.append(self.open[kind])
-                    changed = True
-        return changed
-
-    def split(self, clip, boundary):
-        rows = clip.detections
-        clip.detections = detection_slice(rows, clip.start, boundary)
-        # Keep references to active rows only in the successor. The completed
-        # half is immutable by the time the assembly thread receives it.
-        return [row for row in rows if row[1] > boundary]
-
-
 def segments(ctx):
     """Ring buffer files as (epoch second the segment starts at, path), oldest first."""
     spool = ctx.segment_spool
@@ -1010,11 +959,8 @@ def _save_clip(ctx, event):
     return True
 
 
-# Extra grace for a stalled producer after the usual segment close deadline.
-TAIL_GRACE_SECONDS = 30
-
-
-def idle_policy(ctx, policy, values=None):
+def idle_policy(ctx, transitions, values=None):
+    policy = transitions.policy
     if not ctx.policy_slot or not ctx.rotation_settings or policy.episode is not None:
         return ctx
     if values is None:
@@ -1022,9 +968,8 @@ def idle_policy(ctx, policy, values=None):
     if values['buffer_segment_seconds'] != ctx.segment or values is ctx.policy_slot[-1]:
         return ctx
     ctx = ctx.with_motion_settings(values)
-    policy.post = 0 if ctx.continuous else ctx.post
-    policy.only_people = people_only(ctx.motion_events)
-    policy.timeout = ctx.motion_state_timeout
+    transitions.configure(ctx.motion_state_timeout, 0 if ctx.continuous else ctx.post,
+                          people_only(ctx.motion_events))
     if ctx.motion_watchdog:
         ctx.motion_watchdog.grace = min(policy.timeout / 2, 30)
         ctx.motion_watchdog.wake.set()
@@ -1042,12 +987,11 @@ def controller(ctx, events, stop, report=_ignore):
     stage_limited = False
     stage_sizes = {}
     event = None
-    policy = MotionPolicy(ctx.motion_state_timeout, 0 if ctx.continuous else ctx.post, people_only(ctx.motion_events))
-    markers = DetectionTrack()
-    people = []
+    transitions = RecordingTransitions(ctx.motion_state_timeout, 0 if ctx.continuous else ctx.post,
+                                        people_only(ctx.motion_events))
+    policy = transitions.policy
     last_status = None
     retries = {}
-    acknowledgements = {}
     activity = ctx.recording_activity
 
     max_clip = ctx.clip_duration()
@@ -1086,13 +1030,7 @@ def controller(ctx, events, stop, report=_ignore):
             mode = 'continuous' if clip.detections is not None else clip.recording_mode
             activity.track(str(event_id(clip)), clip.start - pre, clip.end, phase, now, clip.episode_id, mode)
 
-    def reserve(clip):
-        # An earlier failed part may still be waiting for retry, with no
-        # pending file yet. Never share its retry budget or acknowledgement.
-        used = {event_id(item) for item in pending if item is not clip}
-        while event_id(clip) in used:
-            clip.slot += 1
-
+    work = PendingClips(pending, retries)
     for clip in pending:
         track(clip, 'pending', time.time())
     if activity is not None:
@@ -1100,26 +1038,20 @@ def controller(ctx, events, stop, report=_ignore):
             if not journal_references(ctx, path):
                 activity.acknowledge(recording_id(path.name), path, time.time())
 
-    person_changes = False
-    checkpoint = None
-
     def persist():
-        nonlocal person_changes, checkpoint
         at = last_tick.wall if last_tick else None
         write_json(journal, snapshot(event, pending, staged, retries, observed_at=at))
-        # An open interval is only durable up to the last processed receipt.
-        person_changes = bool(event and event.people and at is not None and event.people[-1][1] > at)
-        checkpoint = last_tick
+        transitions.committed(event, last_tick)
+        completed = work.committed()
         if activity is not None:
-            for id_, target in acknowledgements.items():
+            for id_, target in completed:
                 if target is None:
                     activity.phase(id_, 'quarantine_error', time.time())
                 else:
                     activity.acknowledge(id_, target, time.time())
-            acknowledgements.clear()
 
     def protect(available=None):
-        clips = pending + staged + ([event] if event else [])
+        clips = work.protected() + staged + ([event] if event else [])
         if spool and clips:
             if available is None:
                 available = segments(ctx)
@@ -1183,7 +1115,7 @@ def controller(ctx, events, stop, report=_ignore):
             report("error", "Unclassified motion exceeded the staging limit; older footage may be unavailable if subsequently qualified")
 
     def prune(now):
-        protected = pending + ([event] if event and event.qualified else [])
+        protected = work.protected() + ([event] if event and event.qualified else [])
         if event and not event.qualified:
             first = staged[0] if staged else event
             earliest = max(first.start, min(stage_floor + ctx.pre + 2 * ctx.segment, now))
@@ -1210,8 +1142,7 @@ def controller(ctx, events, stop, report=_ignore):
                       ctx,clip=event_id(event),reason=(episode.reason or 'post_roll_elapsed')
                       if episode.qualified else 'not_qualified')
         if episode.qualified and event.end >= event.start:
-            if event.people is not None:
-                event.people = detection_slice(event.people, event.start - event.pre, event.end)
+            transitions.seal_people(event)
             stage_or_queue(event, now)
         elif activity is not None:
             activity.discard(str(event_id(event)))
@@ -1221,7 +1152,7 @@ def controller(ctx, events, stop, report=_ignore):
         stage_sizes.clear()
 
     def assemble(clip, failures):
-        if failures >= 3:
+        if failures >= QUARANTINE_AFTER:
             # A probe or storage failure must never turn a suspect pending
             # rename into publishable media when the retry budget expires.
             target = clip_target(ctx, clip)
@@ -1234,17 +1165,6 @@ def controller(ctx, events, stop, report=_ignore):
         elif save_clip(ctx, clip) is False:
             raise OSError("No persisted video for motion event at " +
                           datetime.fromtimestamp(clip.start).isoformat(timespec="seconds"))
-
-    def pending_assemblies():
-        # Rotations are queued in order. Even a retry can discover a format
-        # boundary and renumber its successors. Other episodes are independent.
-        seen = set()
-        for item in pending:
-            if item.episode_id:
-                if item.episode_id in seen:
-                    continue
-                seen.add(item.episode_id)
-            yield item
 
     last_prune = retry_storage_at = 0.0
     last_tick = None
@@ -1269,7 +1189,7 @@ def controller(ctx, events, stop, report=_ignore):
                             at, name, value, *details = events.get_nowait()
                     except queue.Empty:
                         # No receipt is waiting or being audited. Never change an open episode.
-                        ctx = idle_policy(ctx, policy)
+                        ctx = idle_policy(ctx, transitions)
                     current = Receipt.now()
             else:
                 current = Receipt.now()
@@ -1288,7 +1208,7 @@ def controller(ctx, events, stop, report=_ignore):
                     event.interrupted = event.final = True
                     stage_or_queue(event, now)
                     event = None
-                    markers = DetectionTrack()
+                    transitions.reset_markers()
                     last_prune = retry_storage_at = 0.
                     dirty = True
                     log.warning("Recorder clock changed during continuous recording for %s", ctx.name)
@@ -1296,7 +1216,7 @@ def controller(ctx, events, stop, report=_ignore):
             previous_end = policy.episode.end if policy.episode else None
             previous_source = policy.source
             previous_active = policy.last_active
-            done = policy.advance(receipt)
+            done = transitions.advance(receipt)
             changed = done is not None
             if done is not None and event and event.detections is None:
                 finish_episode(done, now)
@@ -1304,20 +1224,16 @@ def controller(ctx, events, stop, report=_ignore):
                 log.warning("motion %s: %s expired after %ds without confirmation",
                             ctx.name, previous_source, ctx.motion_state_timeout)
 
-            if policy.receipt is None and people:
-                # A clock step breaks the mapping to the pre-roll buffer.
-                people = []
-                markers = DetectionTrack()
             external = name is EXTERNAL_TRIGGER
             observed = None
             initial = False
             if external:
-                ctx = idle_policy(ctx, policy, details[0] if details else None)
+                ctx = idle_policy(ctx, transitions, details[0] if details else None)
                 if not ctx.continuous:
                     policy.trigger(receipt)
             elif name is not None:
                 values = details.pop() if len(details) == 3 else None
-                ctx = idle_policy(ctx, policy, values)
+                ctx = idle_policy(ctx, transitions, values)
                 observed = policy.observe(receipt, name.lower(), value, *details)
                 initial = observed.kind == 'initial'
                 if observed.name in MOTION_SOURCES and observed.name != policy.source and observed.kind == 'transition':
@@ -1341,38 +1257,19 @@ def controller(ctx, events, stop, report=_ignore):
                 event.final = True
                 stage_or_queue(event, now)
                 event = None
-                markers = DetectionTrack()
+                transitions.reset_markers()
                 changed = True
-            if ctx.continuous or policy.only_people:
-                if people:
-                    people = []
-                    markers = DetectionTrack()
-            else:
-                # Remember recent classifications for pre-roll without opening
-                # an episode or writing a journal while the camera is idle.
-                classified = markers.update(people, policy, receipt, classifications=True, observed=observed)
-                if event is None:
-                    if people and people[0][1] <= logical_now - ctx.pre:
-                        people[:] = [row for row in people if row[1] > logical_now - ctx.pre]
-                else:
-                    person_changes |= classified
-            episode = policy.episode
+            episode = transitions.episode(receipt, event, pre=ctx.pre, continuous=ctx.continuous,
+                                          observed=observed)
             if ctx.continuous:
-                if episode and previous_active is None and policy.last_active is not None:
+                if policy.episode and previous_active is None and policy.last_active is not None:
                     report("motion", MotionReceipt(policy.source, policy.last_active))
-                episode = Episode(event.start if event else logical_now, True)
                 previous_end = None
             if episode is not None:
                 if event is None:
                     max_clip = ctx.clip_duration()
-                    event = Event(episode.start, episode.start + max_clip, qualified=episode.qualified,
-                                  episode_id=secrets.token_hex(16), episode_start=episode.start,
-                                  pre=0 if ctx.continuous else ctx.pre, nominal=ctx.segment,
-                                  detections=[] if ctx.continuous else None)
-                    if not ctx.continuous:
-                        event.recording_mode = 'person' if policy.only_people else 'motion'
-                        if not policy.only_people:
-                            event.people = people
+                    event = transitions.open(episode, continuous=ctx.continuous, pre=ctx.pre,
+                                             segment=ctx.segment, duration=max_clip)
                     history.event('recorder','Recording started' if episode.qualified else 'Motion detected',
                                   ctx,clip=event_id(event),pre=event.pre,
                                   trigger='Continuous' if ctx.continuous else 'External' if external
@@ -1385,7 +1282,7 @@ def controller(ctx, events, stop, report=_ignore):
                         report("motion", MotionReceipt(policy.source, policy.last_active))
                     history.event('recorder','Motion resumed',ctx,clip=event_id(event))
                 if ctx.continuous:
-                    changed |= markers.update(event.detections, policy, receipt)
+                    changed |= transitions.markers.update(event.detections, policy, receipt)
                 if previous_end is None and episode.end is not None:
                     history.event('recorder','Motion ended' if not episode.reason else 'Motion expired',
                                   ctx,clip=event_id(event),post=ctx.post,reason=episode.reason)
@@ -1414,31 +1311,12 @@ def controller(ctx, events, stop, report=_ignore):
                         boundary = next((at for at, _ in closed if target <= at < limit), None)
                         if boundary is None:
                             break
-                    event.end = boundary
-                    # Close each 24/7 file independently for retention, deletion
-                    # and download. Playback already joins adjacent episodes.
-                    remaining = None
-                    next_triggers = None
-                    if event.triggers:
-                        next_triggers = [row for row in event.triggers if row[0] >= boundary]
-                        event.triggers = [row for row in event.triggers if row[0] < boundary]
-                    if ctx.continuous:
-                        event.final = True
-                        remaining = markers.split(event, boundary)
-                    elif event.people is not None:
-                        event.people = detection_slice(people, event.start - event.pre, boundary)
-                        people = [row for row in people if row[1] > boundary]
+                    max_clip = ctx.clip_duration()
+                    successor = transitions.rotate(event, boundary, max_clip, ctx.segment)
                     history.event('recorder','Rotation',ctx,clip=event_id(event),part=event.part)
                     stage_or_queue(event, now)
-                    max_clip = ctx.clip_duration()
-                    target = boundary + max_clip
-                    event = Event(boundary, target, continuation=True, qualified=episode.qualified,
-                                  episode_id=secrets.token_hex(16) if ctx.continuous else event.episode_id,
-                                  episode_start=boundary if ctx.continuous else event.episode_start,
-                                  part=0 if ctx.continuous else event.part + 1, pre=0, nominal=ctx.segment,
-                                  detections=remaining, triggers=next_triggers,
-                                  recording_mode=event.recording_mode,
-                                  people=people if event.recording_mode == 'motion' else None)
+                    event = successor
+                    target = event.end
                     changed = True
                 if external:
                     if event.triggers is None:
@@ -1464,8 +1342,7 @@ def controller(ctx, events, stop, report=_ignore):
             # Every mandatory checkpoint includes the current classifications.
             # Batch only additional writes. A sudden power loss may truncate
             # recent markers, never a recording obligation or its boundaries.
-            dirty |= changed or (person_changes and (
-                checkpoint is None or receipt.elapsed_since(checkpoint) >= PERSON_CHECKPOINT_SECONDS))
+            dirty |= changed or transitions.checkpoint_due(receipt)
             if changed and event:
                 track(event, 'recording' if ctx.continuous or policy.last_active is not None else 'postroll', now)
             if now < retry_storage_at:
@@ -1504,32 +1381,22 @@ def controller(ctx, events, stop, report=_ignore):
                 clip, future = job
                 job = None
             elif not job:
-                for candidate in pending_assemblies():
-                    failures, retry_at = retries.get(event_id(candidate), (0, 0))
-                    closed_split = candidate.episode_id and not candidate.final and spool
-                    complete_at = 0 if candidate.interrupted or closed_split else candidate.end + ctx.segment + 3
-                    if now < max(retry_at, complete_at):
-                        continue
-                    # A closed successor proves the sequential writer advanced
-                    # past the tail. Keep protecting late uploads until then,
-                    # but publish available footage on a sustained outage.
-                    if (spool and candidate.final and not candidate.interrupted
-                            and now < complete_at + TAIL_GRACE_SECONDS
-                            and not tail_ready(candidate, latest_closed)):
-                        continue
+                ready = work.ready(now, ctx.segment, bool(spool),
+                                   lambda item: tail_ready(item, latest_closed))
+                if ready is not None:
+                    candidate, failures = ready
                     track(candidate, 'assembling', now)
                     if executor:
                         job = (candidate, executor.submit(assemble, candidate, failures))
                     else:
                         clip, future = candidate, None
-                    break
 
             if clip is not None:
                 try:
                     if future:
                         future.result()
                     else:
-                        assemble(clip, retries.get(event_id(clip), (0, 0))[0])
+                        assemble(clip, failures)
                 except finalization.Busy:
                     # No attempt was made. The journal, retries and protection
                     # still include this clip, even if shutdown follows now.
@@ -1538,43 +1405,25 @@ def controller(ctx, events, stop, report=_ignore):
                 except OccupiedName:
                     # No assembly attempt. Keep this clip and all its sources
                     # protected until the new name is durable and acknowledged.
-                    old = event_id(clip)
-                    clip.slot += 1
-                    reserve(clip)
-                    if old in retries:
-                        retries[event_id(clip)] = retries.pop(old)
+                    old = work.rename(clip)
                     if activity is not None:
-                        activity.discard(str(old))
+                        activity.discard(old)
                     track(clip, 'pending', time.time())
-                    dirty = True
                 except SplitRecording as split:
-                    # The writer may have moved on while the assembly worker
-                    # inspected the closed inputs. Only the controller mutates
-                    # journal state. Persist both halves before the next job.
-                    for other in pending + staged + ([event] if event else []):
-                        if other.episode_id == clip.episode_id and other.part > clip.part:
-                            other.part += 1
-                            other.episode_start = split.clips[0].episode_start
-                    index = pending.index(clip)
-                    pending[index:index+1] = split.clips
-                    retries.pop(event_id(clip), None)
+                    work.split(clip, split.clips, staged + ([event] if event else []))
                     if activity is not None:
                         activity.discard(str(event_id(clip)))
                     for half in split.clips:
-                        reserve(half)
                         track(half, 'pending', time.time())
-                    dirty = True
                 except Exception as err:
                     log.exception("could not save or preserve clip; will retry")
                     report("error", ctx.scrub(str(err)))
-                    retries[event_id(clip)] = (retries.get(event_id(clip), (0, 0))[0] + 1, time.time() + 30)
+                    work.retry(clip, time.time())
                     track(clip, 'assembly_error', time.time())
                 else:
-                    pending.remove(clip)
-                    failures, _ = retries.pop(event_id(clip), (0, 0))
-                    if activity is not None:
-                        acknowledgements[str(event_id(clip))] = clip_target(ctx, clip) if failures < 3 else None
-                    dirty = True
+                    work.handoff(clip, clip_target(ctx, clip) if activity is not None else None)
+                # Even a retry decision must survive a failed journal write.
+                dirty = True
                 try:
                     persist()
                     dirty = False
@@ -1600,7 +1449,7 @@ def controller(ctx, events, stop, report=_ignore):
                 event = None
                 discard_staged()
                 dirty = True
-            if dirty or person_changes:
+            if dirty or transitions.changed:
                 persist()
             if spool:
                 protect()
@@ -1609,14 +1458,13 @@ def controller(ctx, events, stop, report=_ignore):
                 plan.durable = True
                 # At most one best-effort tail assembly after the recovery
                 # checkpoint. Never compete with an existing assembly job.
-                if (pending and not job and not retries and plan.budget.remaining() > 10
-                        and spool and ctx.storage and not plan.immediate):
-                    tail = pending[-1]
+                tail = work.shutdown_tail(job, plan.budget.remaining()) if (
+                    spool and ctx.storage and not plan.immediate) else None
+                if tail is not None:
                     try:
-                        if any(item is tail for item in pending_assemblies()) and save_clip(ctx, tail):
-                            pending.pop()
+                        if save_clip(ctx, tail):
                             target = clip_target(ctx, tail)
-                            acknowledgements[str(event_id(tail))] = target
+                            work.handoff(tail, target)
                             persist()
                             if plan.budget.remaining() > 5:
                                 save_pending(ctx, report, clips=[target])
