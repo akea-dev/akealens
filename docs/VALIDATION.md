@@ -121,6 +121,31 @@ python-kasa; no pytapo distribution). Keep constraints and both native platform
 checks together when updating dependencies. See
 [third-party notices](../THIRD_PARTY_NOTICES.md) for the release inventory.
 
+## Recorder backlog
+
+Compare two source trees on the same Linux host with the same Python environment.
+Run the candidate's [controller benchmark](../tests/benchmark_segment_selection.py)
+against each tree, changing only `PYTHONPATH`.
+
+```sh
+PYTHONPATH=/path/to/baseline/source python tests/benchmark_segment_selection.py
+PYTHONPATH=source python tests/benchmark_segment_selection.py
+```
+
+The benchmark replays pending clips during a retry delay. It checks the journal,
+disk files and persistence counts after each run. Each row reports the median
+of seven runs after warmup, with 100 controller ticks per run and a process-wide
+peak RSS. Logical writes include the journal. Placeholder files and a fixed clock
+isolate selection and persistence costs. Use the RTSP lab and actual cameras to
+assess recording continuity, publication delay and sustainable load.
+
+Clip selection relies on one oldest-first snapshot per protection pass.
+Each pending clip can locate its interval without scanning unrelated segments.
+Do not reuse the snapshot across passes. Late uploads, migration from RAM to
+disk and replaced files must remain visible. Keep pruning, durable-file checks
+and acknowledgement in the controller and spool so a selection cannot authorize
+source deletion on its own.
+
 ## Historical daily export benchmark
 
 Measurements on Linux x86-64 (AMD EPYC VM, FFmpeg 7.1.6, temporary local filesystem), with 320 independent 6-second H.264/AAC files at 320×180. These are repeated synthetic clips totaling about 80 MB. Preparation ends when the final FFmpeg remux starts. The warm run used a fresh export manager with the same persistent index.
