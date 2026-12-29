@@ -14,7 +14,9 @@ def revision(secret, group, values, overrides, integrity=None):
     # Include the source even if an explicit override matches the default.
     # Avoid disclosing addresses through a readable signed token.
     keys = [f.key for f in FIELDS if group != 'tools' or f.group == group]
-    data = [group, integrity, [(k, values[k], k in overrides) for k in keys]]
+    # A form opened before an editor move must not reset its new scope.
+    data = [group, [f.key for f in fields_for(group)], integrity,
+            [(k, values[k], k in overrides) for k in keys]]
     return hmac.new(secret.encode() if isinstance(secret, str) else secret,
                     json.dumps(data).encode(), hashlib.sha256).hexdigest()
 

@@ -904,6 +904,7 @@
   "theme_dark": "Dark",
   "theme_light": "Light",
   "turn_busy": "Too many TURN requests. Try again in a minute.",
+  "turn_status_missing": "Not configured",
   "turn_configured": "TURN configuration present (reachability not tested).",
   "turn_connection_failed": "TURN media connection failed (check UDP 443 and the internal relay).",
   "turn_invalid_offer": "Invalid remote WebRTC candidates.",

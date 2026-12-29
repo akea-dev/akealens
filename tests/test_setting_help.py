@@ -21,7 +21,7 @@ with sync_playwright() as playwright:
         with patch.object(i18n,'language',return_value=lang):
             env=environment(lang)
             pages=[]
-            for group in ('normal','advanced'):
+            for group in ('normal','advanced','remote'):
                 fields=[f for f in FIELDS if f.group==group]
                 pages.append(('settings.html',dict(group=group,fields=fields,values=values,defaults=values,load_error=False,restart_pending=False,infrastructure=[(k,'example') for k in infra]),set(f.key for f in fields)|{'settings_reset'}|({'turn_proxy'} if any(f.category=='settings_category_remote' for f in fields) else set())))
             pages += [('camera_form.html',{}, {'camera_name','camera_host','camera_user','camera_password','camera_stream','credential_local','credential_tapo','talk_password'}),('camera_view.html',{}, {'camera_name','camera_host','camera_user','camera_password','camera_stream','credential_local','credential_tapo','talk_password','camera_delete','camera_test','camera_deactivate','camera_audio','motion_events','motion_pre_seconds','motion_post_seconds'}),('admin.html',{}, {'username','display_name','role','new_password','repeat_password','active','delete_account'}),('profile.html',{}, {'language','appearance','preferred_camera','preferred_quality','preferred_zoom','play_audio','active_sessions','current_password','new_password','repeat_password'})]

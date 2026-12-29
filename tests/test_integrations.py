@@ -7,6 +7,7 @@ import test_admin_overview as overview
 ENTRY = "/settings/integrations"
 HOME = "/settings/home-assistant"
 SITES = "/settings/federation"
+REMOTE = "/settings?tab=remote"
 
 
 class IntegrationSettings(unittest.TestCase):
@@ -25,11 +26,11 @@ class IntegrationSettings(unittest.TestCase):
         fed.config["out"][site] = dict(name="Remote site", site=site, host="example.org",
                                        ip="10.0.0.1", port=443, auth="peer-material-should-never-render")
         with patch.object(fed, "_snapshot") as poll, patch.object(fed, "refresh") as refresh:
-            for path in (ENTRY, HOME, SITES):
+            for path in (ENTRY, REMOTE, HOME, SITES):
                 self.assertEqual(fx.viewer.get(path).status_code, 403)
                 page = fx.admin.get(path)
                 self.assertEqual(page.status_code, 200)
-                if path != HOME:
+                if path in (ENTRY, SITES):
                     self.assertIn("No recent check", page.text)
             fed.snapshots[site] = {"error": 503, "valid": 0}
             for path in (ENTRY, SITES):
@@ -54,7 +55,7 @@ class IntegrationSettings(unittest.TestCase):
             expect(page).to_have_url(origin + path)
             expect(page.locator(".settings-tabs [aria-current=page]")).to_have_attribute("href", ENTRY)
             expect(page.locator("[data-integration-tabs] [aria-current=page]")).to_have_attribute("href", path)
-            self.assertEqual([a.get_attribute("href") for a in links.all()], [ENTRY, SITES, HOME])
+            self.assertEqual([a.get_attribute("href") for a in links.all()], [ENTRY, SITES, HOME, REMOTE])
             if path == ENTRY:
                 expect(page.locator(".settings-grid h2 a")).to_have_count(0)
 
@@ -62,6 +63,8 @@ class IntegrationSettings(unittest.TestCase):
             page.set_viewport_size(dict(width=width, height=800))
             page.goto(origin + HOME)
             check(HOME)
+            links.nth(3).press("Enter")
+            check(REMOTE)
             links.nth(1).press("Enter")
             check(SITES)
             links.nth(0).tap()
@@ -84,7 +87,7 @@ class IntegrationSettings(unittest.TestCase):
         page.on("pageerror", lambda error: errors.append(str(error)))
         for lang in overview.LANGUAGES:
             fx.db.save_preferences(fx.admin_id, language=lang)
-            for path in (ENTRY, HOME, SITES):
+            for path in (ENTRY, REMOTE, HOME, SITES):
                 page.goto(origin + path)
                 expect(page.locator("[data-integration-tabs] [aria-current=page]")).to_have_attribute("href", path)
                 expect(page.locator(".settings-tabs [aria-current=page]")).to_have_attribute("href", ENTRY)

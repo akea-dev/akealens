@@ -904,6 +904,7 @@
   "theme_dark": "Oscuro",
   "theme_light": "Claro",
   "turn_busy": "Demasiadas solicitudes TURN. Inténtelo de nuevo en un minuto.",
+  "turn_status_missing": "Sin configurar",
   "turn_configured": "Configuración TURN presente (accesibilidad no comprobada).",
   "turn_connection_failed": "Error de conexión multimedia TURN (compruebe UDP 443 y el retransmisor interno).",
   "turn_invalid_offer": "Candidatos WebRTC remotos no válidos.",

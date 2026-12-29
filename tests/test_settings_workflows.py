@@ -61,6 +61,59 @@ class Workflow(unittest.TestCase):
         self.assertFalse(new.go2rtc_enabled)
         self.state['probe'].assert_not_called()
 
+    def test_moved_settings_have_isolated_editors_and_resets(self):
+        settings = self.settings
+        general = dict(motion_pre_seconds=0, daily_export_enabled=False,
+                       max_export_hours=7, daily_export_retention_minutes=90)
+        remote = dict(turn_ttl_seconds=900)
+        advanced = dict(hls_max_cameras=3)
+        storage = dict(local_keep_days=14)
+        settings.save(general | remote | advanced | storage)
+        first = settings.path.read_bytes()
+        html = self.admin.get('/settings?tab=effective').text
+        for tab, category, keys in (
+                ('normal', 'export', ('max_export_hours', 'daily_export_retention_minutes')),
+                ('remote', 'remote', ('turn_ttl_seconds',))):
+            for key in keys:
+                link = f'/settings?tab={tab}#settings_category_{category}'
+                self.assertIn(f'href="{link}">{CATALOGS["en"]["setting_" + key]}</a>', html)
+        args = dict(csrf_token='test', action='save', tab='remote', turn_ttl_seconds='600')
+        self.assertEqual(self.viewer.post('/settings', data=args).status_code, 403)
+        for tab, bad in [('remote', dict(turn_ttl_seconds=599)),
+                         ('normal', dict(max_export_hours=25, daily_export_retention_minutes=100)),
+                         ('normal', dict(max_export_hours=4, daily_export_retention_minutes=29))]:
+            self.admin.post('/settings', data=dict(tab=tab, csrf_token='test', action='save', **bad))
+        self.assertEqual(settings.path.read_bytes(), first)
+
+        # A reset from an older page cannot act on a newly expanded scope.
+        with patch('akealens.settings_form.fields_for', return_value=[
+                f for f in fields_for('normal') if f.key != 'max_export_hours']):
+            old = editor(settings, self.app.secret_key, 'normal')['revision']
+        self.admin.post('/settings', data=dict(tab='normal', action='reset', csrf_token='test', revision=old))
+        self.assertEqual(settings.path.read_bytes(), first)
+
+        self.admin.post('/settings', data=dict(args, max_export_hours=1, hls_max_cameras=2))
+        self.assertEqual(settings.overrides, general | advanced | storage | dict(turn_ttl_seconds=600))
+        self.admin.post('/settings', data=dict(csrf_token='test', action='save', tab='normal',
+                                               daily_export_enabled='1', turn_ttl_seconds=700))
+        general['daily_export_enabled'] = True
+        for tab, expected in [('advanced', general | storage | dict(turn_ttl_seconds=600)),
+                              ('remote', general | storage), ('normal', storage)]:
+            response = self.admin.post('/settings', data=dict(csrf_token='test', tab=tab, action='reset'))
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(RuntimeSettings(settings.base, {}).overrides, expected)
+
+    def test_export_retention_review_returns_to_general(self):
+        args = dict(csrf_token='test', tab='normal', action='save',
+                    max_export_hours='5', daily_export_retention_minutes='60')
+        before = self.settings.snapshot()
+        review = self.admin.post('/settings', data=args)
+        self.assertEqual(review.status_code, 200)
+        self.assertIs(self.settings.snapshot(), before)
+        args['review'] = re.search('name="review" value="([^"]+)"', review.text)[1]
+        self.assertTrue(self.admin.post('/settings', data=args).location.endswith('/settings?tab=normal'))
+        self.assertEqual(self.settings.overrides, dict(max_export_hours=5, daily_export_retention_minutes=60))
+
     def test_storage_review_and_scoped_reset_do_not_change_recording(self):
         self.settings.save(dict(motion_pre_seconds=0, daily_export_enabled=False))
         before = self.settings.snapshot()
@@ -135,6 +188,7 @@ class Workflow(unittest.TestCase):
         self.addCleanup(server.shutdown)
         origin = f'http://127.0.0.1:{server.server_port}'
         self.settings.save(dict(motion_events='Continuous', motion_pre_seconds=0, daily_export_enabled=False,
+                                max_export_hours=7, daily_export_retention_minutes=90, turn_ttl_seconds=900,
                                 ram_buffer_enabled=False, ram_buffer_mib=300))
         self.db.save_recording_options(self.cid, dict(motion_events='IsPeople', native_audio=1))
         with sync_playwright() as pw:
@@ -148,7 +202,7 @@ class Workflow(unittest.TestCase):
                     page.on('pageerror', lambda error: errors.append(str(error)))
                     for lang in CATALOGS:
                         self.db.save_preferences(self.admin_id, language=lang)
-                        for path in ('/settings', '/settings?tab=advanced', '/settings?tab=effective', '/settings/storage', '/settings/storage?tab=settings'):
+                        for path in ('/settings', '/settings?tab=advanced', '/settings?tab=remote', '/settings?tab=effective', '/settings/storage', '/settings/storage?tab=settings'):
                             page.goto(origin + path)
                             self.assertEqual(page.locator('html').get_attribute('lang'), lang)
                             self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'),
@@ -183,8 +237,35 @@ class Workflow(unittest.TestCase):
                                 page.select_option('#motion_events', 'IsPeople')
                                 self.assertTrue(page.locator('#motion_pre_seconds').is_enabled())
                                 self.assertEqual(page.input_value('#motion_pre_seconds'), '0')
-                            elif path.endswith('advanced'):
+                                if width == 320:
+                                    page.locator('#settings_category_export').tap()
+                                switch = page.locator('#daily_export_enabled')
                                 self.assertTrue(page.locator('#max_export_hours').is_disabled())
+                                switch.tap() if width == 320 else switch.press('Space')
+                                self.assertEqual(page.input_value('#max_export_hours'), '7')
+                                self.assertEqual(page.input_value('#daily_export_retention_minutes'), '90')
+                                page.fill('#max_export_hours', '6')
+                                switch.uncheck()
+                                self.assertFalse(page.locator('form.settings-form').evaluate(
+                                    "f => new FormData(f).has('max_export_hours') || new FormData(f).has('daily_export_retention_minutes')"))
+                                switch.check()
+                                self.assertEqual(page.input_value('#max_export_hours'), '6')
+                            elif path.endswith('remote'):
+                                self.assertIn(CATALOGS[lang]['turn_status_missing'], page.locator('main').inner_text())
+                                self.assertNotIn(CATALOGS[lang]['turn_not_configured'], page.locator('main').inner_text())
+                                self.assertEqual(page.locator('[data-help-key=turn_proxy]').get_attribute('data-help-extra'),
+                                                 CATALOGS[lang]['turn_not_configured'])
+                                self.assertTrue(page.locator('#turn_ttl_seconds').is_disabled())
+                                page.locator('#turn_enabled').check()
+                                self.assertTrue(page.locator('#turn_ttl_seconds').is_enabled())
+                                self.assertEqual(page.input_value('#turn_ttl_seconds'), '900')
+                                self.assertTrue(page.locator('#turn_tls_enabled').is_disabled())
+                            elif path.endswith('advanced'):
+                                self.assertEqual(page.locator('#settings_category_export,#settings_category_remote').count(), 0)
+                                if width == 320:
+                                    page.locator('#settings_category_live').tap()
+                                self.assertTrue(page.locator('#go2rtc_enabled').is_visible())
+                                self.assertTrue(page.locator('#hls_profile').is_visible())
                                 segment = page.locator('#buffer_segment_seconds')
                                 segment.fill('7')
                                 clip = page.locator('#max_clip_seconds')
@@ -213,6 +294,16 @@ class Workflow(unittest.TestCase):
                                     ram.press('Space')
                                 self.assertEqual(page.input_value('#ram_buffer_mib'), '300')
                                 self.assertTrue(page.locator('#ram_buffer_mib').is_enabled())
+                    for fragment, target in (
+                            ('turn_enabled', '?tab=remote#settings_category_remote'),
+                            ('settings_category_remote', '?tab=remote#settings_category_remote'),
+                            ('max_export_hours', '#settings_category_export'),
+                            ('settings_category_export', '#settings_category_export')):
+                        page.goto(origin + '/settings?tab=advanced#' + fragment)
+                        page.wait_for_url(origin + '/settings' + target)
+                        category = target.split('#')[1]
+                        self.assertTrue(page.locator('#' + category).is_visible())
+                        self.assertTrue(page.locator(f'details[data-settings-category="{category}"]').evaluate('e => e.open'))
                     for tab, fragment in (('', 'settings_category_retention'),
                                           ('?tab=advanced', 'settings_category_storage_protection'),
                                           ('', 'local_quota_gb')):

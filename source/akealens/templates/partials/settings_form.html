@@ -9,16 +9,12 @@
         'max_clip_seconds': t('settings_clip_target') ~ '\n' ~ t('impact_rotate')
       } %}
   <form method="post" action="{{ url_for('settings_save') }}" class="settings-form">
-    {% if group=='advanced' %}<input type="hidden" data-saved-export value="{{ values.daily_export_enabled|int }}">{% endif %}
     <script defer src="{{ url_for('static', filename='settings-intent.js') }}"></script>
     <input type="hidden" name="revision" value="{{ revision }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="tab" value="{{ group }}">
     {% for category in fields|default([])|map(attribute='category')|unique %}
     {% call category_card(category, load_error) %}
-      {% if category == 'settings_category_export' and group == 'advanced' and not values.daily_export_enabled %}
-        <p>{{ t('settings_dormant') }} · <a href="{{ url_for('settings_page', _anchor='settings_category_export') }}">{{ t('setting_daily_export_enabled') }}</a></p>
-      {% endif %}
       {% for field in fields|selectattr('category','equalto',category) %}
       {% set extra = details.get(field.key, '') %}
       {% if field.kind in ('int','float') %}
