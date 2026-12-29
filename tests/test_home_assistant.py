@@ -79,14 +79,56 @@ class HomeAssistantTest(unittest.TestCase):
         self.headers = {}
 
     def configure(self, *fields, operation="save"):
-        form = {"operation": operation, "csrf_token": "test", **{field: "on" for field in fields}}
+        form = {"operation": operation, "csrf_token": "test",
+                "revision": self.revision(self.client),
+                **{f"{scope}-{cid}": "on" if f"{scope}-{cid}" in fields else "0"
+                   for scope in ("monitor", "control", "media", "ptz") for cid in (1, 2)}}
         result = self.client.post(SETTINGS, data=form)
+        approval = re.search(rb'name="approval" value="([^"]+)"', result.data)
+        if approval:
+            result = self.client.post(SETTINGS, data={**form, "approval": approval[1].decode()})
         self.assertEqual(result.status_code, 200)
         match = re.search(rb'readonly value="([a-zA-Z0-9_-]{43})"', result.data)
         if match:
             token = match[1].decode()
             self.headers = {"Authorization": "Bearer " + token}
             return token
+
+    def revision(self, client):
+        return re.search(r'name="revision" value="([^"]+)"', client.get(SETTINGS).text)[1]
+
+    def test_owner_transfer_requires_current_explicit_review(self):
+        token = self.configure("monitor-1", "media-1", "monitor-2", "ptz-2")
+        other = self.db.add_user("local", "other", "Second admin", "admin", "disabled")
+        second = self.app.test_client()
+        with second.session_transaction() as session:
+            authenticate_fixture(self.db, session, other)
+        old = self.revision(self.client)
+        form = dict(operation="save", csrf_token="test", revision=self.revision(second))
+        review = second.post(SETTINGS, data=form)
+        self.assertIn("Second admin", review.text)
+        self.assertNotIn(token, review.text)
+        self.assertNotIn(token, second.get("/settings/integrations").text)
+        self.assertEqual(self.get().status_code, 200)
+        approval = re.search(r'name="approval" value="([^"]+)"', review.text)[1]
+        form["approval"] = approval
+        changed = second.post(SETTINGS, data={**form, "monitor-2": "0"})
+        self.assertIn('name="approval"', changed.text)
+        self.assertEqual(len(self.get().json["cameras"]), 2)
+        saved = second.post(SETTINGS, data=form)
+        self.assertEqual(self.get().status_code, 401)
+        updated = re.search(r'readonly value="([a-zA-Z0-9_-]{43})"', saved.text)[1]
+        self.assertNotEqual(updated, token)
+        self.assertNotIn(updated, second.get(SETTINGS).text)
+        self.assertEqual(self.client.post(SETTINGS, data={**form, "revision": old}).status_code, 409)
+        self.assertEqual(second.post(SETTINGS, data=form).status_code, 409)
+        self.headers = {"Authorization": "Bearer " + updated}
+        first, last = self.get().json["cameras"]
+        self.assertTrue(first["media"] and last["ptz"])
+        self.assertFalse(first["ptz"] or last["media"])
+        self.db.revoke_login_sessions(other)
+        self.assertEqual(self.get().status_code, 401)
+        self.assertNotIn(updated, self.client.get("/settings/integrations").text)
 
     def get(self, url=ROOT + "/state"):
         return self.api.get(url, headers=self.headers)
@@ -263,7 +305,11 @@ class HomeAssistantTest(unittest.TestCase):
             400,
         )
         self.assertEqual(self.get().status_code, 401)
-        token = self.configure("monitor-1", "media-2", "control-2")
+        invalid = {"operation": "save", "csrf_token": "test", "revision": self.revision(self.client),
+                   "monitor-1": "on", "media-2": "on", "control-2": "on"}
+        self.assertEqual(self.client.post(SETTINGS, data=invalid).status_code, 400)
+        self.assertEqual(self.get().status_code, 401)
+        token = self.configure("monitor-1")
         self.assertIsNotNone(token)
         self.assertNotIn(token.encode(), self.client.get(SETTINGS).data)
         row = self.db._one("SELECT value FROM application_meta WHERE key=?", (KEY,))

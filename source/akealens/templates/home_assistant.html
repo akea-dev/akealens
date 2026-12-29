@@ -1,42 +1,97 @@
 {% extends 'base.html' %}
 {% block title %}Home Assistant · Akealens{% endblock %}
 {% block page_title %}Home Assistant{% endblock %}
+{% macro rights(key, selected) -%}
+  {% if key in selected %}
+    {{ t('ha_monitor') }}{% for scope in selected[key] %} · {{ t('ha_' ~ scope) }}{% endfor %}
+  {% else %}{{ t('ha_inactive') }}{% endif %}
+{%- endmacro %}
 {% block content %}
-<section class="nvr-page settings-page">
+<section class="nvr-page settings-page text-break">
   {% include 'settings_nav.html' %}
-  {% if error %}<p class="alert alert-danger" role="alert">{{ t('ha_required') }}</p>{% endif %}
+  {% if error %}<p class="alert alert-danger" role="alert">{{ t(error) }}</p>{% endif %}
   {% if token %}
   <div class="card app-card" role="status">
     <label class="settings-label">{{ t('ha_once') }}
       <input class="form-control" readonly value="{{ token }}" autocomplete="off" dir="ltr" spellcheck="false">
     </label>
   </div>
-  {% endif %}
-  <form method="post" class="card app-card">
+  {% elif saved %}<p role="status" class="alert alert-info">{{ t('settings_saved') }}</p>{% endif %}
+  <form method="post" class="card app-card settings-form" id="ha-access">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <h2 class="h5">{{ t('ha_active' if configured else 'ha_inactive') }}</h2>
-    <p>{{ t('ha_help') }}</p>
-    <div class="settings-grid">
+    <input type="hidden" name="revision" value="{{ revision }}">
+    <div class="nvr-panel-heading">
+      <h2>{{ t('impact_review') if review else t('ha_active' if configured else 'ha_inactive') }}</h2>
+      {% if configured %}<span>{{ t('integration_owner') }} · {{ owner_name }}</span>{% endif %}
+    </div>
+    {% if not configured and has_token %}<p class="alert alert-warning">{{ t('integration_owner_missing') }}</p>{% endif %}
+    {% if review == 'disable' %}
+      <p class="alert alert-warning">{{ t('ha_disable_effect') }}</p>
+    {% elif transfer or review == 'rotate' %}
+      <p class="alert alert-warning">{{ t('ha_transfer', name=current_user().display_name) }}</p>
+    {% endif %}
+    {% if review %}
+      <input type="hidden" name="approval" value="{{ approval }}">
       {% for camera in rows %}
-      {% set key = camera.id|string %}
-      <fieldset class="settings-field">
-        <legend class="settings-label">{{ camera.name }}</legend>
-        {% for scope, label in [('monitor','ha_monitor'), ('control','ha_control'), ('media','ha_media'), ('ptz','ha_ptz')] %}
-        <label class="settings-check">
-          <input type="checkbox" name="{{ scope }}-{{ key }}" {% if (scope=='monitor' and key in grants) or scope in grants.get(key,[]) %}checked{% endif %}>
-          {{ t(label) }}
-        </label>
-        {% endfor %}
-      </fieldset>
+        {% set key = camera.id|string %}
+        {% if key in proposed or key in grants %}
+        <section class="settings-field">
+          <h3 class="h5">{{ camera.name }}</h3>
+          <p>{{ rights(key, grants) }} → <strong>{{ rights(key, proposed) }}</strong></p>
+        </section>
+        {% endif %}
+        <input type="hidden" name="monitor-{{ key }}" value="{{ 1 if key in proposed else 0 }}">
+        {% if key in proposed %}
+          {% for scope in scopes %}
+          <input type="hidden" name="{{ scope }}-{{ key }}" value="{{ 1 if scope in proposed[key] else 0 }}">
+          {% endfor %}
+        {% endif %}
       {% endfor %}
-    </div>
-    <div class="nvr-button-group">
-      {% if rows %}<button class="btn btn-primary" name="operation" value="save">{{ t('ha_save' if configured else 'ha_create') }}</button>{% endif %}
+      <div class="nvr-button-group">
+        <button class="btn btn-{{ 'danger' if review=='disable' else 'primary' }}" name="operation" value="{{ review }}">{{ t('ha_revoke' if review=='disable' else 'ha_rotate' if review=='rotate' or transfer else 'ha_save') }}</button>
+        <a class="btn btn-neutral" href="{{ url_for('ha_settings') }}">{{ t('recording_cancel') }}</a>
+      </div>
+    {% else %}
       {% if configured %}
-      {% if rows %}<button class="btn btn-neutral" name="operation" value="rotate">{{ t('ha_rotate') }}</button>{% endif %}
-      <button class="btn btn-danger" name="operation" value="disable">{{ t('ha_revoke') }}</button>
+      <p>{{ t('ha_request') }} · {{ contact or t('integration_unverified') }}</p>
+      {% if not recent %}<p class="settings-hint">{{ t('ha_check') }}</p>{% endif %}
       {% endif %}
-    </div>
+      {% if rows %}
+      <p>{{ t('ha_help') }}</p>
+      <p class="settings-hint">{{ t('ha_scopes') }}</p>
+      <div class="settings-grid">
+        {% for camera in rows %}
+        {% set key = camera.id|string %}
+        <fieldset class="settings-field" data-share-camera>
+          <legend class="settings-label">{{ camera.name }}</legend>
+          <label class="settings-check">
+            <input type="checkbox" name="monitor-{{ key }}" data-monitor {% if key in grants %}checked{% endif %}>
+            {{ t('ha_monitor') }}
+          </label>
+          <fieldset data-scopes>
+            {% for scope in scopes %}
+            <label class="settings-check">
+              <input type="checkbox" name="{{ scope }}-{{ key }}" {% if scope in grants.get(key,[]) %}checked{% endif %}>
+              {{ t('ha_' ~ scope) }}
+            </label>
+            {% if scope=='control' %}<p class="settings-hint" data-policy-warning>{{ t('ha_motion_warning') }}</p>{% endif %}
+            {% endfor %}
+          </fieldset>
+          {% if key in grants %}<p data-revoke hidden role="status">{{ t('ha_unshare') }}</p>{% endif %}
+        </fieldset>
+        {% endfor %}
+      </div>
+      {% else %}<p><a href="{{ url_for('camera_new') }}">{{ t('Keine Kamera vorhanden.') }}</a></p>{% endif %}
+      <div class="nvr-button-group">
+        {% if rows %}<button class="btn btn-primary" name="operation" value="save">{{ t('impact_review' if has_token else 'ha_create') }}</button>{% endif %}
+        {% if has_token %}
+        {% if rows and not transfer %}<button class="btn btn-neutral" name="operation" value="rotate">{{ t('ha_rotate') }}</button>{% endif %}
+        <button class="btn btn-danger" name="operation" value="disable">{{ t('ha_revoke') }}</button>
+        {% endif %}
+      </div>
+    {% endif %}
   </form>
 </section>
+<script src="{{ url_for('static', filename='settings-intent.js') }}"></script>
+<script src="{{ url_for('static', filename='integrations.js') }}"></script>
 {% endblock %}
