@@ -61,7 +61,7 @@
       {% if not camera.manually_disabled %}
       {% set auth_feedback = {'error': check_error, 'retry_after': retry_after, 'app_retry_after': app_retry_after} if error_camera==camera.id else setup.auth_block %}
       {% if auth_feedback and auth_feedback.error %}<p class="alert alert-danger" role="alert">{{ t(auth_feedback.error) }}{% if auth_feedback.retry_after %} {{ t('camera_info_retry_after', seconds=auth_feedback.retry_after) }}{% elif auth_feedback.app_retry_after %} {{ t('camera_info_app_retry_after', seconds=auth_feedback.app_retry_after) }}{% endif %}</p>{% endif %}
-      {% if camera.inherit_tapo %}<p class="text-muted">{{ t('credential_test_override') }}</p>{% endif %}
+
       <div data-health-live="camera-{{ camera.id }}">{{ camera_runtime(camera.id) }}</div>
       {% if setup.ping %}
       <details id="ping-{{ camera.id }}" class="check-details">
@@ -114,14 +114,24 @@
             {% endif %}
           </div>
           {% endfor %}
+          <input type="hidden" name="tapo_revision" value="{{ setup.revision }}">
           <div class="form-group" data-auth-password {% if selected != 'tapo' %}hidden{% endif %}>
+            {% from 'security/credential_fields.html' import source_label with context %}
+            {% set source = source_label(credential_mode(camera, 'tapo'), credential_profiles('tapo')) %}
+            <p>{{ t('credential_tapo') }} · {{ source }}</p>
             <label for="api-password-{{ camera.id }}">{{ t('Tapo-Kontopasswort') }}</label>
             <input class="form-control" type="password" id="api-password-{{ camera.id }}" name="password"
                    autocomplete="new-password" maxlength="512" {% if setup.configured %}placeholder="{{ password_mask }}"{% else %}data-required{% endif %}>
             {% if setup.configured %}<small>{{ t('setup_password_saved') }}</small>{% endif %}
             <small>{{ t('setup_password_help') }}</small>
           </div>
-          <button class="btn btn-primary btn-sm">{{ t('setup_test_api') }}</button>
+          <button type="submit" class="btn btn-primary btn-sm">{{ t('setup_test_api') }}</button>
+          <div data-adopt-panel hidden>
+            {% set warning = t('credential_test_override', name=camera.name, source=source) %}
+            <p class="text-muted">{{ warning }}</p>
+            <button type="submit" class="btn btn-neutral btn-sm" name="adopt" value="yes"
+                    data-warning="{{ warning }}">{{ t('test_adopt') }}</button>
+          </div>
         </form>
       </div>
       </details>
