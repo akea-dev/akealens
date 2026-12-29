@@ -83,5 +83,22 @@ class RecordedModes(unittest.TestCase):
           return v.currentSrc.includes('10-01-00.mp4') && v.videoWidth === 96 &&
             !v.seeking && v.currentTime >= 45 && v.currentTime < 49 && !v.paused;
         }""")
+        # Hiding the second clip at the source removes both the later person
+        # group and the tail of the group starting on continuous footage.
+        headers = {"X-CSRF-Token": "test"}
+        for method in ("delete", "restore"):
+            target = archive()["events"][1]
+            url = target["action_url"]
+            identity = dict(identity=target["identity"])
+            scope = fx.issuer.post(url, json=dict(identity, action="scope"), headers=headers)
+            self.assertEqual(scope.status_code, 200)
+            command = dict(identity, action=method, confirm=True, scope_token=scope.json["token"])
+            self.assertTrue(fx.issuer.post(url, json=command, headers=headers).json["ok"])
+            visible = fx.viewer.get(fx.timeline).json
+            if method == "delete":
+                self.assertEqual(len(visible["events"]), 3)
+                self.assertEqual(visible["detections"], [expected[0], [start+42, start+60, "person"]])
+            else:
+                self.assertEqual(visible["detections"], expected)
         fx.fed.db.save_role("user", "user", {peer["site"] + ".1": []})
         self.assertEqual(fx.viewer.get(fx.timeline).status_code, 403)
