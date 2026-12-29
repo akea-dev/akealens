@@ -915,8 +915,8 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .manage-detail [data-camera-panel] { scroll-margin-top:20rem; }
 .manage-detail button[type=submit] { white-space:normal; overflow-wrap:anywhere; }
 
-.settings-shortcuts { margin-block-end:16px; row-gap:.5rem; }
-.settings-shortcuts .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.settings-page > .settings-tabs { margin-block-end:16px; row-gap:.5rem; }
+.settings-tabs .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .settings-list li { padding:.4rem 0; overflow-wrap:anywhere; }
 .settings-list { list-style:none; margin:0; padding:0; }
 .settings-list li + li { border-top:1px solid var(--line); }

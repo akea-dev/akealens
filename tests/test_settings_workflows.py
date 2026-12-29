@@ -157,12 +157,15 @@ class Workflow(unittest.TestCase):
                                 self.assertEqual(page.locator('#local_keep_days,#disk_min_free_gb,#local_quota_gb').count(), 0)
                                 self.assertFalse(page.locator('.settings-page a[href="/settings/storage"]').count())
                                 self.assertFalse(page.locator('.settings-page a[href^="/profile"]').count())
+                                self.assertFalse(page.locator('.settings-page .settings-shortcuts, .settings-page .settings-list').count())
+                                self.assertFalse(page.locator('.settings-page a[href$="#settings_category_live"]').count())
+                                self.assertEqual(page.locator('.settings-tabs a[href="/settings?tab=effective"]').count(), 1)
                             if path.endswith('effective'):
                                 self.assertTrue(page.locator('.settings-origin').first.is_hidden())
                                 page.locator('#show-setting-sources').check()
                                 self.assertTrue(page.locator('.settings-origin').first.is_visible())
                                 gap, size = page.evaluate('''() => {
-                                    const nav = document.querySelector('.settings-shortcuts');
+                                    const nav = document.querySelector('.settings-tabs');
                                     const card = nav.nextElementSibling;
                                     return [card.getBoundingClientRect().top - nav.getBoundingClientRect().bottom,
                                             parseFloat(getComputedStyle(card.querySelector('.settings-list small')).fontSize)];

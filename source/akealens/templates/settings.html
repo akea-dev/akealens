@@ -10,10 +10,6 @@
   {% if recorder_state %}<p role="status" class="alert alert-warning">{{ t(recorder_state) }}</p>{% endif %}
   {% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}
   {% if restart_pending %}<p class="alert alert-warning">{{ t('settings_restart_pending') }} <code>docker compose restart</code></p>{% endif %}
-  <nav class="nvr-button-group settings-shortcuts" aria-label="{{ t('settings_sources') }}">
-    <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page',tab='effective') }}"{% if group=='effective' %} aria-current="page"{% endif %}>{{ t('settings_sources') }}</a>
-    <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page',tab='advanced',_anchor='settings_category_live') }}">WebRTC · HLS</a>
-  </nav>
   {% if group == 'effective' %}
     {% include 'partials/settings_sources.html' %}
   {% else %}
