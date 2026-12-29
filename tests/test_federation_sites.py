@@ -346,6 +346,44 @@ class FederationTest(unittest.TestCase):
         self.assertEqual(self.fed.inventory(self.regular), self.fed.inventory(self.admin))
         return peer
 
+    def test_passive_contact_in_both_directions_does_not_extend_grants(self):
+        peer = self.pair()
+        remote = peer["site"]
+        controller = self.fed.config["site"]
+        self.fed.db.save_preferences(self.admin, language="en")
+        self.remote.db.save_preferences(self.owner, language="en")
+        cached = self.fed.snapshots[remote]
+        valid_until = cached["valid"]
+        self.assertTrue(self.remote.last_contact("in", controller)["recent"])
+        self.remote.contacts.clear()
+        self.fed.contacts.clear()
+        with self.assertRaises(FederationError):
+            self.fed.post(peer, 1, "purge", {})
+        self.assertFalse(self.fed.contacts or self.remote.contacts)
+        self.assertEqual(self.viewer.get(self.timeline).status_code, 200)
+        self.assertTrue(self.fed.contacts and self.remote.contacts)
+        self.assertEqual(valid_until, cached["valid"])
+        cached["valid"] = 0
+        cached["at"] = 1
+        with patch.object(self.fed, "_snapshot") as poll, patch.object(self.fed, "refresh") as refresh:
+            for actor in (self.client, self.issuer):
+                html = actor.get("/settings/integrations").text.split("<main", 1)[1].split("</main>", 1)[0]
+                self.assertIn("Last successful contact", html)
+                self.assertNotIn(peer["auth"], html)
+                self.assertNotIn(peer["ip"], html)
+            self.fed.contacts.clear()
+            html = self.client.get("/settings/integrations").text.split("<main", 1)[1].split("</main>", 1)[0]
+            self.assertIn("Over 5 minutes ago", html)
+            self.assertNotIn("No recent check", html)
+            cached["error"] = 503
+            self.assertIn("Offline", self.client.get("/settings/integrations").text)
+            poll.assert_not_called()
+            refresh.assert_not_called()
+        self.assertFalse(cached["valid"])
+        self.fed.change("out", remote, None)
+        self.fed.note_contact("out", peer)
+        self.assertFalse(self.fed.contacts)
+
     def test_admin_settings_enroll_revoke(self):
         def stamp(client):
             return re.search(

@@ -1,0 +1,13 @@
+{% macro when(observation) -%}
+  {{ observation.time }}{% if not observation.recent %} · {{ t('integration_older') }}{% endif %}
+{%- endmacro %}
+
+{% macro peer_status(status, verified) -%}
+  {% if not verified or status != 'integration_unverified' %}{{ t(status) }}{% endif %}
+  {% if verified %}<div>{{ t('integration_contact') }} · {{ when(verified) }}</div>{% endif %}
+{%- endmacro %}
+
+{% macro turn_status(relay) -%}
+  <p>{{ t(relay.status) }}{% if relay.contact %} · {{ when(relay.contact) }}{% endif %}</p>
+  {% if relay.failure %}<p class="alert alert-warning">{{ t('integration_failed') }} · {{ when(relay.failure) }}</p>{% endif %}
+{%- endmacro %}

@@ -16,6 +16,7 @@ from itsdangerous import Signer
 
 from . import __build__, __version__
 from .crypto import VaultError
+from .integration_status import contact
 from .federation_transport import (
     MAX_REQUEST,
     PATH,
@@ -59,6 +60,7 @@ class Federation:
         self.pending = None
         self.seen = OrderedDict()
         self.snapshots = {}
+        self.contacts = {}
         self.checking = set()
         self.slots = threading.BoundedSemaphore(8)
         row = self.db._one("SELECT value FROM application_meta WHERE key=?", (CONFIG,))
@@ -94,6 +96,19 @@ class Federation:
         else:
             peers.pop(site, None)
         self.save(**{kind: peers})
+        self.contacts.pop((kind, site), None)
+
+    def note_contact(self, kind, peer):
+        with self.lock:
+            if self.config[kind].get(peer["site"]) is peer:
+                self.contacts[kind, peer["site"]] = time.time()
+
+    def last_contact(self, kind, site):
+        # This must never refresh the inventory or prolong a grant.
+        verified = self.contacts.get((kind, site), 0)
+        if kind == "out":
+            verified = max(verified, self.snapshots.get(site, {}).get("at") or 0)
+        return contact(verified)
 
     def handler(self, action):
         def register(handler):
@@ -325,7 +340,10 @@ class Federation:
             raise FederationError(403) from err
 
     def post(self, peer, cid, action, payload, **kwargs):
-        return read_json(self.stream(peer, cid, action, payload, **kwargs))
+        result = read_json(self.stream(peer, cid, action, payload, **kwargs))
+        if action != "inventory":  # refresh() validates the inventory first
+            self.note_contact("out", peer)
+        return result
 
     def refresh(self, peer):
         site = peer["site"]
@@ -523,6 +541,7 @@ def register(app):
                 inventory = fed.describe(peer)
                 if fed.config["in"].get(peer["site"]) is not peer or not fed._owner(peer):
                     abort(403)
+                fed.note_contact("in", peer)
                 return jsonify(inventory)
             cid = data.get("cid")
             if (
@@ -542,6 +561,8 @@ def register(app):
                 if not fed.edge_allowed(peer, cid, action):
                     reply.close()
                     abort(403)
+                if 200 <= reply.status_code < 300:
+                    fed.note_contact("in", peer)
                 if reply.is_streamed:
                     reply.call_on_close(fed.slots.release)
                     streaming = True
@@ -631,6 +652,8 @@ def register(app):
             stamp = revision()
             snapshots = fed.snapshots.copy()
             statuses = {site: fed.connection_status(site) for site in config["out"]}
+            contacts = {(kind, site): fed.last_contact(kind, site)
+                        for kind in ("out", "in") for site in config[kind]}
         owners = {site: fed._owner(peer) for site, peer in config["in"].items()}
         unavailable = {}
         if owners:
@@ -654,7 +677,7 @@ def register(app):
             fed=fed,
             config=config,
             revision=stamp,
-            snapshots=snapshots,
+            snapshots=snapshots, contacts=contacts,
             statuses=statuses,
             owners=owners,
             unavailable=unavailable,
@@ -664,7 +687,6 @@ def register(app):
             review=review,
             f=dict(labels(), delete=t("recording_delete"), purge=t("recording_purge")),
             error=error,
-            timestamp=lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t)),
         ), 409 if error == "role_stale" else 400 if error else 200
 
     return fed

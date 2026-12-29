@@ -533,6 +533,8 @@ def register(app):
                     active.viewers[key] = expires
             if changed:
                 return retry_source()
+            if remote and quality != 'talk':
+                state['turn_checks'].relay.observe(state, name, offer)
             return reply({'sdp': answer})
         except Exception as err:
             log.warning('WebRTC camera %s (%s) failed: %s', camera_id, quality, type(err).__name__)

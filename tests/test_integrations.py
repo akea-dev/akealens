@@ -42,6 +42,64 @@ class IntegrationSettings(unittest.TestCase):
             refresh.assert_not_called()
         fx.state["probe"].assert_not_called()
 
+    def test_relay_observation_requires_media_and_matching_configuration(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import json
+        import time
+        from test_turn import CFG, DIRECT, sdp
+
+        fx = self.fx
+        checks = fx.state["turn_checks"]
+        fx.state["turn"] = CFG
+        fx.state["gateway"] = SimpleNamespace(proc=Mock())
+        fx.state["gateway"].proc.poll.return_value = None
+        proof = checks.relay
+        self.assertEqual(checks.summary()["status"], "Deaktiviert")
+        with checks.settings_change():
+            fx.state["settings"].save(dict(turn_enabled=True))
+        self.assertEqual(checks.summary()["status"], "integration_unobserved")
+        with patch("akealens.integration_status.threading.Timer") as timer:
+            proof.observe(fx.state, "video", sdp(DIRECT))
+            timer.assert_not_called()
+            proof.observe(fx.state, "video", sdp())
+            proof.observe(fx.state, "video", sdp())
+            timer.assert_called_once()
+            sample = timer.call_args.args[1]
+            args = timer.call_args.kwargs["args"]
+        address = CFG.relay_ip + ":49160 relay 0.0.0.0:0"
+        base = dict(remote_addr=address, format_name="webrtc/whep", bytes_send=500)
+        with patch("akealens.gateway.api") as api:
+            for bad in ({"bytes_send": 0}, {"format_name": "rtsp"},
+                        {"remote_addr": address.replace("49160", "49161")},
+                        {"remote_addr": address.replace("relay", "host")}, {"bytes_send": True}):
+                api.return_value = json.dumps({"video": {"consumers": [{**base, **bad}]}})
+                sample(*args)
+                self.assertIsNone(proof.at)
+            api.return_value = json.dumps({"video": {"consumers": [base]}})
+            sample(*args)
+            self.assertTrue(checks.summary()["contact"]["recent"])
+            proof.at = time.time() - 301
+            api.reset_mock()
+            with patch.object(fx.db, "write_turn_checks") as write, patch("akealens.turn_checks.setup_rows") as probe:
+                for path in (ENTRY, REMOTE):
+                    page = fx.admin.get(path)
+                    self.assertIn("Last media sent via TURN", page.text)
+                    self.assertIn("Over 5 minutes ago", page.text)
+                    self.assertNotIn(CFG.relay_ip, page.text)
+                    self.assertNotIn("a" * 64, page.text)
+                probe.assert_not_called()
+                api.assert_not_called()
+                write.assert_not_called()
+            revision = checks.begin_probe()
+            checks.finish_probe(revision, {"listener": "failed", "allocation": "untested", "permission": "untested"})
+            self.assertTrue(checks.summary()["failure"]["recent"])
+            with checks.settings_change():
+                fx.state["settings"].save(dict(turn_ttl_seconds=900))
+            sample(*args)
+            self.assertIsNone(proof.at)
+            self.assertFalse(checks.summary()["failure"])
+
     def test_integration_tabs_and_history(self):
         from playwright.sync_api import expect
 
@@ -238,7 +296,7 @@ class IntegrationSettings(unittest.TestCase):
                 elif path.startswith("/settings/roles"):
                     page.locator("#role-name").fill("Test role")
                     page.locator("[data-right][value=live]").first.check()
-                    expect(page.locator("[data-camera-row] output").first).to_be_visible()
+                    expect(page.locator("[data-camera-row] output")).to_have_count(0)
                 controls = page.locator("form input,form select")
                 values = "nodes => nodes.map(e => [e.name, e.value, e.checked])"
                 before = controls.evaluate_all(values)

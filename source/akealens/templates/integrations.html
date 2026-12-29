@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from 'partials/observations.html' import peer_status, turn_status with context %}
 {% from 'setting_help.html' import info with context %}
 {% block title %}{{ t('integrations_title') }} · Akealens{% endblock %}
 {% block page_title %}{{ t('integrations_title') }}{% endblock %}
@@ -17,8 +18,12 @@
       </div>
       {% if outgoing or sharing %}
       <ul>
-        {% for name, status in outgoing %}<li>{{ name }} · {{ t(status) }}</li>{% endfor %}
-        {% for name in sharing %}<li>{{ t('local_cameras') }} → {{ name }}</li>{% endfor %}
+        {% for name, status, verified in outgoing %}
+        <li><strong>{{ name }}</strong> {{ peer_status(status, verified) }}</li>
+        {% endfor %}
+        {% for name, verified in sharing %}
+        <li>{{ t('local_cameras') }} → <strong>{{ name }}</strong> {{ peer_status('integration_unverified', verified) }}</li>
+        {% endfor %}
       </ul>
       {% endif %}
     </section>
@@ -39,11 +44,10 @@
       <div class="nvr-panel-heading mb-0">
         <div class="setting-help-row">
           <h2><a href="{{ url_for('settings_page', tab='remote') }}">{{ t('settings_category_remote') }}</a></h2>
-          {{ info('turn_proxy', t('settings_category_remote'), t('help_turn_enabled'), extra=t('turn_proxy_note')) }}
+          {{ info('turn_proxy', t('settings_category_remote'), t('help_turn_enabled'), extra=t('turn_proxy_note') ~ '\n\n' ~ t('integration_sample')) }}
         </div>
-        <span class="text-muted">{{ t('Aktiv' if turn_enabled else 'Deaktiviert') }}</span>
       </div>
-      <p>{{ t('turn_configured' if turn_configured else 'turn_status_missing') }}</p>
+      {% if relay is defined %}{{ turn_status(relay) }}{% endif %}
     </section>
   </div>
 </section>

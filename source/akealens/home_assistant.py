@@ -110,12 +110,12 @@ def register(app):
             cfg = config()
             info = status(cfg, owner(cfg))
         with fed.lock:
-            outgoing = [(peer["name"], fed.connection_status(site))
+            outgoing = [(peer["name"], fed.connection_status(site), fed.last_contact("out", site))
                         for site, peer in fed.config["out"].items()]
-            sharing = [peer["name"] for peer in fed.config["in"].values()]
+            sharing = [(peer["name"], fed.last_contact("in", site))
+                       for site, peer in fed.config["in"].items()]
         return render_template("integrations.html", outgoing=outgoing, sharing=sharing,
-                               count=len(cfg.get("grants", {})), turn_configured=bool(state["turn"]),
-                               turn_enabled=state["settings"].turn_enabled, **info)
+                               count=len(cfg.get("grants", {})), relay=state["turn_checks"].summary(), **info)
 
     @app.route("/settings/home-assistant", methods=["GET", "POST"])
     @app.admin_required
