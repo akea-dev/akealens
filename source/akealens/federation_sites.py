@@ -394,6 +394,13 @@ class Federation:
                 ).start()
             return snap["cameras"] if snap.get("valid", 0) > now else {}
 
+    def connection_status(self, site):
+        """Management pages show cached evidence only. Refresh is an explicit action."""
+        snap = self.snapshots.get(site, {})
+        if snap.get("valid", 0) > time.monotonic() and snap.get("ok"):
+            return "Online"
+        return "offline" if snap.get("error") else "integration_unverified"
+
     def _grants(self, user, peer, camera):
         if not user or not user["active"] or not camera:
             return []
@@ -548,13 +555,20 @@ def register(app):
             op = form["operation"]
             site = form.get("site")
             try:
-                if op == "issue":
-                    code = fed.issue(app.current_user(refresh=True), form["name"], grants(cameras))
+                actor = app.current_user(refresh=True)
+                if not actor or actor["role"] != "admin":
+                    abort(403)
+                if op == "rename":
+                    with fed.lock:
+                        fed.save(name=_name(form["name"]))
+                        fed.pending = None
+                elif op == "issue":
+                    code = fed.issue(actor, form.get("name", fed.local_name), grants(cameras))
                 elif op == "prepare":
                     peer = destination(
                         form["ip"], form.get("host", ""), form.get("pin", ""), form.get("port") or 443
                     )
-                    review = fed.prepare(form["name"], peer, form["code"].strip())
+                    review = fed.prepare(form.get("name", fed.local_name), peer, form["code"].strip())
                 elif op == "pair":
                     fed.confirm(form["ticket"])
                 elif op == "refresh":
@@ -577,12 +591,16 @@ def register(app):
                     return redirect(url_for("federation_settings"))
             except (FederationError, ValueError, KeyError, VaultError):
                 error = "failure"
-        for peer in fed.config["out"].values():
-            fed._snapshot(peer)
+        with fed.lock:
+            snapshots = fed.snapshots.copy()
+            statuses = {site: fed.connection_status(site) for site in fed.config["out"]}
+            owners = {site: fed._owner(peer) for site, peer in fed.config["in"].items()}
         return render_template(
             "federation.html",
             fed=fed,
-            snapshots=fed.snapshots.copy(),
+            snapshots=snapshots,
+            statuses=statuses,
+            owners=owners,
             rows=cameras,
             actions=ACTIONS,
             code=code,

@@ -54,7 +54,8 @@ def render_all():
                     context.update(f=_MESSAGES[lang], rows=[cam], actions=('live','archive','talk','export','ptz'),
                                    fed=SimpleNamespace(local_name='Office', config={'in':{},'out':{},'site':'local'}))
                 if file.name == 'home_assistant.html':
-                    context.update(rows=[cam], grants={'1':['media']}, settings_tab='home_assistant')
+                    context.update(rows=[cam], grants={'1':['media']}, settings_tab='integrations',
+                                   scopes=('control','media','ptz'))
                 if file.name=='setup_checks.html':
                     context.update(tab='tools', defaults={f.key:f.default for f in FIELDS}, modes=('Minimum','Normal','Debug'), capacities=(1000,5000), options={f.key:f.default for f in FIELDS}, incidents=SimpleNamespace(mode=(0,()),errors=0,enabled=True),
                                    now=1, reports=[], ping_enabled=True, integrity_enabled=True,

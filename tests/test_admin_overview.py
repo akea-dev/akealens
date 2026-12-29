@@ -153,7 +153,7 @@ class AdminOverview(unittest.TestCase):
                 if url in ('/settings','/settings?tab=advanced'):
                     self.assertEqual(len(tabs),1)
                     self.assertEqual(re.findall(r'href="([^"]+)"',tabs[0]),['/settings','/settings?tab=advanced',
-                                      '/admin/backup','/settings/federation','/settings/home-assistant'])
+                                      '/admin/backup','/settings/integrations'])
                 else:
                     self.assertEqual(tabs,[])
                 self.assertIn('id="theme-toggle"',drawer)
@@ -352,6 +352,7 @@ class AdminOverview(unittest.TestCase):
                             self.assertEqual(page.locator('[data-right][value=delete]:checked').count(), 2)
                         else:
                             self.assertFalse(page.locator('[data-right][value=purge],[data-right][value=delete]').count())
+                            page.locator('details:has(button[value=issue]) > summary').first.tap()
                         per_camera = 6 if local else 5
                         if not all_rights.is_checked():
                             all_rights.tap()

@@ -49,7 +49,7 @@
       <span class="drawer-section" id="drawer-administration">{{ t('nav_administration') }}</span>
       {{ nav_link('cameras_index', 'videocam', 'Kameras', camera_page) }}
       {{ nav_link('admin', 'people', 'security', endpoint=='admin' or endpoint.startswith('admin_')) }}
-      {{ nav_link('settings_page', 'tune', 'Einstellungen', endpoint in ('settings_page','settings_save')) }}
+      {{ nav_link('settings_page', 'tune', 'Einstellungen', endpoint in ('settings_page','settings_save','integration_settings','ha_settings','federation_settings')) }}
       <span class="drawer-section" id="drawer-system">{{ t('nav_system') }}</span>
       {{ nav_link('storage_page', 'storage', 'Speicher', endpoint=='storage_page') }}
       {{ nav_link('setup_checks', 'show_chart', 'diagnostics', endpoint=='setup_checks' or (endpoint in ('camera_info','camera_test') and request.form.get('setup')=='1')) }}

@@ -5,17 +5,14 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 {% if site %}<input type="hidden" name="site" value="{{ site }}">{% endif %}
 {% endmacro %}
-{% macro name() %}
-<label>{{ f.name }}<input class="form-control" maxlength="64" name="name" value="{{ fed.local_name }}" required></label>
-{% endmacro %}
 {% from 'security/matrix.html' import matrix with context %}
 {% macro grants(cameras, selected) %}
 {{ matrix([dict(id='local',name=t('local_cameras'),cameras=cameras)],selected,share=true) }}
 {% endmacro %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='rights.css') }}">
-<section class="nvr-page settings-page">
-  {% set settings_tab='federation' %}{% include 'settings_nav.html' %}
+<section class="nvr-page settings-page text-break">
+  {% set settings_tab='integrations' %}{% include 'settings_nav.html' %}
   {% if error %}<p class="alert alert-danger" role="alert">{{ f[error] }}</p>{% endif %}
   {% if review %}
   <div class="card app-card">
@@ -26,6 +23,7 @@
     <form method="post">{{ fields() }}
       <input type="hidden" name="ticket" value="{{ review.ticket }}">
       <button class="btn btn-primary" name="operation" value="pair">{{ f.connect }}</button>
+      <a class="btn btn-neutral" href="{{ url_for('federation_settings') }}">{{ t('recording_cancel') }}</a>
     </form>
   </div>
   {% endif %}
@@ -36,11 +34,17 @@
     <form method="post">{{ fields() }}<button class="btn btn-neutral btn-sm" name="operation" value="cancel">{{ f.cancel }}</button></form>
   </div>
   {% endif %}
+  <form method="post" class="card app-card">
+    {{ fields() }}
+    <label class="settings-label">{{ f.name }}<input class="form-control" maxlength="64" pattern=".*\S.*" name="name" value="{{ fed.local_name }}" required></label>
+    <button type="submit" name="operation" value="rename" class="btn btn-neutral btn-sm">{{ t('Save') }}</button>
+    <p class="settings-hint">{{ t('integration_roles') }} <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a></p>
+  </form>
   {% for site,peer in fed.config.out.items() %}
   {% set snap=snapshots.get(site,{}) %}
   <section class="card app-card">
     <div class="nvr-panel-heading">
-      <h2>{{ peer.name }} · {{ t('Online') if snap.ok else f.offline }}</h2>
+      <h2>{{ peer.name }} · {{ t(statuses[site]) }}</h2>
       <form method="post" class="nvr-button-group">
         {{ fields(site) }}
         <button name="operation" value="refresh" class="btn btn-neutral btn-sm">{{ t('Aktualisieren') }}</button>
@@ -50,10 +54,10 @@
     <details><summary>{{ t('settings_advanced') }}</summary>
     <p class="settings-hint">HTTPS · {{ peer.host }} · {{ peer.ip }} · TCP {{ peer.port }} · API v1 · {{ site }}</p>
     {% if snap.at %}<p class="settings-hint">{{ f.last }} · {{ timestamp(snap.at) }} UTC</p>{% endif %}
-    {% if snap.ok %}
+    {% if statuses[site]=='Online' %}
     <p>Akealens {{ snap.version }} · {{ snap.timezone }} · {{ snap.latency }} ms · {{ f.free }} {{ '%.1f'|format(snap.free / 1073741824) }} GiB</p>
     {% endif %}</details>
-    {% if snap.ok %}
+    {% if statuses[site]=='Online' %}
     <ul>{% for cam in snap.cameras.values() %}<li>{{ cam.name }} · {{ t(cam.status) }} · {{ t('health_segment') }} · {{ t('health_state_'~cam.segment) }} · {% for a in cam.grants %}{{ f[a] }}{% if not loop.last %}, {% endif %}{% endfor %}</li>{% endfor %}</ul>
     <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a>
     {% elif snap.error %}<p class="text-muted">{{ f.failure }} ({{ snap.error }})</p>{% endif %}
@@ -65,6 +69,8 @@
       <h2>{{ f.sharing }} · {{ peer.name }}</h2>
       <form method="post">{{ fields(site) }}<button name="operation" value="revoke" class="btn btn-danger btn-sm">{{ f.revoke }}</button></form>
     </div>
+    {% if owners[site] %}<p>{{ t('integration_owner') }} · {{ owners[site].display_name }}</p>
+    {% else %}<p class="alert alert-warning">{{ t('integration_owner_missing') }}</p>{% endif %}
     <details><summary>{{ t('settings_advanced') }}</summary><p class="settings-hint">{{ site }}</p></details>
     <form method="post">
       {{ fields(site) }}{{ grants(rows,peer.grants) }}
@@ -73,34 +79,35 @@
   </section>
   {% endfor %}
   <div class="card app-card">
-    <h2 class="h5">{{ f.add }}</h2>
+    <details><summary class="h5">{{ f.add }}</summary>
     <p>{{ f.pair }}</p>
     <form method="post" autocomplete="off">
       {{ fields() }}
       <div class="settings-grid">
-        {{ name() }}
-        <label>{{ f.ip }}<input class="form-control" name="ip" placeholder="10.0.0.10" required></label>
-        <label>{{ f.host }}<input class="form-control" name="host" placeholder="example.org"></label>
-        <label>{{ f.code }}<input class="form-control" name="code" type="password" autocomplete="off" required></label>
+        <label>{{ f.ip }}<input class="form-control" name="ip" placeholder="10.0.0.10" maxlength="15" required></label>
+        <label>{{ f.host }}<input class="form-control" name="host" placeholder="example.org" maxlength="254"></label>
+        <label>{{ f.code }}<input class="form-control" name="code" type="password" autocomplete="off" pattern="[a-zA-Z0-9_\-]{43}" maxlength="43" required></label>
       </div>
       <details><summary>{{ t('settings_advanced') }}</summary>
         <div class="settings-grid">
-          <label>HTTPS · TCP<input class="form-control" name="port" type="number" value="443" min="1" max="65535"></label>
+          <label>HTTPS · TCP · 443 / 1024–65535<input class="form-control" name="port" type="number" value="443" min="443" max="65535" data-https-port></label>
           <label>{{ f.pin }}<input class="form-control" name="pin" placeholder="SHA-256" maxlength="95"></label>
         </div>
         <p class="settings-hint">{{ f.verify }}</p>
       </details>
       <button name="operation" value="prepare" class="btn btn-primary">{{ f.review }}</button>
     </form>
+    </details>
   </div>
   {% if rows %}
   <div class="card app-card">
-    <h2 class="h5">{{ f.sharing }}</h2>
+    <details><summary class="h5">{{ f.sharing }}</summary>
     <p>{{ f.choose }}</p>
     <form method="post">
-      {{ fields() }}{{ name() }}{{ grants(rows,{}) }}
+      {{ fields() }}{{ grants(rows,{}) }}
       <button name="operation" value="issue" class="btn btn-primary">{{ f.generate }}</button>
     </form>
+    </details>
     {% if fed.pairing and not code %}
     <form method="post">{{ fields() }}<button class="btn btn-neutral" name="operation" value="cancel">{{ f.cancel }}</button></form>
     {% endif %}
@@ -108,4 +115,5 @@
   {% endif %}
 </section>
 <script src="{{ url_for('static',filename='rights.js') }}"></script>
+<script src="{{ url_for('static',filename='integrations.js') }}"></script>
 {% endblock %}
