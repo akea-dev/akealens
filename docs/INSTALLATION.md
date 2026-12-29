@@ -254,6 +254,12 @@ segments. Actual camera gaps can remain. A pending index or unresolved
 handoff alone cannot establish missing footage. Normal new assemblies
 do not perform this extra comparison.
 
+When several cameras finish together, an archive lock can briefly delay
+publication. The recorder can reuse its original validation result for up to
+30 seconds while waiting for the lock. Waiting never extends that interval.
+The result is consumed once, after both publication locks are held. A restart,
+expired result, changed file or changed metadata requires a fresh check.
+
 A power cut can lose footage in the open segment, footage whose event has yet to be detected and files still waiting to sync. Physical durability depends on the drive and filesystem honouring flushes. Shorter segments reduce the normal handoff interval and increase filesystem work. Keyframes, delayed notifications and slow storage affect the interval. Keep the persistent disk reserve of at least 1 GiB above expected recording and archive needs. The reserve does not apply to tmpfs.
 
 ## Diagnostics and system capacity

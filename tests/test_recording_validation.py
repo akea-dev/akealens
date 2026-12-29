@@ -1,10 +1,12 @@
 """Real synthetic MP4s, no camera or web dependencies."""
 import os
 from contextlib import nullcontext
+from dataclasses import replace
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from recording_validation import Media, validated_duration, wallclock_valid
 from timeline_metadata import read_metadata, write_metadata
 import recording_validation as validation
-from akealens_motion import join, recover_interrupted, save_pending
+from akealens_motion import _pending_lock, join, recover_interrupted, save_pending
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
 
@@ -127,6 +129,114 @@ class MediaValidation(unittest.TestCase):
                     save_pending(self.ctx, clips=[target])
                 self.assertEqual(run.call_count, {'corrupt': 1, 'symlink': 0}.get(case, 3))
                 self.assertEqual(target.exists(), case in ('corrupt', 'symlink'))
+
+    def defer_after_preflight(self, target, ctx, lock):
+        # Another publisher gets a lock between preflight and final publication.
+        def contend(path):
+            if not lock.locked():
+                lock.acquire()
+            return validation.verification_key(path)
+
+        try:
+            with patch('akealens_motion.verification_key', side_effect=contend):
+                self.assertIsNone(save_pending(ctx, clips=[target]))
+            self.assertTrue(target.is_file())
+        finally:
+            lock.release()
+
+    def test_lock_contention_keeps_the_original_proof_until_publication(self):
+        ctx = replace(self.ctx, archive_lock=threading.Lock())
+        target = self.pending()
+        join([self.sample], target)
+        original = validation._handoffs[target]
+        with patch('subprocess.run', wraps=subprocess.run) as children:
+            for lock in (ctx.archive_lock, _pending_lock(ctx, None), ctx.archive_lock):
+                self.defer_after_preflight(target, ctx, lock)
+                self.assertIs(validation._handoffs.get(target), original)
+            self.assertTrue(save_pending(ctx))
+            children.assert_not_called()
+        self.assertNotIn(target, validation._handoffs)
+        self.assertEqual(len(list(ctx.storage.root.rglob('*.mp4'))), 1)
+
+    def test_deferred_proof_cannot_survive_expiry_replacement_or_restart(self):
+        ctx = replace(self.ctx, archive_lock=threading.Lock())
+        for n, case in enumerate(('expired', 'replacement', 'replay', 'metadata', 'corrupt')):
+            with self.subTest(case=case):
+                target = self.pending(f'02000{n}.mp4')
+                join([self.sample], target)
+                self.defer_after_preflight(target, ctx, ctx.archive_lock)
+                if case == 'expired':
+                    stamp, *proof = validation._handoffs[target]
+                    validation._handoffs[target] = (stamp - 30, *proof)
+                elif case == 'replacement':
+                    part = target.with_suffix('.part')
+                    shutil.copy2(target, part)
+                    part.replace(target)
+                elif case == 'replay':
+                    validation._handoffs.clear()
+                elif case == 'metadata':
+                    write_metadata(target, dict(read_metadata(target), requested_end=111))
+                else:
+                    stamp = target.stat().st_mtime_ns
+                    target.write_bytes(bytes(target.stat().st_size))
+                    os.utime(target, ns=(stamp, stamp))
+                with patch('subprocess.run', wraps=subprocess.run) as children:
+                    save_pending(ctx, clips=[target])
+                self.assertEqual(children.call_count, 1 if case == 'corrupt' else 3)
+                self.assertEqual(target.exists(), case == 'corrupt')
+                self.assertNotIn(target, validation._handoffs)
+
+    def test_expiry_or_competing_claim_during_lock_acquisition_requires_fresh_validation(self):
+        ctx = replace(self.ctx, archive_lock=threading.Lock())
+        name_lock = _pending_lock(ctx, None)
+        for index, case in enumerate(('expired', 'consumed')):
+            with self.subTest(case=case):
+                target = self.pending(f'03000{index}.mp4')
+                join([self.sample], target)
+
+                def race(path, metadata, identity):
+                    self.assertTrue(ctx.archive_lock.locked() and name_lock.locked())
+                    if case == 'expired':
+                        stamp, *proof = validation._handoffs[path]
+                        validation._handoffs[path] = (stamp - 31, *proof)
+                    else:
+                        self.assertIsNotNone(validation.take_validation(path, metadata, identity))
+                    return validation.take_validation(path, metadata, identity)
+
+                with patch('akealens_motion.take_validation', side_effect=race), \
+                        patch('subprocess.run', wraps=subprocess.run) as children:
+                    self.assertIsNone(save_pending(ctx, clips=[target]))
+                    children.assert_not_called()
+                self.assertTrue(target.is_file())
+                self.assertNotIn(target, validation._handoffs)
+
+                def recheck(*args):
+                    self.assertFalse(ctx.archive_lock.locked() or name_lock.locked())
+                    return validation.validated_media(*args)
+
+                with patch('akealens_motion.validated_media', side_effect=recheck) as checked:
+                    self.assertTrue(save_pending(ctx, clips=[target]))
+                    checked.assert_called_once()
+                self.assertFalse(target.exists())
+
+    def test_replacement_during_final_claim_is_not_published(self):
+        target = self.pending()
+        join([self.sample], target)
+
+        def replace_before_publish(path, metadata, identity):
+            media = validation.take_validation(path, metadata, identity)
+            replacement = path.with_suffix('.part')
+            shutil.copy2(path, replacement)
+            replacement.replace(path)
+            return media
+
+        with patch('akealens_motion.take_validation', side_effect=replace_before_publish):
+            self.assertFalse(save_pending(self.ctx))
+        self.assertTrue(target.exists())
+        self.assertFalse(list(self.ctx.storage.root.rglob('*.mp4')))
+        with patch('subprocess.run', wraps=subprocess.run) as children:
+            self.assertTrue(save_pending(self.ctx))
+            self.assertEqual(children.call_count, 3)
 
     def test_timeout_does_not_grant_proof(self):
         target = self.pending()
