@@ -381,6 +381,9 @@ keep this separate from deployed data. The four cases check publication,
 reconnect between events, a gap during motion and sequenced clip rotation.
 The last JSON line reports clip count, completed segments and gap lengths
 in seconds. A nonzero exit indicates failure, including a missing dependency.
+The decode check requires increasing video packet DTS in the stored file.
+It preserves variable cadence on a 90 kHz video time base at the null sink
+so that rounding to the nominal frame rate cannot merge nearby timestamps.
 Motion enters the worker queue directly. Real ONVIF delivery needs separate
 field validation. Never infer Pi capacity or a recovery deadline from this run.
 

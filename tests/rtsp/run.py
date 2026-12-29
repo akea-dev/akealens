@@ -57,6 +57,17 @@ def wait_for(check, seconds, stage):
         time.sleep(.2)
 
 
+def check_video_dts(path):
+    packets = json.loads(subprocess.check_output([
+        'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+        'packet=dts', '-of', 'json', path], timeout=20))['packets']
+    stamps = [p.get('dts') for p in packets]
+    if (not stamps or any(not isinstance(t, int) for t in stamps)
+            or any(b <= a for a, b in zip(stamps, stamps[1:]))):
+        raise ValueError('missing or non-increasing video DTS')
+    return stamps
+
+
 def decode(path, *, silent=False):
     streams = json.loads(subprocess.check_output([
         'ffprobe', '-v', 'error', '-count_frames', '-show_entries',
@@ -65,8 +76,13 @@ def decode(path, *, silent=False):
     expected = {'h264'} if silent else {'h264', audio}
     if expected != {s['codec_name'] for s in streams if int(s['nb_read_frames']) > 0}:
         raise ValueError('missing video or audio')
-    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', path,
-                    '-f', 'null', '-'], check=True, timeout=25)
+    check_video_dts(path)
+    # Preserve variable cadence instead of rounding the null output to whole frames.
+    result = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', path,
+                             '-fps_mode:v', 'passthrough', '-enc_time_base:v', '1:90000',
+                             '-f', 'null', '-'], check=True, timeout=25, stderr=subprocess.PIPE)
+    if result.stderr:
+        raise ValueError(result.stderr.decode(errors='replace'))
 
 
 def check_capture(scenario, starts, drain):

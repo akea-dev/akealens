@@ -163,6 +163,27 @@ print(sys.stdin.read())
                                 input='qquit', text=True, capture_output=True, timeout=30, check=True)
         self.assertEqual(result.stdout.strip(), 'qquit')
 
+    def test_rtsp_decode_keeps_distinct_subframe_timestamps(self):
+        from rtsp.run import check_video_dts, decode
+        path = self.ctx.data_dir / 'cadence.mp4'
+        subprocess.run([
+            'ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
+            'testsrc2=s=96x64:r=15:d=12', '-vf', r'settb=1/15360,setpts=PTS+if(eq(N\,80)\,535\,0)',
+            '-fps_mode:v', 'passthrough', '-enc_time_base:v', '1:15360',
+            '-c:v', 'libx264', '-bf', '0', '-g', '15',
+            '-video_track_timescale', '15360',
+            '-movflags', 'frag_keyframe+empty_moov+default_base_moof', path,
+        ], check=True, timeout=20)
+        stamps = check_video_dts(path)
+        self.assertEqual(len(stamps), 180)
+        self.assertEqual(stamps[81] - stamps[80], 1024 - 535)
+        decode(path, silent=True)
+        for stamps in ([], [0, None], [0, 1, 1], [0, 2, 1]):
+            data = json.dumps({'packets': [{'dts': t} if t is not None else {} for t in stamps]})
+            with patch('rtsp.run.subprocess.check_output', return_value=data):
+                with self.assertRaisesRegex(ValueError, 'video DTS'):
+                    check_video_dts(path)
+
     def test_only_planned_reconnects_and_durable_stops_pass(self):
         from rtsp.run import check_capture
         plan = SimpleNamespace(durable=True, budget=Mock())
