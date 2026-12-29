@@ -28,7 +28,7 @@ def register(app):
                   'users': 'admin', 'checks': 'setup_checks'}
         if tab in legacy:
             return redirect(url_for(legacy[tab]))
-        if tab not in ('normal', 'advanced', 'effective'):
+        if tab not in ('normal', 'advanced', 'remote', 'effective'):
             abort(404)
         model = editor(settings, app.secret_key, tab)
         supervisor = state.get('supervisor')
@@ -219,7 +219,7 @@ def register(app):
     @app.admin_required
     def settings_save():
         group = request.form.get('tab')
-        if group not in ('normal', 'advanced', 'storage'): abort(400)
+        if group not in ('normal', 'advanced', 'remote', 'storage'): abort(400)
         fields = fields_for(group)
         target = url_for('storage_page', tab='settings') if group == 'storage' else url_for('settings_page', tab=group)
         diagnostics = app.extensions['akealens']['turn_checks']

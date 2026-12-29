@@ -13,7 +13,9 @@
       </fieldset>
       {% if category == 'settings_category_remote' %}
       <div class="settings-category-details">
-        <h4 class="settings-detail-heading">TURN {{ info('turn_proxy', 'TURN', t('turn_proxy_note')) }}</h4><p>{{ t('turn_configured' if turn_configured else 'turn_not_configured') }}</p>{% if turn_host %}<p><code>{{ turn_host }}</code></p>{% endif %}
+        <h4 class="settings-detail-heading">TURN {{ info('turn_proxy', 'TURN', t('turn_proxy_note'), extra=t('turn_not_configured') if not turn_configured else none) }}</h4>
+        <p>{{ t('turn_configured' if turn_configured else 'turn_status_missing') }}</p>
+        {% if turn_host %}<p><code>{{ turn_host }}</code></p>{% endif %}
       </div>
       {% endif %}
     </details>

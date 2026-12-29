@@ -233,13 +233,15 @@ class TurnHTTP(unittest.TestCase):
             from dataclasses import replace
             for cfg,disabled in [(CFG,False),(replace(CFG,turn_host=CFG.external_host),True),(None,True)]:
                 state['turn']=cfg
-                html=client.get('/settings?tab=advanced').get_data(as_text=True)
+                html=client.get('/settings?tab=remote').get_data(as_text=True)
                 control=re.search(r'<input [^>]*id="turn_tls_enabled"[^>]*>',html)
                 self.assertIsNotNone(control)
+                if cfg:
+                    self.assertIn('<code>' + cfg.turn_host + '</code>', html)
                 self.assertEqual('disabled' in control.group(),disabled)
-                form = dict(csrf_token='test',tab='advanced',action='save')
+                form = dict(csrf_token='test',tab='remote',action='save')
                 for field in BY_KEY.values():
-                    if field.group == 'advanced':
+                    if field.group == 'remote':
                         value = settings.snapshot()[field.key]
                         form[field.key] = str(int(value) if field.kind == 'bool' else value)
                 for enabled in (True, False):

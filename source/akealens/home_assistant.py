@@ -114,7 +114,8 @@ def register(app):
                         for site, peer in fed.config["out"].items()]
             sharing = [peer["name"] for peer in fed.config["in"].values()]
         return render_template("integrations.html", outgoing=outgoing, sharing=sharing,
-                               count=len(cfg.get("grants", {})), **info)
+                               count=len(cfg.get("grants", {})), turn_configured=bool(state["turn"]),
+                               turn_enabled=state["settings"].turn_enabled, **info)
 
     @app.route("/settings/home-assistant", methods=["GET", "POST"])
     @app.admin_required

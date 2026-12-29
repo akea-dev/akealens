@@ -34,8 +34,8 @@ for (const form of document.querySelectorAll('.settings-form')) {
     if (f.ram_buffer_enabled) hide(['ram_buffer_mib'], !f.ram_buffer_enabled.checked);
     if (f.turn_enabled) hide(['turn_ttl_seconds', 'turn_tls_enabled'], !f.turn_enabled.checked);
     if (f.go2rtc_enabled) hide(['go2rtc_lan_ip'], !f.go2rtc_enabled.checked);
-    if (f.max_export_hours) hide(['max_export_hours', 'daily_export_retention_minutes'],
-      form.querySelector('[data-saved-export]').value === '0');
+    if (f.daily_export_enabled) hide(['max_export_hours', 'daily_export_retention_minutes'],
+      !f.daily_export_enabled.checked);
   }
   form.addEventListener('change', refresh);
   refresh();

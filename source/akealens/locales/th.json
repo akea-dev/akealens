@@ -904,6 +904,7 @@
   "theme_dark": "มืด",
   "theme_light": "สว่าง",
   "turn_busy": "มีคำขอ TURN มากเกินไป โปรดลองอีกครั้งในหนึ่งนาที",
+  "turn_status_missing": "ยังไม่ได้กำหนดค่า",
   "turn_configured": "มีการกำหนดค่า TURN แล้ว (ยังไม่ได้ทดสอบการเชื่อมต่อ)",
   "turn_connection_failed": "การเชื่อมต่อสื่อผ่าน TURN ล้มเหลว (ตรวจสอบ UDP 443 และรีเลย์ภายใน)",
   "turn_invalid_offer": "ข้อมูล ICE candidate สำหรับ WebRTC ภายนอกไม่ถูกต้อง",

@@ -1,12 +1,17 @@
 {% extends "base.html" %}
-{% block title %}{{ t('Einstellungen') }} · Akealens{% endblock %}
-{% block page_title %}{{ t('Einstellungen') }}{% endblock %}
+{% block title %}{{ t('settings_category_remote' if group == 'remote' else 'Einstellungen') }} · Akealens{% endblock %}
+{% block page_title %}{{ t('settings_category_remote' if group == 'remote' else 'Einstellungen') }}{% endblock %}
 {% block page_actions %}
-  <a href="{{ url_for('home') }}" class="btn btn-neutral btn-sm">{{ t('nav_live_archive') }}</a>
+  {% if group != 'remote' %}<a href="{{ url_for('home') }}" class="btn btn-neutral btn-sm">{{ t('nav_live_archive') }}</a>{% endif %}
 {% endblock %}
 {% block content %}
 <section class="nvr-page settings-page">
-  {% set settings_tab=group %}{% include 'settings_nav.html' %}
+  {% if group == 'remote' %}
+    {% set integration_tab = 'remote' %}
+    {% include 'partials/integration_tabs.html' %}
+  {% else %}
+    {% set settings_tab=group %}{% include 'settings_nav.html' %}
+  {% endif %}
   {% if recorder_state %}<p role="status" class="alert alert-warning">{{ t(recorder_state) }}</p>{% endif %}
   {% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}
   {% if restart_pending %}<p class="alert alert-warning">{{ t('settings_restart_pending') }} <code>docker compose restart</code></p>{% endif %}
@@ -15,7 +20,9 @@
   {% else %}
     {% include 'partials/settings_form.html' %}
   {% endif %}
-  <script defer src="{{ url_for('static',filename='impacts.js') }}" data-tools="{{ url_for('setup_checks',tab='tools') }}" data-storage="{{ url_for('storage_page', tab='settings') }}"></script>
+  <script defer src="{{ url_for('static',filename='impacts.js') }}" data-tools="{{ url_for('setup_checks',tab='tools') }}"
+          data-general="{{ url_for('settings_page') }}" data-remote="{{ url_for('settings_page',tab='remote') }}"
+          data-storage="{{ url_for('storage_page', tab='settings') }}"></script>
 </section>
 <a id="legacy-credentials" href="{{ url_for('admin_credentials') }}" hidden>{{ t('credentials') }}</a>
 <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>

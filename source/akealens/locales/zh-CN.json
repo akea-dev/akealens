@@ -904,6 +904,7 @@
   "theme_dark": "深色",
   "theme_light": "浅色",
   "turn_busy": "TURN 请求过多，请一分钟后重试。",
+  "turn_status_missing": "尚未配置",
   "turn_configured": "已配置 TURN（尚未验证可达性）。",
   "turn_connection_failed": "TURN 媒体连接失败（请检查 UDP 443 和内部中继）。",
   "turn_invalid_offer": "远程 WebRTC 候选地址无效。",

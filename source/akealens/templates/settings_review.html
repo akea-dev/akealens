@@ -4,6 +4,10 @@
 {% macro size(n) %}{{ '—' if n is none else (n|filesizeformat(true)) }}{% endmacro %}
 {% block content %}
 <section class="nvr-page settings-page">
+  {% if group == 'remote' %}
+    {% set integration_tab = 'remote' %}
+    {% include 'partials/integration_tabs.html' %}
+  {% endif %}
   <article class="card app-card settings-category">
     <h2>{{ t('impact_review') }}</h2>
     {% if stale %}<p role="alert">{{ t('impact_stale') }}</p>{% endif %}

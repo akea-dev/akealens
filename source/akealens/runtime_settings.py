@@ -37,6 +37,8 @@ FIELDS = (
     Field('local_keep_days','LOCAL_KEEP_DAYS','int',30,0,3650,'storage',category='settings_category_retention'),
     Field('local_quota_gb','LOCAL_QUOTA_GB','float',0,0,1000000,'storage',category='settings_category_retention'),
     Field('daily_export_enabled','DAILY_EXPORT_ENABLED','bool',True,category='settings_category_export'),
+    Field('max_export_hours','MAX_EXPORT_HOURS','int',24,1,24,category='settings_category_export'),
+    Field('daily_export_retention_minutes','DAILY_EXPORT_RETENTION_MINUTES','int',180,30,1440,category='settings_category_export'),
     Field('motion_state_timeout','MOTION_STATE_TIMEOUT','int',300,30,3600,'advanced',category='settings_category_recording_engine'),
     Field('motion_sync_enabled','MOTION_SYNC_ENABLED','bool',True,group='advanced',category='settings_category_recording_engine'),
     Field('native_audio','NATIVE_AUDIO','bool',False,group='advanced',category='settings_category_recording_engine'),
@@ -50,12 +52,10 @@ FIELDS = (
     Field('live_video_copy','LIVE_VIDEO_COPY','bool',True,group='advanced',category='settings_category_live'),
     Field('go2rtc_enabled','GO2RTC_ENABLED','bool',True,group='advanced',category='settings_category_live'),
     Field('go2rtc_lan_ip','GO2RTC_LAN_IP','ip','',group='advanced',category='settings_category_live'),
-    Field('turn_enabled','TURN_ENABLED','bool',False,group='advanced',category='settings_category_remote'),
-    Field('turn_tls_enabled','TURN_TLS_ENABLED','bool',False,group='advanced',category='settings_category_remote'),
-    Field('turn_ttl_seconds','TURN_TTL_SECONDS','int',3600,600,3600,'advanced',category='settings_category_remote'),
+    Field('turn_enabled','TURN_ENABLED','bool',False,group='remote',category='settings_category_remote'),
+    Field('turn_tls_enabled','TURN_TLS_ENABLED','bool',False,group='remote',category='settings_category_remote'),
+    Field('turn_ttl_seconds','TURN_TTL_SECONDS','int',3600,600,3600,'remote',category='settings_category_remote'),
     Field('disk_min_free_gb','DISK_MIN_FREE_GB','float',2,0,1000000,'storage',category='settings_category_storage_protection'),
-    Field('max_export_hours','MAX_EXPORT_HOURS','int',24,1,24,'advanced',category='settings_category_export'),
-    Field('daily_export_retention_minutes','DAILY_EXPORT_RETENTION_MINUTES','int',180,30,1440,'advanced',category='settings_category_export'),
 )
 BY_KEY = {f.key:f for f in FIELDS}
 FACTORY = MappingProxyType({f.key:f.default for f in FIELDS})
