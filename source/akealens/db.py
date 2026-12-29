@@ -524,15 +524,25 @@ class Database(RoleStore, CredentialStore):
                                                        if k != 'camera_id' and v is not None})
         return self._recording[camera_id]
 
-    def save_recording_options(self, camera_id, changes):
+    def save_recording_options(self, camera_id, changes, *, stream=None):
         with self._lock:
-            options = {k: v for k, v in {**self.recording_options(camera_id), **changes}.items()
-                       if v is not None}
-            self._run("""INSERT OR REPLACE INTO camera_recording
-                         (camera_id, motion_pre_seconds, motion_post_seconds, motion_events, native_audio)
-                         VALUES (?, ?, ?, ?, ?)""",
-                      (camera_id, options.get('motion_pre_seconds'), options.get('motion_post_seconds'),
-                       options.get('motion_events'), options.get('native_audio')))
+            previous = self.recording_options(camera_id)
+            options = {k: v for k, v in {**previous, **changes}.items() if v is not None}
+            if options == previous and stream is None:
+                return
+            # Pause for verification in the same transaction as both preferences.
+            # A supervisor tick must never see a new format on the old stream.
+            with self._conn:
+                self._conn.execute('BEGIN IMMEDIATE')
+                if stream is not None:
+                    self._conn.execute('UPDATE cameras SET stream=? WHERE id=?', (stream, camera_id))
+                    self.require_check(camera_id)
+                if options != previous:
+                    self._conn.execute("""INSERT OR REPLACE INTO camera_recording
+                        (camera_id, motion_pre_seconds, motion_post_seconds, motion_events, native_audio)
+                        VALUES (?, ?, ?, ?, ?)""",
+                        (camera_id, options.get('motion_pre_seconds'), options.get('motion_post_seconds'),
+                         options.get('motion_events'), options.get('native_audio')))
             self._recording[camera_id] = options
 
     def _effective_cameras(self, sql, params=()):

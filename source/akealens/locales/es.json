@@ -92,6 +92,8 @@
   "camera_sharing": "Las cámaras nuevas son visibles para los roles Administrador y Usuario. Revisa los permisos antes de activarlas.",
   "integrity_scope": "Solo se comprueban los movimientos notificados. Los periodos sin avisos no se verifican ni con grabación continua.",
   "camera_system_default": "Valor del sistema",
+  "camera_saved_policy": "Regla guardada",
+  "camera_recheck": "Ajustes guardados. Grabación pausada. Comprueba la conexión y repite la prueba para reanudarla.",
   "recording_policy_continuous": "Grabación continua (24/7)",
   "continuous_global": "Todas las cámaras activadas graban las 24 horas. Los movimientos y las personas siguen marcados en la línea de tiempo. Se conservan los ajustes individuales.",
   "continuous_hint": "Esta cámara graba las 24 horas. Los movimientos y las personas siguen marcados en la línea de tiempo.",

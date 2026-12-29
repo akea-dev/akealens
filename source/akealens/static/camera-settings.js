@@ -82,9 +82,10 @@
 
   const audio = page.querySelector('#native_audio');
   if (audio) {
-    const initial = audio.value;
+    const effective = () => audio.value === 'inherit' ? audio.dataset.default : audio.value;
+    const initial = effective();
     audio.addEventListener('change', () => {
-      page.querySelector('[data-audio-change]').hidden = initial === audio.value;
+      page.querySelector('[data-audio-change]').hidden = initial === effective();
     });
   }
 
@@ -169,7 +170,7 @@
       event.preventDefault();
       return;
     }
-    if (!form.matches('[data-connection-review], [data-camera-create], [data-camera-local], [data-camera-write]')) {
+    if (!form.matches('[data-connection-review], [data-recording-review], [data-camera-create], [data-camera-local], [data-camera-write]')) {
       window.removeEventListener('beforeunload', guard);
       return;
     }

@@ -92,6 +92,8 @@
   "camera_sharing": "管理员和用户角色可以看到新摄像头。请在启用前检查权限。",
   "integrity_scope": "仅检查已报告的移动事件。即使开启全天录像，也不会检查没有报告的时段。",
   "camera_system_default": "系统默认值",
+  "camera_saved_policy": "已保存的规则",
+  "camera_recheck": "设置已保存，录像已暂停。请检查连接并重新测试以恢复录像。",
   "recording_policy_continuous": "全天候录像 (24/7)",
   "continuous_global": "所有已启用的摄像头都会全天录像。时间轴会继续标记移动和人员，且保留各摄像头的设置。",
   "continuous_hint": "此摄像头会全天录像。时间轴会继续标记移动和人员。",

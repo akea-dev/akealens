@@ -120,12 +120,13 @@ def check_connection(state, camera, *, activate=True, reactivate=False):
     return result, saved
 
 
-def reconnect(state, ids):
+def reconnect(state, ids, *, invalidate=True):
     """Bound parallel probes to two per change. No timers or periodic credential lookups."""
     db = state['db']
     if supervisor := state.get('supervisor'):
         supervisor.credentials_changed(ids)
-    state['live_manager'].invalidate(ids)
+    if invalidate:
+        state['live_manager'].invalidate(ids)
 
     def verify(cid):
         # Give the old stream time to release its RTSP slot without blocking

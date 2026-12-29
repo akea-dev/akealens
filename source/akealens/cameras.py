@@ -1,5 +1,5 @@
 """Cameras of the multi-account mode: ports, the context handed to the workers, the connection test and the pages."""
-from .runtime_settings import BY_KEY, FACTORY, env_default, validate
+from .runtime_settings import BY_KEY, FACTORY, env_default
 from types import MappingProxyType
 import dataclasses
 import hmac
@@ -18,13 +18,13 @@ from dataclasses import dataclass
 
 from camera_context import CameraContext
 
-from . import credential_ui
+from . import credential_ui, camera_recording as recording_edit
+from .camera_recording import RECORDING_KEYS, STREAMS
 from .credential_profiles import same_account, same_secret
 from .crypto import VaultError
 from .security import UnsafeHost, assert_public_host, checked_host
 
 log = logging.getLogger("akealens.web")
-STREAMS = ("stream1", "stream2")
 
 
 def camera_data_dir(settings, camera):
@@ -87,9 +87,6 @@ def remove_camera_files(settings, db, camera, supervisor, user_id):
         db.nas.wake.set()
     if not db.delete_camera(user_id, cid):
         raise OSError("camera deletion could not be finalized")
-
-
-RECORDING_KEYS = ('motion_events', 'motion_pre_seconds', 'motion_post_seconds')
 
 
 def prefers_native_audio(camera, settings):
@@ -366,8 +363,8 @@ def register(app):
         data, error = read_form(camera)
         if error:
             return render_template("camera_view.html", camera=camera, result=None, error=error, configured=bool(db.talk_secret(camera_id))), 400
-        connection_changed = (any(data[k] != camera[k] for k in ('host', 'stream'))
-                              or not same_account(vault, data, camera))
+        access_changed = data['host'] != camera['host'] or not same_account(vault, data, camera)
+        connection_changed = access_changed or data['stream'] != camera['stream']
         old_tapo = db.talk_secret(camera_id)
         talk_changed = not same_secret(vault, old_tapo, data['tapo_secret'])
         detach = data['tapo_mode'] == 'individual' and (camera['inherit_tapo'] or camera['tapo_profile'])
@@ -422,9 +419,9 @@ def register(app):
                            or bool(camera[f'inherit_{kind}']) != (data[f'{kind}_mode'] == 'default')
                            for kind in ('local', 'tapo'))):
                 db.save_connection(camera_id, data, connection_changed)
-            if connection_changed or talk_changed:
+            if access_changed or talk_changed:
                 credential_ui.revoke(state, [camera_id])
-        if not connection_changed or credential_ui.reconnect(state, [camera_id]):
+        if not connection_changed or credential_ui.reconnect(state, [camera_id], invalidate=access_changed):
             flash("camera_settings_saved", "info")
         if request.headers.get('X-Review') == 'camera':
             return dict(saved=True)
@@ -452,46 +449,56 @@ def register(app):
                             if mode.lower() in active.motion_events), current)
         return [BY_KEY[k] for k in RECORDING_KEYS], defaults, pending, current
 
+    @app.template_global()
+    def recording_version(camera, defaults):
+        return recording_edit.version(app.secret_key, camera, defaults)
+
     @app.post("/cameras/<int:camera_id>/recording")
+    @app.post("/cameras/<int:camera_id>/audio", endpoint='camera_audio')
     @app.admin_required
     def camera_recording(camera_id):
-        owned(camera_id)
-        if settings.snapshot()['motion_events'] == 'Continuous':
-            abort(409)
-        changes = {}
-        for key in RECORDING_KEYS:
-            if key != 'motion_events' and request.form.get('inherit_' + key) == '1':
-                changes[key] = None
-                continue
-            if key not in request.form:
-                continue
-            raw = request.form[key]
-            if len(request.form.getlist(key)) != 1 or (
-                    key == 'motion_events' and raw not in ('', 'IsMotion', 'IsPeople', 'Continuous')):
-                abort(400)
-            try:
-                changes[key] = validate(BY_KEY[key], raw) if raw else None
-            except ValueError:
-                abort(400)
-        if not changes:
-            abort(400)
-        db.save_recording_options(camera_id, changes)
-        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='recording'))
+        ajax = request.headers.get('X-Review') == 'camera'
+        form = request.form
+        with state['camera_access_lock'], settings.lock, db._lock:
+            if (app.current_user(refresh=True) or {}).get('role') != 'admin':
+                abort(403)
+            camera = owned(camera_id)
+            if db.camera_deletion(camera_id):
+                abort(409)
+            defaults = settings.snapshot()
+            stream, changes = recording_edit.parse(form, defaults, request.endpoint == 'camera_audio')
+            revision = recording_version(camera, defaults)
+            if (ajax or stream or 'recording_version' in form) and form.getlist('recording_version') != [revision]:
+                abort(409)
+            if stream == camera['stream']:
+                stream = None
+            review = recording_edit.review(app.secret_key, revision, camera, defaults,
+                                           stream, changes, form.get('review'))
+            if review:
+                if ajax:
+                    return review
+                abort(409)
+            previous = camera['recording'].get('native_audio', defaults['native_audio'])
+            target = changes.get('native_audio', previous)
+            format_changed = previous != (defaults['native_audio'] if target is None else target)
+            db.save_recording_options(camera_id, changes, stream=stream)
 
-    @app.post("/cameras/<int:camera_id>/audio")
-    @app.admin_required
-    def camera_audio(camera_id):
-        camera = owned(camera_id)
-        values = request.form.getlist('native_audio')
-        if values not in (['inherit'], ['0'], ['1']):
-            abort(400)
-        choice = None if values == ['inherit'] else int(values[0])
-        if choice != camera['recording'].get('native_audio'):
-            db.save_recording_options(camera_id, {'native_audio': choice})
-            if supervisor := state.get('supervisor'):
+        # Connection checks can take seconds. Never hold a shared lock while
+        # draining, probing or waiting for this camera to reconnect.
+        resume = camera['enabled'] or camera['resume_after_check']
+        if stream and resume:
+            connected = credential_ui.reconnect(state, [camera_id], invalidate=False)
+        else:
+            connected = True
+            if format_changed and camera['enabled'] and (supervisor := state.get('supervisor')):
                 supervisor.wake.set()
-        flash('camera_settings_saved', 'info')
-        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='recording'))
+        if connected:
+            flash('camera_settings_saved', 'info')
+        anchor = 'recording' if connected else 'overview'
+        target = url_for('camera_view', camera_id=camera_id, _anchor=anchor)
+        if ajax:
+            return dict(saved=True, target=target)
+        return redirect(target)
 
     @app.post("/cameras/<int:camera_id>/check-ptz")
     @app.admin_required
