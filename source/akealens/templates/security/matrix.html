@@ -23,6 +23,9 @@
               <span>{{ f[action] }}</span>
             </label>
           {% endfor %}
+          {% if not share and not readonly %}
+            <small class="rights-preview">{{ t('role_preview') }} · <output aria-live="polite" data-empty="{{ t('role_none') }}"></output></small>
+          {% endif %}
         </div>
       {% else %}<p>{{ t('Keine Kamera vorhanden.') if site.id == 'local' else t('role_unavailable') }}</p>{% endfor %}
     </div>

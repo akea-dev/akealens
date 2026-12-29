@@ -43,22 +43,6 @@
     <p><strong>{{ t('role_future') }}</strong> · {{ t('local_cameras') }} ·
       {% for right in actions if right in future %}{{ f[right] }}{{ ', ' if not loop.last }}{% else %}{{ t('role_none') }}{% endfor %}
     </p>
-    {% if role != 'admin' %}
-    <p>{{ t('role_preset_help') }}</p>
-    <div class="settings-grid">
-      {% for site in sites %}{% for camera in site.cameras %}
-      <div class="settings-field" data-presets="{{ site.id }}.{{ camera.id }}">
-        <strong>{{ site.name }} · {{ camera.name }}</strong>
-        <div class="nvr-button-group" role="group" aria-label="{{ site.name }} · {{ camera.name }}">
-          {% if 'live' in camera.grants %}<button type="button" class="btn btn-neutral btn-sm" data-preset="live">{{ t('role_live_only') }}</button>{% endif %}
-          {% if 'live' in camera.grants and 'archive' in camera.grants %}<button type="button" class="btn btn-neutral btn-sm" data-preset="live archive">{{ t('role_live_history') }}</button>{% endif %}
-          <button type="button" class="btn btn-neutral btn-sm" data-preset="">{{ t('role_none') }}</button>
-        </div>
-        <small>{{ t('role_preview') }} · <output aria-live="polite" data-empty="{{ t('role_none') }}"></output></small>
-      </div>
-      {% endfor %}{% endfor %}
-    </div>
-    {% endif %}
     {{ matrix(sites, selected, role == 'admin') }}
     {% if role != 'admin' %}
     {{ admin_password() }}

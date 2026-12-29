@@ -20,16 +20,9 @@ for (const matrix of document.querySelectorAll('[data-rights]')) {
     groups.set(bulk, editable.length ? editable : scope);
   }
   const previews = new Map();
-  for (const panel of matrix.closest('form')?.querySelectorAll('[data-presets]') || []) {
-    const boxes = all.filter(box => box.name === 'camera-' + panel.dataset.presets && !box.disabled);
-    previews.set(panel.querySelector('output'), boxes);
-    for (const preset of panel.querySelectorAll('[data-preset]')) {
-      preset.addEventListener('click', () => {
-        const rights = preset.dataset.preset.split(' ');
-        for (const box of boxes) box.checked = rights.includes(box.value);
-        refresh();
-      });
-    }
+  for (const [row, rights] of rows) {
+    const output = row.querySelector('.rights-preview output');
+    if (output) previews.set(output, Object.values(rights).filter(box => !box.disabled));
   }
   function refresh() {
     for (const [preview, boxes] of previews) {

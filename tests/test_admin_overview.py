@@ -350,16 +350,22 @@ class AdminOverview(unittest.TestCase):
                         if local:
                             self.assertEqual(page.locator('[data-right][value=purge]:checked').count(), 0)
                             self.assertFalse(page.locator('[data-right]:checked').count())
-                            preset = page.locator('[data-presets]').first
-                            preset.locator('[data-preset="live"]').tap()
+                            self.assertEqual(page.locator('[data-preset], [data-presets]').count(), 0)
+                            row = page.locator('[data-camera-row]').first
+                            preview = row.locator('output')
+                            self.assertEqual(preview.inner_text(), CATALOGS[lang]['role_none'])
+                            live = row.locator('[data-right][value=live]')
+                            archive = row.locator('[data-right][value=archive]')
+                            live.tap()
                             self.assertEqual(page.locator('[data-right]:checked').count(), 1)
-                            self.assertTrue(page.locator('[data-right][value=live]').first.is_checked())
-                            preset.locator('[data-preset="live archive"]').press('Space')
+                            self.assertIn(live.locator('..').locator('span').text_content(), preview.inner_text())
+                            archive.press('Space')
                             self.assertEqual(page.locator('[data-right]:checked').count(), 2)
-                            self.assertTrue(page.locator('[data-right][value=archive]').first.is_checked())
-                            self.assertNotIn(CATALOGS[lang]['recording_purge'], preset.locator('output').inner_text())
-                            preset.locator('[data-preset=""]').tap()
-                            self.assertEqual(preset.locator('output').inner_text(), CATALOGS[lang]['role_none'])
+                            self.assertIn(archive.locator('..').locator('span').text_content(), preview.inner_text())
+                            self.assertNotIn(CATALOGS[lang]['recording_purge'], preview.inner_text())
+                            live.tap()
+                            archive.press('Space')
+                            self.assertEqual(preview.inner_text(), CATALOGS[lang]['role_none'])
                         else:
                             self.assertFalse(page.locator('[data-right][value=purge],[data-right][value=delete]').count())
                         per_camera = 6 if local else 5
