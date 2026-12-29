@@ -6,6 +6,7 @@ from typing import Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from camera_recovery import Recovery
+    from recorder.rotation import RotationSchedule
     from recording_buffer import SegmentSpool
 from urllib.parse import quote
 
@@ -66,6 +67,7 @@ class CameraContext:
     policy_slot: Optional[list] = None
     native_audio: bool = False
     finalization_dir: str | None = None
+    rotation_schedule: Optional["RotationSchedule"] = None
 
     @property
     def continuous(self):

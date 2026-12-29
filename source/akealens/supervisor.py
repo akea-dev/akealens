@@ -16,6 +16,7 @@ from akealens_storage.base import StorageError, VIDEO_SUFFIXES
 from recording_stop import StopBudget
 from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool
 from recorder.journal import saved_id
+from recorder.rotation import RotationSchedule
 
 from .application_log import history
 from .cameras import camera_data_dir, prefers_native_audio, recording_snapshot, safe_context
@@ -80,6 +81,7 @@ def count_pending_clips(events_dir):
 class Supervisor:
     def __init__(self, db, vault, settings, worker_factory=None, clock=time.time, resolver=socket.getaddrinfo):
         self.segment_receiver = None
+        self.rotations = RotationSchedule()
         self.buffer_budget = MemoryBudget(settings) if worker_factory is None else None
         if worker_factory is None:
             from camera_worker import CameraWorker
@@ -126,6 +128,7 @@ class Supervisor:
             self._problem(camera, "error", f"The recordings destination cannot be used: {err}")
             return
         ctx = dataclasses.replace(ctx, storage=storage, archive_lock=self.archive_lifecycle_lock,
+                                  rotation_schedule=self.rotations,
                                   index_recording=self.index_recording, recording_published=self.recording_published)
         if ctx.rotation_settings and hasattr(self.db, 'recording_options'):
             snapshot = recording_snapshot(self.settings, lambda: self.db.recording_options(cid))
