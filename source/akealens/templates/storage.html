@@ -14,6 +14,14 @@
     {% else %}<p>{{ t("Datenträgerstatus nicht verfügbar.") }}</p>{% endif %}
     <p class="text-muted mb-0">{{ t("shared_storage_note") }}</p>
   </section>
+  {% if group|default('') == 'storage' %}
+  <section class="settings-page" id="local-policy">
+    <h2 class="h5">{{ t('shared_retention') }}</h2>
+    <p>{{ t('storage_thresholds') }}</p>
+    <p>{{ t('storage_total_age') }}</p>
+    {% include 'partials/settings_form.html' %}
+  </section>
+  {% endif %}
   {% with edit_nas=true %}{% include 'network.html' %}{% endwith %}
   <div class="storage-metrics">
     {% for label,value in [('archive_total',usage),('Dateien',count),('Älteste Aufnahme',oldest or '–'),('Heute gespeichert',today_bytes)] %}

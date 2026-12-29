@@ -1,0 +1,46 @@
+{% macro show(key,value) -%}
+  {%- if key == 'native_audio' -%}{{ t('audio_native' if value else 'audio_compatible') }}
+  {%- elif key == 'motion_events' -%}{{ t('recording_policy_continuous' if value=='Continuous' else 'recording_policy_people_only' if value=='IsPeople' else 'recording_policy_all_motion') }}
+  {%- elif value is boolean -%}{{ t('Aktiv' if value else 'Deaktiviert') }}
+  {%- else -%}{{ value }}{% endif %}
+{%- endmacro %}
+<section class="card app-card">
+  <h2 class="h5">{{ t('settings_sources') }}</h2>
+  <ul class="settings-list">
+  {% for field in all_fields if field.kind != 'ip' and origins[field.key] != 'settings_factory' %}
+    {% set key=field.key %}
+    {% set inactive = (key in ('motion_pre_seconds','motion_post_seconds') and values.motion_events=='Continuous')
+       or (key=='ram_buffer_mib' and not values.ram_buffer_enabled)
+       or (key in ('max_export_hours','daily_export_retention_minutes') and not values.daily_export_enabled)
+       or (key in ('turn_ttl_seconds','turn_tls_enabled') and not values.turn_enabled) %}
+    <li>
+      <a href="{{ url_for('setup_checks',tab='tools',_anchor=key) if field.group=='tools' else url_for('settings_page',tab=field.group,_anchor=field.category) }}">{{ t('setting_' ~ key) }}</a>
+      <small>{{ 'ENV' if origins[key]=='ENV' else t(origins[key]) }}</small>
+      <strong>{{ show(key, values[key]) }}</strong>
+      {% if inactive %} · {{ t('settings_dormant') }}{% endif %}
+      {% if key in startup and startup[key]!=values[key] %} · {{ t('settings_restart_pending') }} · {{ t('settings_current') }} {{ show(key,startup[key]) }}{% endif %}
+    </li>
+  {% else %}<li>{{ t('settings_no_overrides') }}</li>{% endfor %}
+  </ul>
+</section>
+<section class="card app-card">
+  <h2 class="h5">{{ t('Kameras') }}</h2>
+  <p>{{ t('settings_policy_note') }}</p>
+  <div class="settings-grid">
+    {% for rule in rules %}
+    {% set r=rule.recording %}
+    {% set mode='Continuous' if values.motion_events=='Continuous' else r.get('motion_events',values.motion_events) %}
+    <article class="settings-field">
+      <h3 class="h5"><a href="{{ url_for('camera_view',camera_id=rule.id,_anchor='recording') }}">{{ rule.name }}</a></h3>
+      <p>{{ show('motion_events',mode) }} · {{ t('camera_system_default' if values.motion_events=='Continuous' or 'motion_events' not in r else 'Kamera') }}</p>
+      {% if values.motion_events=='Continuous' and 'motion_events' in r and r.motion_events!='Continuous' %}
+      <p>{{ t('settings_dormant') }} · {{ show('motion_events',r.motion_events) }}</p>
+      {% endif %}
+      <p>{{ t('preferred_recording_format') }} · {{ show('native_audio',r.get('native_audio',values.native_audio)) }} · {{ t('Kamera' if 'native_audio' in r else 'camera_system_default') }}</p>
+      {% for key in ('motion_pre_seconds','motion_post_seconds') %}
+      <p>{{ t('setting_' ~ key) }} · {{ r.get(key,values[key]) }} · {{ t('Kamera' if key in r else 'camera_system_default') }}{% if mode=='Continuous' %} · {{ t('settings_dormant') }}{% endif %}</p>
+      {% endfor %}
+    </article>
+    {% else %}<p>{{ t('settings_no_overrides') }}</p>{% endfor %}
+  </div>
+</section>

@@ -61,6 +61,16 @@ AKEALENS_BIND_IP=192.168.1.100
 
 Compose reads `.env` to bind ports and construct the ONVIF callback URL. The service reads `akealens.env` for keys, time zone and the other application options. For direct LAN WebRTC, set `GO2RTC_LAN_IP` in `akealens.env` to the host address reachable by browsers. The camera itself uses a different address, for example `192.168.1.10`.
 
+### Recording and system settings
+
+Use **Settings → Effective settings** to find overrides and follow a link to the relevant editor. The summary distinguishes installation defaults, explicit ENV values, saved changes and camera exceptions. Addresses and credentials stay out of the summary. Recording policies describe the requested configuration. A current event can finish under the preceding policy. Global 24/7 temporarily takes precedence over a saved people-only rule. Changing it back reactivates that rule. **Profile** holds personal playback preferences.
+
+Leave recording engine settings at their existing values unless a measurement suggests a change. The default six-second segment and 120-second rotation target avoid frequent file boundaries. Rotation needs at least five whole segments and at most 1800 seconds. The suggested adjustment requires an explicit choice. Keyframes and interrupted streams can change the duration on disk. Saved and ENV targets remain in place. A segment change requires a recorder restart.
+
+The shared RAM limit is a ceiling across cameras. **Advanced** shows the current usable budget and fallback count when the recorder provides these observations. A missing recording tmpfs or low available memory can force disk buffering. Increasing a ceiling alone cannot create memory. Leave ONVIF state synchronization enabled for compatible devices. A camera that cannot answer still uses the event timeout. Opening settings does not request a status update or run a capacity test.
+
+For local cleanup, network transfer and recording pause thresholds see [Storage](SMB.md#retention).
+
 ### 2. Prepare the storage and proxy network
 
 Choose a local persistent path (the example uses `/srv/akealens`). Create it before starting Compose, restrict host access and ensure the container user can write to it. With the supplied image, use:

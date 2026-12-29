@@ -9,6 +9,7 @@ from .quarantine import quarantine_usage
 from .cameras import camera_data_dir
 from .pending import size_label
 from .i18n import t
+from .settings_form import editor
 
 
 def register(app):
@@ -81,7 +82,7 @@ def register(app):
                 problem = True
         for camera in cameras:
             camera['share'] = round(100 * camera['bytes'] / usage, 1) if usage else None
-        return render_template('storage.html', quarantine_count=quarantine_count,
+        return render_template('storage.html', **editor(settings, app.secret_key, 'storage'), quarantine_count=quarantine_count,
                                extra=size_label(unresolved) if unresolved and not problem else None,
                                quarantine_size=size_label(quarantine_bytes), disk=disk, disk_percent=round(100 * disk.used / disk.total, 1) if disk and disk.total else None,
                                disk_total=size_label(disk.total) if disk else '–', disk_used=size_label(disk.used) if disk else '–',
