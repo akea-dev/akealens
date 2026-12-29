@@ -6,6 +6,7 @@ import hmac
 import json
 from itsdangerous import BadSignature, TimestampSigner
 import logging
+import re
 import shutil
 import socket
 import subprocess
@@ -161,6 +162,7 @@ class ProbeResult:
     onvif: bool
     detail: str
     rtsp_diagnostic: str = ''
+    video: str = ''
 
     @property
     def ok(self):
@@ -171,7 +173,7 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
     """Check, one stage at a time, that the server can reach the camera: the RTSP port, the video stream, ONVIF."""
     notes = []
     tcp = rtsp = onvif_ok = False
-    diagnostic = ''
+    diagnostic = video = ''
     try:
         with connect((ctx.host, ctx.port), timeout=5):
             tcp = True
@@ -182,10 +184,19 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
         diagnostic = 'setup_rtsp_recorder_verified'
     elif tcp:
         try:
-            done = runner(["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+            done = runner(["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height",
                            "-of", "default=nw=1", ctx.rtsp_url()],
                           capture_output=True, text=True, errors="replace", timeout=25)
             rtsp = done.returncode == 0 and "codec_name" in done.stdout
+            if rtsp:
+                # Reuse this explicit check. Record only bounded, typed properties.
+                fields = dict(line.split('=', 1) for line in done.stdout.splitlines() if '=' in line)
+                codec = fields.get('codec_name', '')
+                size = (fields.get('width', ''), fields.get('height', ''))
+                if re.fullmatch('[a-z0-9_]{1,16}', codec):
+                    video = codec
+                    if all(re.fullmatch('[1-9][0-9]{0,4}', item) for item in size):
+                        video += f' · {size[0]} × {size[1]}'
             if not rtsp:
                 # Never forward raw subprocess output: it may contain credentials.
                 error = (done.stderr or '').lower()
@@ -216,7 +227,7 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
     except Exception:
         notes.append("setup_onvif_error")
     detail = "; ".join(notes) if notes else (diagnostic or "RTSP and ONVIF capability reachable; event delivery is not tested.")
-    return ProbeResult(tcp, rtsp, onvif_ok, ctx.scrub(detail), diagnostic)
+    return ProbeResult(tcp, rtsp, onvif_ok, ctx.scrub(detail), diagnostic, video)
 
 
 def register(app):
@@ -481,6 +492,24 @@ def register(app):
                 supervisor.wake.set()
         flash('camera_settings_saved', 'info')
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='recording'))
+
+    @app.post("/cameras/<int:camera_id>/check-ptz")
+    @app.admin_required
+    def camera_check_ptz(camera_id):
+        from .camera_evidence import check_ptz_profile
+        with state['live_manager'].camera_lock(camera_id):
+            camera = owned(camera_id)
+            if camera['manually_disabled'] or db.camera_deletion(camera_id):
+                abort(409)
+            try:
+                ctx = safe_context(camera, vault, settings, resolver=state['resolver'])
+                supported = check_ptz_profile(ctx)
+            except Exception:
+                # Timeout, incomplete XML and denied access are all inconclusive.
+                supported = None
+            if not db.save_camera_check(camera, None, 'ptz', supported is not None, {'supported': supported}):
+                abort(409)
+        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='features'), 303)
 
     @app.post("/cameras/<int:camera_id>/orientation")
     @app.admin_required

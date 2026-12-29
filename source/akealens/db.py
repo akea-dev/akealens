@@ -722,6 +722,8 @@ class Database(RoleStore, CredentialStore):
             parts.append(secret)
         else:
             parts.extend((camera['username_enc'], camera['password_enc']))
+        if kind == 'ptz':
+            parts.append(camera['onvif_port'])
         if kind == 'stream':
             parts.extend((camera['port'], camera['onvif_port'], camera['stream']))
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()

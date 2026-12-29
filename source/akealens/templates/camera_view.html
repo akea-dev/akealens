@@ -34,6 +34,10 @@
   {% set policies = {'IsMotion': t('recording_policy_all_motion'), 'IsPeople': t('recording_policy_people_only'), 'Continuous': t('recording_policy_continuous')} %}
   {% set inherited = defaults.motion_events == 'Continuous' or not camera.recording.get('motion_events') %}
   {% set configured_mode = defaults.motion_events if inherited else camera.recording.motion_events %}
+  {% if camera_observations is defined %}
+    {% set setup, observations = camera_observations(camera, configured_mode) %}
+    {% from 'camera_evidence.html' import health_detail, conflicts with context %}
+  {% endif %}
   {% set audio = camera_audio_state(camera.id) if camera.enabled else none %}
   {% set native = camera.recording.get('native_audio', defaults.native_audio) %}
   <div class="nvr-panel-heading">
@@ -72,6 +76,10 @@
     </div>
   </dl>
   {% if audio %}{{ audio_status(audio) }}{% endif %}
+  {% if observations is defined %}
+    {{ conflicts(observations.conflicts) }}
+    {{ health_detail(setup, observations, camera) }}
+  {% endif %}
 </div>
 {% if camera.status != 'deletion_pending' %}
 <div class="card app-card">
@@ -93,6 +101,16 @@
 </div>
 {% endif %}
 <div class="card app-card" id="permissions">
+  {% if observations is defined %}
+    <details>
+      <summary>{{ t('camera_access_count', count=observations.rights.total) }}</summary>
+      <dl class="compact-facts">
+        {% for key, label, count in observations.rights.actions %}
+        <div data-camera-right="{{ key }}"><dt>{{ label }}</dt><dd>{{ count }}</dd></div>
+        {% endfor %}
+      </dl>
+    </details>
+  {% endif %}
   {% if not camera.enabled %}<p>{{ t('camera_sharing') }}</p>{% endif %}
   <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a>
 </div>
@@ -123,6 +141,7 @@
 
 <section class="card app-card" data-camera-panel id="recording" tabindex="0" aria-labelledby="tab-recording">
   <h2 class="h5">{{ t('settings_category_recording') }}</h2>
+  {% if observations is defined %}{{ conflicts(observations.conflicts) }}{% endif %}
   {% set estimate = storage_forecast(camera) if storage_forecast is defined and not camera.manually_disabled else {} %}
   {% if estimate %}
   <div data-camera-forecast='{{ estimate|tojson }}' data-continuous="{{ 1 if defaults.motion_events == 'Continuous' else 0 }}" hidden role="status">
@@ -185,10 +204,22 @@
 <div data-camera-panel id="features" tabindex="0" aria-labelledby="tab-features">
 
 <div class="card app-card" id="orientation" tabindex="-1"><h2 class="h5">Akealens · {{ t('ptz_orientation') }}</h2>
+{% if observations is defined %}
+  <p data-ptz-status>{{ t(observations.ptz_status) }}{% if observations.ptz_at %} · {{ observations.ptz_at|session_date }}{% endif %}</p>
+  {% if not camera.manually_disabled %}
+  <form method="post" action="{{ url_for('camera_check_ptz', camera_id=camera.id) }}">
+    {{ csrf() }}
+    <button type="submit" class="btn btn-neutral btn-sm">{{ t('camera_ptz_check') }}</button>
+  </form>
+  {% endif %}
+{% endif %}
+{% if observations is not defined or observations.ptz is not sameas false %}
 <form method="post" action="{{ url_for('camera_orientation',camera_id=camera.id) }}" data-camera-local>
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if camera.ptz_inverted %}checked{% endif %}> {{ t('ptz_inverted') }}</label>
-<p class="text-muted">{{ t('ptz_inverted_help') }}</p><button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('ptz_orientation') }}</button></form></div>
+<p class="text-muted">{{ t('ptz_inverted_help') }}</p><button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('ptz_orientation') }}</button></form>
+{% endif %}
+</div>
 <div class="card app-card" id="talk" tabindex="-1"><h2 class="h5">{{ t('Gegensprechen') }}</h2>
 {% if configured %}<p>{{ source_label(credential_mode(camera,'tapo'), credential_profiles('tapo')) }}</p>{% endif %}
 <p>{{ t('setup_credentials_configured' if configured else 'setup_credentials_optional') }}</p>
@@ -208,6 +239,19 @@
 <section class="card app-card">
   <h2 class="h5">{{ t('technical_details') }}</h2>
   <dl class="compact-facts">
+    {% if observations is defined %}
+      {% if observations.api %}
+        {% set details = observations.api.data.info|default({}) %}
+        {% for key,label in [('model','camera_info_model'),('hardware','camera_info_hardware'),('firmware','camera_info_firmware')] %}
+          <div><dt>{{ t(label) }}</dt><dd>{{ details.get(key, '–') }}</dd></div>
+        {% endfor %}
+        <div><dt>Tapo API</dt><dd>{{ t('setup_stale' if observations.stale else 'setup_verified') }} · {{ observations.api.at|session_date }}</dd></div>
+      {% endif %}
+      {% set check = setup.checks.get('stream') %}
+      {% if check and check.data.video %}
+        <div><dt>RTSP · {{ camera.stream }}</dt><dd>{{ check.data.video }} · {{ check.at|session_date }}</dd></div>
+      {% endif %}
+    {% endif %}
     <div><dt>{{ t('Address') }}</dt><dd><code>{{ camera.host }}</code></dd></div>
     <div><dt>{{ t('video port') }}</dt><dd>{{ camera.port }}</dd></div>
     <div><dt>{{ t('events port') }}</dt><dd>{{ camera.onvif_port }}</dd></div>

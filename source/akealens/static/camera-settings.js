@@ -69,6 +69,17 @@
     update();
   }
 
+  for (const group of page.querySelectorAll('[data-detector]')) {
+    const enabled = group.querySelector('[name=enabled]');
+    const sensitivity = group.querySelector('[name=sensitivity]');
+    if (!sensitivity) continue;
+    function update() {
+      sensitivity.parentElement.hidden = sensitivity.disabled = enabled.value === 'off';
+    }
+    enabled.addEventListener('change', update);
+    update();
+  }
+
   const audio = page.querySelector('#native_audio');
   if (audio) {
     const initial = audio.value;

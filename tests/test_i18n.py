@@ -46,7 +46,7 @@ def render_all():
             env=environment(lang)
             for file in sorted((base/'templates').glob('*.html')):
                 if file.name in ("network.html", "file_browser.html", "settings_nav.html", "setting_help.html", "camera_info.html", "manage_widgets.html",
-                                  "camera_picker.html", "diagnostic_widgets.html", "health_snapshot.html",
+                                  "camera_picker.html", "camera_evidence.html", "diagnostic_widgets.html", "health_snapshot.html",
                                   "tools.html","recorder_panel.html","recording_integrity.html", "system_performance.html"): continue
                 context = dict(common)
                 if file.name == 'federation.html':

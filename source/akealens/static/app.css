@@ -768,6 +768,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .camera-picker li a { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:4px 10px; padding:8px; color:var(--ink); text-decoration:none; border-radius:5px; overflow-wrap:anywhere; }
 .camera-picker li a:hover,.camera-picker li a[aria-current="page"] { background:var(--nvr-soft); color:var(--accent); }
 .camera-state { display:flex; align-items:center; flex-wrap:wrap; gap:var(--ui-gap); margin-top:4px; }
+.camera-summary .compact-facts small { display:block; font-size:.85rem; font-weight:normal; }
 .camera-summary .nvr-panel-heading > * { min-width:0; }
 .camera-source { border-inline-start:3px solid var(--line); padding-inline-start:.85rem; overflow-wrap:anywhere; }
 .camera-source small { display:block; margin-block:.35rem; color:var(--muted); }

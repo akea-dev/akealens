@@ -23,6 +23,16 @@ class CameraProbeTests(unittest.TestCase):
         return probe_camera(self.ctx, runner=self.runner, connect=self.connect,
                             onvif=self.onvif, recorder_evidence=evidence)
 
+    def test_measured_properties_come_from_the_existing_explicit_read(self):
+        result = self.runner.return_value
+        result.stdout = 'codec_name=h264\nwidth=1920\nheight=1080\n'
+        self.assertEqual(self.probe().video, 'h264 · 1920 × 1080')
+        self.runner.assert_called_once()
+        result.stdout = 'codec_name=rtsp://example.invalid/private\nwidth=999999999\nheight=bad'
+        self.assertEqual(self.probe().video, '')
+        self.assertEqual(self.probe('fresh').video, '')
+        self.assertEqual(self.runner.call_count, 2)
+
     def test_fresh_recorder_skips_extra_session(self):
         result = self.probe('fresh')
         self.assertTrue(result.ok)

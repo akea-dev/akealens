@@ -1340,6 +1340,34 @@ class AdminOverview(unittest.TestCase):
         self.state['probe'].assert_not_called()
         self.state['tapo_control'].assert_not_called()
 
+    def test_camera_device_controls_follow_confirmed_parent_values(self):
+        from playwright.sync_api import expect
+        page, origin = self.camera_browser()
+        camera = self.db.camera_by_id(self.cid)
+        evidence = dict(info=dict(model='Example'), mic_mute='on', mic_volume='40', mic_noise='off',
+                        day_night='off', night_vision='wtl_night_vision', night_modes=['wtl_night_vision'],
+                        motion=dict(enabled=False, sensitivity=60))
+        self.db.save_camera_check(camera, None, 'camera', True, evidence)
+        page.goto(f'{origin}/cameras/{self.cid}#camera-controls')
+        for key in ('mic_volume', 'mic_noise', 'night_vision'):
+            expect(page.locator('#control-' + key)).to_be_hidden()
+        for key in ('mic_mute', 'day_night'):
+            expect(page.locator('#control-' + key)).to_be_visible()
+        expect(page.locator('#motion-sensitivity')).to_be_hidden()
+        page.select_option('#motion-enabled', 'on')
+        expect(page.locator('#motion-sensitivity')).to_have_value('60')
+        page.select_option('#motion-enabled', 'off')
+        expect(page.locator('#motion-sensitivity')).to_be_disabled()
+        expect(page.locator('#tab-features [data-panel-dirty]')).to_be_hidden()
+        self.state['probe'].assert_not_called()
+        self.state['tapo_control'].assert_not_called()
+        evidence.update(mic_mute='off', day_night='auto')
+        self.db.save_camera_check(camera, None, 'camera', True, evidence)
+        page.reload()
+        for key in ('mic_volume', 'mic_noise', 'night_vision'):
+            expect(page.locator('#control-' + key)).to_be_visible()
+        self.assertEqual(page.input_value('#control-mic_volume'), '40')
+
     def test_camera_credential_inheritance_and_manual_deactivation(self):
         from playwright.sync_api import expect
 

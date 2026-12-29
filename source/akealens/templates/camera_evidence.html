@@ -1,0 +1,44 @@
+{% macro conflicts(items) %}
+  {% if items %}
+    <p class="alert alert-warning" data-detection-conflict role="status">
+      {{ t('camera_conflict') }} ·
+      {% for kind in items %}<strong>{{ t('setting_motion' if kind == 'motion' else 'setting_people') }}</strong>{% if not loop.last %} · {% endif %}{% endfor %}
+      <a href="#camera-controls">{{ t('camera_features') }}</a>
+    </p>
+  {% endif %}
+{% endmacro %}
+{% macro health_detail(setup, observations, camera) %}
+  {% if camera.enabled %}
+    <dl class="compact-facts">
+    {% for key in ('segment', 'notification', 'archive') %}
+      {% set item = observations.runtime.get(key) %}
+      <div data-observation="{{ key }}">
+        <dt>{{ t('health_' ~ key) }}</dt>
+        <dd>{{ t('setup_stale' if observations.outdated and item else 'health_state_' ~ item.state if item else 'health_state_unverified') }}
+          {% if item and item.at %}<small>{{ item.at|session_date }}</small>{% endif %}</dd>
+      </div>
+    {% endfor %}
+    </dl>
+  {% endif %}
+  <details class="check-details" id="connection-checks">
+    <summary>{{ t('setup_test_details') }}{% if observations.snapshot %} · {{ t('health_last_update') }} {{ observations.snapshot|session_date }}{% endif %}</summary>
+    <dl class="compact-facts">
+      {% for row in setup.rows if row.key != 'recording' %}
+      <div data-check="{{ row.key }}" data-state="{{ row.state }}">
+        <dt>{{ t(row.label) if row.key=='talkback' else row.label }}</dt>
+        <dd>{{ t(row.status) }}{% if row.at %}<small>{{ row.at|session_date }}</small>{% endif %}
+          {% if row.detail %}<small>{{ t(row.detail) }}</small>{% endif %}</dd>
+      </div>
+      {% endfor %}
+      {% for key in ('frame', 'subscription') if observations.runtime.get(key) %}
+        {% set item = observations.runtime[key] %}
+        <div><dt>{{ t('health_' ~ key) }}</dt>
+          <dd>{{ t('setup_stale' if observations.outdated else 'health_state_' ~ item.state) }}
+            {% if item.at %}<small>{{ item.at|session_date }}</small>{% endif %}</dd>
+        </div>
+      {% endfor %}
+    </dl>
+    <a href="#advanced">{{ t('technical_details') }}</a> ·
+    <a href="{{ url_for('setup_checks', _anchor='camera-' ~ camera.id) }}">{{ t('diagnostics') }}</a>
+  </details>
+{% endmacro %}
