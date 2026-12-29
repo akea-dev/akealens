@@ -325,7 +325,9 @@ New recorder segments use fragmented MP4 by default or fragmented MOV with origi
 
 ## Recording audio
 
-As an administrator, open **Settings → Advanced → Recording audio**. The default is **Compatible** (MP4 with AAC). Choose **Camera audio** to prefer direct copy where supported. The optional deployment default is `NATIVE_AUDIO=0`. Review the change before applying it. Recorders whose effective preference changes drain and restart, which can briefly interrupt coverage. Check the first finalized recording after a change.
+In camera setup and **Connection**, **Recording quality** selects the stream for buffering and future recordings. Existing clips keep their original quality. Home Assistant uses the recording feed. The separate HD/SD selector belongs to the Akealens WebRTC player. Emergency HLS uses the other profile. When you change the stream on an active camera, confirm the pause for automatic verification. Recording resumes on success. If the check fails, review the connection settings and repeat the connection test. Recording stays paused until the test succeeds.
+
+As an administrator, open **Settings → Advanced → Recording format**. The default is **Compatible** (MP4 with AAC). Choose **Prefer original audio** to prefer direct copy where supported. The optional deployment default is `NATIVE_AUDIO=0`. Review the change before applying it. Recorders whose effective preference changes drain and restart, which can briefly interrupt coverage. Check the first finalized recording after a change.
 
 Under **Cameras → select a camera → Recording**, save the camera's audio choice separately. New cameras and cameras without a stored preference inherit the system setting. Choose an explicit format to keep that camera independent. Upgrades retain existing original-audio selections. The 24/7 switch leaves all audio choices intact. Live audio and talkback keep their own settings.
 

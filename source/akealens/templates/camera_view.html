@@ -67,7 +67,7 @@
       <div><dt>{{ t('Offene Aufnahmen') }}</dt><dd>{{ selected_card.pending_clips }}</dd></div>
     {% endif %}
     <div><dt>{{ t('Video quality') }}</dt><dd>{{ t('High (stream1)' if camera.stream == 'stream1' else 'Low (stream2)') }}</dd></div>
-    <div><dt>{{ t('recording_audio') }} · {{ t('camera_system_default' if 'native_audio' not in camera.recording else 'Kamera') }}</dt>
+    <div><dt>{{ t('preferred_recording_format') }} · {{ t('camera_system_default' if 'native_audio' not in camera.recording else 'Kamera') }}</dt>
       <dd>{{ 'MOV / G.711 A-law' if native else 'MP4 / AAC' }}</dd>
     </div>
   </dl>
@@ -161,7 +161,7 @@
   {% endif %}
   <form method="post" action="{{ url_for('camera_audio', camera_id=camera.id) }}" class="control-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="setting-help-row"><label for="native_audio">{{ t('recording_audio') }}</label>{{ info('camera_audio', t('recording_audio')) }}</div>
+    <div class="setting-help-row"><label for="native_audio">{{ t('setting_native_audio') }}</label>{{ info('camera_audio', t('setting_native_audio')) }}</div>
     <select class="form-control" name="native_audio" id="native_audio">
       <option value="inherit"{% if 'native_audio' not in camera.recording %} selected{% endif %}>{{ t('camera_system_default') }} ({{ 'G.711' if defaults.native_audio else 'AAC' }})</option>
       <option value="0"{% if camera.recording.get('native_audio') == 0 %} selected{% endif %}>{{ t('audio_compatible') }}</option>
@@ -169,7 +169,7 @@
     </select>
     {% if audio %}{{ audio_status(audio) }}{% endif %}
     <small data-audio-change hidden>{{ t('camera_audio_change') }}</small>
-    <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('recording_audio') }}</button>
+    <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('setting_native_audio') }}</button>
   </form>
 </section>
 
