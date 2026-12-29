@@ -23,7 +23,7 @@
     {% endfor %}
   </nav>
   {% if tab in ('tools','logs','recorder') %}{% include 'tools.html' %}{% endif %}
-  <div data-diagnostics-health="{{ url_for('diagnostics_health') }}" {% if tab != 'health' %}hidden{% endif %}>
+  <div data-profile-url="{{ url_for('profile', _anchor='advanced-diagnostics') }}" data-diagnostics-health="{{ url_for('diagnostics_health') }}" {% if tab != 'health' %}hidden{% endif %}>
   {% if tab == 'health' %}
   {% include 'network.html' %}
   <a href="{{ url_for('setup_checks',tab='tools',_anchor='ping_history') }}">{{ t('setting_ping_history') }} · {{ t('Aktiv' if ping_enabled else 'Deaktiviert') }}</a>

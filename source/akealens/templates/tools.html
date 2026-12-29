@@ -1,12 +1,5 @@
 {% from 'setting_help.html' import info, category_card, checkbox, save_actions with context %}
 {% if tab=="tools" %}
-  <form method="post" class="card app-card" id="advanced-diagnostics" action="{{ url_for('advanced_diagnostics') }}" data-enabled="{{ preferences().advanced_diagnostics|default(0)|int }}" data-viewer="{{ current_user().id }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="setting-help-row"><label class="settings-check"><input type="checkbox" name="enabled" value="1"{% if preferences().advanced_diagnostics %} checked{% endif %}> {{ t('advanced_diagnostics') }}</label>
-      {{ info('advanced_diagnostics', t('advanced_diagnostics')) }}
-    </div>
-    <div><button class="btn btn-neutral btn-sm" type="submit">{{ t('Save') }}</button></div>
-  </form>
 {% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}
 <form method="post" action="{{ url_for('diagnostic_options') }}" class="settings-form">
     <script defer src="{{ url_for('static', filename='settings-intent.js') }}"></script>

@@ -156,6 +156,7 @@ class Workflow(unittest.TestCase):
                             if path in ('/settings', '/settings?tab=advanced'):
                                 self.assertEqual(page.locator('#local_keep_days,#disk_min_free_gb,#local_quota_gb').count(), 0)
                                 self.assertFalse(page.locator('.settings-page a[href="/settings/storage"]').count())
+                                self.assertFalse(page.locator('.settings-page a[href^="/profile"]').count())
                             if path.endswith('effective'):
                                 gap, size = page.evaluate('''() => {
                                     const nav = document.querySelector('.settings-shortcuts');
@@ -186,6 +187,9 @@ class Workflow(unittest.TestCase):
                         page.goto(origin + '/settings' + tab + '#' + fragment)
                         page.wait_for_url('**/settings/storage#' + fragment)
                         self.assertTrue(page.locator('#' + fragment).is_visible())
+                    page.goto(origin + '/diagnostics?tab=tools#advanced-diagnostics')
+                    page.wait_for_url('**/profile#advanced-diagnostics')
+                    self.assertTrue(page.locator('#advanced-diagnostics').is_visible())
                     self.assertFalse(errors, errors)
                     page.close()
             finally:

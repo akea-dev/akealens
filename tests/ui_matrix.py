@@ -39,7 +39,7 @@ def inspect(page, origin, role, lang, path, cid):
     if path == '/settings/home-assistant':
         assert page.locator('input[type=checkbox]').count() == (4 if cid else 0)
     if path == '/diagnostics?tab=tools':
-        assert page.locator('#advanced-diagnostics').is_visible()
+        assert page.locator('#advanced-diagnostics').count() == 0
     if path == '/diagnostics':
         assert page.locator('#advanced-diagnostics').count() == 0
         if cid:
