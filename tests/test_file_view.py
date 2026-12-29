@@ -203,6 +203,36 @@ class FileView(unittest.TestCase):
         self.assertFalse(self.a.exists())
         self.assertTrue(self.b.exists())
 
+    def test_shifted_pending_part_blocks_bulk_changes_to_whole_episode(self):
+        episode = 'a'*32
+        fields = dict(episode_version=1, episode_id=episode,
+                      episode_start=datetime.fromisoformat(self.day+'T10:00').timestamp())
+        tail = self.b.with_name(f'Tapo {self.day} event 10-10-00_1001.mp4')
+        tail.write_bytes(b'tail')
+        self.publish(self.a, part=0, final=False, **fields)
+        self.publish(tail, 600, part=1, final=True, **fields)
+        self.send('open')
+        self.send('select', ids='all', value=True)
+        pending = self.work / 'events' / '20241001' / '101000_1000.mp4'
+        pending.parent.mkdir(parents=True)
+        pending.write_bytes(tail.read_bytes())
+        marker = pending.with_name(f'.{pending.name}.{episode}.1.archive')
+        marker.write_bytes(b'1')
+        for action in ('delete', 'purge'):
+            ticket = self.send('prepare', action=action)['ticket']
+            result = self.send('execute', ticket=ticket, action=action, confirm=True, permanent=True)
+            self.assertEqual((result['done'], result['failed']), (0, 2))
+            self.assertTrue(self.a.exists() and tail.exists() and pending.exists())
+            self.assertFalse(self.db._all('SELECT * FROM recording_deletions'))
+
+        pending.unlink()
+        marker.unlink()
+        ticket = self.send('prepare', action='purge')['ticket']
+        self.assertEqual(self.send('execute', ticket=ticket, action='purge',
+                                   confirm=True, permanent=True)['done'], 2)
+        self.assertFalse(self.a.exists() or tail.exists())
+        self.assertTrue(self.b.exists())
+
     def test_episode_scope_and_cancellation(self):
         fields=dict(episode_version=1,episode_id='a'*32,episode_start=datetime.fromisoformat(self.day+'T10:00').timestamp())
         self.publish(self.a,part=0,final=False,**fields)

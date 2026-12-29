@@ -5,6 +5,9 @@ from pathlib import Path
 from typing import Optional
 
 VIDEO_SUFFIXES = ('.mp4', '.mov')
+# Publication and archive mutations must agree on the possible numeric offsets.
+ARCHIVE_NAME_SLOTS = 128
+PENDING_NAME = re.compile(r'(\d{6})(?:_(\d{1,18}))?\.(mp4|mov)')
 
 
 def sidecar_stem(name):

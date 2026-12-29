@@ -36,4 +36,6 @@ The recorder reserves each pending name through archive cleanup. If another epis
 
 Publication checks ownership even for pending RC1 files. If an archive name is occupied, a private `.archive` file beside the pending clip records the chosen offset before copying. Recovery uses that name even if a preceding clip has since been deleted. This keeps a hidden recording under its existing identity. Preserve the complete pending directory, including hidden files. If ownership or the offset is uncertain, or only a NAS receipt remains for the destination, the pending source stays available for review.
 
+After an interruption, Delete and permanent deletion can fail while a pending file could still publish to a selected archive name. This check covers every part of the episode and all 128 possible numeric offsets, even if the sidecar or binding is missing. Allow the archive to finish recovery, refresh the selection and retry. See [issue #106](https://github.com/akea-dev/akealens/issues/106).
+
 Keep the matching stopped snapshot for [rollback](../UPDATE.md#rollback). RC1 cannot read a journal containing `slot`. Preserve newer media and pending work separately. The fix cannot reconstruct footage that RC1 already discarded.

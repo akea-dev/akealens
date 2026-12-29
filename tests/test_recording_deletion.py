@@ -60,6 +60,29 @@ class RecordingDeletion(unittest.TestCase):
         return cl.post(event['action_url'],json={'action':action,'identity':event['identity'],'confirm':True},
                        headers={'X-CSRF-Token':'test'} if csrf else {})
 
+    def test_shifted_pending_source_without_metadata_blocks_hide_and_purge(self):
+        from akealens.recordings import recording_identity
+
+        path = self.a.with_name(f'Tapo {self.day} event 10-00-00_1127.mov')
+        path.write_bytes(b'archive')
+        pending = self.work / 'events' / '20241001' / '100000_1000.mov'
+        pending.parent.mkdir(parents=True)
+        pending.write_bytes(b'archive')
+        event = dict(action_url=f'/api/recordings/{self.cid}/{self.day}/{path.name}',
+                     identity=recording_identity(path))
+        for client, action in ((self.u_client, 'delete'), (self.a_client, 'purge')):
+            self.assertEqual(self.action(client, event, action).status_code, 409)
+            self.assertEqual(pending.read_bytes(), path.read_bytes())
+            self.assertFalse(self.db._all('SELECT * FROM recording_deletions'))
+
+        # An offset of 128, a different clock or another format cannot republish this file.
+        for name in ('100000_999.mov', '100001_1127.mov', '100000_1127.mp4'):
+            pending.with_name(name).write_bytes(b'other')
+        pending.unlink()
+        self.assertEqual(self.action(self.a_client, event, 'purge').status_code, 200)
+        self.assertFalse(path.exists())
+        self.assertEqual(len(list(pending.parent.iterdir())), 3)
+
     def test_restored_episode_requires_a_matching_current_index_entry(self):
         from timeline_index import connect_index, store_duration, current_key
         from recording_validation import Media, media_identity

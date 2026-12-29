@@ -22,7 +22,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 
 
-from akealens_storage.base import StorageError, VIDEO_SUFFIXES
+from akealens_storage.base import ARCHIVE_NAME_SLOTS, PENDING_NAME, StorageError, VIDEO_SUFFIXES
 from recorder import finalization
 from recorder.journal import Event, event_id, restore, saved_id, snapshot
 from recorder.notifications import check_declarations, notification_items
@@ -1594,7 +1594,7 @@ def archive_offset(marker):
         return 0
     if stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 3:
         raw = marker.read_bytes()
-        if raw.isdigit() and 1 <= int(raw) < 128:
+        if raw.isdigit() and 1 <= int(raw) < ARCHIVE_NAME_SLOTS:
             # The previous attempt may have failed to sync the marker rename.
             sync_dir(marker.parent)
             return int(raw)
@@ -1611,7 +1611,7 @@ def archive_destination(folder, title, clip, metadata):
     # Identical pre-roll bytes can belong to different episodes. Never
     # conflate them, even on hard links. Check the sidecar before the bytes.
     prefix, _, stamp = title.rpartition('_')
-    for offset in range(reserved, 128):
+    for offset in range(reserved, ARCHIVE_NAME_SLOTS):
         if offset:
             if not stamp.isdigit() or int(stamp) + offset >= 10**18:
                 raise ArchiveConflict("Existing archive differs; pending source retained")
@@ -1661,7 +1661,7 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
             if not path.is_file():
                 retries.pop(path)
     for clip in pending_recordings(ctx) if clips is None else clips:
-        if not re.fullmatch(r"\d{6}(?:_\d{1,18})?\.(?:mp4|mov)", clip.name) or clip.is_symlink() or not clip.is_file():
+        if not PENDING_NAME.fullmatch(clip.name) or clip.is_symlink() or not clip.is_file():
             continue
         id_ = recording_id(clip.name)
         if activity is not None and activity.awaiting_ack(id_):
