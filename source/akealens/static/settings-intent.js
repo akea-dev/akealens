@@ -31,7 +31,6 @@ for (const form of document.querySelectorAll('.settings-form')) {
       const continuous = f.motion_events.value === 'Continuous';
       hide(['motion_pre_seconds', 'motion_post_seconds'], continuous);
     }
-    if (f.ram_buffer_enabled) hide(['ram_buffer_mib'], !f.ram_buffer_enabled.checked);
     if (f.turn_enabled) hide(['turn_ttl_seconds', 'turn_tls_enabled'], !f.turn_enabled.checked);
     if (f.go2rtc_enabled) hide(['go2rtc_lan_ip'], !f.go2rtc_enabled.checked);
     if (f.daily_export_enabled) hide(['max_export_hours', 'daily_export_retention_minutes'],

@@ -334,6 +334,10 @@ def _check_settings(settings, root, vault):
     if (root / APP).exists():
         raw = json.loads((root / APP).read_bytes())
         _require(raw["version"] == 1)
+        # Work only on the private staging copy after validating its manifest.
+        if "ram_buffer_mib" in raw["values"]:
+            del raw["values"]["ram_buffer_mib"]
+            (root / APP).write_bytes(_json(raw))
         values = {k: validate(BY_KEY[k], v) for k, v in raw["values"].items()}
         settings._effective(settings.defaults, values)
     if (root / SCHEDULE).exists():

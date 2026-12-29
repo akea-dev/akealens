@@ -73,6 +73,20 @@ class BackupTests(TestCase):
         restore.commit_startup(raw)
         self.dst = RuntimeSettings(installation_keys(raw), {})
 
+    def test_legacy_ram_limit_removed_from_backup_without_changing_live_preferences(self):
+        import json
+        self.src.save({"motion_pre_seconds": 17, "ram_buffer_enabled": False})
+        settings = json.loads(self.src.path.read_text())
+        settings["values"]["ram_buffer_mib"] = 400
+        self.src.path.write_text(json.dumps(settings))
+        self.make_backup("lab")
+        self.validate("lab")
+        self.restore()
+        self.assertFalse(self.dst.ram_buffer_enabled)
+        self.assertEqual(self.dst.motion_pre_seconds, 17)
+        self.assertNotIn("ram_buffer_mib", self.dst.path.read_text())
+        self.assertIn("ram_buffer_mib", self.src.path.read_text())
+
     def test_encrypted_fresh_host_and_settings(self):
         self.src.save({"motion_pre_seconds": 17})
         before = self.make_backup("x")

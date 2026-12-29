@@ -481,6 +481,7 @@ html:has(.app-drawer[open]){overflow:hidden}
 .app-main{padding-top:6px;padding-bottom:12px}.app-footer{padding:10px 0;font-size:11px;margin-top:auto}
 body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .app-footer .container{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.footer-buffer{min-height:1em;max-width:100%;overflow-wrap:anywhere}
 .nvr-compact .nvr-layout{grid-template-columns:minmax(0,1fr) 280px;gap:10px}
 .nvr-compact .card{padding:9px;margin-bottom:10px;border-radius:10px}
 .nvr-compact .nvr-camera-bar{display:flex;align-items:center;gap:6px 10px;margin:0 0 6px;min-width:0;flex-wrap:wrap}

@@ -27,7 +27,7 @@ for n in [5, 32, 300]:
         ctx = CameraContext(name='bench', host='localhost', data_dir=Path(tmp),
                             pre=10, post=45, segment=10)
         ctx.ensure_dirs()
-        budget = MemoryBudget(SimpleNamespace(ram_buffer_mib=32), path=Path(tmp) / 'ram')
+        budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=True), path=Path(tmp) / 'ram')
         spool = SegmentSpool(ctx, budget)
         ctx = dataclasses.replace(ctx, segment_spool=spool)
         for i in range(n):

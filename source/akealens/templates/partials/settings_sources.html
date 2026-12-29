@@ -15,7 +15,6 @@
       (field.key in startup and startup[field.key] != values[field.key])) %}
     {% set key=field.key %}
     {% set inactive = (key in ('motion_pre_seconds','motion_post_seconds') and values.motion_events=='Continuous')
-       or (key=='ram_buffer_mib' and not values.ram_buffer_enabled)
        or (key in ('max_export_hours','daily_export_retention_minutes') and not values.daily_export_enabled)
        or (key in ('turn_ttl_seconds','turn_tls_enabled') and
            (not values.turn_enabled or relay.status in ('integration_webrtc_off','turn_status_missing'))) %}

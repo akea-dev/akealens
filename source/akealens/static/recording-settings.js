@@ -60,17 +60,6 @@
 })();
 
 (() => {
-  const enabled = document.getElementById('ram_buffer_enabled');
-  const size = document.getElementById('ram_buffer_mib');
-  if (!enabled || !size) return;
-  function update() {
-    size.disabled = !enabled.checked;
-  }
-  enabled.addEventListener('change', update);
-  update();
-})();
-
-(() => {
   const segment=document.getElementById('buffer_segment_seconds');
   const clip=document.getElementById('max_clip_seconds');
   if(!segment || !clip)return;

@@ -93,10 +93,11 @@
     {% endif %}
     {% if health.buffer %}
       {% set buffer = health.buffer %}
-      <p>{{ t('capacity_buffer_configured') }} {{ (buffer.configured / 1048576)|int }} MiB · {{ t('capacity_buffer') }} {{ (buffer.used / 1048576)|round(1) }} / {{ (buffer.effective / 1048576)|round(1) }} MiB</p>
-      <p>{{ t('capacity_buffer_reason_' ~ buffer.reason) }}
-        {% if buffer.mount_capacity %} · tmpfs {{ (buffer.mount_free / 1048576)|round(1) }} / {{ (buffer.mount_capacity / 1048576)|round(1) }} MiB{% endif %}
+      <p>{{ t('capacity_buffer') }} {{ (buffer.used / 1048576)|round(1) }} MiB · {{ t('capacity_buffer_mode_' ~ buffer.mode) }}
+        {% if buffer.reason %} · {{ t('capacity_buffer_reason_' ~ buffer.reason) }}{% endif %}
+        {% if buffer.memory %} · {{ t('health_scope_' ~ buffer.memory.scope) }} {{ buffer.memory.percent|round(2) }}%{% endif %}
       </p>
+      <p>{{ t('buffer_spill') }} {{ (buffer.spill_bytes / 1048576)|round(2) }} MiB · {{ t('buffer_transitions') }} {{ buffer.transitions }}</p>
       <p>{{ t('capacity_buffer_backlog') }} {{ buffer.cameras.values()|sum(attribute='pending') }} · {{ t('capacity_buffer_failures') }} {{ buffer.cameras.values()|sum(attribute='failures') }} · {{ t('capacity_buffer_fallbacks') }} {{ buffer.fallbacks }}</p>
       <ul class="check-list">
       {% for id, spool in buffer.cameras.items() %}

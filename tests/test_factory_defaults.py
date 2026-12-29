@@ -29,7 +29,6 @@ EXPECTED = dict(
     buffer_segment_seconds=6,
     max_clip_seconds=120,
     ram_buffer_enabled=True,
-    ram_buffer_mib=250,
     hls_max_cameras=8,
     hls_profile='HD',
     live_video_copy=True,

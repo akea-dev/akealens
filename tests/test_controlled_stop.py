@@ -43,7 +43,7 @@ class ControlledStop(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.settings = RuntimeSettings(SimpleNamespace(data_dir=self.root,local_root=str(self.root)), {})
         self.memory = MemoryBudget(self.settings, self.root/'ram', lambda _:True,
-                                   memory=lambda:(2**30,2**30))
+                                   constraints=lambda: [('linux', 2**31, 2**30)])
         self.enterContext(patch('akealens_recorder.record_loop',producer))
         self.supervisor = Supervisor(Mock(), None, self.settings, worker_factory=Mock())
 

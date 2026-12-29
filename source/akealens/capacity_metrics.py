@@ -9,7 +9,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, build_opener
 
-from recording_buffer import MIB, benchmark_headroom, memory_constraints
+from recording_buffer import MIB, memory_constraints
 
 
 PROC = Path('/proc')
@@ -334,7 +334,6 @@ class Metrics:
                     io_pressure=sensors.get('io_pressure', {}).get('value'),
                     memory_pressure=sensors.get('memory_pressure', {}).get('value'),
                     scopes={key: row['scope'] for key, row in sensors.items()},
-                    memory_reserve_breached=bool(memory and benchmark_headroom(memory)[0] < 0),
                     free_memory_mib=min((free // MIB for _, _, free in memory), default=None),
                     free_memory_pct=min((round(100 * free / total, 1) for _, total, free in memory
                                          if total > 0), default=None),
@@ -391,7 +390,7 @@ def below(value, threshold):
 
 def emergency(sample, reserve_mib, cpu_thresholds=CPU_THRESHOLDS):
     reasons = []
-    if sample.get('memory_reserve_breached') or below(sample['free_memory_mib'], 160) or above(sample['memory_pressure'], 5):
+    if above(sample['memory_pressure'], 5):
         reasons.append('memory')
     if any(row['free_mib'] < reserve_mib for row in sample['disks'].values()):
         reasons.append('storage_space')
@@ -428,7 +427,7 @@ def bottlenecks(metrics, steady_samples):
         reasons.append('cpu')
     if high('cpu_throttle', 'mean', 3):
         reasons.append('cpu_throttle')
-    if below(metrics['free_memory_pct'], 20) or high('memory_pressure', 'p95', 2):
+    if high('memory_pressure', 'p95', 2):
         reasons.append('memory')
     if high('temperature', 'p95', 78) or metrics['thermal_throttle']:
         reasons.append('temperature')
@@ -442,7 +441,7 @@ def warnings(metrics):
 
 
 def recovery_healthy(sample, baseline, reserve_mib):
-    if sample['free_memory_mib'] is None or emergency(sample, reserve_mib):
+    if emergency(sample, reserve_mib):
         return False
     if any(sample[key] is None and baseline.get(key) for key in ('temperature', 'web_ms', 'cpu_throttle')):
         return False

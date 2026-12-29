@@ -210,8 +210,8 @@ class Workflow(unittest.TestCase):
         supervisor = Mock(local_state={})
         supervisor.configuration_state.return_value = None
         self.state['supervisor'] = supervisor
-        for reason in ('mount_unavailable', 'memory_pressure'):
-            supervisor.buffer_budget.snapshot.return_value = dict(effective=0, reason=reason, fallbacks=3)
+        for reason in ('allocation_failed', 'memory_pressure'):
+            supervisor.buffer_budget.snapshot.return_value = dict(used=0, reason=reason, fallbacks=3)
             page = self.admin.get('/settings?tab=advanced')
             self.assertIn(CATALOGS['en']['capacity_buffer_reason_' + reason], page.text)
         self.state['probe'].assert_not_called()
@@ -228,7 +228,7 @@ class Workflow(unittest.TestCase):
         origin = f'http://127.0.0.1:{server.server_port}'
         self.settings.save(dict(motion_events='Continuous', motion_pre_seconds=0, daily_export_enabled=False,
                                 max_export_hours=7, daily_export_retention_minutes=90, turn_ttl_seconds=900,
-                                ram_buffer_enabled=False, ram_buffer_mib=300))
+                                ram_buffer_enabled=False))
         self.db.save_recording_options(self.cid, dict(motion_events='IsPeople', native_audio=1))
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'), args=['--no-sandbox'])
@@ -326,13 +326,10 @@ class Workflow(unittest.TestCase):
                                 clip.fill('126')
                                 self.assertTrue(page.locator('#clip-count').is_hidden())
                                 ram = page.locator('#ram_buffer_enabled')
-                                self.assertTrue(page.locator('#ram_buffer_mib').is_disabled())
                                 if width == 320:
                                     ram.tap()
                                 else:
                                     ram.press('Space')
-                                self.assertEqual(page.input_value('#ram_buffer_mib'), '300')
-                                self.assertTrue(page.locator('#ram_buffer_mib').is_enabled())
                     for fragment, target in (
                             ('turn_enabled', '?tab=remote#settings_category_remote'),
                             ('settings_category_remote', '?tab=remote#settings_category_remote'),

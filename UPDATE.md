@@ -53,7 +53,7 @@ Keep your own Compose configuration and keys. When adopting the new example set 
 
 New installations keep 30 days and reserve 2 GiB. An installation can already have unlimited retention and a 1 GiB reserve. Check saved overrides before resetting settings. A pending retention initialization recorded in schema 20 is still honored. Explicit saved settings and environment overrides are retained. An older clip interval that only works with the old implicit 10-second segment keeps that segment. Existing SMB destinations continue to require encryption until explicitly changed.
 
-With no saved or environment preference the new baseline applies, including HD HLS and a shared RAM ceiling of 250 MiB. Recording Integrity and recorder diagnostics are opt-in. Check Diagnostics after upgrading if you relied on previously implicit monitoring. Basic health and camera ping monitoring remain available.
+With no saved or environment preference the new baseline applies, including HD HLS and automatic RAM buffering. Recording Integrity and recorder diagnostics are opt-in. Check Diagnostics after upgrading if you relied on previously implicit monitoring. Basic health and camera ping monitoring remain available.
 
 ## Camera monitoring on upgrade
 
@@ -77,7 +77,7 @@ Keep the data and archive mounts, ownership, credentials and camera paths unchan
 
 ## Recording buffer in this update
 
-The shipped Compose example uses `/run/akealens-recording:mode=0700` and the production buffer has a shared 250 MiB default. Existing explicit tmpfs sizes remain supported. To adopt the adaptive mount, inspect `docker compose config` and `docker compose exec akealens df -h /run/akealens-recording`. Remove only the recording mount's `size=` option in your deployment, then run `docker compose up -d --no-deps --force-recreate akealens`. This optional recreation briefly interrupts recording and clears volatile pre-roll. A restart alone leaves the mount unchanged. Deployments without the mount continue using persistent disk buffering.
+For 1.1 development builds the recorder and capacity tests share [automatic RAM buffering](docs/INSTALLATION.md#recording-buffer-and-recovery). Existing tmpfs limits, including 512 MiB, can stay in place. No Compose edit is required. Older `RAM_BUFFER_MIB` and saved size values are ignored. Saving settings or creating or staging a backup drops the retired size. An explicit RAM-off setting and unrelated preferences remain in effect. Earlier capacity results are stale. Run Quick or Full again. Before rollback keep the pre-upgrade settings with the stopped snapshot if the earlier version needs the old size.
 
 Wait for an active motion event to finish before a planned update when possible. Completed protected segments are synced to the data mount. Container recreation clears volatile pre-roll. Existing camera settings and recordings require no migration for the buffer or capacity test.
 

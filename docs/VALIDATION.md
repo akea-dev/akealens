@@ -240,7 +240,7 @@ The earlier field setup demonstrated mobile mTLS, login and WebRTC. The single-D
 
 ### Continuous diagnostics
 
-Automated coverage exercises bounded cgroup memory calculations, shared tmpfs limits, unavailable optional telemetry, passive camera health and persistent transitions. Recording integrity uses actual FFmpeg-generated video to check internal gaps, unrelated-camera footage, and recovery after late footage. Browser fixtures exercise mobile and desktop layouts and the supported translations. Check each camera and firmware combination, external WAN talkback, SD-card performance and host sensor permissions on the target installation.
+Automated coverage exercises Linux and cgroup memory admission, anonymous overflow, unavailable optional telemetry, passive camera health and persistent transitions. Recording integrity uses actual FFmpeg-generated video to check internal gaps, unrelated-camera footage, and recovery after late footage. Browser fixtures exercise mobile and desktop layouts and the supported translations. Check each camera and firmware combination, external WAN talkback, SD-card performance and host sensor permissions on the target installation.
 
 Fragmented MP4 coverage tests exercise the recorder’s production stream-copy and muxer settings with deterministic file input. They compare video timing with FFprobe, exercise truncated fragments, and trace RAM and disk segments through archive validation and index reconciliation. For deployment verification, trigger motion on each camera and wait for archiving and integrity reconciliation. Confirm the new clip has segment timing and that an episode with complete footage is marked Covered. Existing clips without source timing can remain Unknown.
 
@@ -684,3 +684,20 @@ intervals and gaps separately. A passing process alone cannot certify continuity
 A media request close to a diagnostic observation may be a download or
 prefetch. Neither its timing nor the separate browser fixture proves playback
 caused an anomaly.
+
+## Dynamic recording buffer checks
+
+Use an isolated Linux Docker host with enough free memory and disk. Build the image as described in CONTRIBUTING.md. These commands use private disposable volumes, no external network and no camera credentials.
+
+```sh
+PYTHONPATH=source:tests python -m unittest test_adaptive_memory test_recording_buffer test_capacity
+for check in growth quick full; do
+    docker run --init --rm -i --network none --cap-drop ALL --memory 2g --memory-swap 2g \
+      -v /data --tmpfs /tmp:size=32m,mode=1777 --tmpfs /run/akealens-recording:size=512m,mode=0700 \
+      akealens:smoke python -Bu - "$check" < tests/image/adaptive_memory.py || exit 1
+done
+```
+
+Growth verifies each byte of 528 MiB of simultaneous synthetic data alongside 10 MiB of live-path data with a legacy 400 MiB value. Check that both pools release all pages and temporary disk bytes stay zero. The Quick and Full runs use the bundled H.264 fixture, real RTSP workers, native audio, integrity checks, rotation, publication, playback, export and drain. Only the memory readings are controlled. Both tests use a five-stream ceiling so the initial four-stream stage can advance. The regular Quick ceiling is four. A sustained 95.1% must allow a pass and progression. Then exercise 94.9%, 95%, higher pressure and recovery. Never create real host memory exhaustion to reproduce the threshold.
+
+For a matched Pi 4 comparison keep the same two active cameras and measure 4, 6 and 8 additional streams independently after a 30 s baseline. Use the Full 1440p H.264 fixture at 20 fps and 4 Mbit/s, all motion, 10 s pre-roll, 45 s post-roll, 10 s segments, 300 s rotation, G.711 MOV, and integrity monitoring. Keep the publication limit at 35 s. Report failed attempts alongside passes. Record host CPU, I/O wait, persistence, fallback bytes, archive delay, pending work and fresh live segments. A selected stage alone cannot establish sustained capacity.

@@ -188,7 +188,7 @@ class SystemHealth:
                              (not queue_size or recent(now, index_at, 180)) else missing, index_at),
             'storage': check(storage_state, now),
             'buffer': check('unverified' if buffer is None else
-                            {'disabled': 'disabled', 'mount_unavailable': 'degraded'}.get(buffer['reason'], 'healthy'), now),
+                            {'disabled': 'disabled', None: 'healthy'}.get(buffer['reason'], 'degraded'), now),
         }
         if integrity := self.state.get('integrity'):
             checks['integrity'] = check(*integrity.health())
