@@ -595,10 +595,12 @@ PYTHONPATH=tests python -m unittest test_file_view test_recording_deletion
 timeout 160 python tests/rtsp/pair.py
 ```
 
-The paired exercise starts two local RTSP cameras, induces SQLite contention,
+The paired exercise enables integrity monitoring on a disposable database,
+starts two local RTSP cameras, induces SQLite contention,
 saturates the optional observation queues, forces RAM fallback and runs a
 separate growing-episode Chromium fixture at 1× and 8× during rotation.
-It checks durable stop, decode and receipt count. Inspect printed segment
+It checks a pending retry while locked, exactly one start and one stop
+receipt per camera after recovery, durable stop and decode. Inspect printed segment
 intervals and gaps separately. A passing process alone cannot certify continuity.
 A media request close to a diagnostic observation may be a download or
 prefetch. Neither its timing nor the separate browser fixture proves playback
