@@ -15,7 +15,7 @@ from test_admin_overview import AdminOverview, CATALOGS, LANGUAGES
 SIZES = ((320, 680), (844, 390), (768, 1024), (1280, 800))
 ADMIN = ('/cameras', '/cameras/new', '/admin/credentials', '/settings/roles',
          '/diagnostics', '/diagnostics?tab=tools', '/admin/backup',
-         '/settings/home-assistant', '/settings/federation', '/settings', '/settings/storage')
+         '/settings/integrations', '/settings/home-assistant', '/settings/federation', '/settings', '/settings/storage')
 COMMON = ('/', '/?view=list', '/profile')
 
 

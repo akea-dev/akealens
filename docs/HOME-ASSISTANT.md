@@ -8,7 +8,7 @@ A manually disabled camera is unavailable for live sessions, controls and record
 
 ## Connect an installation
 
-1. In Akealens, sign in as an administrator and open **Settings → Home Assistant**. Select **Monitor** for each local camera you wish to share. Grant **Control**, **Media** and **PTZ** independently where needed. Create the token and copy it now. It is displayed only once.
+1. In Akealens, sign in as an administrator and open **Settings → Integrations → Home Assistant**. Existing links to `/settings/home-assistant` still work. Select **Monitor** to share a local camera and reveal the optional **Control**, **Media** and **PTZ** permissions for that camera. Create the token and copy it now. It is displayed only once.
 2. From the matching Akealens release, copy the entire [`custom_components/akealens`](../custom_components/akealens) directory into the Home Assistant configuration directory. The resulting file should be `/config/custom_components/akealens/manifest.json` on a standard container installation. Restart Home Assistant after installing or updating these files.
 3. In Home Assistant go to **Settings → Devices & services → Add integration → Akealens**. Enter the server's base URL, such as `https://nvr.example.net`, and the dedicated token. Use the actual destination URL. Requests do not follow redirects.
 4. Home Assistant creates the recorder device and discovers all authorized cameras. Changes to camera grants appear on later polls. Repeat with another base URL and token for each independent Akealens site. Federation cameras are not re-exported.
@@ -17,7 +17,11 @@ Use HTTPS with a certificate trusted by the Home Assistant host. Plain HTTP send
 
 Akealens stores a digest of one active integration token per installation. Home Assistant stores the actual bearer token in its config entry. Protect its configuration and backups. Never put the token in a dashboard, URL, notification, automation or debug report. Treat Home Assistant and anyone with access to its devices, playback and automations as trusted within the granted scopes. The grant represents Home Assistant as a whole. It does not map individual Home Assistant users to Akealens accounts.
 
-To replace a lost or disclosed token, rotate it in Akealens and use **Reconfigure** or the authentication repair in Home Assistant. Revocation takes effect at the server. A change to the owning administrator's authentication version also invalidates the grant. After an Akealens restore, create a new grant and add the restored server again if its identity changed.
+To change permissions, review the before and after values for each shared camera. Clearing **Monitor** revokes every permission for that camera. Use **Revoke access** to stop sharing all cameras and invalidate the token. Cancelling the review leaves the old permissions and token in place. If another administrator saved changes in the meantime, check the updated form and review again. The integration never deletes recordings.
+
+Saving as another administrator transfers ownership and replaces the token, even with unchanged permissions. To replace a lost or disclosed token as the current owner, select **Replace token**. After either change, use **Reconfigure** or the authentication repair in Home Assistant. Revocation applies on the server. Disabling the owner, removing administrator access or changing the owner's authentication version invalidates the grant. After an Akealens restore, create a new grant and add the restored server again if its identity changed.
+
+The integrations page shows the last successful status request since restart or token replacement. Akealens waits for normal Home Assistant requests and keeps the time in memory. After 30 seconds without a request, check connectivity, the Home Assistant integration and credentials. A recent request alone cannot establish video or audio availability.
 
 ## What each permission provides
 
@@ -27,6 +31,8 @@ To replace a lost or disclosed token, rotate it in Akealens and use **Reconfigur
 | Control | Recording trigger button, `akealens.trigger_recording` with an optional label and a recording mode selector for motion or continuous recording. The site-wide continuous policy takes precedence. |
 | Media | Camera entity, snapshots, live video with audio, recording events, `akealens.find_recording` and **Media → Akealens → camera → day → recording**. |
 | PTZ | Pan left, pan right, tilt up and tilt down buttons for cameras with supported movement controls. Each press requests one bounded movement with a server-side stop. |
+
+**Recording mode limitation** ([#96](https://github.com/akea-dev/akealens/issues/96)). Home Assistant reports both motion and person-only policies as motion. Writing that value back can enable all motion and replace an inherited rule. Avoid automations that write the reported mode back to the camera until the maintenance fix is available.
 
 Use `button.press` to move the camera from a dashboard or automation. For example, target `button.gate_pan_left`. Grant PTZ only for supported cameras. The camera and the account configured in Akealens must support movement. Recording control alone does not allow movement. Home Assistant read-only users cannot press the buttons.
 

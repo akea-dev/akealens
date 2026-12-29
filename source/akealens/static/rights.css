@@ -4,6 +4,7 @@
 .role-page .manage-confirm { display:block; max-width:28rem; margin:1rem 0 }
 .rights { margin:1rem 0; overflow-wrap:anywhere }
 .rights-row { display:grid; grid-template-columns:minmax(0,1.6fr) repeat(5,minmax(0,1fr)); gap:.3rem; padding:.4rem; border-bottom:1px solid var(--line) }
+.rights-preview { grid-column:1/-1; overflow-wrap:anywhere; color:var(--muted) }
 .rights-head { background:var(--nvr-soft); font-weight:600; border-radius:8px }
 .rights .rights-site { padding:.4rem; font-weight:700; margin-top:.4rem }
 .rights .rights-missing { opacity:.6; text-decoration:line-through; cursor:default }
