@@ -125,6 +125,15 @@ class DamagedRecovery(unittest.TestCase):
             self.assertTrue(all(path.is_file() for path in self.files))
             self.assertEqual(self.journal.read_text(), 'bad')
 
+    def test_oversized_snapshot_is_left_in_place_for_manual_recovery(self):
+        with self.journal.open('ab') as stream:
+            stream.truncate(4 * 1024**2 + 1)
+        with self.assertRaises(OSError):
+            self.replay()
+        self.assertEqual(self.journal.stat().st_size, 4 * 1024**2 + 1)
+        self.assertTrue(all(path.is_file() for path in self.files))
+        self.assertEqual(quarantine_usage(self.ctx.data_dir), (0, 0))
+
     def test_unqualified_rename_cannot_be_published_after_a_restart(self):
         self.assertTrue(motion.save_clip(self.ctx, self.event))
         self.saved['unqualified'] = [BASE]

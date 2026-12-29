@@ -5,6 +5,7 @@ import tempfile
 
 from akealens.quarantine import LOCK, preserve_recovery
 from durable_files import sync_dir
+from recorder.native import layout
 from recording_validation import validated_media, verification_key
 from timeline_metadata import metadata_path, read_metadata
 
@@ -31,8 +32,10 @@ def same_content(parts, target, metadata):
     media = validated_media(target, metadata)
     if not media.cacheable:
         raise OSError('Recording recovery validation unavailable')
-    if not media.seconds:
+    if not media.seconds or not media.signature:
         return False
+    if target.suffix == '.mov' and metadata.get('native_content') != list(layout(target)[1:]):
+        return False  # The archive worker also requires a consistent native receipt.
     # Restrict manifest entries to the recorder's closed segment basenames.
     # File names come from disk_segments and remain relative to this buffer.
     with tempfile.NamedTemporaryFile(dir=parts[0].parent, mode='w') as manifest:

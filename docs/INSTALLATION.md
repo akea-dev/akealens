@@ -232,7 +232,8 @@ Keep a separate backup. The recovery limit per camera is 32 sets, 4,096 files
 per set and 2 GiB of logical payload in total. If that limit, a filesystem
 failure or low space prevents protection, the controller reports an error
 and retries without clearing the journal or pruning its sources. Check free
-space promptly. Preserve the stopped recording tree and matching keys before
+space promptly. A journal larger than the 4 MiB inspection limit also stays
+in place for manual review. Preserve the stopped recording tree and matching keys before
 reviewing or moving evidence. Configured quarantine retention applies to
 completed sets. Never place unverified files directly in the archive.
 

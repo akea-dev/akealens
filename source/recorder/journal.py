@@ -55,7 +55,9 @@ def read_journal(path):
         return result
 
     if path.is_symlink() or path.stat().st_size > 4 * 1024 ** 2:
-        raise ValueError('unsafe or oversized recording journal')
+        # Apply the supervisor's inspection bound. Size alone is not evidence
+        # of corruption. Leave this journal and its sources entirely in place.
+        raise OSError('Unsafe or oversized recording journal. Inspect the stopped camera data')
     return json.loads(path.read_bytes(), object_pairs_hook=unique)
 
 
