@@ -73,6 +73,107 @@ class Profiles(unittest.TestCase):
     def status(self, cid):
         return self.db.camera_by_id(cid)
 
+    def test_continuous_estimate_keeps_other_cameras_and_nas_separate(self):
+        from types import SimpleNamespace
+        a = self.add(1, camera_user='local', camera_password='test-only', save_local_default=1)
+        b = self.add(2)
+        for cid in (a, b):
+            self.db.set_camera_status(cid, enabled=1)
+        self.state['settings'].save(dict(motion_events='Continuous'))
+        state = dict(self.state, nas=SimpleNamespace(active=True))
+        with patch('akealens.impact.sample_rate', side_effect=lambda _,c: 125000 if c['id'] == a else None):
+            result = continuous_forecast(state, self.status(a))
+            self.assertTrue(result['historical'])
+            self.assertTrue(result['network'])
+            self.assertAlmostEqual(result['camera_daily'], 125000 * 86400 / 1024**3)
+            self.assertAlmostEqual(result['daily'], result['camera_daily'] + result['fallback_daily'])
+            self.assertEqual(result['assumed'], 1)
+            self.assertEqual(result['names'], ['Test 1', 'Test 2'])
+            self.assertFalse(continuous_forecast(state, self.status(b))['historical'])
+        self.probe.assert_not_called()
+
+    def test_profile_discovery_is_manual_read_only_and_inconclusive_on_error(self):
+        cid = self.add(1, camera_user='local', camera_password='test-only', ptz_inverted=1)
+        path = f'/cameras/{cid}'
+        endpoint = path + '/check-ptz'
+        self.db.save_camera_check(self.status(cid), None, 'stream', True, {'onvif': True})
+        caps = ('<Envelope><GetCapabilitiesResponse><Capabilities><Device/>'
+                '<Media><XAddr>http://other.invalid/media</XAddr></Media>{}'
+                '</Capabilities></GetCapabilitiesResponse></Envelope>')
+        profiles = '<Envelope><GetProfilesResponse><Profiles token="a">{}</Profiles></GetProfilesResponse></Envelope>'
+        ptz = '<PTZ><XAddr>http://other.invalid/ptz</XAddr></PTZ>'
+        config = '<PTZConfiguration/>'
+        with patch('akealens.ptz.soap') as soap:
+            self.assertIn('name="ptz_inverted"', self.admin.get(path).text)
+            self.assertEqual(self.user.post(endpoint, data=dict(csrf_token='test')).status_code, 403)
+            self.assertEqual(self.admin.post(endpoint).status_code, 400)
+            soap.assert_not_called()
+            for service, profile, expected in [(ptz, config, True), ('', '', False), ('', config, None),
+                                                (ptz, '', None), ('', '', False)]:
+                soap.reset_mock()
+                soap.side_effect = [caps.format(service), profiles.format(profile)]
+                self.assertEqual(self.post(endpoint).status_code, 303)
+                self.assertEqual(soap.call_count, 2)
+                self.assertTrue(all(call.args[1].startswith('http://192.0.2.1:2020/') and
+                                    call.args[2].startswith(('<GetCapabilities', '<GetProfiles'))
+                                    for call in soap.call_args_list))
+                check = self.db.camera_checks(self.status(cid), None)['ptz']
+                self.assertIs(check['data']['supported'], expected)
+                self.assertEqual('name="ptz_inverted"' in self.admin.get(path).text, expected is not False)
+                self.assertTrue(self.status(cid)['ptz_inverted'])
+            self.db._run("UPDATE camera_checks SET tested_at=0 WHERE kind='ptz'")
+            self.assertIn('name="ptz_inverted"', self.admin.get(path).text)
+            soap.side_effect = TimeoutError('private')
+            self.assertEqual(self.post(endpoint).status_code, 303)
+            self.assertIn('name="ptz_inverted"', self.admin.get(path).text)
+            self.db.deactivate(cid)
+            soap.reset_mock()
+            self.assertEqual(self.post(endpoint).status_code, 409)
+            self.assertNotIn('check-ptz', self.admin.get(path).text)
+            soap.assert_not_called()
+        self.probe.assert_not_called()
+
+    def test_camera_evidence_uses_effective_grants_rules_and_freshness(self):
+        import time
+        from akealens.camera_evidence import access_counts
+        cid = self.add(1, camera_user='local', camera_password='test-only')
+        self.db.save_preferences(self.owner, language='en')
+        self.db.set_camera_status(cid, enabled=1)
+        role, _, _ = self.db.save_role(None, 'Gate', {'local.1':['live']})
+        uid = self.db.add_user('local', 'gate', 'Gate', role)
+        self.db.add_user('local', 'spare', 'Spare', role)
+        self.db._run('UPDATE users SET active=0 WHERE id=?', (uid,))
+        counts = access_counts(self.db, cid)
+        self.assertEqual(counts['total'], 3)
+        self.assertEqual({key:n for key, _, n in counts['actions']},
+                         dict(live=3, archive=2, ptz=2, talk=2, export=2, delete=2, purge=1))
+        self.db.save_role(role, 'Gate', {})
+        self.assertEqual(access_counts(self.db, cid)['total'], 2)
+        self.state['settings'].save(dict(motion_events='IsPeople'))
+        camera = self.status(cid)
+        self.db.save_camera_check(camera, None, 'stream', False, {'onvif': True, 'rtsp': False})
+        self.db.save_camera_check(camera, None, 'camera', True, {'person':{'enabled':False, 'sensitivity':None},
+                                                               'info':{'model':'Synthetic', 'firmware':'Example'}})
+        self.state['health'].current.update(at=time.time(), cameras={cid:dict(
+            notification=dict(state='unverified', at=None), archive=dict(state='healthy', at=time.time()))})
+        page = lambda: self.admin.get(f'/cameras/{cid}').text.split('<main',1)[-1]
+        self.assertIn('data-check="rtsp" data-state="failed"', page())
+        self.assertIn('data-check="onvif" data-state="ok"', page())
+        self.assertIn('data-observation="notification"', page())
+        self.assertIn('data-detection-conflict', page())
+        self.assertIn('Synthetic', page())
+        self.state['settings'].save(dict(motion_events='Continuous'))
+        self.assertNotIn('data-detection-conflict', page())
+        self.state['settings'].save(dict(motion_events='IsMotion'))
+        self.assertNotIn('data-detection-conflict', page())
+        self.db.save_recording_options(cid, {'motion_events':'IsPeople'})
+        self.assertIn('data-detection-conflict', page())
+        self.db._run('UPDATE camera_checks SET tested_at=0')
+        self.assertNotIn('data-detection-conflict', page())
+        self.assertIn('data-check="api" data-state="stale"', page())
+        self.assertEqual(self.user.get(f'/cameras/{cid}').status_code, 403)
+        self.probe.assert_not_called()
+
     def recording_edit(self, cid, **options):
         html = self.admin.get(f'/cameras/{cid}').text
         stamp = re.search('name="recording_version" value="([0-9a-f]+)"', html)[1]
@@ -82,6 +183,59 @@ class Profiles(unittest.TestCase):
         result = self.admin.post(f'/cameras/{cid}/recording', data=data, headers={'X-Review': 'camera'})
         self.assertEqual(result.status_code, status)
         return result.get_json(silent=True)
+
+    def test_recording_save_during_webrtc_offer_preserves_both_viewers(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from akealens.gateway import Gateway
+        from test_gateway import sdp
+
+        cid = self.add(1, camera_user='local', camera_password='test-only')
+        self.db.set_camera_status(cid, enabled=1)
+        other = self.app.test_client()
+        with other.session_transaction() as session:
+            authenticate_fixture(self.db, session, self.viewer)
+            other_sid = session['sid']
+        gateway = self.state['gateway'] = Gateway()
+        gateway.enabled = True
+        gateway.proc = Mock(poll=lambda: None)
+        gateway.registered['example'] = ['test']
+        entered, resume = Event(), Event()
+
+        def delayed(*args, **kwargs):
+            entered.set()
+            self.assertTrue(resume.wait(5))
+            return b'v=0'
+
+        def offer(client):
+            return client.post(f'/cameras/{cid}/webrtc', data=dict(csrf_token='test', sdp=sdp(), quality='sd'))
+
+        with ThreadPoolExecutor(max_workers=1) as pool, patch.object(gateway, '_terminate') as terminate, \
+                patch.object(gateway, 'source', return_value='example'), \
+                patch('akealens.gateway.api', return_value=b'v=0') as api:
+            for client in (self.user, other):
+                self.assertEqual(offer(client).status_code, 200)
+            form = self.recording_edit(cid, stream='stream2', native_audio='1', motion_post_seconds='17')
+            form['review'] = self.submit_recording(cid, form)['review']
+            api.side_effect = delayed
+            waiting = pool.submit(offer, self.user)
+            try:
+                self.assertTrue(entered.wait(3))
+                self.assertTrue(self.submit_recording(cid, form)['saved'])
+            finally:
+                resume.set()
+            result = waiting.result(timeout=5)
+            self.assertEqual(result.status_code, 409)
+            self.assertEqual(result.json['reason'], 'stream_changed')
+            self.assertNotIn('sdp', result.json)
+            self.assertEqual(set(gateway.viewers), {(self.viewer, cid, sid) for sid in (self.sid, other_sid)})
+            self.assertEqual(offer(self.user).status_code, 200)
+            terminate.assert_not_called()
+            self.assertEqual(self.post(f'/cameras/{cid}/deactivate', confirm='yes').status_code, 303)
+            terminate.assert_called_once()
+            self.assertFalse(gateway.viewers)
+            self.assertEqual(offer(other).status_code, 409)
+        self.probe.assert_called_once()
 
     def test_review_atomic_commit_and_single_supervisor_restart(self):
         from types import SimpleNamespace

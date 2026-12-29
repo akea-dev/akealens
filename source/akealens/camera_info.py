@@ -126,6 +126,21 @@ def setup_status_rows(camera, setup):
 
 
 
+def dated_checks(camera, setup, cutoff):
+    """Apply the same freshness rule in Diagnostics and the camera editor."""
+    rows = setup_status_rows(camera, setup)
+    stale = setup['stale']
+    for row in rows:
+        key = row['key']
+        invalidated = stale.get('stream') if key in ('rtsp', 'onvif') else (
+            max((stale[mode] for mode in AUTH_LABELS if mode in stale), default=None) if key == 'api' else None)
+        if row['at'] is not None and row['at'] < cutoff:
+            row.update(state='stale', status='setup_stale')
+        elif row['at'] is None and invalidated:
+            row.update(state='stale', status='setup_stale', at=invalidated, detail='setup_changed')
+    return rows
+
+
 TRANSIENT_ERRORS = {'camera_info_timeout', 'camera_info_connectivity'}
 
 
@@ -228,6 +243,14 @@ def register(app):
 
     app.jinja_env.globals.update(camera_setup=setup_for, controls=CONTROLS)
 
+    @app.template_global()
+    def camera_observations(camera, policy):
+        from .camera_evidence import observed
+        setup = setup_for(camera)
+        cutoff = time.time() - CHECK_MAX_AGE
+        setup['rows'] = dated_checks(camera, setup, cutoff)
+        return setup, observed(state, camera, setup, policy, cutoff)
+
     # Explicit POST only, per-process cooldown + single concurrent probe.
     from .turn_checks import TurnChecks, MEDIA
     from .turn_probe import probe as turn_probe
@@ -240,16 +263,7 @@ def register(app):
                    if not db.camera_deletion(cam['id'])]
         cutoff = time.time() - CHECK_MAX_AGE
         for camera, setup in cameras:
-            rows = setup['rows'] = setup_status_rows(camera, setup)
-            stale = setup['stale']
-            for row in rows:
-                key = row['key']
-                invalidated = stale.get('stream') if key in ('rtsp', 'onvif') else (
-                    max((stale[mode] for mode in AUTH_LABELS if mode in stale), default=None) if key == 'api' else None)
-                if row['at'] is not None and row['at'] < cutoff:
-                    row.update(state='stale', status='setup_stale')
-                elif row['at'] is None and invalidated:
-                    row.update(state='stale', status='setup_stale', at=invalidated, detail='setup_changed')
+            rows = setup['rows'] = dated_checks(camera, setup, cutoff)
             setup['errors'] = sum(row['state'] == 'failed' for row in rows)
             setup['connected'] = all(row['state'] == 'ok' for row in rows if row['key'] in ('rtsp', 'onvif'))
             if setup['errors']:
@@ -536,6 +550,12 @@ def register(app):
                     return check_page(data['error'], status, camera_id, data.get('retry_after'), auth_mode=mode,
                                       app_retry_after=data.get('app_retry_after'))
                 return redirect(url_for('setup_checks', _anchor=f'camera-{camera_id}'), code=303)
+            if request.headers.get('X-Review') == 'camera':
+                if status != 200:
+                    return dict(error=t(data.get('error', 'camera_info_failed'))), status
+                if data.get('message'):
+                    flash(data['message'], 'success' if data['message'] == 'camera_info_saved' else 'warning')
+                return dict(saved=True, target=url_for('camera_view', camera_id=camera_id, _anchor='camera-controls'))
         response = make_response(render_template('camera_view.html', camera=camera, data=data or None,
                                                 auth_mode=mode, configured=bool(secret), controls=CONTROLS), status)
         response.headers['Cache-Control'] = 'private, no-store'
