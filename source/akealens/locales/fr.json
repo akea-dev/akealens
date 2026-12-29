@@ -1018,7 +1018,7 @@
   "credential_defaults_affected": "Caméras concernées :",
   "credential_defaults_preserve": "Laissez un champ vide pour conserver sa valeur enregistrée.",
   "credential_defaults_copy": "Copier les identifiants d’une caméra",
-  "credential_defaults_enter": "Saisir les identifiants manuellement",
+  "credential_defaults_enter": "Saisie manuelle",
   "credential_defaults_confirm": "Appliquer aux caméras indiquées ci-dessus.",
   "credential_defaults_missing": "Saisissez des identifiants valides ou choisissez une caméra avec ses propres identifiants.",
   "credential_defaults_affected_changed": "La liste des caméras concernées a changé. Vérifiez-la et confirmez à nouveau.",

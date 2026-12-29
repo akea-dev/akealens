@@ -1018,7 +1018,7 @@
   "credential_defaults_affected": "受影响的摄像头：",
   "credential_defaults_preserve": "留空可以保留已保存的值。",
   "credential_defaults_copy": "从摄像头复制凭据",
-  "credential_defaults_enter": "手动输入凭据",
+  "credential_defaults_enter": "手动输入",
   "credential_defaults_confirm": "应用到上面列出的摄像头。",
   "credential_defaults_missing": "请输入有效凭据，或选择使用独立凭据的摄像头。",
   "credential_defaults_affected_changed": "受影响的摄像头列表已更改。请检查列表，然后重新确认。",

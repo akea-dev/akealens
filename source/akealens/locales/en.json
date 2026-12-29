@@ -1018,7 +1018,7 @@
   "credential_defaults_affected": "Affected cameras:",
   "credential_defaults_preserve": "Leave a field empty to keep its saved value.",
   "credential_defaults_copy": "Copy credentials from a camera",
-  "credential_defaults_enter": "Enter credentials manually",
+  "credential_defaults_enter": "Enter manually",
   "credential_defaults_confirm": "Apply to the cameras listed above.",
   "credential_defaults_missing": "Enter valid credentials or select a camera with individual credentials.",
   "credential_defaults_affected_changed": "The affected cameras have changed. Review the list and confirm again.",

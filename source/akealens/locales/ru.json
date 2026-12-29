@@ -1018,7 +1018,7 @@
   "credential_defaults_affected": "Затронутые камеры:",
   "credential_defaults_preserve": "Оставьте поле пустым, чтобы сохранить прежнее значение.",
   "credential_defaults_copy": "Скопировать учётные данные камеры",
-  "credential_defaults_enter": "Ввести учётные данные вручную",
+  "credential_defaults_enter": "Ввести вручную",
   "credential_defaults_confirm": "Применить к перечисленным выше камерам.",
   "credential_defaults_missing": "Введите действительные данные или выберите камеру с индивидуальными данными.",
   "credential_defaults_affected_changed": "Список затронутых камер изменился. Проверьте список и подтвердите снова.",

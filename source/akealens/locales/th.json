@@ -1018,7 +1018,7 @@
   "credential_defaults_affected": "กล้องที่ได้รับผล:",
   "credential_defaults_preserve": "เว้นช่องว่างไว้เพื่อเก็บค่าที่บันทึกแล้ว",
   "credential_defaults_copy": "คัดลอกข้อมูลเข้าสู่ระบบจากกล้อง",
-  "credential_defaults_enter": "กรอกข้อมูลเข้าสู่ระบบเอง",
+  "credential_defaults_enter": "ป้อนเอง",
   "credential_defaults_confirm": "ใช้กับกล้องที่แสดงด้านบน",
   "credential_defaults_missing": "กรอกข้อมูลเข้าสู่ระบบที่ถูกต้อง หรือเลือกกล้องที่ใช้ข้อมูลเข้าสู่ระบบเฉพาะกล้อง",
   "credential_defaults_affected_changed": "รายการกล้องที่ได้รับผลเปลี่ยนไป โปรดตรวจสอบและยืนยันอีกครั้ง",

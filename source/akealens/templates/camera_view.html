@@ -160,11 +160,12 @@
         <option value="stream2" {% if camera.stream == 'stream2' %}selected{% endif %}>{{ t("Low (stream2)") }}</option>
       </select></div>
     <div class="setting-help-row"><label for="native_audio">{{ t('setting_native_audio') }}</label>{{ info('camera_audio', t('setting_native_audio')) }}</div>
-    <select class="form-control" name="native_audio" id="native_audio" data-default="{{ 1 if defaults.native_audio else 0 }}">
-      <option value="inherit"{% if 'native_audio' not in camera.recording %} selected{% endif %}>{{ t('camera_system_default') }} ({{ 'G.711' if defaults.native_audio else 'AAC' }})</option>
+    <select class="form-control" name="native_audio" id="native_audio" aria-describedby="audio-default" data-default="{{ 1 if defaults.native_audio else 0 }}">
+      <option value="inherit"{% if 'native_audio' not in camera.recording %} selected{% endif %}>{{ t('camera_system_default') }}</option>
       <option value="0"{% if camera.recording.get('native_audio') == 0 %} selected{% endif %}>{{ t('audio_compatible') }}</option>
       <option value="1"{% if camera.recording.get('native_audio') %} selected{% endif %}>{{ t('audio_native') }}</option>
     </select>
+    <small id="audio-default" class="text-muted settings-hint">{{ t('default') }} · {{ 'G.711' if defaults.native_audio else 'AAC' }}</small>
     {% if audio %}{{ audio_status(audio) }}{% endif %}
     <small data-audio-change hidden>{{ t('camera_audio_change') }}</small>
     {% if defaults.motion_events == 'Continuous' %}
@@ -184,19 +185,19 @@
     {% else %}
     {% for field in fields %}
       {% set key = field.key %}
-      {% if field.kind == 'events' %}{% set default = t('camera_system_default') ~ ' · ' ~ policies[defaults[key]] %}{% endif %}
       <div{% if field.kind != 'events' %} data-motion-timing{% endif %}>
       {% set detail = t('camera_recording_hint') if field.kind == 'events' else
                       t('setting_range') ~ ' ' ~ field.low ~ '–' ~ field.high ~ ' s' %}
       <div class="setting-help-row"><label for="{{ key }}">{{ t('setting_' ~ key) }}</label>
         {{ info(key, t('setting_' ~ key), [t('help_' ~ key), detail]|join('\n\n')) }}</div>
       {% if field.kind == 'events' %}
-        <select class="form-control" name="{{ key }}" id="{{ key }}">
-          <option value="">{{ default }}</option>
+        <select class="form-control" name="{{ key }}" id="{{ key }}" aria-describedby="policy-default">
+          <option value="">{{ t('camera_system_default') }}</option>
           {% for value, label in policies.items() %}
             <option value="{{ value }}"{% if camera.recording.get(key) == value %} selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
+        <small id="policy-default" class="text-muted settings-hint">{{ t('default') }} · {{ policies[defaults[key]] }}</small>
       {% else %}
         {% set inherit = key not in camera.recording %}
         <div class="duration-control">

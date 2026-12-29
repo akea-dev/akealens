@@ -1018,7 +1018,7 @@
   "credential_defaults_affected": "Videocamere interessate:",
   "credential_defaults_preserve": "Lascia vuoto il campo per mantenere il valore salvato.",
   "credential_defaults_copy": "Copia le credenziali da una videocamera",
-  "credential_defaults_enter": "Immetti le credenziali manualmente",
+  "credential_defaults_enter": "Inserisci a mano",
   "credential_defaults_confirm": "Applica alle videocamere elencate sopra.",
   "credential_defaults_missing": "Inserisci credenziali valide o scegli una videocamera con credenziali individuali.",
   "credential_defaults_affected_changed": "Le videocamere interessate sono cambiate. Controlla l’elenco e conferma di nuovo.",

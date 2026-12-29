@@ -1018,7 +1018,7 @@
   "credential_defaults_affected": "Cámaras afectadas:",
   "credential_defaults_preserve": "Deja el campo vacío para conservar el valor guardado.",
   "credential_defaults_copy": "Copiar credenciales de una cámara",
-  "credential_defaults_enter": "Introducir las credenciales manualmente",
+  "credential_defaults_enter": "Introducir a mano",
   "credential_defaults_confirm": "Aplicar a las cámaras indicadas arriba.",
   "credential_defaults_missing": "Introduce credenciales válidas o elige una cámara con credenciales individuales.",
   "credential_defaults_affected_changed": "Las cámaras afectadas han cambiado. Revisa la lista y vuelve a confirmar.",

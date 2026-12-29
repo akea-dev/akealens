@@ -1018,7 +1018,7 @@
   "credential_defaults_affected": "Betroffene Kameras:",
   "credential_defaults_preserve": "Leere Felder behalten den gespeicherten Wert.",
   "credential_defaults_copy": "Zugangsdaten von einer Kamera übernehmen",
-  "credential_defaults_enter": "Zugangsdaten manuell eingeben",
+  "credential_defaults_enter": "Manuell eingeben",
   "credential_defaults_confirm": "Für die oben aufgeführten Kameras übernehmen.",
   "credential_defaults_missing": "Gib gültige Zugangsdaten ein oder wähle eine Kamera mit individuellen Zugangsdaten.",
   "credential_defaults_affected_changed": "Die betroffenen Kameras haben sich geändert. Prüfe die Liste und bestätige erneut.",

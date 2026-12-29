@@ -54,6 +54,8 @@ class CameraHelp(unittest.TestCase):
                     expect(page.locator('[name=save_local_default]')).not_to_be_checked()
 
                     page.goto(f'{origin}/cameras/{fx.cid}#recording')
+                    expect(page.locator('#policy-default')).to_contain_text(messages['recording_policy_all_motion'])
+                    expect(page.locator('#audio-default')).to_contain_text('AAC')
                     check('motion_events', messages['camera_recording_hint'], width)
                     check('motion_pre_seconds', '0–120', width)
                     check('motion_post_seconds', '0–600', width)
