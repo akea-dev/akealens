@@ -67,7 +67,7 @@
   "export_too_many": "More than 3,000 files selected. Export a shorter interval.",
   "period_few": "{duration} recorded · {count} continuous periods",
   "period_one": "{duration} recorded · {count} continuous period",
-  "help_advanced_diagnostics": "Show the five-minute live report and connection history for this tab. Start reports manually in the live player. This preference applies only to your administrator account.",
+  "help_advanced_diagnostics": "Show the five-minute live report and connection history for this tab. Start reports manually in the live player. This preference applies only to your administrator account. The JSON file holds up to 360 entries. It prioritizes startup, connection changes and errors, and shows the duration and how many entries were omitted.",
   "advanced_diagnostics": "Advanced diagnostics",
   "forecast_days": "Room for about {days} days",
   "forecast_growth": "About {daily} GiB per day",

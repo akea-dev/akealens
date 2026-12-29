@@ -67,7 +67,7 @@
   "export_too_many": "已选择超过 3000 个文件。请缩短导出时间范围。",
   "period_few": "已录制 {duration} · {count} 个连续时段",
   "period_one": "已录制 {duration} · {count} 个连续时段",
-  "help_advanced_diagnostics": "显示五分钟实时报告和此标签页的连接历史记录。请在实时画面中手动启动报告。此设置仅适用于你的管理员账户。",
+  "help_advanced_diagnostics": "显示五分钟实时报告和此标签页的连接历史记录。请在实时画面中手动启动报告。此设置仅适用于你的管理员账户。JSON 文件最多保留 360 条记录，优先保留启动、连接切换和错误信息，并显示报告时长及省略的记录数。",
   "advanced_diagnostics": "高级诊断",
   "forecast_days": "剩余空间约可存储 {days} 天",
   "forecast_growth": "每天约 {daily} GiB",
