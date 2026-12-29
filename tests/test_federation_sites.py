@@ -760,7 +760,14 @@ class FederationTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
     def test_timeline_revision_and_stream(self):
+        from datetime import datetime
+        from timeline_metadata import write_metadata
+
         self.pair()
+        at = datetime.fromisoformat(self.day + "T10:00:00").timestamp()
+        markers = [[at, at+.1, "person"], [at+1, at+1.5, "motion"], [at+2, at+2.5, "person"]]
+        write_metadata(self.clip, dict(version=1, start=at, motion=at, requested_end=at+3,
+                                       continuous=True, detections=markers))
         subprocess.run(
             [
                 "ffmpeg",
@@ -785,6 +792,19 @@ class FederationTest(unittest.TestCase):
                 break
             time.sleep(0.2)
         event = reply.json["events"][0]
+        expected = [[at, at+2.5, "person"], [at+1, at+1.5, "motion"]]
+        self.assertEqual(reply.json["detections"], expected)
+        self.assertEqual(self.issuer.get("/api/timeline/1?day=" + self.day).json["detections"], expected)
+        post = self.fed.post
+
+        def legacy(*args, **kwargs):
+            payload = post(*args, **kwargs)
+            payload.pop("detection_gap_seconds", None)
+            payload["detections"] = markers
+            return payload
+
+        with patch.object(self.fed, "post", side_effect=legacy):
+            self.assertEqual(self.client.get(self.timeline).json["detections"], expected)
         self.assertFalse(reply.json["remote_access"])
         self.assertNotIn("action_url", event)
         self.assertTrue(event["url"].startswith(self.prefix + "/media/1/"))

@@ -1,7 +1,7 @@
 'use strict';
 
 // The timeline API supplies time-ordered media and detections intersected with
-// playable continuous footage. Reuse its sequence boundaries and quiet periods.
+// playable footage. Reuse its sequence boundaries and quiet periods.
 window.recordingActivity = (() => {
   const kinds = ['motion', 'person'];
   const modes = ['all', 'recordings', 'detections'];
@@ -9,7 +9,7 @@ window.recordingActivity = (() => {
   const t = window.akealensT;
 
   function derive(day, groups) {
-    const rows = [], files = [], ready = new Set(), episodes = new Set();
+    const rows = [], files = {motion: [], person: []}, ready = new Set(), episodes = new Set();
     let covered = 0, end = day.start, recordings = 0;
     for (const file of day.events) {
       if (file.recording_id) ready.add(file.recording_id);
@@ -19,7 +19,8 @@ window.recordingActivity = (() => {
       const right = Math.min(file.end, day.end);
       covered += Math.max(0, right - Math.max(end, file.start));
       end = Math.max(end, right);
-      if (file.continuous) files.push(file);
+      if (file.continuous) files.motion.push(file);
+      if (file.continuous || file.recording_mode === 'motion') files.person.push(file);
     }
 
     const pending = new Map(), statuses = new Map();
@@ -38,20 +39,21 @@ window.recordingActivity = (() => {
         id, file, duration: parts.total, status: statuses.get(last.episode)});
     }
 
-    // Bind a marker to its own media part. Never jump across a gap or fall
-    // through to an overlapping motion-triggered clip or a deleted recording.
+    // A motion marker can only start on continuous footage. A person marker
+    // can also start on a recording made in All motion mode.
     const detections = [];
-    let index = 0;
+    const index = {motion: 0, person: 0};
     for (const detection of day.detections || []) {
       const [at, until, kind] = detection;
-      while (files[index]?.end <= at) index++;
-      const file = files[index];
-      if (!file || at < file.start || until <= at || !kinds.includes(kind)) continue;
+      if (!kinds.includes(kind) || until <= at) continue;
+      while (files[kind][index[kind]]?.end <= at) index[kind]++;
+      const file = files[kind][index[kind]];
+      if (!file || at < file.start) continue;
       detections.push(detection);
       rows.push({key: kind + ':' + at, at, file, kind, duration: until - at});
     }
     rows.sort((a, b) => b.at - a.at);
-    return {rows, detections, recordings, covered};
+    return {rows, detections, recordings, covered, available: kinds.filter(kind => files[kind].length)};
   }
 
   function attach({$, time, durationText, groupKey, openSequence, provisionalLabel, playEvent, draw}) {
@@ -120,13 +122,16 @@ window.recordingActivity = (() => {
     function display(reset) {
       const hasDetections = model.detections.length > 0;
       const view = hasDetections ? mode : 'recordings';
-      const enabled = new Set(kinds.filter(kind => $('show-' + kind).checked));
+      for (const kind of kinds) {
+        $('show-' + kind).closest('label').hidden = !model.available.includes(kind);
+      }
+      const enabled = new Set(model.available.filter(kind => $('show-' + kind).checked));
       current.visibleDetections = model.detections.filter(d => enabled.has(d[2]));
       const rows = model.rows.filter(row => row.kind ?
         view !== 'recordings' && enabled.has(row.kind) : view !== 'detections');
       $('detections').hidden = $('detection-link').hidden = !hasDetections;
       $('detection-link-count').textContent = model.detections.length;
-      $('detection-count').textContent = enabled.size === kinds.length ? model.detections.length :
+      $('detection-count').textContent = enabled.size === model.available.length ? model.detections.length :
         current.visibleDetections.length + ' / ' + model.detections.length;
       for (const button of $('activity-view').querySelectorAll('button')) {
         const active = button.value === view;

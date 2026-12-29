@@ -105,7 +105,7 @@
             <button hidden type="button" class="btn btn-neutral btn-sm" aria-controls="nvr-events-panel" id="nvr-detection-link">{{ t('timeline_detections') }} <b id="nvr-detection-link-count"></b></button>
             <span data-continuous-legend hidden><i class="legend-continuous"></i>{{ t('recording_policy_continuous') }}</span>
             {% for kind in ('motion', 'person') %}
-            <span data-continuous-legend hidden><i class="legend-{{ kind }}"></i>{{ t('timeline_' ~ kind) }}</span>
+            <span data-marker-legend="{{ kind }}" hidden><i class="legend-{{ kind }}"></i>{{ t('timeline_' ~ kind) }}</span>
             {% endfor %}
             <span id="nvr-standard-legend"><i class="legend-recording"></i>{{ t("Aufzeichnung") }}</span><span><i class="legend-provisional"></i>{{ t("timeline_provisional") }}</span><span><i class="legend-empty"></i>{{ t("Keine Aufnahme") }}</span><span><i class="legend-approx"></i>{{ t("Zeit geschätzt") }}</span>{% if current_user().role=="admin" %}<span><i class="legend-deleted"></i>{{ t("recording_deleted") }}</span>{% endif %}</div>
           <div class="nvr-button-group"><button type="button" class="btn btn-neutral btn-sm" id="nvr-pan-left" aria-label="{{ t('Zeitfenster nach links') }}">←</button><button type="button" class="btn btn-neutral btn-sm" id="nvr-pan-right" aria-label="{{ t('Zeitfenster nach rechts') }}">→</button></div>
@@ -148,7 +148,7 @@
             {% for kind in ('motion', 'person') %}
             <label class="settings-check"><input type="checkbox" id="nvr-show-{{ kind }}" checked> {{ t('timeline_' ~ kind) }}</label>
             {% endfor %}
-            <small>{{ t('timeline_detections') }} · <span id="nvr-detection-count"></span></small>
+            <small title="{{ t('activity_grouping') }}">{{ t('timeline_detections') }} · <span id="nvr-detection-count"></span><span class="sr-only"> · {{ t('activity_grouping') }}</span></small>
           </div>
         </div>
         <div class="nvr-events" id="nvr-events"></div>
