@@ -26,6 +26,7 @@ from akealens_storage.base import ARCHIVE_NAME_SLOTS, PENDING_NAME, StorageError
 from recorder import finalization
 from recorder.journal import Event, event_id, restore, saved_id, snapshot
 from recorder.notifications import check_declarations, notification_items
+from recorder.selection import select_segments
 from recorder.native import FormatBoundary, expected_content, layout
 from akealens.application_log import history, PROPERTIES
 from durable_files import ensure_dir, publish, sync_dir, sync_file, write_json
@@ -702,37 +703,13 @@ def join(parts, out, drain=None, *, expected=None):
 
 
 def event_segments(ctx, event, *, available=None, persistent_only=False):
-    first, last = event.start - (ctx.pre if event.pre is None else event.pre), event.end
-    if event.triggers and event.triggers[-1][0] == last:
-        # With zero post-roll the triggering instant can coincide with a new GOP.
-        last = math.nextafter(last, math.inf)
-    # The preceding continuous clip already contains any segment starting before the split.
     if available is None:
         available = segments(ctx)
     if persistent_only and ctx.segment_spool:
         available = [(start, ctx.buffer_dir / path.name) for start, path in available
                      if path.name in ctx.segment_spool.durable]
-    selected = [(start, path) for start, path in available
-                if start < last and (start >= event.start if event.continuation
-                                     else start + (event.nominal or ctx.segment) > first)]
-    if event.episode_id and not event.continuation:
-        # A long GOP may start before the nominal pre-roll allowance. Protect
-        # the immediate predecessor and inspect it once, at assembly.
-        older = next(((at, path) for at, path in reversed(available) if at < first), None)
-        if older and older not in selected:
-            at, path = older
-            if not persistent_only:
-                selected.insert(0, older)
-            else:
-                ranges = segment_intervals(path)
-                if ranges and any(at + offset + duration > first for offset, duration in ranges):
-                    selected.insert(0, older)
-    # Legacy recovery has no durable part ownership. Keep its late-segment
-    # rescue path exclusively for old journals, never for new rotations.
-    if not event.episode_id and event.continuation and not selected:
-        selected = [(start, path) for start, path in available
-                    if start < event.start < start + ctx.segment]
-    return selected
+    return select_segments(available, event, pre=ctx.pre, segment=ctx.segment,
+                           intervals=segment_intervals if persistent_only else None)
 
 
 def quarantine_clip(ctx, event):
