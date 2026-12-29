@@ -103,21 +103,28 @@ document.addEventListener('DOMContentLoaded', () => {
   function ready(job, name, requested, current){
     const c=job.coverage;
     const interval=pair=>Array.isArray(pair) && pair.length===2 && pair.every(Number.isFinite) && pair[0]<pair[1];
-    if(!job.download || !interval(c?.requested) || !interval(c?.source) ||
+    if(!job.download || !Number.isFinite(job.seconds) || job.seconds<=0 || !interval(c?.requested) || !interval(c?.source) ||
        (requested && requested.some((t,i)=>t!==c.requested[i]))){
       throw new Error(window.akealensT('recording_export_changed'));
     }
-    const stamp=t=>local(t).replace('T',' ')+'.'+String(Math.floor(t*1000)%1000).padStart(3,'0');
+    function stamp(t){
+      const wall=local(t), offset=Date.parse(wall+'Z')/1000-Math.floor(t);
+      const utc=new Date(Math.abs(offset)*1000).toISOString().slice(11,offset%60?19:16);
+      return wall.replace('T',' ')+'.'+String(Math.floor(t*1000)%1000).padStart(3,'0')+
+        ' UTC'+(offset<0?'-':'+')+utc;
+    }
     function span(pair){
       const [start,end]=pair.map(stamp);
       return start+' – '+(start.slice(0,10)===end.slice(0,10)?end.slice(11):end);
     }
-    const extra=c.source[0]<c.requested[0] || c.source[1]>c.requested[1];
+    // Older federated sites do not flag incomplete time mappings.
+    const unmapped=c.unmapped ?? (!c.overlap && job.seconds>c.source[1]-c.source[0]+.001);
+    const extra=unmapped || c.source[0]<c.requested[0] || c.source[1]>c.requested[1];
     progress.max=100;progress.value=100;
     status.textContent=window.akealensT('export_ready',{camera:name,count:job.count,minutes:job.remaining_minutes});
     status.textContent+=' · '+zone+'\n'+window.akealensT('export_coverage',{
       requested:span(c.requested),source:span(c.source),seconds:job.seconds,missing:c.missing});
-    if(c.estimated)status.textContent+=window.akealensT(' · Zeit geschätzt');
+    if(c.estimated || unmapped)status.textContent+=window.akealensT(' · Zeit geschätzt');
     if(c.overlap)status.textContent+=' · '+window.akealensT('export_overlap');
     if(job.skipped)status.textContent+=' · '+window.akealensT('recording_export_skipped',{count:job.skipped});
     function reveal(){
@@ -126,7 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if(extra){
       const warning=document.createElement('strong');
-      warning.textContent=window.akealensT('export_extra');
+      warning.textContent=window.akealensT(unmapped?'export_unmapped':'export_extra');
       status.prepend(warning);
       confirm.closest('label').hidden=false;
       confirm.onchange=reveal;

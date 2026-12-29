@@ -132,10 +132,10 @@ def check_export_selection(page):
        return Response.json({status_url:'/api/export/status/'+id});
      }
      const id=url.split('/').pop();
-     return new Promise(resolve=>pendingExports[id].finish=(length,extra)=>resolve(Response.json({
+     return new Promise(resolve=>pendingExports[id].finish=(length,extra,fields={})=>resolve(Response.json({
        status:'ready',count:1,remaining_minutes:180,download:'/api/export/download/'+id,seconds:extra?120:length,
        coverage:{requested:[1796425200,1796425200+length],
-                 source:[1796425200,1796425200+(extra?120.04:length)],missing:0}
+                 source:[1796425200,1796425200+(extra?120.04:length)],missing:0},...fields
      })));
    };
  }""")
@@ -185,6 +185,38 @@ def check_export_selection(page):
  page.evaluate("document.dispatchEvent(new Event('akealens-recording-changed'));pendingExports[4].finish(8)")
  assert status.text_content()==i18n.CATALOGS[lang]['range_hint']
  assert download.get_attribute('href') is None
+ # An older edge can report just eight seconds of known timestamps for a two-minute file.
+ start(5,'00:00:08')
+ page.evaluate('pendingExports[5].finish(8,false,{seconds:120})')
+ assert download.get_attribute('href') is None and confirm.is_visible()
+ assert status.locator('strong').text_content()==i18n.CATALOGS[lang]['export_unmapped']
+ assert '00:02:00' not in status.text_content()
+ confirm.check()
+ assert download.get_attribute('href')=='/api/export/download/5'
+ # A wider window can conceal a partial mapping in one of several files.
+ start(6,'01:00')
+ page.evaluate("""pendingExports[6].finish(3600,false,{seconds:120,coverage:{requested:[1796425200,1796428800],
+   source:[1796425200,1796428800],missing:3492,unmapped:true,estimated:true}})""")
+ assert not confirm.is_checked() and confirm.is_visible() and download.get_attribute('href') is None
+ assert status.locator('strong').text_content()==i18n.CATALOGS[lang]['export_unmapped']
+ # Both ends of a Zurich recording can lie in the repeated hour in reverse wall-clock order.
+ page.locator('#export-start').fill('2026-10-25T01:55')
+ end.fill('2026-10-25T03:05')
+ button.click()
+ page.wait_for_function('!!pendingExports[7]?.finish')
+ page.evaluate("""pendingExports[7].finish(7800,false,{seconds:1800,coverage:{requested:[1792886100,1792893900],
+   source:[1792889100,1792890900],missing:6000}})""")
+ assert '02:45:00.000 UTC+02:00 – 02:15:00.000 UTC+01:00' in status.text_content()
+ assert download.is_visible() and confirm.is_hidden()
+ assert page.locator('.nvr-export').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+ page.locator('#export-start').fill('2026-12-05T00:00')
+ end.fill('2026-12-05T00:00:08')
+ # A verified mapping takes precedence over small mux timing differences.
+ start(8,'00:00:08')
+ page.evaluate("""pendingExports[8].finish(8,false,{seconds:8.032,coverage:{requested:[1796425200,1796425208],
+   source:[1796425200,1796425208],missing:0,unmapped:false}})""")
+ assert download.is_visible() and confirm.is_hidden()
+ page.evaluate("document.dispatchEvent(new Event('akealens-recording-changed'))")
  page.evaluate('window.restoreFetch()')
  page.locator('.export-range summary').click()
  print('Edited selection, reversed responses and extra footage confirmation')

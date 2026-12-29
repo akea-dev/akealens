@@ -20,7 +20,7 @@ from .compatible_playback import Playback
 from .media import video_response, NAME_RE
 from .storage import build, resolve
 from .timeline import intervals
-from coverage_map import tolerance
+from coverage_map import TICK, tolerance
 from join_evidence import JoinEvidence
 from .export_range import candidates, check_window, window, trim, source_ranges, report_coverage
 from .i18n import t
@@ -236,13 +236,13 @@ class Exports:
         deadline = time.monotonic() + MAX_SECONDS
         spans = []
         joins = JoinEvidence()
-        estimated = overlap = False
+        estimated = overlap = unmapped = False
         previous = ()
         cuts = duplicates = 0
         extra = 0
 
         def prepare(clip, target):
-            nonlocal estimated, previous, overlap, cuts, duplicates, extra
+            nonlocal estimated, previous, overlap, cuts, duplicates, extra, unmapped
             check_cancelled()
             result = self.prepare(clip, target, clip.path.parent.name[-10:], index, validating, check_cancelled)
             # A file that changed after selection cannot silently disappear from the range.
@@ -311,9 +311,11 @@ class Exports:
                 previous = segments if timed and last == seconds else ()
             joins.add(meta)
             first_span = len(spans)
+            mapped = 0
             for at, length, offset, *_ in ranges:
                 a, b = max(0,first-offset), min(length,last-offset)
                 if b > a:
+                    mapped += b-a
                     if spans and at+a < spans[-1][1]-.001:
                         overlap = True
                     # Only tolerate legacy filename rounding inside this clip.
@@ -322,6 +324,9 @@ class Exports:
                         spans[-1] = spans[-1][0], max(spans[-1][1], at+b)
                     else:
                         spans.append((at+a, at+b))
+            # Compare each retained input on its own video clock. A partial
+            # sidecar cannot date the rest. Muxing can also pad the output.
+            unmapped |= last-first > mapped + TICK
             return result
 
         try:
@@ -333,9 +338,9 @@ class Exports:
                 raise ExportError('recording_no_valid_export')
             with self.lock:
                 coverage = report_coverage(spans, *clips[0].requested, uncertain=joins.intervals()) if spans else {}
-                estimated |= bool(coverage.get('uncertain_seconds'))
+                estimated |= unmapped or bool(coverage.get('uncertain_seconds'))
                 self.jobs[jid].update(count=count, skipped=len(clips)-count-duplicates, seconds=round(output.seconds, 3),
-                                      coverage=dict(coverage, estimated=estimated, overlap=overlap))
+                                      coverage=dict(coverage, estimated=estimated, overlap=overlap, unmapped=unmapped))
             status, error = 'ready', None
         except ExportError as exc:
             status, error = 'error', str(exc)

@@ -681,18 +681,22 @@ class FederationTest(unittest.TestCase):
         root = camera_data_dir(self.remote.state["settings"], self.remote.db.camera_by_id(1))
         root.mkdir(parents=True, exist_ok=True)
         at = datetime.fromisoformat(self.day + "T10:00").replace(tzinfo=ZoneInfo(archive_zone())).timestamp()
-        selection = {"start": self.day + "T10:00:04", "end": self.day + "T10:00:12"}
-        for gap in (0, .04):
+        for gap, partial in ((0, False), (.04, False), (0, True)):
+            left, right = (0, 8) if partial else (4, 12)
+            selection = {"start": self.day + f"T10:00:{left:02}", "end": self.day + f"T10:00:{right:02}"}
             # The 40 ms marker lies outside the selection. RC1 conservatively
             # retains the full clip, independent of the missing-time counter.
             meta = dict(version=1, start=at, motion=at, clock="receive", requested_end=at+120+gap,
                         segments=[[at, 60], [at+60+gap, 60]], gaps=[[at+60, at+60+gap]] if gap else [])
+            if partial:
+                # The sidecar accounts for only eight seconds of playable video.
+                meta["segments"] = [[at, 8]]
             write_metadata(self.clip, meta)
             self.assertTrue(store_duration(root / "timeline-index.sqlite3", self.clip,
                             current_key(self.clip), validated_media(self.clip, meta),
                             meta, media_identity(self.clip.stat())))
             for client, prefix in [(self.issuer, ""), (self.viewer, self.prefix)]:
-                with self.subTest(gap=gap, prefix=prefix):
+                with self.subTest(gap=gap, partial=partial, prefix=prefix):
                     start = client.post(prefix + "/api/export/1", json=selection, headers={"X-CSRF-Token": "test"})
                     self.assertEqual(start.status_code, 202, start.json)
                     url = start.json["status_url"]
@@ -703,9 +707,11 @@ class FederationTest(unittest.TestCase):
                         time.sleep(.1)
                     self.assertEqual(job["status"], "ready", job)
                     coverage = job["coverage"]
-                    self.assertEqual(coverage["requested"], [at+4, at+12])
-                    self.assertEqual(coverage["source"], [at, at+120+gap] if gap else [at+4, at+12])
+                    self.assertEqual(coverage["requested"], [at+left, at+right])
+                    self.assertEqual(coverage["source"], [at, at+120+gap] if gap else [at+left, at+right])
                     self.assertEqual(coverage["missing"], 0)
+                    self.assertEqual(coverage.get("unmapped", False), partial)
+                    self.assertEqual(coverage["estimated"], partial)
                     result = self.tmp / "export.mp4"
                     with client.get(job["download"]) as output:
                         self.assertEqual(output.status_code, 200)
@@ -714,8 +720,8 @@ class FederationTest(unittest.TestCase):
                         "ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
                         "format=duration:stream=nb_frames", "-of", "json", str(result),
                     ], timeout=10))
-                    self.assertEqual(int(probe["streams"][0]["nb_frames"]), 1200 if gap else 80)
-                    self.assertAlmostEqual(float(probe["format"]["duration"]), 120 if gap else 8, delta=.2)
+                    self.assertEqual(int(probe["streams"][0]["nb_frames"]), 1200 if gap or partial else 80)
+                    self.assertAlmostEqual(float(probe["format"]["duration"]), 120 if gap or partial else 8, delta=.2)
                     self.assertEqual(hashlib.sha256(self.clip.read_bytes()).digest(), original)
         self.fed.db.save_role("user", "user", {self.remote.config["site"] + ".1": ["archive"]})
         self.assertEqual(self.viewer.get(url).status_code, 403)

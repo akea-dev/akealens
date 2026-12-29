@@ -126,6 +126,9 @@ class SequenceTests(unittest.TestCase):
             job.prepare = snapshot
             job.run('id',clips,work,None)
             self.assertEqual(job.jobs['id']['status'],'ready',job.jobs)
+            # AAC alignment can add a fraction of a second on the output clock.
+            # Every source frame and audio packet is accounted for below.
+            self.assertFalse(job.jobs['id']['coverage']['unmapped'])
             self.assertEqual(frames(work/'day.mp4'),frames(original))
             def audio(path):
                 return subprocess.check_output(['ffprobe','-v','error','-select_streams','a',
