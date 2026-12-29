@@ -85,6 +85,22 @@ class DamagedRecovery(unittest.TestCase):
         self.assertEqual(json.loads(raw.read_text()), self.saved)
         self.assertTrue(any(kind == 'error' for kind, _ in self.reports))
 
+    def test_out_of_range_optional_retry_cannot_discard_a_qualified_clip(self):
+        self.saved['retries'] = {str(BASE*1_000_000): [1, 10**400]}
+        self.journal.write_text(json.dumps(self.saved))
+        self.replay()
+        self.archived_once()
+
+    def test_invalid_legacy_part_and_duplicate_names_cannot_hide_an_independent_clip(self):
+        duplicate = dict(start=BASE+12, end=BASE+14)
+        self.saved['pending'].extend([dict(start=BASE+8, end=BASE+10, part=[], episode_id=None),
+                                      duplicate, duplicate])
+        self.journal.write_text(json.dumps(self.saved))
+        self.replay()
+        self.archived_once()
+        raw, = self.ctx.data_dir.glob('motion-journal.corrupt-*.json')
+        self.assertEqual(json.loads(raw.read_text()), self.saved)
+
     def test_existing_playable_prefix_rebuilt_before_acknowledgement(self):
         self.assertTrue(motion.save_clip(self.ctx, self.event))
         target = motion.clip_target(self.ctx, self.event)

@@ -1,7 +1,6 @@
 """Recording journal format. Only the controller commits or acknowledges a snapshot."""
 from dataclasses import dataclass
 import json
-import math
 import re
 
 from timeline_metadata import valid_detections, valid_triggers
@@ -36,9 +35,13 @@ def event_id(event):
     return round(event.start * 1_000_000) + event.slot
 
 
+def _timestamp(value):
+    # Check bounds without converting arbitrary JSON integers to floats.
+    return type(value) in (int, float) and 0 <= value < LAST_TIMESTAMP
+
+
 def saved_id(item):
-    if (not isinstance(item, dict) or type(item.get('start')) not in (int, float)
-            or not 0 <= item['start'] < LAST_TIMESTAMP):
+    if not isinstance(item, dict) or not _timestamp(item.get('start')):
         raise ValueError('invalid clip start')
     stamp = round(item["start"] * 1_000_000)
     slot = item.get("slot", 0)
@@ -75,7 +78,7 @@ def restore(saved, now, *, damage=None, excluded=None):
 
     def timestamps(key):
         values = saved.get(key, [])
-        if not isinstance(values, list) or not all(type(t) in (int, float) and math.isfinite(t) for t in values):
+        if not isinstance(values, list) or not all(map(_timestamp, values)):
             raise ValueError("invalid journal timestamps")
         return set(values)
 
@@ -92,9 +95,10 @@ def restore(saved, now, *, damage=None, excluded=None):
     def recover(item):
         clip = Event(**item)
         if (type(clip.qualified) is not bool or type(clip.slot) is not int or not 0 <= clip.slot < 1_000_000
+                or type(clip.part) is not int or not 0 <= clip.part < 2**63
                 or (clip.slot and (not clip.episode_id or type(clip.interrupted) is not bool))):
-            raise ValueError('invalid clip slot')
-        if (type(clip.end) not in (int, float) or not 0 <= clip.end < LAST_TIMESTAMP
+            raise ValueError('invalid clip slot or part')
+        if (not _timestamp(clip.end)
                 or clip.end < clip.start or type(clip.continuation) is not bool
                 or clip.stop_reason not in (None, 'shutdown', 'reconfigure')
                 or (clip.pre is not None and (type(clip.pre) is not int or not 0 <= clip.pre < 86400))
@@ -106,8 +110,7 @@ def restore(saved, now, *, damage=None, excluded=None):
             clip.triggers = None
         if clip.episode_id is not None and (
                 not isinstance(clip.episode_id, str) or not re.fullmatch('[a-f0-9]{32}', clip.episode_id)
-                or type(clip.episode_start) not in (int, float) or not math.isfinite(clip.episode_start)
-                or clip.episode_start > clip.start or type(clip.part) is not int or not 0 <= clip.part < 2**63
+                or not _timestamp(clip.episode_start) or clip.episode_start > clip.start
                 or type(clip.final) is not bool
                 or clip.pre is None or clip.nominal is None):
             raise ValueError('invalid episode journal')
@@ -159,10 +162,9 @@ def restore(saved, now, *, damage=None, excluded=None):
         pending = [clip for clip in pending if event_id(clip) not in damage]
     for clip in pending:
         retry = retry_map.get(str(event_id(clip)))
-        if isinstance(retry, list) and len(retry) == 2 and type(retry[0]) is int and retry[0] >= 0:
-            when = retry[1]
-            if type(when) in (float, int) and math.isfinite(when):
-                retries[event_id(clip)] = (retry[0], min(now + 30, when))
+        if (isinstance(retry, list) and len(retry) == 2 and type(retry[0]) is int
+                and 0 <= retry[0] < 2**63 and _timestamp(retry[1])):
+            retries[event_id(clip)] = (retry[0], min(now + 30, retry[1]))
     return pending, retries
 
 
