@@ -169,7 +169,8 @@ document.addEventListener('DOMContentLoaded', () => {
     $('talk-state').title='';
     if(talkPeer){const old=talkPeer;talkPeer=null;closePeer(old);}
     if(microphone){const old=microphone;microphone=null;old.getTracks().forEach(t=>t.stop());}
-    controlIcon('talk','Sprechen','mic_off');$('talk').setAttribute('aria-pressed','false');$('talk').disabled=false;
+    controlIcon('talk','Sprechen','mic_off');$('talk').setAttribute('aria-pressed','false');
+    $('talk').disabled=!liveActive||liveTransport!=='webrtc';
     $('talk-state').textContent=text;
   }
   let clockTimer, sampleAt, sampleTime, lastPosition;
@@ -210,7 +211,7 @@ document.addEventListener('DOMContentLoaded', () => {
     clearTimeout(rtcRetryTimer);rtcRetryTimer=null;
     if(peer){const old=peer;peer=null;closePeer(old);}
     video.srcObject=null;liveTransport='';
-    $('transport').textContent='';$('transport').title='';$('turn-state').title='';turnState('');$('talk').disabled=false;
+    $('transport').textContent='';$('transport').title='';$('turn-state').title='';turnState('');
     if(liveController)liveController.abort();liveController=null;
     if(liveHls){const old=liveHls;liveHls=null;old.destroy();}
     video.pause();video.removeAttribute('src');video.load();video.playbackRate=1;
