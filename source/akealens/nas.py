@@ -355,20 +355,35 @@ class NetworkArchive:
             )
             return False
 
-    def verify(self, job, path):
-        from timeline_metadata import archive_stat
+    def _needs_original(self, cfg, job):
+        return cfg['mode'] == 'backup' and job['status'] == 'copy' and job['day'] >= self.rules()[2]
 
+    def verify(self, job, path, *, local=False):
+        from timeline_metadata import archive_stat, receipt, receipt_path
+
+        identity = tuple(json.loads(job['identity']))
         if any(p.is_symlink() for p in (path, *path.parents[:3])) or media_identity(
-            archive_stat(path)
-        ) != tuple(json.loads(job['identity'])):
+            path.stat() if local else archive_stat(path)
+        ) != identity:
             raise OSError('nas_invalid')
+        if local:
+            # A previous expiry may have already cleared its receipt. Never
+            # discard a conflicting one, even if the original still matches.
+            marker = receipt_path(path)
+            if marker.is_symlink() or (marker.exists() and tuple(receipt(path)['identity']) != identity):
+                raise OSError('nas_invalid')
 
     def upload(self, cfg, job):
         from timeline_metadata import receipt_path
 
+        if self.deleting:
+            return
         path = Path(job['path'])
         self.verify(job, path)
         if job['status'] == 'copy' and not path.is_file():
+            if self._needs_original(cfg, job):
+                # Pressure alone cannot prove an earlier intentional handoff.
+                raise OSError('nas_invalid')
             # Interrupted between local unlink and the final database update.
             self.db._run(
                 "UPDATE nas_jobs SET status='remote',attempts=0,error=NULL,retry=0 "
@@ -387,7 +402,7 @@ class NetworkArchive:
         )
         elapsed = time.monotonic()-started
         with self.lock:
-            if cfg is not self.config or self.row(path) != job:
+            if self.deleting or cfg is not self.config or self.row(path) != job:
                 return
             self.verify(job, path)
             identity = tuple(json.loads(job['identity']))
@@ -421,7 +436,7 @@ class NetworkArchive:
         camera = self.db.camera_by_id(job['camera'])
         if not camera or not re.fullmatch('[0-9a-f]{64}', job['checksum'] or ''):
             raise OSError('nas_invalid')
-        if job['status'] == 'copy' and cfg['mode'] == 'backup' and job['day'] >= self.rules()[2]:
+        if self._needs_original(cfg, job):
             # The original is still required. Its absence is not normal expiry.
             raise OSError('nas_invalid')
         validate_job(self.settings, dict(job, user_id=camera['user_id']), cfg['namespace'])
@@ -442,12 +457,13 @@ class NetworkArchive:
         path = Path(job['path'])
         missing = False
         with self.lock:
-            if self.config is not cfg or self.row(path) != job:
+            if self.deleting or self.config is not cfg or self.row(path) != job:
                 return
+            retain = self._needs_original(cfg, job)
             if job['status'] != 'delete':
                 index = self.index(job['camera'], path.parents[2].name)
                 try:
-                    self.verify(job, path)
+                    self.verify(job, path, local=retain)
                 except FileNotFoundError:
                     self._missing_expiry_key(cfg, job, path)
                     missing = True
@@ -459,6 +475,16 @@ class NetworkArchive:
                             cache.execute('BEGIN IMMEDIATE')
             self.deleting = True
         try:
+            if retain:
+                # A receipt can outlive its local original, especially after
+                # restore. Check the surviving bytes outside the archive lock.
+                with open(path, 'rb', opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW)) as src:
+                    if hashlib.file_digest(src, 'sha256').hexdigest() != job['checksum']:
+                        raise OSError('nas_invalid')
+                with self.lock:
+                    if self.row(path) != job:
+                        return
+                    self.verify(job, path, local=True)
             if job['status'] != 'expired':
                 if missing:
                     if operation(self.credentials(cfg), 'missing', key=job['object']) is not True:
@@ -478,7 +504,7 @@ class NetworkArchive:
                         log.warning('Could not prune expired SMB index for camera %s', job['camera'])
                     self.state['invalidate_timeline_recording'](path)
                 elif job['status'] != 'delete':
-                    self.verify(job, path)
+                    self.verify(job, path, local=retain)
                     _, _, cutoff = self.rules()
                     if path.is_file() and cfg['mode'] == 'backup' and job['day'] >= cutoff:
                         receipt_path(path).unlink(missing_ok=True)
