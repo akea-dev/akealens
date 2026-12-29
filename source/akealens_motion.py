@@ -24,12 +24,14 @@ from datetime import datetime, timezone
 
 from akealens_storage.base import ARCHIVE_NAME_SLOTS, PENDING_NAME, StorageError, VIDEO_SUFFIXES
 from recorder import finalization
-from recorder.journal import Event, event_id, restore, saved_id, snapshot
+from recorder.journal import Event, event_id, read_journal, restore, saved_id, snapshot
+from recorder.handoff import isolate, same_content
 from recorder.notifications import check_declarations, notification_items
+from recorder.selection import select_segments
 from recorder.native import FormatBoundary, expected_content, layout
 from akealens.application_log import history, PROPERTIES
 from durable_files import ensure_dir, publish, sync_dir, sync_file, write_json
-from akealens.quarantine import LOCK as quarantine_lock
+from akealens.quarantine import LOCK as quarantine_lock, preserve_recovery
 from timeline_metadata import metadata_path, read_metadata, write_metadata
 from akealens_recorder import log
 from recording_buffer import disk_segments, segment_start
@@ -702,37 +704,13 @@ def join(parts, out, drain=None, *, expected=None):
 
 
 def event_segments(ctx, event, *, available=None, persistent_only=False):
-    first, last = event.start - (ctx.pre if event.pre is None else event.pre), event.end
-    if event.triggers and event.triggers[-1][0] == last:
-        # With zero post-roll the triggering instant can coincide with a new GOP.
-        last = math.nextafter(last, math.inf)
-    # The preceding continuous clip already contains any segment starting before the split.
     if available is None:
         available = segments(ctx)
     if persistent_only and ctx.segment_spool:
         available = [(start, ctx.buffer_dir / path.name) for start, path in available
                      if path.name in ctx.segment_spool.durable]
-    selected = [(start, path) for start, path in available
-                if start < last and (start >= event.start if event.continuation
-                                     else start + (event.nominal or ctx.segment) > first)]
-    if event.episode_id and not event.continuation:
-        # A long GOP may start before the nominal pre-roll allowance. Protect
-        # the immediate predecessor and inspect it once, at assembly.
-        older = next(((at, path) for at, path in reversed(available) if at < first), None)
-        if older and older not in selected:
-            at, path = older
-            if not persistent_only:
-                selected.insert(0, older)
-            else:
-                ranges = segment_intervals(path)
-                if ranges and any(at + offset + duration > first for offset, duration in ranges):
-                    selected.insert(0, older)
-    # Legacy recovery has no durable part ownership. Keep its late-segment
-    # rescue path exclusively for old journals, never for new rotations.
-    if not event.episode_id and event.continuation and not selected:
-        selected = [(start, path) for start, path in available
-                    if start < event.start < start + ctx.segment]
-    return selected
+    return select_segments(available, event, pre=ctx.pre, segment=ctx.segment,
+                           intervals=segment_intervals if persistent_only else None)
 
 
 def quarantine_clip(ctx, event):
@@ -861,7 +839,7 @@ def _save_clip(ctx, event):
         # Two independent pre-rolls may split at the very same GOP. A prior
         # atomic rename is proof only for its own journal entry.
         prior = read_metadata(target) or {}
-        if event.episode_id:
+        if event.episode_id and prior.get('episode_id'):
             if (prior.get('episode_id'), prior.get('part')) != (event.episode_id, event.part):
                 if event.slot >= 999_999:
                     raise FileExistsError("No free recording filename")
@@ -870,10 +848,15 @@ def _save_clip(ctx, event):
                 raise FileExistsError("Pending recording window differs from the journal")
         elif prior.get('episode_id'):
             raise FileExistsError("Pending recording belongs to a different episode")
-        # A previous attempt can have renamed the file before a directory sync failed.
-        sync_file(target)
-        sync_dir(target.parent)
-        return True
+        # A crash after rename can leave a playable prefix, even with the
+        # complete sidecar. Only this replay path reads and compares payloads.
+        if prior and (not event.episode_id or prior.get('episode_id')) and same_content(parts, target, prior):
+            sync_file(target)
+            sync_dir(target.parent)
+            return True
+        isolate(ctx.data_dir, target)
+        log.warning("Inconsistent pending assembly isolated before replay for %s", ctx.name)
+        target = target.with_suffix('.mp4')
     if parts and parts[0].suffix == '.mov':
         target = target.with_suffix('.mov')
     if recover_part(target):
@@ -1044,18 +1027,33 @@ def controller(ctx, events, stop, report=_ignore):
 
     max_clip = ctx.clip_duration()
 
-    # Recover unfinished events after a restart.
+    # Recover unfinished events before any rolling-buffer cleanup. Never
+    # rename away the journal until uncertain sources have durable links.
     if journal.exists():
+        damage, excluded = set(), []
         try:
-            pending, retries = restore(json.loads(journal.read_text()), time.time())
-        except (KeyError, ValueError, TypeError, OverflowError):
-            # Preserve the broken journal; otherwise every worker restart fails again.
-            quarantine = journal.with_name(f"motion-journal.corrupt-{time.time_ns()}.json")
-            journal.replace(quarantine)
-            sync_dir(journal.parent)
-            pending = []
+            pending, retries = restore(read_journal(journal), time.time(), damage=damage, excluded=excluded)
+        except (KeyError, ValueError, TypeError, OverflowError, RecursionError):
+            damage.add(None)
+        # There should be no assembled media for a staged detection. A
+        # conflicting rename must not become eligible on the next snapshot.
+        for clip in excluded:
+            if clip_target(ctx, clip).is_file():
+                damage.add(event_id(clip))
+        if damage:
+            with quarantine_lock:
+                inputs = (path for _, path in segments(ctx) if path.parent == ctx.buffer_dir)
+                preserve_recovery(ctx.data_dir, journal, inputs, 'journal')
+                # A malformed journal cannot establish ownership of other
+                # pending renames. Keep their bytes out of automatic release.
+                accepted = {str(event_id(clip)) for clip in pending}
+                for path in pending_recordings(ctx):
+                    id_ = recording_id(path.name)
+                    if id_ and id_ not in accepted and (None in damage or int(id_) in damage):
+                        isolate(ctx.data_dir, path)
+                write_json(journal, snapshot(None, pending, [], retries))
             log.warning("invalid motion journal quarantined for %s", ctx.name)
-            report("error", "Invalid motion journal preserved; recording controller restarted")
+            report("error", f"Damaged motion journal preserved in buffer/quarantine. Recovered {len(pending)} clips")
 
     def track(clip, phase, now):
         if activity is not None:
@@ -1188,6 +1186,13 @@ def controller(ctx, events, stop, report=_ignore):
 
     def assemble(clip, failures):
         if failures >= 3:
+            # A probe or storage failure must never turn a suspect pending
+            # rename into publishable media when the retry budget expires.
+            target = clip_target(ctx, clip)
+            if target.is_file():
+                prior = read_metadata(target) or {}
+                if not prior.get('episode_id') or (prior['episode_id'], prior['part']) == (clip.episode_id, clip.part):
+                    isolate(ctx.data_dir, target)
             folder = quarantine_clip(ctx, clip)
             report("error", f"Clip assembly failed three times; segments preserved in {folder.name} (buffer/quarantine)")
         elif save_clip(ctx, clip) is False:
@@ -1566,14 +1571,14 @@ def journal_references(ctx, clip):
     if not suffix:
         return False
     try:
-        payload = json.loads((ctx.data_dir / "motion-journal.json").read_text())
+        payload = read_journal(ctx.data_dir / "motion-journal.json")
         events = payload["pending"]
         if payload["active"]:
             events.append(payload["active"])
         return any(str(saved_id(item)) == suffix for item in events)
     except FileNotFoundError:
         return False
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError, AttributeError):
         return True
 
 
@@ -1666,7 +1671,7 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
         id_ = recording_id(clip.name)
         if activity is not None and activity.awaiting_ack(id_):
             continue
-        if (ctx.segment_spool or activity is not None) and journal_references(ctx, clip):
+        if journal_references(ctx, clip):
             continue
         day_dir = clip.parent
         try:
