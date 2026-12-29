@@ -258,16 +258,161 @@ class IntegrityTest(unittest.TestCase):
                                   list(detection_items(ctx, notification(name, state))), events, states, lambda *_: None)
 
             def archive(_, clip):
-                clips.append((clip.start - first, clip.end - first))
+                clips.append((clip.start - first, clip.end - first, clip.recording_mode))
                 return True
 
             run_controller(ctx, events, Receipt(first + 40, 140), lambda *_: None, archive=archive)
             end = 31 if people else 28
             expected = [] if people else [(0, 3)]
-            self.assertEqual(clips, expected + [(6, 16), (16, 19), (25, end)])
+            # A later settings snapshot must not relabel either side of the rotation.
+            original = 'person' if people else 'motion'
+            self.assertEqual(clips, [(a, b, original) for a, b in expected + [(6, 16), (16, 19)]]
+                             + [(25, end, 'motion')])
             windows = self.db._all("SELECT start,end FROM detection_windows WHERE camera=? AND status!='ignored' ORDER BY id", (cid,))
             self.assertEqual([(row['start'] - first + ctx.pre, row['end'] - first) for row in windows],
                              expected + [(6, 19), (25, end)])
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg needed')
+    def test_webhook_people_in_motion_clips_leave_trigger_and_coverage_unchanged(self):
+        import subprocess
+        from recording_activity import RecordingActivity
+
+        port, first = self.listen(), int(self.now + 20)
+        _, samples = recording_segments(self.settings.data_dir / 'fixture', duration=16, audio=True)
+        timings = []
+        for cid in self.cameras:
+            activity = RecordingActivity(cid)
+            ctx = self.ctx(cid, queued=True, motion_events=frozenset({'ismotion'}),
+                           recording_activity=activity, rotation_default=10)
+            for n, path in enumerate(samples):
+                self.video_segments(ctx, first, [n*2-2], path)
+            events, report = queue.Queue(), Mock()
+            route = self.webhook(ctx, events, report)
+            signals = [(0, 'IsMotion', True), (12, 'IsMotion', False)]
+            classified = cid == self.cameras[0]
+            if classified:
+                signals += [(-9, 'IsPeople', True), (-8, 'IsPeople', False),
+                            (-1, 'IsPeople', True), (1, 'IsPeople', False),
+                            (3, 'IsPeople', True, 'Initialized'), (4, 'IsPeople', False),
+                            (9, 'IsPeople', True), (10, 'IsPeople', True),
+                            (11, 'IsPeople', False), (13, 'IsPeople', True), (16, 'IsPeople', False)]
+            for offset, *args in sorted(signals):
+                self.assertEqual(self.notify(port, route, first+offset, notification(*args[:2],
+                                 operation=args[2] if len(args) > 2 else 'Changed')), 200)
+
+            # Leave time for both assemblies even when the person stop arrives after post-roll.
+            events.put((Receipt(first+21, first+21), '__reset__', False))
+            run_controller(ctx, events, Receipt(first+25, first+25), report)
+            self.assertEqual([d.wall for (k, d), _ in report.call_args_list if k == 'motion'], [first])
+            self.assertTrue(save_pending(ctx))
+            files = sorted(ctx.storage.root.glob('*/*.mp4'))
+            self.assertEqual(len(files), 2)
+            metadata = [read_metadata(path) for path in files]
+            self.assertEqual([m.get('recording_mode') for m in metadata], ['motion', 'motion'])
+            for path, m in zip(files, metadata):
+                self.assertNotIn('continuous', m)
+                subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(path), '-map', '0:v',
+                                '-map', '0:a', '-f', 'null', '-'], check=True, timeout=10)
+            self.assertEqual([[a-first, b-first, k] for m in metadata for a,b,k in m.get('detections', ())],
+                             [[-1, 1, 'person'], [9, 10, 'person'], [10, 11, 'person'], [13, 14, 'person']]
+                             if classified else [])
+            timings.append([(m['motion'], m['requested_end'], m['segments']) for m in metadata])
+            self.monitor.drain()
+            self.now = first+260
+            self.monitor.reconcile()
+            windows = self.db._all('SELECT start,end,status FROM detection_windows WHERE camera=?', (cid,))
+            self.assertEqual([tuple(w.values()) for w in windows], [(first-2, first+14, 'covered')])
+        self.assertEqual(timings[0], timings[1])
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg needed')
+    def test_interrupted_motion_and_pending_rotation_keep_history_after_mode_change(self):
+        from recording_activity import RecordingActivity
+
+        first, cid = int(self.now + 20), self.cameras[0]
+        activity = RecordingActivity(cid)
+        ctx = self.ctx(cid, motion_events=frozenset({'ismotion'}), recording_activity=activity,
+                       rotation_default=10)
+        _, samples = recording_segments(self.settings.data_dir / 'fixture', duration=16)
+        for n, path in enumerate(samples):
+            self.video_segments(ctx, first, [n*2-2], path)
+        events, states = queue.Queue(), {}
+        for offset, name, value in [(0, 'IsMotion', True), (9, 'IsPeople', True),
+                                    (10, 'IsMotion', True), (11, 'IsPeople', False)]:
+            deliver_detection(ctx, Receipt(first+offset), detection_items(ctx, notification(name, value)),
+                              events, states, lambda *_: None)
+        run_controller(ctx, events, Receipt(first+12), Mock())
+        visible = activity.snapshot(first-10, first+50, first+12, 2, first+10, 'recording')
+        self.assertEqual([(r['status'], r['recording_mode']) for r in visible],
+                         [('recording', 'motion'), ('processing', 'motion')])
+        self.assertFalse(list(ctx.events_dir.glob('*/*.mp4')))
+
+        # The replacement controller starts with no states and a different policy.
+        ctx = replace(ctx, motion_events=frozenset({'ispeople'}), recording_activity=RecordingActivity(cid))
+        with patch('akealens_motion.time.time', return_value=first+14):
+            run_controller(ctx, queue.Queue(), Receipt(first+14), Mock())
+            pending = ctx.recording_activity.snapshot(first-10, first+50, first+14, 2, first+10, 'recording')
+            self.assertEqual([row['recording_mode'] for row in pending], ['motion', 'motion'])
+        for n in range(2):
+            run_controller(ctx, queue.Queue(), Receipt(first+25), Mock())
+        # Simulate loss of in-memory activity between assembly and publication too.
+        ctx = replace(ctx, recording_activity=RecordingActivity(cid))
+        self.assertTrue(save_pending(ctx))
+        self.assertEqual([row.recording_mode for row in ctx.recording_activity.events.values()],
+                         ['motion', 'motion'])
+        items = [read_metadata(path) for path in sorted(ctx.storage.root.glob('*/*.mp4'))]
+        self.assertEqual([(m['recording_mode'], m['detections']) for m in items],
+                         [('motion', [[first+9, first+10, 'person']]),
+                          ('motion', [[first+10, first+11, 'person']])])
+        self.assertTrue(items[-1]['interrupted'])
+        self.assertTrue(save_pending(ctx))
+        self.assertEqual(len(list(ctx.storage.root.glob('*/*.mp4'))), 2)
+
+    def test_person_chatter_checkpoints_are_bounded_and_do_not_start_recordings(self):
+        from recorder.journal import read_journal, restore
+
+        first = int(self.now + 20)
+        for cid in self.cameras:
+            recording = cid == self.cameras[0]
+            ctx = self.ctx(cid, motion_events=frozenset({'ismotion'}))
+            events = queue.Queue()
+            if recording:
+                events.put((Receipt(first), 'ismotion', True))
+            for tick in range(120):
+                events.put((Receipt(first+tick/10), 'ispeople', tick % 2 == 0))
+            with patch.object(motion, 'write_json', wraps=motion.write_json) as writes:
+                run_controller(ctx, events, Receipt(first+12), Mock())
+            saved = read_journal(ctx.data_dir / 'motion-journal.json')
+            if recording:
+                self.assertEqual(writes.call_count, 4)  # start, 5s, 10s, shutdown
+                pending, _ = restore(saved, first+12)
+                self.assertEqual(len(pending[0].people), 60)
+            else:
+                self.assertEqual(writes.call_count, 1)  # empty initial journal
+                self.assertEqual(saved, dict(active=None, pending=[]))
+
+    def test_abrupt_power_loss_does_not_project_a_person_past_the_checkpoint(self):
+        from recorder.journal import restore
+
+        first, checkpoints = int(self.now + 20), []
+        ctx = self.ctx(self.cameras[0], motion_events=frozenset({'ismotion'}))
+        events = queue.Queue()
+        for offset, name, value in [(0, 'ismotion', True), (1, 'ispeople', True),
+                                    (5, 'ispeople', True), (6, 'ispeople', False)]:
+            events.put((Receipt(first+offset), name, value))
+        persist = motion.write_json
+
+        def capture(path, payload):
+            persist(path, payload)
+            checkpoints.append(json.loads(path.read_bytes()))
+
+        with patch.object(motion, 'write_json', capture):
+            run_controller(ctx, events, Receipt(first+7), Mock())
+        # Power lost just before the graceful shutdown write: the stored
+        # marker cannot run until the future freshness timeout on restart.
+        self.assertEqual(len(checkpoints), 3)
+        for saved, offset in zip(checkpoints[1:], (5, 6)):
+            pending, _ = restore(saved, first+200)
+            self.assertEqual(pending[0].people, [[first+1, first+offset, 'person']])
 
     def test_live_policy_waits_for_new_episode(self):
         cid = self.cameras[0]
