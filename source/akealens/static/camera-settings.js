@@ -163,7 +163,15 @@
     if (!confirm(window.akealensT('camera_discard'))) event.preventDefault();
     else window.removeEventListener('beforeunload', guard);
   });
+  // A successful response reloads the entire editor, including the other
+  // panels. Leave the tab links usable but freeze every editable form until
+  // navigation commits or the request can be retried.
+  let saving = false;
   document.addEventListener('submit', async event => {
+    if (saving) {
+      event.preventDefault();
+      return;
+    }
     const form = event.target;
     if (Array.from(dirty).some(other => form !== other) && !confirm(window.akealensT('camera_discard'))) {
       event.preventDefault();
@@ -193,7 +201,16 @@
       }
       return response.json();
     };
-    form.inert = true;
+    const controls = page.querySelectorAll('form :is(input, select, textarea, button):enabled');
+    saving = true;
+    page.setAttribute('aria-busy', 'true');
+    controls.forEach(control => { control.disabled = true; });
+    function unlock() {
+      controls.forEach(control => { control.disabled = false; });
+      page.removeAttribute('aria-busy');
+      saving = false;
+    }
+    let leaving = false;
     try {
       let result = await send();
       if (result.review) {
@@ -210,10 +227,12 @@
         history.replaceState(null, '', target);
         location.reload();
       } else location.assign(target);
+      leaving = true;
+      window.addEventListener('pageshow', unlock, {once: true});
     } catch {
       alert(window.akealensT('settings_invalid'));
     } finally {
-      form.inert = false;
+      if (!leaving) unlock();
     }
   });
 })();
