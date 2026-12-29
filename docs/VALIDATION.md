@@ -70,6 +70,8 @@ The HTTP cache test seeds legacy HTML and JavaScript, reloads normally and advan
 
 ## Settings edits
 
+The camera editor allows switching panels while a save is in flight. Inputs across the same editor remain unavailable until the next page loads. Cancellation and failure restore the previous enabled controls and keep any draft in the page. Run `test_camera_save_race` for delayed responses on desktop and touch with the real update handler.
+
 The General, Advanced and Diagnostic settings forms only change submitted fields. The browser sends an explicit zero when switching a checkbox off. Closing an open section keeps edits in scope. Disabled or hidden options keep their stored values. A reset applies to the selected tab, including inactive options. Unchanged values retain their original source, including explicit overrides equal to an installation default. Existing clients can send partial requests. Reload old browser tabs to pick up the revision check and explicit checkbox handling. Changes that affect storage or interrupt recording still require a fresh impact review.
 
 For regression checks use `test_scoped_settings_updates` and `test_diagnostic_partial_edit` in `tests/test_admin_overview.py`. Test both the original tab and a second administrator's stale tab. Verify an independent reload from disk, disabled fields, deliberate off and zero values, invalid segment lengths, cancellation and changed storage risk. The settings file and the SQLite integrity epoch are separate stores. If the epoch update fails, the handler restores the saved settings file before reconfiguring diagnostics. A hard shutdown between the two writes can still require checking both settings.
