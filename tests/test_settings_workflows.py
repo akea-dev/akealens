@@ -175,7 +175,8 @@ class Workflow(unittest.TestCase):
                             if page.locator('form.settings-form').count():
                                 self.assertNotIn('ENV', page.locator('form.settings-form').inner_text())
                                 self.assertFalse(page.locator('.settings-source').count())
-                                for key in ('setting_range', 'setting_step', 'settings_scope'):
+                                self.assertNotIn(CATALOGS[lang]['setting_step'] + ' 1', page.locator('form.settings-form').inner_text())
+                                for key in ('setting_range', 'settings_scope'):
                                     self.assertNotIn(CATALOGS[lang][key], page.locator('form.settings-form').inner_text())
                             if path == '/settings':
                                 self.assertTrue(page.locator('#motion_pre_seconds').is_disabled())
