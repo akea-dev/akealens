@@ -113,7 +113,7 @@ def check_connection(state, camera, *, activate=True, reactivate=False):
         result = ProbeResult(False, False, False, 'The connection test failed.')
     saved = db.save_camera_check(camera, None, 'stream', result.ok,
                                  {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
-                                  'rtsp_diagnostic': result.rtsp_diagnostic},
+                                  'rtsp_diagnostic': result.rtsp_diagnostic, 'video': getattr(result, 'video', '')},
                                  activation_error=(result.detail or '') if activate else None, reactivate=reactivate)
     if saved and result.ok and activate and supervisor and not camera['enabled']:
         supervisor.wake.set()
