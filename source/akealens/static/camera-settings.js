@@ -22,6 +22,7 @@
         links[i].tabIndex = panel.hidden ? -1 : 0;
       });
       if (target?.tagName === 'DETAILS') target.open = true;
+      if (target?.id === 'network') target.querySelector('.setting-help-trigger')?.click();
       for (const camera of picker?.querySelectorAll('a') || []) {
         camera.setAttribute('href', camera.pathname + '#' + current.id);
       }
@@ -62,8 +63,6 @@
                                                   : select.form.querySelector('fieldset');
     function update() {
       fields.hidden = fields.disabled = select.dataset.credentialTarget ? select.value !== 'individual' : !!select.value;
-      const note = select.closest('[data-source]')?.querySelector('[data-inheritance]');
-      if (note) note.hidden = select.value !== 'default';
     }
     select.addEventListener('change', update);
     update();

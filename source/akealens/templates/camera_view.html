@@ -53,7 +53,8 @@
       {{ csrf() }}
       {% if camera.manually_disabled %}<input type="hidden" name="reactivate" value="yes">{% endif %}
       <button class="btn btn-primary btn-sm" type="submit">{{ t('camera_reactivate' if camera.manually_disabled else 'Test connection' if camera.enabled else 'camera_activate') }}</button>
-      {{ info('camera_test',t('Test connection')) }}
+      {{ info('camera_test', t('camera_reactivate' if camera.manually_disabled else 'Test connection'),
+              [t('help_camera_test'), t('help_camera_deactivate') if camera.manually_disabled else '']|select|join('\n\n')) }}
     </form>
     {% endif %}
   </div>
@@ -85,11 +86,8 @@
     {{ health_detail(setup, observations, camera) }}
   {% endif %}
 </div>
-{% if camera.status != 'deletion_pending' %}
+{% if camera.status != 'deletion_pending' and not camera.manually_disabled %}
 <div class="card app-card">
-  {% if camera.manually_disabled %}
-    <p>{{ t('help_camera_deactivate') }}</p>
-  {% else %}
     <div class="setting-help-row">
       <details class="camera-deactivation">
         <summary>{{ t('camera_deactivate') }}</summary>
@@ -101,7 +99,6 @@
       </details>
       {{ info('camera_deactivate', t('camera_deactivate')) }}
     </div>
-  {% endif %}
 </div>
 {% endif %}
 <div class="card app-card" id="permissions">
@@ -127,15 +124,19 @@
     <input type="hidden" name="connection_version" value="{{ connection_version(camera) if connection_version is defined }}">
     <div class="control-grid">
     <div class="form-group"><div class="setting-help-row"><label for="name">{{ t("Name") }}</label>{{ info('camera_name', t("Name")) }}</div><input class="form-control" id="name" name="name" maxlength="60" required value="{{ camera.name }}"></div>
-    <div class="form-group"><div class="setting-help-row"><label for="host">{{ t("Address") }}</label>{{ info('camera_host', t("Address")) }}</div><input class="form-control" id="host" name="host" required value="{{ camera.host }}"></div>
+    <div class="form-group" id="network">
+      <div class="setting-help-row"><label for="host">{{ t("Address") }}</label>
+        {{ info('camera_host', t('Address'), [t('help_camera_host'),
+                t('network_ports', rtsp=camera.port, onvif=camera.onvif_port),
+                t('Bei getrennten VLANs die benötigten lokalen Firewallregeln einrichten. Keine Freigabe ins Internet notwendig.'),
+                t('Den Verbindungstest starten.')]|join('\n\n')) }}
+      </div>
+      <input class="form-control" id="host" name="host" required value="{{ camera.host }}">
+    </div>
     </div>
     {{ assignments(camera) }}
     <button class="btn btn-primary btn-round" type="submit">{{ t('Save') }} · {{ t('camera_connection') }}</button>
   </form>
-  <details id="network" class="check-details"><summary>{{ t('Netzwerkhinweise') }}</summary>
-    <p>{{ t("video port") }} <code>{{ camera.port }}</code> · {{ t("events port") }} <code>{{ camera.onvif_port }}</code></p>
-<ol><li>{{ t("Der Kamera eine feste IP oder DHCP-Reservation zuweisen.") }}</li><li>{{ t("In der Tapo-App unter erweiterten Einstellungen ein Kamerakonto für RTSP/ONVIF anlegen.") }}</li><li>{{ t("network_ports", rtsp=camera.port, onvif=camera.onvif_port) }}</li><li>{{ t("Bei getrennten VLANs die benötigten lokalen Firewallregeln einrichten. Keine Freigabe ins Internet notwendig.") }}</li><li>{{ t("Den Verbindungstest starten.") }}</li></ol>
-  </details>
 </section>
 
 <section class="card app-card" data-camera-panel id="recording" tabindex="0" aria-labelledby="tab-recording">
@@ -167,7 +168,10 @@
     {% if audio %}{{ audio_status(audio) }}{% endif %}
     <small data-audio-change hidden>{{ t('camera_audio_change') }}</small>
     {% if defaults.motion_events == 'Continuous' %}
-    <p>{{ t('continuous_global') }}</p>
+    <div class="setting-help-row">
+      <span>{{ t('setting_motion_events') }} · {{ t('camera_system_default') }} · {{ policies['Continuous'] }}</span>
+      {{ info('camera_global_mode', t('setting_motion_events'), t('continuous_global')) }}
+    </div>
     <p data-saved-policy>{{ t('camera_saved_policy') }} · {{ policies[camera.recording.motion_events] if camera.recording.motion_events else t('camera_system_default') }}</p>
     <dl class="compact-facts">
       {% for key in ('motion_pre_seconds', 'motion_post_seconds') %}
@@ -182,7 +186,10 @@
       {% set key = field.key %}
       {% if field.kind == 'events' %}{% set default = t('camera_system_default') ~ ' · ' ~ policies[defaults[key]] %}{% endif %}
       <div{% if field.kind != 'events' %} data-motion-timing{% endif %}>
-      <div class="setting-help-row"><label for="{{ key }}">{{ t('setting_' ~ key) }}</label>{{ info(key, t('setting_' ~ key)) }}</div>
+      {% set detail = t('camera_recording_hint') if field.kind == 'events' else
+                      t('setting_range') ~ ' ' ~ field.low ~ '–' ~ field.high ~ ' s' %}
+      <div class="setting-help-row"><label for="{{ key }}">{{ t('setting_' ~ key) }}</label>
+        {{ info(key, t('setting_' ~ key), [t('help_' ~ key), detail]|join('\n\n')) }}</div>
       {% if field.kind == 'events' %}
         <select class="form-control" name="{{ key }}" id="{{ key }}">
           <option value="">{{ default }}</option>
@@ -200,8 +207,7 @@
       {% endif %}
       </div>
     {% endfor %}
-    <p data-motion-hint>{{ t('camera_recording_hint') }} {{ t('impact_event') }}</p>
-    <span data-continuous-hint hidden data-summary="{{ t('continuous_hint') }}"></span>
+    <span data-continuous-hint hidden data-summary="{{ t('continuous_hint') }}" data-policy-impact="{{ t('impact_event') }}"></span>
     {% endif %}
     <div class="nvr-button-group">
       <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('settings_category_recording') }}</button>
@@ -228,11 +234,14 @@
 {% if observations is not defined or observations.ptz is not sameas false %}
 <form method="post" action="{{ url_for('camera_orientation',camera_id=camera.id) }}" data-camera-local>
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-<label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if camera.ptz_inverted %}checked{% endif %}> {{ t('ptz_inverted') }}</label>
-<p class="text-muted">{{ t('ptz_inverted_help') }}</p><button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('ptz_orientation') }}</button></form>
+<div class="setting-help-row"><label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if camera.ptz_inverted %}checked{% endif %}> {{ t('ptz_inverted') }}</label>
+  {{ info('ptz_inverted', t('ptz_inverted'), t('ptz_inverted_help')) }}</div>
+<button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('ptz_orientation') }}</button></form>
 {% endif %}
 </div>
-<div class="card app-card" id="talk" tabindex="-1"><h2 class="h5">{{ t('Gegensprechen') }}</h2>
+<div class="card app-card" id="talk" tabindex="-1">
+<div class="setting-help-row"><h2 class="h5">{{ t('Gegensprechen') }}</h2>
+  {{ info('camera_talkback', t('Gegensprechen'), t('help_credential_tapo')) }}</div>
 {% if configured %}<p>{{ source_label(credential_mode(camera,'tapo'), credential_profiles('tapo')) }}</p>{% endif %}
 <p>{{ t('setup_credentials_configured' if configured else 'setup_credentials_optional') }}</p>
 <div class="nvr-button-group">
