@@ -1513,7 +1513,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }catch(e){if(token===requestToken){$('sync').textContent=window.akealensT('Aktualisierung fehlgeschlagen');if(!data&&mode==='archive')message(window.akealensT('Archiv nicht erreichbar. Bitte aktualisieren.'));}}
     finally{clearTimeout(timeout);if(token===requestToken)fetching=false;}
   }
-  function changeDay(ds){hidePreview();if($('files'))$('files').hidden=true;if(!/^\d{4}-\d{2}-\d{2}$/.test(ds))return;enterArchive();pendingDayPlay=true;day=ds;data=null;regroup();renderDetections(true);renderProvisional();lastEventSignature='';lastCalendarSignature='';stopPlayer();placeholder(window.akealensT('Archiv wird geladen …'),window.akealensT('Aufzeichnungen des gewählten Tages'));$('events').replaceChildren();$('calendar').replaceChildren();canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);message(window.akealensT('Die Zeitachse wird geladen.'));refresh(true);}
+  function changeDay(ds){
+    hidePreview();if($('files'))$('files').hidden=true;if(!/^\d{4}-\d{2}-\d{2}$/.test(ds))return;
+    document.dispatchEvent(new Event('archive-reset'));
+    enterArchive();pendingDayPlay=true;day=ds;data=null;regroup();renderDetections(true);renderProvisional();lastEventSignature='';lastCalendarSignature='';stopPlayer();placeholder(window.akealensT('Archiv wird geladen …'),window.akealensT('Aufzeichnungen des gewählten Tages'));$('events').replaceChildren();$('calendar').replaceChildren();canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);message(window.akealensT('Die Zeitachse wird geladen.'));refresh(true);
+  }
   function setZoomButtons(){for(const b of document.querySelectorAll('.nvr-zoom')){const active=customSpan===null && Number(b.dataset.hours)===hours;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}}
   for(const b of document.querySelectorAll('.nvr-zoom'))b.addEventListener('click',()=>{customSpan=null;manualWindow=false;hours=Number(b.dataset.hours);setZoomButtons();setWindow(cursor-span()/2);draw();});
   $('pan-left').addEventListener('click',()=>{manualWindow=true;setWindow(viewStart-span()*.75);draw();});$('pan-right').addEventListener('click',()=>{manualWindow=true;setWindow(viewStart+span()*.75);draw();});

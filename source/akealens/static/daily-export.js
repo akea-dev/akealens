@@ -5,6 +5,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const root = document.getElementById('timeline-app'), camera = document.getElementById('nvr-camera'),
     day = document.getElementById('nvr-date'), status = document.getElementById('nvr-export-status'),
     download = document.getElementById('nvr-export-download'),
+    confirm = document.getElementById('nvr-export-confirm'),
     progress = document.getElementById('nvr-export-progress');
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function json(url, options={}) {
@@ -35,17 +36,27 @@ document.addEventListener('DOMContentLoaded', () => {
     if (p.validating) status.textContent += ' · ' + window.akealensT('export_phase_validating');
 
   }
-  document.addEventListener('akealens-recording-changed',()=>{download.hidden=true;download.removeAttribute('href');});
   const from=document.getElementById('export-start'), to=document.getElementById('export-end');
-  const summary=document.getElementById('export-summary'), hours=Number(button.closest('.nvr-export').dataset.hours);
+  const summary=document.getElementById('export-summary'), panel=button.closest('.nvr-export');
+  const hours=Number(panel.dataset.hours);
   const initialStatus=status.textContent;
   let zone, format, busy=false, generation=0;
-  function reset(){
-    generation++;
-    busy=false;format=null;
-    status.textContent=initialStatus;summary.textContent='';
-    progress.hidden=true;button.disabled=true;
+  function hideDownload(){
     download.hidden=true;download.removeAttribute('href');
+  }
+  function clearResult(){
+    generation++;
+    busy=false;
+    status.textContent=initialStatus;
+    progress.hidden=true;
+    confirm.closest('label').hidden=true;
+    confirm.checked=false;
+    confirm.onchange=null;
+    hideDownload();
+  }
+  function reset(){
+    clearResult();
+    format=null;summary.textContent='';button.disabled=true;
   }
   document.addEventListener('archive-reset',reset);
   function local(seconds){
@@ -77,47 +88,84 @@ document.addEventListener('DOMContentLoaded', () => {
     from.value=local(Math.max(data.start,end-hours*3600));to.value=local(end);
     validate();
   });
-  for(const input of [from,to])input.addEventListener('input',()=>{download.hidden=true;validate();});
+  function changed(){clearResult();validate();}
+  for(const input of [from,to]){
+    input.addEventListener('input',changed);
+    input.addEventListener('change',changed);
+  }
+  document.addEventListener('akealens-recording-changed',changed);
+  day.addEventListener('input',changed);
   button.addEventListener('click',()=>{
     if(validate())run({start:from.value,end:to.value});
   });
   document.addEventListener('episode-export',event=>run(event.detail));
+  const endpoint=()=>camera.selectedOptions[0]?.dataset.export||`/api/export/${encodeURIComponent(camera.value)}`;
+  function ready(job, name, requested, current){
+    const c=job.coverage;
+    const interval=pair=>Array.isArray(pair) && pair.length===2 && pair.every(Number.isFinite) && pair[0]<pair[1];
+    if(!job.download || !interval(c?.requested) || !interval(c?.source) ||
+       (requested && requested.some((t,i)=>t!==c.requested[i]))){
+      throw new Error(window.akealensT('recording_export_changed'));
+    }
+    const stamp=t=>local(t).replace('T',' ')+'.'+String(Math.floor(t*1000)%1000).padStart(3,'0');
+    function span(pair){
+      const [start,end]=pair.map(stamp);
+      return start+' – '+(start.slice(0,10)===end.slice(0,10)?end.slice(11):end);
+    }
+    const extra=c.source[0]<c.requested[0] || c.source[1]>c.requested[1];
+    progress.max=100;progress.value=100;
+    status.textContent=window.akealensT('export_ready',{camera:name,count:job.count,minutes:job.remaining_minutes});
+    status.textContent+=' · '+zone+'\n'+window.akealensT('export_coverage',{
+      requested:span(c.requested),source:span(c.source),seconds:job.seconds,missing:c.missing});
+    if(c.estimated)status.textContent+=window.akealensT(' · Zeit geschätzt');
+    if(c.overlap)status.textContent+=' · '+window.akealensT('export_overlap');
+    if(job.skipped)status.textContent+=' · '+window.akealensT('recording_export_skipped',{count:job.skipped});
+    function reveal(){
+      if(!current() || (extra && !confirm.checked))return hideDownload();
+      download.href=job.download;download.hidden=false;
+    }
+    if(extra){
+      const warning=document.createElement('strong');
+      warning.textContent=window.akealensT('export_extra');
+      status.prepend(warning);
+      confirm.closest('label').hidden=false;
+      confirm.onchange=reveal;
+    }else reveal();
+  }
   async function run(payload){
-    if(busy||button.closest('.nvr-export').hidden)return;
-    const current=generation;
-    const cid = camera.value, date = day.value;
+    if(!format||panel.hidden)return;
+    clearResult();
+    const cid=camera.value, date=day.value, url=endpoint(), token=generation;
     if (!cid || !date) {status.textContent=window.akealensT('Bitte zuerst ein Datum auswählen.'); return;}
-    busy=true;button.disabled = true; download.hidden = true; download.removeAttribute('href');
+    const requested=payload.start?[instant(payload.start),instant(payload.end)]:null;
+    const name=camera.selectedOptions[0].textContent+(requested?'':' · '+window.akealensT('export_sequence'));
+    // Bind each reply to its submission, including after an edit back to the same times.
+    const current=()=>token===generation && cid===camera.value && date===day.value && url===endpoint() &&
+      !panel.hidden && (!requested || (from.value===payload.start && to.value===payload.end));
+    busy=true;button.disabled=true;
     progress.hidden=false;progress.max=100;progress.removeAttribute('value');
-    status.textContent = window.akealensT("export_preparing", {date});
+    status.textContent = window.akealensT('export_preparing',{camera:name});
     try {
-      const start = await json(camera.selectedOptions[0].dataset.export||`/api/export/${encodeURIComponent(cid)}`, {method:'POST',
+      const start = await json(url, {method:'POST',
         headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf}, body:JSON.stringify(payload)});
       const end = Date.now() + 31 * 60 * 1000;
-      while (current===generation && Date.now() < end) {
+      while (current()) {
+        if(Date.now()>=end)throw new Error(window.akealensT('Zeitlimit erreicht. Bitte erneut versuchen.'));
         const job = await json(start.status_url);
-        if(current!==generation)return;
+        if(!current())return;
         if (job.status === 'ready') {
-          download.href=job.download;download.hidden=false;progress.max=100;progress.value=100;
-          status.textContent=window.akealensT("export_ready", {date,count:job.count,minutes:job.remaining_minutes});
-          const c=job.coverage;
-          if(c?.source){
-            const stamp=t=>local(t).replace('T',' ')+'.'+String(Math.floor(t*1000)%1000).padStart(3,'0');
-            const span=pair=>pair.map(stamp).join(' – ');
-            status.textContent+=' · '+zone+' · '+window.akealensT('export_coverage',{
-              requested:span(c.requested),source:span(c.source),seconds:job.seconds,missing:c.missing});
-            if(c.estimated)status.textContent+=window.akealensT(' · Zeit geschätzt');
-            if(c.overlap)status.textContent+=' · '+window.akealensT('export_overlap');
-          }
-          if(job.skipped)status.textContent+=' · '+window.akealensT('recording_export_skipped',{count:job.skipped});
-          return;
+          return ready(job,name,requested,current);
         }
         if (job.status === 'error') throw new Error(job.error || window.akealensT('Tagesexport fehlgeschlagen.'));
         showProgress(job);
         await delay(2000);
       }
-      throw new Error(window.akealensT('Zeitlimit erreicht. Bitte erneut versuchen.'));
-    } catch (err) {if(current===generation){progress.hidden=true;status.textContent=err.message;}}
-    finally {if(current===generation){busy=false;validate();}}
+    } catch (err) {if(current()){progress.hidden=true;status.textContent=err.message;}}
+    finally {
+      if(token===generation){
+        if(!current())clearResult();
+        busy=false;validate();
+      }
+    }
   }
 });

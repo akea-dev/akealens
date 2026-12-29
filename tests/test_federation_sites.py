@@ -661,6 +661,67 @@ class FederationTest(unittest.TestCase):
                 self.assertEqual(response.data, b"segment")
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
+    def test_export_coverage_with_an_unrelated_timing_gap(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from akealens.cameras import camera_data_dir
+        from akealens.timeline import archive_zone
+        from recording_validation import media_identity, validated_media
+        from timeline_index import current_key, store_duration
+        from timeline_metadata import write_metadata
+
+        self.pair()
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10",
+            "-f", "lavfi", "-i", "sine=sample_rate=16000", "-t", "120", "-c:v", "libx264",
+            "-preset", "ultrafast", "-g", "10", "-threads", "2", "-c:a", "aac", str(self.clip),
+        ], check=True, timeout=45)
+        original = hashlib.sha256(self.clip.read_bytes()).digest()
+        root = camera_data_dir(self.remote.state["settings"], self.remote.db.camera_by_id(1))
+        root.mkdir(parents=True, exist_ok=True)
+        at = datetime.fromisoformat(self.day + "T10:00").replace(tzinfo=ZoneInfo(archive_zone())).timestamp()
+        selection = {"start": self.day + "T10:00:04", "end": self.day + "T10:00:12"}
+        for gap in (0, .04):
+            # The 40 ms marker lies outside the selection. RC1 conservatively
+            # retains the full clip, independent of the missing-time counter.
+            meta = dict(version=1, start=at, motion=at, clock="receive", requested_end=at+120+gap,
+                        segments=[[at, 60], [at+60+gap, 60]], gaps=[[at+60, at+60+gap]] if gap else [])
+            write_metadata(self.clip, meta)
+            self.assertTrue(store_duration(root / "timeline-index.sqlite3", self.clip,
+                            current_key(self.clip), validated_media(self.clip, meta),
+                            meta, media_identity(self.clip.stat())))
+            for client, prefix in [(self.issuer, ""), (self.viewer, self.prefix)]:
+                with self.subTest(gap=gap, prefix=prefix):
+                    start = client.post(prefix + "/api/export/1", json=selection, headers={"X-CSRF-Token": "test"})
+                    self.assertEqual(start.status_code, 202, start.json)
+                    url = start.json["status_url"]
+                    for _ in range(100):
+                        job = client.get(url).json
+                        if job["status"] != "running":
+                            break
+                        time.sleep(.1)
+                    self.assertEqual(job["status"], "ready", job)
+                    coverage = job["coverage"]
+                    self.assertEqual(coverage["requested"], [at+4, at+12])
+                    self.assertEqual(coverage["source"], [at, at+120+gap] if gap else [at+4, at+12])
+                    self.assertEqual(coverage["missing"], 0)
+                    result = self.tmp / "export.mp4"
+                    with client.get(job["download"]) as output:
+                        self.assertEqual(output.status_code, 200)
+                        result.write_bytes(output.data)
+                    probe = json.loads(subprocess.check_output([
+                        "ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                        "format=duration:stream=nb_frames", "-of", "json", str(result),
+                    ], timeout=10))
+                    self.assertEqual(int(probe["streams"][0]["nb_frames"]), 1200 if gap else 80)
+                    self.assertAlmostEqual(float(probe["format"]["duration"]), 120 if gap else 8, delta=.2)
+                    self.assertEqual(hashlib.sha256(self.clip.read_bytes()).digest(), original)
+        self.fed.db.save_role("user", "user", {self.remote.config["site"] + ".1": ["archive"]})
+        self.assertEqual(self.viewer.get(url).status_code, 403)
+        self.assertEqual(self.viewer.get(job["download"]).status_code, 403)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
     def test_timeline_revision_and_stream(self):
         self.pair()
         subprocess.run(
