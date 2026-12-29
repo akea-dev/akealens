@@ -184,7 +184,7 @@ def restore(saved, now, *, damage=None, excluded=None):
     return pending, retries
 
 
-def snapshot(event, pending, staged, retries):
+def snapshot(event, pending, staged, retries, *, observed_at=None):
     def timestamps(clip):
         if not clip.episode_id:
             return {"start": clip.start, "end": clip.end}
@@ -220,13 +220,22 @@ def snapshot(event, pending, staged, retries):
         if clip.episode_id and clip.recording_mode in ('motion', 'person') and clip.detections is None:
             entry = dict(episode=clip.episode_id, part=clip.part, mode=clip.recording_mode)
             if clip.people and clip.recording_mode == 'motion':
-                entry['people'] = clip.people
+                rows = clip.people
+                if clip is event and observed_at is not None and rows[-1][1] > observed_at:
+                    # An open classifier expires in the future. On power loss
+                    # we cannot assume no stop arrived after this checkpoint.
+                    start, _, kind = rows[-1]
+                    rows = rows[:-1]
+                    if start < observed_at:
+                        rows.append([start, observed_at, kind])
+                if rows:
+                    entry['people'] = rows
             evidence[str(event_id(clip))] = entry
     if evidence:
         payload['recording_evidence'] = evidence
         # Only inspect large backlogs twice. Optional annotations must not
         # push a recoverable journal over the reader's 4 MiB safety limit.
-        if len(clips) > 32:
+        if len(clips) > 16:
             if len(json.dumps(payload, separators=(',', ':'))) > 4 * 1024**2:
                 for entry in evidence.values():
                     entry.pop('people', None)

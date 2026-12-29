@@ -50,6 +50,8 @@ from timeline_index import current_key, store_duration
 SUBSCRIPTION_SECONDS = 300
 MAX_UNQUALIFIED_SECONDS = 1800
 MAX_UNQUALIFIED_BYTES = 512 * 1024**2
+# Keep camera classification chatter off the durable motion control path.
+PERSON_CHECKPOINT_SECONDS = 5
 # An object identity cannot be supplied as the name of an ONVIF property.
 EXTERNAL_TRIGGER = object()
 
@@ -1098,8 +1100,16 @@ def controller(ctx, events, stop, report=_ignore):
             if not journal_references(ctx, path):
                 activity.acknowledge(recording_id(path.name), path, time.time())
 
+    person_changes = False
+    checkpoint = None
+
     def persist():
-        write_json(journal, snapshot(event, pending, staged, retries))
+        nonlocal person_changes, checkpoint
+        at = last_tick.wall if last_tick else None
+        write_json(journal, snapshot(event, pending, staged, retries, observed_at=at))
+        # An open interval is only durable up to the last processed receipt.
+        person_changes = bool(event and event.people and at is not None and event.people[-1][1] > at)
+        checkpoint = last_tick
         if activity is not None:
             for id_, target in acknowledgements.items():
                 if target is None:
@@ -1345,7 +1355,7 @@ def controller(ctx, events, stop, report=_ignore):
                     if people and people[0][1] <= logical_now - ctx.pre:
                         people[:] = [row for row in people if row[1] > logical_now - ctx.pre]
                 else:
-                    changed |= classified
+                    person_changes |= classified
             episode = policy.episode
             if ctx.continuous:
                 if episode and previous_active is None and policy.last_active is not None:
@@ -1451,7 +1461,11 @@ def controller(ctx, events, stop, report=_ignore):
                 report("motion_state", status)
                 last_status = status
 
-            dirty |= changed
+            # Every mandatory checkpoint includes the current classifications.
+            # Batch only additional writes. A sudden power loss may truncate
+            # recent markers, never a recording obligation or its boundaries.
+            dirty |= changed or (person_changes and (
+                checkpoint is None or receipt.elapsed_since(checkpoint) >= PERSON_CHECKPOINT_SECONDS))
             if changed and event:
                 track(event, 'recording' if ctx.continuous or policy.last_active is not None else 'postroll', now)
             if now < retry_storage_at:
@@ -1586,7 +1600,7 @@ def controller(ctx, events, stop, report=_ignore):
                 event = None
                 discard_staged()
                 dirty = True
-            if dirty:
+            if dirty or person_changes:
                 persist()
             if spool:
                 protect()

@@ -367,6 +367,53 @@ class IntegrityTest(unittest.TestCase):
         self.assertTrue(save_pending(ctx))
         self.assertEqual(len(list(ctx.storage.root.glob('*/*.mp4'))), 2)
 
+    def test_person_chatter_checkpoints_are_bounded_and_do_not_start_recordings(self):
+        from recorder.journal import read_journal, restore
+
+        first = int(self.now + 20)
+        for cid in self.cameras:
+            recording = cid == self.cameras[0]
+            ctx = self.ctx(cid, motion_events=frozenset({'ismotion'}))
+            events = queue.Queue()
+            if recording:
+                events.put((Receipt(first), 'ismotion', True))
+            for tick in range(120):
+                events.put((Receipt(first+tick/10), 'ispeople', tick % 2 == 0))
+            with patch.object(motion, 'write_json', wraps=motion.write_json) as writes:
+                run_controller(ctx, events, Receipt(first+12), Mock())
+            saved = read_journal(ctx.data_dir / 'motion-journal.json')
+            if recording:
+                self.assertEqual(writes.call_count, 4)  # start, 5s, 10s, shutdown
+                pending, _ = restore(saved, first+12)
+                self.assertEqual(len(pending[0].people), 60)
+            else:
+                self.assertEqual(writes.call_count, 1)  # empty initial journal
+                self.assertEqual(saved, dict(active=None, pending=[]))
+
+    def test_abrupt_power_loss_does_not_project_a_person_past_the_checkpoint(self):
+        from recorder.journal import restore
+
+        first, checkpoints = int(self.now + 20), []
+        ctx = self.ctx(self.cameras[0], motion_events=frozenset({'ismotion'}))
+        events = queue.Queue()
+        for offset, name, value in [(0, 'ismotion', True), (1, 'ispeople', True),
+                                    (5, 'ispeople', True), (6, 'ispeople', False)]:
+            events.put((Receipt(first+offset), name, value))
+        persist = motion.write_json
+
+        def capture(path, payload):
+            persist(path, payload)
+            checkpoints.append(json.loads(path.read_bytes()))
+
+        with patch.object(motion, 'write_json', capture):
+            run_controller(ctx, events, Receipt(first+7), Mock())
+        # Power lost just before the graceful shutdown write: the stored
+        # marker cannot run until the future freshness timeout on restart.
+        self.assertEqual(len(checkpoints), 3)
+        for saved, offset in zip(checkpoints[1:], (5, 6)):
+            pending, _ = restore(saved, first+200)
+            self.assertEqual(pending[0].people, [[first+1, first+offset, 'person']])
+
     def test_live_policy_waits_for_new_episode(self):
         cid = self.cameras[0]
         old = replace(self.ctx(cid), post=60, policy_slot=[None])
