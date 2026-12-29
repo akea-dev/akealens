@@ -99,7 +99,9 @@ def restore(saved, now, *, damage=None, excluded=None):
     evidence = saved.get('recording_evidence')
 
     def recover(item):
-        clip = Event(**item, recording_mode=None, people=None)
+        clip = Event(**item)
+        # Only the separately matched evidence is authoritative.
+        clip.recording_mode = clip.people = None
         if (type(clip.qualified) is not bool or type(clip.slot) is not int or not 0 <= clip.slot < 1_000_000
                 or type(clip.part) is not int or not 0 <= clip.part < 2**63
                 or (clip.slot and (not clip.episode_id or type(clip.interrupted) is not bool))):

@@ -28,6 +28,50 @@ class RecorderBoundaries(unittest.TestCase):
         again, _ = restore(snapshot(None, pending, [], retries), 130)
         self.assertEqual(again, pending)
 
+    def test_motion_evidence_is_optional_bound_to_the_clip_and_ignored_by_legacy_readers(self):
+        from akealens_motion import SplitRecording
+        from timeline_metadata import read_metadata, write_metadata
+        from tempfile import TemporaryDirectory
+
+        clip = Event(100, 110, episode_id='a'*32, episode_start=100, nominal=2, pre=4,
+                     recording_mode='motion', people=[[97, 104, 'person']])
+        left, right = SplitRecording(clip, 96, 98).clips
+        self.assertEqual((left.people, right.people), ([[97, 98, 'person']], [[98, 104, 'person']]))
+        payload = json.loads(json.dumps(snapshot(None, [left, right], [], {})))
+        self.assertEqual(restore(payload, 130), ([left, right], {}))
+        for item in payload['pending']:
+            self.assertFalse({'people', 'recording_mode'} & item.keys())
+        evidence = payload['recording_evidence']
+        evidence[str(event_id(left))]['episode'] = 'b'*32
+        evidence[str(event_id(right))]['people'] = [[1, 10**400, 'person']]
+        recovered, _ = restore(payload, 130)
+        self.assertEqual([(c.recording_mode, c.people) for c in recovered], [(None, None), ('motion', None)])
+        del payload['recording_evidence']
+        self.assertTrue(all(c.recording_mode is None for c in restore(payload, 130)[0]))
+
+        meta = dict(version=1, start=96, motion=100, requested_end=110, segments=[[96, 4]],
+                    detections=clip.people)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'old.mov'
+            for mode in (None, 'invalid', 'person', 'motion'):
+                for rows in (clip.people, [[97, 104, 'motion']], [[1, 10**400, 'person']]):
+                    write_metadata(path, dict(meta, recording_mode=mode, detections=rows))
+                    saved = read_metadata(path)
+                    self.assertEqual(saved['segments'], meta['segments'])
+                    self.assertEqual('recording_mode' in saved, mode in ('motion', 'person'))
+                    self.assertEqual('detections' in saved, mode == 'motion' and rows == clip.people)
+
+    def test_large_marker_backlog_keeps_all_qualified_jobs(self):
+        base = 1700000000
+        rows = [[base+i+.02, base+i+.26, 'person'] for i in range(1024)]
+        clips = [Event(base+i, base+i+1200, episode_id=f'{i:032x}', episode_start=base+i,
+                       nominal=2, pre=120, recording_mode='motion', people=rows)
+                 for i in range(110)]
+        payload = snapshot(None, clips, [], {})
+        self.assertLess(len(json.dumps(payload, separators=(',', ':'))), 4 * 1024**2)
+        pending, _ = restore(payload, base+1500)
+        self.assertEqual([(c.start, c.recording_mode) for c in pending], [(c.start, 'motion') for c in clips])
+
     def test_legacy_and_bad_timestamps(self):
         clips, _ = restore({'pending': [{'start': 3, 'end': 8}]}, 20)
         self.assertEqual(clips, [Event(3, 8)])
