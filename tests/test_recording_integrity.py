@@ -324,6 +324,49 @@ class IntegrityTest(unittest.TestCase):
             self.assertEqual([tuple(w.values()) for w in windows], [(first-2, first+14, 'covered')])
         self.assertEqual(timings[0], timings[1])
 
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg needed')
+    def test_interrupted_motion_and_pending_rotation_keep_history_after_mode_change(self):
+        from recording_activity import RecordingActivity
+
+        first, cid = int(self.now + 20), self.cameras[0]
+        activity = RecordingActivity(cid)
+        ctx = self.ctx(cid, motion_events=frozenset({'ismotion'}), recording_activity=activity,
+                       rotation_default=10)
+        _, samples = recording_segments(self.settings.data_dir / 'fixture', duration=16)
+        for n, path in enumerate(samples):
+            self.video_segments(ctx, first, [n*2-2], path)
+        events, states = queue.Queue(), {}
+        for offset, name, value in [(0, 'IsMotion', True), (9, 'IsPeople', True),
+                                    (10, 'IsMotion', True), (11, 'IsPeople', False)]:
+            deliver_detection(ctx, Receipt(first+offset), detection_items(ctx, notification(name, value)),
+                              events, states, lambda *_: None)
+        run_controller(ctx, events, Receipt(first+12), Mock())
+        visible = activity.snapshot(first-10, first+50, first+12, 2, first+10, 'recording')
+        self.assertEqual([(r['status'], r['recording_mode']) for r in visible],
+                         [('recording', 'motion'), ('processing', 'motion')])
+        self.assertFalse(list(ctx.events_dir.glob('*/*.mp4')))
+
+        # The replacement controller starts with no states and a different policy.
+        ctx = replace(ctx, motion_events=frozenset({'ispeople'}), recording_activity=RecordingActivity(cid))
+        with patch('akealens_motion.time.time', return_value=first+14):
+            run_controller(ctx, queue.Queue(), Receipt(first+14), Mock())
+            pending = ctx.recording_activity.snapshot(first-10, first+50, first+14, 2, first+10, 'recording')
+            self.assertEqual([row['recording_mode'] for row in pending], ['motion', 'motion'])
+        for n in range(2):
+            run_controller(ctx, queue.Queue(), Receipt(first+25), Mock())
+        # Simulate loss of in-memory activity between assembly and publication too.
+        ctx = replace(ctx, recording_activity=RecordingActivity(cid))
+        self.assertTrue(save_pending(ctx))
+        self.assertEqual([row.recording_mode for row in ctx.recording_activity.events.values()],
+                         ['motion', 'motion'])
+        items = [read_metadata(path) for path in sorted(ctx.storage.root.glob('*/*.mp4'))]
+        self.assertEqual([(m['recording_mode'], m['detections']) for m in items],
+                         [('motion', [[first+9, first+10, 'person']]),
+                          ('motion', [[first+10, first+11, 'person']])])
+        self.assertTrue(items[-1]['interrupted'])
+        self.assertTrue(save_pending(ctx))
+        self.assertEqual(len(list(ctx.storage.root.glob('*/*.mp4'))), 2)
+
     def test_live_policy_waits_for_new_episode(self):
         cid = self.cameras[0]
         old = replace(self.ctx(cid), post=60, policy_slot=[None])
