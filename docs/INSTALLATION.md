@@ -61,6 +61,16 @@ AKEALENS_BIND_IP=192.168.1.100
 
 Compose reads `.env` to bind ports and construct the ONVIF callback URL. The service reads `akealens.env` for keys, time zone and the other application options. For direct LAN WebRTC, set `GO2RTC_LAN_IP` in `akealens.env` to the host address reachable by browsers. The camera itself uses a different address, for example `192.168.1.10`.
 
+### Recording and system settings
+
+Use **Settings → Effective settings** to find overrides and follow a link to the relevant editor. Select **Show where values come from** to distinguish installation defaults and saved changes. Camera exceptions appear separately. Addresses and credentials stay out of the summary. Recording policies describe the requested configuration. A current event can finish under the preceding policy. Global 24/7 temporarily takes precedence over a saved people-only rule. Changing it back reactivates that rule. **Profile** holds personal playback preferences.
+
+Leave recording engine settings at their existing values unless a measurement suggests a change. The default six-second segment and 120-second rotation target avoid frequent file boundaries. Rotation needs at least five whole segments and at most 1800 seconds. The suggested adjustment requires an explicit choice. Keyframes and interrupted streams can change the duration on disk. Saved and ENV targets remain in place. A segment change requires a recorder restart.
+
+The shared RAM limit is a ceiling across cameras. **Advanced** shows the current usable budget and fallback count when the recorder provides these observations. A missing recording tmpfs or low available memory can force disk buffering. Increasing a ceiling alone cannot create memory. Leave ONVIF state synchronization enabled for compatible devices. A camera that cannot answer still uses the event timeout. Opening settings does not request a status update or run a capacity test.
+
+For local cleanup, network transfer and recording pause thresholds see [Storage](SMB.md#retention).
+
 ### 2. Prepare the storage and proxy network
 
 Choose a local persistent path (the example uses `/srv/akealens`). Create it before starting Compose, restrict host access and ensure the container user can write to it. With the supplied image, use:
@@ -166,7 +176,7 @@ In **Live & Archive**, open **Activity → Open in File View**. The current came
 
 The timeline and File View use the same [camera permissions](#camera-permissions-and-default-credentials). If a role allows only one deletion method, the confirmation offers just that method. Check the warning before proceeding. **Hide recording** hides footage from all regular users while retaining the files under the existing retention rules. **Delete permanently** removes the selected footage and metadata after an explicit warning. This cannot be undone.
 
-File View offers only methods allowed for **every** camera in the selection. For example, if one camera allows only hiding and another allows only permanent deletion, select their recordings separately. A rights change can invalidate the confirmation or stop a multi-batch operation. Check the completed count before retrying.
+File View offers only methods allowed for **every** camera in the selection. For example, if one camera allows only hiding and another allows only permanent deletion, select their recordings separately. A rights change can invalidate the confirmation or stop a multi-batch operation. For [remote cameras](FEDERATION.md#changing-recordings-at-the-source), File View uses the controller's time zone and the timeline uses the source's. Select a remote camera or the combined group to include shared recordings. Verify unconfirmed results at the source before taking further action.
 
 ## Controlled stops and recorder changes
 
@@ -244,6 +254,12 @@ segments. Actual camera gaps can remain. A pending index or unresolved
 handoff alone cannot establish missing footage. Normal new assemblies
 do not perform this extra comparison.
 
+When several cameras finish together, an archive lock can briefly delay
+publication. The recorder can reuse its original validation result for up to
+30 seconds while waiting for the lock. Waiting never extends that interval.
+The result is consumed once, after both publication locks are held. A restart,
+expired result, changed file or changed metadata requires a fresh check.
+
 A power cut can lose footage in the open segment, footage whose event has yet to be detected and files still waiting to sync. Physical durability depends on the drive and filesystem honouring flushes. Shorter segments reduce the normal handoff interval and increase filesystem work. Keyframes, delayed notifications and slow storage affect the interval. Keep the persistent disk reserve of at least 1 GiB above expected recording and archive needs. The reserve does not apply to tmpfs.
 
 ## Diagnostics and system capacity
@@ -304,13 +320,15 @@ Open **Security → Users** to create an account or change its role. Every accou
 
 | Role | Current cameras | New local and newly shared cameras |
 | --- | --- | --- |
-| Administrator | All available rights and system administration | All available rights |
-| User | All available rights except permanent deletion by default. Administrators can restrict each camera or reset the role. | All available rights except permanent deletion |
+| Administrator | System administration and all available camera rights. Remote hiding and permanent deletion require individual grants. | All available rights except remote hiding and permanent deletion |
+| User | By default, all available rights except permanent deletion and remote hiding. Administrators can restrict each camera or reset the role. | All available rights except permanent deletion and remote hiding |
 | Custom | A new role starts with no access | No rights until granted |
 
 Under **Security → Roles**, select or clear all cameras, a site, a camera or one function across cameras. A dash means only part of a group is selected. Unavailable rights are disabled. Talkback and camera control require live video and sound. Export requires archive access. Anyone allowed to play a recording can save the delivered bytes. The export right controls explicit downloads and assembled exports.
 
-For each local camera, **Hide recording** and **Delete permanently** are independent. Both require archive access. Clearing **Archive** clears both permissions. Selecting a camera, site or all cameras leaves permanent deletion unchecked unless you have already granted it. Enable that right explicitly in its own column. A copied role also starts with permanent deletion unchecked. Remote cameras never allow deletion. An upgrade from Beta 15 preserves the ability to hide recordings for existing local archive viewers and leaves permanent deletion with administrators.
+For each local camera, **Hide recording** and **Delete permanently** are independent. Both require archive access. Clearing **Archive** clears both permissions. Selecting a camera, site or all cameras leaves permanent deletion unchecked unless you have already granted it. Enable that right explicitly in its own column. A copied role also starts with permanent deletion unchecked. An upgrade from Beta 15 preserves the ability to hide recordings for existing local archive viewers and leaves permanent deletion with administrators.
+
+[Federated recording changes](FEDERATION.md#changing-recordings-at-the-source) require explicit permission at both sites for each method, even for administrators. Only the source site can restore hidden recordings.
 
 | Hide | Delete permanently | Regular user experience |
 | --- | --- | --- |

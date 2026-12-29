@@ -864,6 +864,8 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .settings-field .settings-hint,.settings-form .settings-hint { font-size:.925rem;line-height:1.5;display:block;overflow-wrap:anywhere }
 .nvr-timeline-wrap canvas { touch-action:none }
 .file-line{display:flex;flex-wrap:wrap;align-items:center;gap:.55rem;margin:.7rem 0}
+#file-scope,#file-summary,#file-remote-help,#nvr-recording-scope{overflow-wrap:anywhere}
+#file-filters select[name=camera]{max-width:min(100%,26rem)}
 .file-line label,.file-line .btn,.file-line .form-control{max-width:100%;width:auto;white-space:normal;overflow-wrap:anywhere}
 .file-line input[type=checkbox],.file-entry input{width:1.2rem;height:1.2rem;accent-color:var(--primary)}
 .file-entry{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.65rem;align-items:center;padding:.75rem 0;border-top:1px solid #8885}
@@ -871,6 +873,13 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .file-entry .file-label{white-space:pre-line;overflow-wrap:anywhere;min-width:0;flex:1 1 15rem}
 .file-entry .file-line{margin:0}
 #file-confirm{max-width:min(92vw,36rem);overflow:auto;max-height:90vh;overflow-wrap:anywhere}
+#file-confirm h2{font-size:1.3rem;margin:0 0 .7rem}
+#file-confirm p{font-size:1rem;margin:0 0 .7rem}
+#file-confirm .file-line{margin-bottom:0}
+#file-confirm .btn{margin:0;min-height:44px}
+#file-confirm ul{padding-inline-start:1.2rem}
+#file-confirm li+li{margin-top:.45rem}
+#file-danger input{width:1.2rem;height:1.2rem;vertical-align:middle}
 #file-browser [hidden]{display:none!important}
 .file-boundary{display:grid;grid-template-columns:minmax(0,1.23fr) minmax(0,1fr);gap:.25rem .45rem;max-width:100%;width:19rem}
 .file-boundary label{grid-column:1/-1;margin:0}
@@ -921,3 +930,15 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 /* Keep the camera selector and wrapped tabs visible after a switch or save. */
 .manage-detail [data-camera-panel] { scroll-margin-top:20rem; }
 .manage-detail button[type=submit] { white-space:normal; overflow-wrap:anywhere; }
+
+.settings-page > .settings-tabs { margin-block-end:16px; row-gap:.5rem; }
+.settings-tabs .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.settings-list li { padding:.4rem 0; overflow-wrap:anywhere; }
+.settings-list { list-style:none; margin:0; padding:0; }
+.settings-list li + li { border-top:1px solid var(--line); }
+.settings-list li { display:flex; flex-wrap:wrap; align-items:baseline; gap:.25rem .625rem; }
+.settings-list li > * { min-width:0; }
+#show-setting-sources:not(:checked) ~ .settings-list .settings-origin { display:none; }
+.settings-list .settings-origin { color:var(--muted); font-size:.875rem; line-height:1.4; }
+.settings-field[hidden] { display:none !important; }
+.settings-field h3 { overflow-wrap:anywhere; }

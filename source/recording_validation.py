@@ -136,12 +136,26 @@ def validate_and_publish(part, target, publish):
         watch.close()
 
 
-def take_validation(path, metadata, identity):
+def _handoff(path, metadata, identity, *, consume):
     with _lock:
-        proof = _handoffs.pop(path, None)
-    if proof:
+        proof = _handoffs.get(path)
+        if proof is None:
+            return None
         stamp, key, original, media = proof
-        if (0 <= time.monotonic() - stamp < 30 and identity == key and metadata == original
-                and plausible_duration(metadata, media.seconds)):
+        valid = (0 <= time.monotonic() - stamp < 30 and identity == key and metadata == original
+                 and plausible_duration(metadata, media.seconds))
+        if consume or not valid:
+            del _handoffs[path]
+        if valid:
             return media
     return None
+
+
+def peek_validation(path, metadata, identity):
+    """A matching proof can avoid a probe. It is not permission to publish."""
+    return _handoff(path, metadata, identity, consume=False)
+
+
+def take_validation(path, metadata, identity):
+    """Recheck and consume the one-shot proof while holding the publication locks."""
+    return _handoff(path, metadata, identity, consume=True)

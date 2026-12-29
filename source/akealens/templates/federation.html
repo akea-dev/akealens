@@ -8,6 +8,7 @@
 {% endmacro %}
 {% from 'security/matrix.html' import matrix with context %}
 {% macro grants(cameras, selected) %}
+<p class="settings-hint">{{ t('remote_delete_rights') }}</p>
 {{ matrix([dict(id='local',name=t('local_cameras'),cameras=cameras)],selected,share=true) }}
 {% endmacro %}
 {% block content %}

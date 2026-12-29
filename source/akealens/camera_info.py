@@ -349,7 +349,7 @@ def register(app):
             if request.form.getlist('enabled') not in (['0'], ['1']):
                 abort(400)
             save_preferences(app.current_user()['id'], advanced_diagnostics=int(request.form['enabled']))
-        return redirect(url_for('setup_checks', tab='tools', _anchor='advanced-diagnostics'), code=303)
+        return redirect(url_for('profile', _anchor='advanced-diagnostics'), code=303)
 
     @app.post('/diagnostics/recording/acknowledge')
     @app.admin_required
