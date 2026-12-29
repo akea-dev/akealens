@@ -52,7 +52,8 @@ def render_all():
                 if file.name == 'federation.html':
                     from akealens.federation_labels import _MESSAGES
                     context.update(f=_MESSAGES[lang], rows=[cam], actions=('live','archive','talk','export','ptz'),
-                                   fed=SimpleNamespace(local_name='Office', config={'in':{},'out':{},'site':'local'}))
+                                   fed=SimpleNamespace(local_name='Office', config={'site':'local'}),
+                                   config={'in':{},'out':{}})
                 if file.name == 'home_assistant.html':
                     context.update(rows=[cam], grants={'1':['media']}, settings_tab='integrations',
                                    scopes=('control','media','ptz'))

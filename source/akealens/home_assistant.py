@@ -238,7 +238,7 @@ def register(app):
             )
         result.update(id=cfg["id"], name="Akealens")
         with lock:
-            if config() != cfg or not owner(cfg):
+            if config() != cfg:
                 abort(403)
             last_contact = time.time()
         return result

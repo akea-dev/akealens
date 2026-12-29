@@ -3,6 +3,7 @@
 {% block page_title %}{{ f.title }}{% endblock %}
 {% macro fields(site='') %}
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="revision" value="{{ revision }}">
 {% if site %}<input type="hidden" name="site" value="{{ site }}">{% endif %}
 {% endmacro %}
 {% from 'security/matrix.html' import matrix with context %}
@@ -13,7 +14,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='rights.css') }}">
 <section class="nvr-page settings-page text-break">
   {% set settings_tab='integrations' %}{% include 'settings_nav.html' %}
-  {% if error %}<p class="alert alert-danger" role="alert">{{ f[error] }}</p>{% endif %}
+  {% if error %}<p class="alert alert-danger" role="alert">{{ t(error) if error=='role_stale' else f[error] }}</p>{% endif %}
   {% if review %}
   <div class="card app-card">
     <h2 class="h5">{{ f.review }}</h2>
@@ -23,7 +24,7 @@
     <form method="post">{{ fields() }}
       <input type="hidden" name="ticket" value="{{ review.ticket }}">
       <button class="btn btn-primary" name="operation" value="pair">{{ f.connect }}</button>
-      <a class="btn btn-neutral" href="{{ url_for('federation_settings') }}">{{ t('recording_cancel') }}</a>
+      <button class="btn btn-neutral" name="operation" value="cancel_review">{{ t('recording_cancel') }}</button>
     </form>
   </div>
   {% endif %}
@@ -40,7 +41,7 @@
     <button type="submit" name="operation" value="rename" class="btn btn-neutral btn-sm">{{ t('Save') }}</button>
     <p class="settings-hint">{{ t('integration_roles') }} <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a></p>
   </form>
-  {% for site,peer in fed.config.out.items() %}
+  {% for site,peer in config.out.items() %}
   {% set snap=snapshots.get(site,{}) %}
   <section class="card app-card">
     <div class="nvr-panel-heading">
@@ -63,7 +64,7 @@
     {% elif snap.error %}<p class="text-muted">{{ f.failure }} ({{ snap.error }})</p>{% endif %}
   </section>
   {% endfor %}
-  {% for site,peer in fed.config['in'].items() %}
+  {% for site,peer in config['in'].items() %}
   <section class="card app-card">
     <div class="nvr-panel-heading">
       <h2>{{ f.sharing }} · {{ peer.name }}</h2>
@@ -72,7 +73,10 @@
     {% if owners[site] %}<p>{{ t('integration_owner') }} · {{ owners[site].display_name }}</p>
     {% else %}<p class="alert alert-warning">{{ t('integration_owner_missing') }}</p>{% endif %}
     <details><summary>{{ t('settings_advanced') }}</summary><p class="settings-hint">{{ site }}</p></details>
-    <form method="post">
+    {% for name,missing in unavailable[site] %}
+    <p class="settings-hint">{{ name }} · {{ t('role_unavailable') }} · {% for a in missing %}{{ f[a] }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% endfor %}
+    <form method="post" data-site-share>
       {{ fields(site) }}{{ grants(rows,peer.grants) }}
       <button name="operation" value="share" class="btn btn-primary">{{ t('Save') }}</button>
     </form>
@@ -84,14 +88,14 @@
     <form method="post" autocomplete="off">
       {{ fields() }}
       <div class="settings-grid">
-        <label>{{ f.ip }}<input class="form-control" name="ip" placeholder="10.0.0.10" maxlength="15" required></label>
+        <label>{{ f.ip }}<input class="form-control" name="ip" placeholder="10.0.0.10" maxlength="15" required data-private-ip></label>
         <label>{{ f.host }}<input class="form-control" name="host" placeholder="example.org" maxlength="254"></label>
         <label>{{ f.code }}<input class="form-control" name="code" type="password" autocomplete="off" pattern="[a-zA-Z0-9_\-]{43}" maxlength="43" required></label>
       </div>
       <details><summary>{{ t('settings_advanced') }}</summary>
         <div class="settings-grid">
           <label>HTTPS · TCP · 443 / 1024–65535<input class="form-control" name="port" type="number" value="443" min="443" max="65535" data-https-port></label>
-          <label>{{ f.pin }}<input class="form-control" name="pin" placeholder="SHA-256" maxlength="95"></label>
+          <label>{{ f.pin }}<input class="form-control" name="pin" placeholder="SHA-256" maxlength="95" pattern="(:*[a-fA-F0-9]){64}:*"></label>
         </div>
         <p class="settings-hint">{{ f.verify }}</p>
       </details>
