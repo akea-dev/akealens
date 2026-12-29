@@ -1,9 +1,10 @@
 {% macro conflicts(items) %}
   {% if items %}
     <p class="alert alert-warning" data-detection-conflict role="status">
-      {{ t('camera_conflict') }} ·
-      {% for kind in items %}<strong>{{ t('setting_motion' if kind == 'motion' else 'setting_people') }}</strong>{% if not loop.last %} · {% endif %}{% endfor %}
-      <a href="#camera-controls">{{ t('camera_features') }}</a>
+      {{ t('camera_conflict') }}
+      <a href="#camera-controls">
+        {% for kind in items %}{{ t('setting_motion' if kind == 'motion' else 'setting_people') }}{% if not loop.last %} · {% endif %}{% endfor %}
+      </a>
     </p>
   {% endif %}
 {% endmacro %}

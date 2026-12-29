@@ -1415,6 +1415,36 @@ class AdminOverview(unittest.TestCase):
             expect(page.locator('#control-' + key)).to_be_visible()
         self.assertEqual(page.input_value('#control-mic_volume'), '40')
 
+        # A busy controller keeps the draft. A successful POST shows the
+        # firmware's actual value even when it rounded the requested volume.
+        from akealens.camera_info import CONTROL_LOCK
+        volume = page.locator('#control-mic_volume')
+        volume.fill('57')
+        submit = page.locator('form:has(#control-mic_volume) button')
+        messages = []
+        def dismiss(dialog):
+            messages.append(dialog.message)
+            dialog.dismiss()
+        page.once('dialog', dismiss)
+        with CONTROL_LOCK:
+            with page.expect_response(lambda r: r.url.endswith('/info')) as busy:
+                submit.tap()
+            self.assertEqual(busy.value.status, 409)
+            page.wait_for_function("!document.querySelector('#control-mic_volume').form.inert")
+        self.assertEqual(messages, [CATALOGS['en']['camera_info_busy']])
+        expect(volume).to_have_value('57')
+        expect(page.locator('#tab-features [data-panel-dirty]')).to_be_visible()
+        control = self.state['tapo_control']
+        control.assert_not_called()
+        control.return_value = dict(evidence, mic_volume='60', message='camera_info_unverified')
+        with page.expect_navigation():
+            submit.tap()
+        expect(volume).to_have_value('60')
+        expect(page.locator('#tab-features [data-panel-dirty]')).to_be_hidden()
+        expect(page.locator('body')).to_contain_text(CATALOGS['en']['camera_info_unverified'])
+        self.assertEqual(control.call_args.args[0]['value'], '57')
+        self.assertEqual(control.call_count, 1)
+
     def test_camera_credential_inheritance_and_manual_deactivation(self):
         from playwright.sync_api import expect
 

@@ -179,12 +179,14 @@
     const data = new FormData(form, event.submitter);
     const orientation = form.elements.ptz_inverted;
     if (orientation && !orientation.disabled && !orientation.checked) data.set('ptz_inverted', '0');
+    // Named controls (the device's "action" button) shadow form.action.
+    const endpoint = form.getAttribute('action');
     const send = async () => {
-      const response = await fetch(form.action, {method:'POST', body:data, headers:{'X-Review':'camera'}});
+      const response = await fetch(endpoint, {method:'POST', body:data, headers:{'X-Review':'camera'}});
       if (response.redirected) throw Error();
-      if (response.status === 409) return {error:window.akealensT('camera_edit_stale')};
       if (!response.ok) {
         if (response.headers.get('content-type')?.includes('application/json')) return response.json();
+        if (response.status === 409) return {error:window.akealensT('camera_edit_stale')};
         const error = new DOMParser().parseFromString(await response.text(), 'text/html')
           .querySelector('main .alert-danger');
         if (error) return {error:error.textContent.trim()};
@@ -204,7 +206,7 @@
       if (!result.saved) throw Error();
       window.removeEventListener('beforeunload', guard);
       // A hash-only change does not fetch the saved values or retry notice.
-      const target = new URL(result.target || form.action + '#connection', location.href);
+      const target = new URL(result.target || endpoint + '#connection', location.href);
       if (location.pathname === target.pathname) {
         history.replaceState(null, '', target);
         location.reload();
