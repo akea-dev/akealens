@@ -61,11 +61,14 @@
   {% if camera.last_error %}<p class="text-muted">{{ t("Last problem:") }} {{ t(camera.last_error) }}</p>{% endif %}
   <p data-recording-mode="{{ current_mode }}">
     {{ t('setting_motion_events') }} · <strong>{{ policies[current_mode] }}</strong>
-    {% if pending %}→ {{ policies[configured_mode] }}{% endif %}
-    ({{ t('camera_system_default' if inherited else 'Kamera') }})
+    {% if pending and configured_mode != current_mode %}→ {{ policies[configured_mode] }}{% endif %}
+    (<a href="#recording">{{ t('camera_system_default' if inherited else 'Kamera') }}</a>)
+    {% if defaults.motion_events == 'Continuous' and camera.recording.motion_events %}
+      · {{ t('camera_saved_policy') }} · {{ policies[camera.recording.motion_events] }}
+    {% endif %}
   </p>
   {% if pending %}<p class="alert alert-warning" role="status">{{ t('camera_recording_pending') }}</p>{% endif %}
-  <dl class="compact-facts">
+  <dl class="compact-facts" data-recording-preference>
     {% if selected_card %}
       <div><dt>{{ t('Letzte Bewegung') }}</dt><dd>{{ selected_card.last_motion }}</dd></div>
       <div><dt>{{ t('Letzte Speicherung') }}</dt><dd>{{ selected_card.last_upload }}</dd></div>
@@ -165,7 +168,15 @@
     <small data-audio-change hidden>{{ t('camera_audio_change') }}</small>
     {% if defaults.motion_events == 'Continuous' %}
     <p>{{ t('continuous_global') }}</p>
-    <p>{{ t('camera_saved_policy') }} · {{ policies[camera.recording.motion_events] if camera.recording.motion_events else t('camera_system_default') }}</p>
+    <p data-saved-policy>{{ t('camera_saved_policy') }} · {{ policies[camera.recording.motion_events] if camera.recording.motion_events else t('camera_system_default') }}</p>
+    <dl class="compact-facts">
+      {% for key in ('motion_pre_seconds', 'motion_post_seconds') %}
+        <div data-saved-timing="{{ key }}" data-source="{{ 'camera' if key in camera.recording else 'system' }}">
+          <dt>{{ t('setting_' ~ key) }}</dt>
+          <dd>{{ camera.recording.get(key, defaults[key]) }} · {{ t('Kamera' if key in camera.recording else 'camera_system_default') }}</dd>
+        </div>
+      {% endfor %}
+    </dl>
     {% else %}
     {% for field in fields %}
       {% set key = field.key %}
@@ -190,8 +201,7 @@
       </div>
     {% endfor %}
     <p data-motion-hint>{{ t('camera_recording_hint') }} {{ t('impact_event') }}</p>
-    <span data-continuous-hint hidden data-summary="{{ t('continuous_hint') }}"
-          ></span>
+    <span data-continuous-hint hidden data-summary="{{ t('continuous_hint') }}"></span>
     {% endif %}
     <div class="nvr-button-group">
       <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('settings_category_recording') }}</button>
@@ -200,6 +210,7 @@
       {% endif %}
     </div>
   </form>
+  <a href="{{ url_for('settings_page', _anchor='settings_category_recording') }}">{{ t('Einstellungen') }} · {{ t('settings_category_recording') }}</a>
 </section>
 
 <div data-camera-panel id="features" tabindex="0" aria-labelledby="tab-features">

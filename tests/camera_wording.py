@@ -31,7 +31,7 @@ def check(fixture, page, origin, lang, width):
     expect(page.locator('label[for=native_audio]')).to_have_text(catalog['setting_native_audio'])
     check_help(page, catalog, 'native_audio', 'setting_native_audio')
     page.goto(origin + path)
-    facts = page.locator('#summary > .compact-facts')
+    facts = page.locator('#summary [data-recording-preference]')
     expect(facts).to_contain_text(catalog['Video quality'])
     expect(facts).to_contain_text(catalog['preferred_recording_format'])
     page.locator('#tab-recording').tap()
