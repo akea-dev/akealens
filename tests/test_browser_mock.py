@@ -109,7 +109,8 @@ window.fetch=async(url,opts={})=>{
    if(step===2)return ok({status:'running',count:2,progress:{phase:'merging',percent:null}});
    if(step===3)return ok({status:'running',count:2,progress:{phase:'merging',percent:54}});
    if(step===4)return ok({status:'running',count:2,progress:{phase:'finishing',percent:null}});
-   return ok({status:'ready',count:2,remaining_minutes:180,download:'/api/export/download/test'});
+   return ok({status:'ready',count:2,remaining_minutes:180,download:'/api/export/download/test',seconds:120,
+     coverage:{requested:[1796425200,1796450000],source:[1796428800,1796432460],missing:24680}});
  }
  if(u.startsWith('/api/export/')){window.exportRequest=JSON.parse(opts.body);return ok({status_url:'/api/export/status/test'});}
  if(u.includes('/live_start/')){window.hlsStarts++;if(window.acceptHLS)return ok({playlist:'/mock-playlist.m3u8',profile:'HD'});return new Response(JSON.stringify({error:'test HLS requested'}),{status:503});}
@@ -117,6 +118,109 @@ window.fetch=async(url,opts={})=>{
  return new Response('',{status:404});
 };
 '''
+def check_export_selection(page):
+ # Hold status responses independently of the server's one-running-job limit.
+ page.evaluate("""()=>{
+   const original=window.fetch;
+   window.restoreFetch=()=>{window.fetch=original};
+   window.pendingExports=[];
+   window.fetch=(url,opts)=>{
+     if(!url.startsWith('/api/export/'))return original(url,opts);
+     if(opts?.method==='POST'){
+       const id=pendingExports.length;
+       pendingExports.push({request:JSON.parse(opts.body)});
+       return Response.json({status_url:'/api/export/status/'+id});
+     }
+     const id=url.split('/').pop();
+     return new Promise(resolve=>pendingExports[id].finish=(length,extra,fields={})=>resolve(Response.json({
+       status:'ready',count:1,remaining_minutes:180,download:'/api/export/download/'+id,seconds:extra?120:length,
+       coverage:{requested:[1796425200,1796425200+length],
+                 source:[1796425200,1796425200+(extra?120.04:length)],missing:0},...fields
+     })));
+   };
+ }""")
+ page.locator('.export-range summary').click()
+ end=page.locator('#export-end')
+ button=page.locator('#nvr-export')
+ download=page.locator('#nvr-export-download')
+ confirm=page.locator('#nvr-export-confirm')
+ status=page.locator('#nvr-export-status')
+ def start(index,until):
+  end.fill('2026-12-05T'+until)
+  assert button.is_enabled() and download.get_attribute('href') is None
+  button.click()
+  page.wait_for_function("i=>!!pendingExports[i]?.finish",arg=index)
+  assert page.evaluate('i=>pendingExports[i].request.end',index)=='2026-12-05T'+until
+ start(0,'01:00')
+ end.fill('2026-12-05T00:00:08')
+ page.evaluate('pendingExports[0].finish(3600)')
+ assert page.locator('#export-summary').text_content().endswith('00:00:08')
+ assert download.is_hidden() and download.get_attribute('href') is None
+ assert status.text_content()==i18n.CATALOGS[lang]['range_hint']
+ start(1,'01:00')
+ start(2,'00:00:08')
+ page.evaluate('pendingExports[2].finish(8,true)')
+ confirm.wait_for(state='visible')
+ assert download.is_hidden() and download.get_attribute('href') is None
+ assert status.locator('strong').text_content()==i18n.CATALOGS[lang]['export_extra']
+ assert '00:00:08.000' in status.text_content() and '00:02:00.040' in status.text_content()
+ assert page.locator('.nvr-export').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+ confirm.check()
+ assert download.get_attribute('href')=='/api/export/download/2'
+ result=status.text_content()
+ page.evaluate('pendingExports[1].finish(3600)')
+ assert status.text_content()==result and download.get_attribute('href')=='/api/export/download/2'
+ confirm.uncheck()
+ assert download.is_hidden() and download.get_attribute('href') is None
+ confirm.check()
+ page.locator('#export-start').fill('2026-12-05T00:00:01')
+ assert confirm.is_hidden() and not confirm.is_checked() and download.get_attribute('href') is None
+ # A current response with the wrong requested interval must also fail closed.
+ start(3,'00:00:09')
+ page.evaluate('pendingExports[3].finish(8)')
+ assert status.text_content()==i18n.CATALOGS[lang]['recording_export_changed']
+ assert download.get_attribute('href') is None
+ page.locator('#export-start').fill('2026-12-05T00:00')
+ start(4,'00:00:08')
+ page.evaluate("document.dispatchEvent(new Event('akealens-recording-changed'));pendingExports[4].finish(8)")
+ assert status.text_content()==i18n.CATALOGS[lang]['range_hint']
+ assert download.get_attribute('href') is None
+ # An older edge can report just eight seconds of known timestamps for a two-minute file.
+ start(5,'00:00:08')
+ page.evaluate('pendingExports[5].finish(8,false,{seconds:120})')
+ assert download.get_attribute('href') is None and confirm.is_visible()
+ assert status.locator('strong').text_content()==i18n.CATALOGS[lang]['export_unmapped']
+ assert '00:02:00' not in status.text_content()
+ confirm.check()
+ assert download.get_attribute('href')=='/api/export/download/5'
+ # A wider window can conceal a partial mapping in one of several files.
+ start(6,'01:00')
+ page.evaluate("""pendingExports[6].finish(3600,false,{seconds:120,coverage:{requested:[1796425200,1796428800],
+   source:[1796425200,1796428800],missing:3492,unmapped:true,estimated:true}})""")
+ assert not confirm.is_checked() and confirm.is_visible() and download.get_attribute('href') is None
+ assert status.locator('strong').text_content()==i18n.CATALOGS[lang]['export_unmapped']
+ # Both ends of a Zurich recording can lie in the repeated hour in reverse wall-clock order.
+ page.locator('#export-start').fill('2026-10-25T01:55')
+ end.fill('2026-10-25T03:05')
+ button.click()
+ page.wait_for_function('!!pendingExports[7]?.finish')
+ page.evaluate("""pendingExports[7].finish(7800,false,{seconds:1800,coverage:{requested:[1792886100,1792893900],
+   source:[1792889100,1792890900],missing:6000}})""")
+ assert '02:45:00.000 UTC+02:00 – 02:15:00.000 UTC+01:00' in status.text_content()
+ assert download.is_visible() and confirm.is_hidden()
+ assert page.locator('.nvr-export').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+ page.locator('#export-start').fill('2026-12-05T00:00')
+ end.fill('2026-12-05T00:00:08')
+ # A verified mapping takes precedence over small mux timing differences.
+ start(8,'00:00:08')
+ page.evaluate("""pendingExports[8].finish(8,false,{seconds:8.032,coverage:{requested:[1796425200,1796425208],
+   source:[1796425200,1796425208],missing:0,unmapped:false}})""")
+ assert download.is_visible() and confirm.is_hidden()
+ page.evaluate("document.dispatchEvent(new Event('akealens-recording-changed'))")
+ page.evaluate('window.restoreFetch()')
+ page.locator('.export-range summary').click()
+ print('Edited selection, reversed responses and extra footage confirmation')
+
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'),args=['--no-sandbox','--disable-dev-shm-usage'],timeout=8000)
  mobile=os.environ.get('TEST_MOBILE')=='1'
@@ -637,7 +741,10 @@ with sync_playwright() as p:
  assert page.evaluate('window.exportRequest.start')=='2026-12-05T00:00' and page.evaluate('window.exportRequest.end')=='2026-12-05T06:53:20';assert page.locator('#nvr-export-download').get_attribute('href')=='/api/export/download/test';print('Simulated range export and download')
  assert page.locator('#nvr-camera-title').text_content()=='Test Camera'
  assert page.locator('#nvr-date').input_value()=='2026-12-05'
- assert page.locator('#nvr-export-status').text_content()==page.evaluate("window.akealensT('export_ready',{date:'2026-12-05',count:2,minutes:180})")
+ assert page.locator('#nvr-export-status').text_content().startswith(page.evaluate("window.akealensT('export_ready',{camera:'Test Camera',count:2,minutes:180})"))
+ assert '24680' in page.locator('#nvr-export-status').text_content()
+ assert page.locator('#nvr-export-confirm').is_hidden()
+ check_export_selection(page)
  assert page.locator('#nvr-calendar .weekday').first.text_content()==page.evaluate("window.akealensT('Mo')")
  # Only the latest generation owns a peer under rapid profile switching.
  for i in range(50):

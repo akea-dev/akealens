@@ -2,6 +2,7 @@
 import hashlib
 from pathlib import Path
 import logging
+import os
 import re
 import sqlite3
 from contextlib import closing
@@ -10,7 +11,7 @@ from datetime import date
 from types import SimpleNamespace
 
 from flask import abort, jsonify, request
-from akealens_storage.base import sidecar_name
+from akealens_storage.base import ARCHIVE_NAME_SLOTS, PENDING_NAME, sidecar_name
 from timeline_index import connect_index, current_key, discard_media
 from timeline_metadata import archive_exists, file_key, metadata_path, read_metadata
 from .cameras import camera_data_dir
@@ -118,6 +119,39 @@ def episode_files(index, storage, episode, limit=None):
             raise ValueError('episode still open')
 
 
+def _has_pending_source(events, files):
+    """Check every possible publication name, even if a crash lost the binding or sidecar."""
+    days = {}
+    for day, path, _ in files:
+        match = re.fullmatch(
+            r'Tapo \d{4}-\d{2}-\d{2} event (\d{2}-\d{2}-\d{2})(?:_(\d{1,18}))?\.(mp4|mov)', path.name)
+        if match:
+            clock, stamp, ext = match.groups()
+            stamps = days.setdefault(day, {}).setdefault((clock.replace('-', ''), ext), set())
+            stamps.add(int(stamp) if stamp else None)
+    # One directory pass per affected day, without probing each possible offset.
+    for day, targets in days.items():
+        try:
+            entries = os.scandir(events / day.replace('-', ''))
+        except FileNotFoundError:
+            continue
+        with entries:
+            for entry in entries:
+                match = PENDING_NAME.fullmatch(entry.name)
+                if not match:
+                    continue
+                clock, stamp, ext = match.groups()
+                stamps = targets.get((clock, ext), ())
+                if stamp is None:
+                    if None in stamps:
+                        return True
+                else:
+                    origin = int(stamp)
+                    if any(n is not None and 0 <= n - origin < ARCHIVE_NAME_SLOTS for n in stamps):
+                        return True
+    return False
+
+
 def action_scope(camera, index, files, settings):
     """Resolve the entire episode even when playback only shows part of a day."""
     from datetime import datetime
@@ -218,17 +252,11 @@ def register(app):
                     from .file_view import verify
                     verify(index, files, expected, hidden, markers)
                 for day, path, key in files:
-                    name = path.name
                     if is_deleted(markers, path, key) != (action == 'restore') and action != 'purge':
                         abort(409)
-                    # A crash between publishing and unlinking the pending source
-                    # must not allow a deleted video to be republished on restart.
-                    match = re.fullmatch(r'Tapo \d{4}-\d{2}-\d{2} event (\d{2})-(\d{2})-(\d{2})(_\d{1,18})?\.(?:mp4|mov)', name)
-                    if (action != 'restore' or expected is not None) and match:
-                        pending = camera_data_dir(settings, camera) / 'events' / day.replace('-','') / (
-                            ''.join(match.groups()[:3]) + (match[4] or '') + path.suffix)
-                        if pending.exists() or pending.is_symlink():
-                            return jsonify(error='recording_action_failed'), 409
+                if (action != 'restore' or expected is not None) and _has_pending_source(
+                        camera_data_dir(settings, camera) / 'events', files):
+                    return jsonify(error='recording_action_failed'), 409
                 # Commit visibility for the entire selection before irreversible I/O.
                 with db._lock, db._conn:
                     # A session can be revoked while reading episode metadata.

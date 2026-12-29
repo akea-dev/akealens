@@ -25,3 +25,17 @@ Keep one controller per camera. It serializes event qualification, changes betwe
 Move notification normalization into `recorder/notifications.py` and the event record, journal validation and reconstruction into `recorder/journal.py`. These operations can be tested independently with malformed input, mixed event types, rotation continuations and interrupted clips. Keep tests at the controller boundary as well. In particular, a mocked save must actually receive the qualified event, and a retry must retain its source segments.
 
 Splitting every state transition into a separate service or rewriting the controller would spread ordering decisions across more owners. A broader change would need deterministic replay of event, segment, storage and shutdown timings. Revisit that decision if contention or a reproducible ordering failure appears. Longer field runs, physical storage interruptions, night transitions and real high-event workloads remain tracked in [#52](https://github.com/akea-dev/akealens/issues/52).
+
+## Follow-up after RC1 · overlapping pre-roll
+
+Two motion episodes can span the same recording format change. Their pre-roll can include the same first frame and even identical media bytes. [Issue #90](https://github.com/akea-dev/akealens/issues/90) showed that using the timestamp alone could lose the second episode's ending.
+
+The controller checks the episode and part before accepting an existing assembly. A filename collision can add a small integer offset to the numeric suffix. The journal records this optional `slot` before assembly retries. Media times, source selection and the timeline sidecar stay unchanged. A retry can discover a format boundary and change the part numbers that follow. Later rotations of that episode wait for the earlier assembly, including during shutdown. Independent episodes can proceed.
+
+The recorder reserves each pending name through archive cleanup. If another episode needs the same name before both the video and its timing sidecar are removed, the controller keeps its journal entry and retries. Other names remain available.
+
+Publication checks ownership even for pending RC1 files. If an archive name is occupied, a private `.archive` file beside the pending clip records the chosen offset before copying. Recovery uses that name even if a preceding clip has since been deleted. This keeps a hidden recording under its existing identity. Preserve the complete pending directory, including hidden files. If ownership or the offset is uncertain, or only a NAS receipt remains for the destination, the pending source stays available for review.
+
+After an interruption, Delete and permanent deletion can fail while a pending file could still publish to a selected archive name. This check covers every part of the episode and all 128 possible numeric offsets, even if the sidecar or binding is missing. Allow the archive to finish recovery, refresh the selection and retry. See [issue #106](https://github.com/akea-dev/akealens/issues/106).
+
+Keep the matching stopped snapshot for [rollback](../UPDATE.md#rollback). RC1 cannot read a journal containing `slot`. Preserve newer media and pending work separately. The fix cannot reconstruct footage that RC1 already discarded.

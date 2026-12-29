@@ -58,10 +58,10 @@ jobs:
         run: bash tests/image/smoke.sh
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ddaacc9c1e6005be70e581d4e2937faacc08818a # v1.0.0-beta.15
+          ref: 143db58feea967b683251cbc0bf97a0688081c1a # v1.0.0-rc.1
           path: before
           persist-credentials: false
-      - name: Upgrade from Beta 15
+      - name: Upgrade from RC1 (baseline and previous release)
         run: bash tests/image/smoke.sh before/source
       - name: Inventory and scan the tested image
         if: ${{ !cancelled() && hashFiles('candidate.tar') != '' }}
@@ -109,5 +109,6 @@ jobs:
         run: |
           PYTHONPATH=source:tests python tests/measure_integrity.py
           python -m unittest discover -s tests
+          python tests/camera_wording.py
           TEST_LANG=th TEST_ROLE=user TEST_MOBILE=1 python tests/test_browser_mock.py
           TEST_TURN=1 TEST_LANG=en TEST_ROLE=user TEST_MOBILE=1 python tests/test_browser_mock.py

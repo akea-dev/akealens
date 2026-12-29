@@ -118,7 +118,15 @@
             </div>
             <p class="nvr-hint">{{ t('export_limit',hours=settings.max_export_hours) }}</p>
           </details>
-          <button class="btn btn-neutral btn-sm" type="button" id="nvr-export" title="{{ t('capacity_process_export') }}" aria-label="{{ t('capacity_process_export') }}"><span class="mi" aria-hidden="true">movie</span><span class="sr-only">{{ t("capacity_process_export") }}</span></button><a id="nvr-export-download" title="{{ t('MP4 herunterladen') }}" aria-label="{{ t('MP4 herunterladen') }}" class="btn btn-primary btn-sm" hidden download><span class="mi" aria-hidden="true">file_download</span><span class="sr-only">{{ t("MP4 herunterladen") }}</span></a><p id="nvr-export-status" class="nvr-hint" role="status">{{ t("range_hint") }}</p><progress class="value-bar" id="nvr-export-progress" max="100" aria-labelledby="nvr-export-status" hidden></progress></div>{% endif %}
+          <button class="btn btn-neutral btn-sm" type="button" id="nvr-export" title="{{ t('capacity_process_export') }}" aria-label="{{ t('capacity_process_export') }}"><span class="mi" aria-hidden="true">movie</span><span class="sr-only">{{ t("capacity_process_export") }}</span></button>
+          <p id="nvr-export-status" class="nvr-hint" role="status">{{ t("range_hint") }}</p>
+          <label class="export-confirm" hidden>
+            <input id="nvr-export-confirm" type="checkbox" autocomplete="off" aria-describedby="nvr-export-status">
+            {{ t('export_confirm') }}
+          </label>
+          <a id="nvr-export-download" title="{{ t('MP4 herunterladen') }}" aria-label="{{ t('MP4 herunterladen') }}" aria-describedby="nvr-export-status" class="btn btn-primary btn-sm" hidden download><span class="mi" aria-hidden="true">file_download</span><span class="sr-only">{{ t("MP4 herunterladen") }}</span></a>
+          <progress class="value-bar" id="nvr-export-progress" max="100" aria-labelledby="nvr-export-status" hidden></progress>
+        </div>{% endif %}
         <details class="nvr-timeline-help"><summary title="{{ t('Help') }}" aria-label="{{ t('Help') }}"><span class="mi" aria-hidden="true">info_outline</span></summary><p class="nvr-hint">{{ t("Leere Abschnitte werden übersprungen. Mit ← / → wechselst du zwischen Ereignissen; Leertaste pausiert oder startet die Wiedergabe.") }}</p></details>
       </section>
       </div>

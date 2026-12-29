@@ -4,7 +4,7 @@
 
 ## Optional features after initial sign-in
 
-- Create or [restore a configuration backup](BACKUPS.md) as administrator. RC1 accepts backups from [Beta 15 through RC1](BACKUPS.md#compatible-configuration-backups). On a replacement host create a bootstrap administrator first and keep cameras isolated until review completes.
+- Create or [restore a configuration backup](BACKUPS.md) as administrator. 1.0.0 accepts backups from [schema 25 through 27](BACKUPS.md#compatible-configuration-backups). On a replacement host create a bootstrap administrator first and keep cameras isolated until review completes.
 - [Pair a remote site](FEDERATION.md) with a private HTTPS route and an explicit sharing policy. The [editable network diagram](diagrams/federation.drawio) includes the two-site test layout.
 - [Install the Home Assistant component](HOME-ASSISTANT.md) on Home Assistant. Start with a single monitored camera. Test the browser route to Akealens before granting live video.
 
@@ -14,8 +14,8 @@
 
 | Deployment | Start here |
 | --- | --- |
-| Trusted LAN, direct HTTP (RC1) | [Single Compose file](IMAGES.md#single-file-lan-setup-rc1) with a private host IP and an initial password |
-| Existing Traefik network (RC1) | [Traefik template and HTTPS route](TRAEFIK.md) |
+| Trusted LAN, direct HTTP | [Single Compose file](IMAGES.md#single-file-lan-setup) with a private host IP and an initial password |
+| Existing Traefik network | [Traefik template and HTTPS route](TRAEFIK.md) |
 | Published image with HTTPS proxy | [Docker Compose without Git](IMAGES.md#new-installation-without-git) |
 | Existing installation | [Update and restore](../UPDATE.md) |
 | Build from source with an HTTPS proxy | Follow the steps below |
@@ -204,9 +204,13 @@ The timeline shows finalized footage separately from recording or processing ran
 
 Expand **Export** below the timeline. Set both local dates and times in the indicated archive timezone, then use the movie button. The end is excluded. Choose past times and avoid repeated or nonexistent times at daylight-saving changes. Only indexed, finalized recordings are eligible. Retry after processing finishes if the newest recording is absent. Empty intervals are omitted. The default elapsed limit is 24 hours even if little motion occurred. Administrators can set 1–24 hours under **Advanced → Export**. This also limits event MP4 generation. For a longer episode, export a shorter interval.
 
-Export automatically includes the previous keyframe and runs up to the next keyframe when a selection starts or ends inside a recording. Existing clients may still send `align` with either value. The server ignores it. No settings changes are needed. The elapsed limit applies to the requested interval. Only authorized files intersecting that interval can contribute. Check the reported source times before sharing a download.
+**Check the included times before sharing.** The result shows the camera, archive timezone, **Requested** interval, **Included** source interval and video duration. Each time includes its UTC offset so you can distinguish the two occurrences of a repeated hour. When the recorded timestamps cover only part of the video, the result warns you and shows only the known interval. Review the warning and tick the confirmation box to reveal the download link if the interval is incomplete or extends outside your selection.
 
-Uncertain timing, reordered video, gaps or unsupported cuts can include a complete boundary recording. Additional footage across the job is limited to one hour. If this fails, use smaller ranges or individual downloads. Overlapping footage can repeat when a safe join cannot be established. Legacy times are estimates. Gaps contribute to unavailable time and are omitted from playback. The source span can therefore be much longer than the MP4. See [validation and limits](VALIDATION.md#episode-and-range-validation).
+This applies to local and federated exports. Editing either time, selecting another camera or changing the archive day clears the result and confirmation. The old job can still finish on the server. If the server is busy, wait for it to finish and submit your new selection again.
+
+The server copies video from authorized recordings that intersect the request. It can extend a cut to surrounding keyframes. Uncertain timing, reordered frames or a small timing gap elsewhere in the same clip can require the entire clip. **An eight-second request can include two minutes of video even when zero seconds are missing.** Missing time measures unavailable footage inside the request. Gaps are omitted from playback and overlapping footage may repeat. The source interval can therefore differ from the video duration. Legacy times are estimates.
+
+The elapsed limit applies to the request. Additional footage across the job is limited to one hour. If the export fails, try smaller ranges or individual downloads. The server ignores the legacy `align` flag. See [validation and limits](VALIDATION.md#episode-and-range-validation).
 
 ## Recording buffer and recovery
 
@@ -307,7 +311,7 @@ For a Tapo API authentication error, check the password and the camera's lockout
 
 ## Persistent paths
 
-Keep `tapo.db`, `application-settings.json`, `capacity-result-*.json`, camera directories under `users/<namespace>/camera-<id>/` and the archive under `videos/<namespace>/camera-<id>/` or your configured archive mount. The camera ID and historical namespace remain stable. RC1 uses database schema 27. Upgrading from Beta 15 applies migrations 26 and 27 automatically. Back up the stopped installation before updating. Back up the entire data volume, the separate archive if present, both environment files, Compose overrides and any remote-access secrets together. Follow the [stopped snapshot procedure](../UPDATE.md#before-changing-the-running-service). Keep current and older deployment keys available for rollback.
+Keep `tapo.db`, `application-settings.json`, `capacity-result-*.json`, camera directories under `users/<namespace>/camera-<id>/` and the archive under `videos/<namespace>/camera-<id>/` or your configured archive mount. The camera ID and historical namespace remain stable. 1.0.0 uses the same database schema (27) as RC1. Upgrading from Beta 15 applies migrations 26 and 27 automatically. Back up the stopped installation before updating. Back up the entire data volume, the separate archive if present, both environment files, Compose overrides and any remote-access secrets together. Follow the [stopped snapshot procedure](../UPDATE.md#before-changing-the-running-service). Keep current and older deployment keys available for rollback.
 
 Use [validation](VALIDATION.md) for development commands and the [third-party notices](../THIRD_PARTY_NOTICES.md) before distributing source or images.
 
@@ -325,7 +329,9 @@ New recorder segments use fragmented MP4 by default or fragmented MOV with origi
 
 ## Recording audio
 
-As an administrator, open **Settings → Advanced → Recording audio**. The default is **Compatible** (MP4 with AAC). Choose **Camera audio** to prefer direct copy where supported. The optional deployment default is `NATIVE_AUDIO=0`. Review the change before applying it. Recorders whose effective preference changes drain and restart, which can briefly interrupt coverage. Check the first finalized recording after a change.
+In camera setup and **Connection**, **Recording quality** selects the stream for buffering and future recordings. Existing clips keep their original quality. Home Assistant uses the recording feed. The separate HD/SD selector belongs to the Akealens WebRTC player. Emergency HLS uses the other profile. When you change the stream on an active camera, confirm the pause for automatic verification. Recording resumes on success. If the check fails, review the connection settings and repeat the connection test. Recording stays paused until the test succeeds.
+
+As an administrator, open **Settings → Advanced → Recording format**. The default is **Compatible** (MP4 with AAC). Choose **Prefer original audio** to prefer direct copy where supported. The optional deployment default is `NATIVE_AUDIO=0`. Review the change before applying it. Recorders whose effective preference changes drain and restart, which can briefly interrupt coverage. Check the first finalized recording after a change.
 
 Under **Cameras → select a camera → Recording**, save the camera's audio choice separately. New cameras and cameras without a stored preference inherit the system setting. Choose an explicit format to keep that camera independent. Upgrades retain existing original-audio selections. The 24/7 switch leaves all audio choices intact. Live audio and talkback keep their own settings.
 

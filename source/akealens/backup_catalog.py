@@ -13,7 +13,7 @@ from .backup import _json, _require
 from .media import NAME_RE
 
 
-def _validate_job(settings, row, namespace):
+def validate_job(settings, row, namespace):
     path = Path(row["path"])
     cid, uid, day = row["camera"], row["user_id"], row["day"]
     _require(type(cid) is int and type(uid) is int and cid > 0 and uid >= 0)
@@ -38,7 +38,7 @@ def _rows(settings, db):
         for row in c.execute("SELECT j.*, c.user_id FROM nas_jobs j LEFT JOIN cameras c ON j.camera=c.id "
                              "ORDER BY path"):
             _require(namespace)
-            path = _validate_job(settings, row, namespace)
+            path = validate_job(settings, row, namespace)
             if row["status"] in ("copy", "remote"):
                 _require(re.fullmatch("[0-9a-f]{64}", row["checksum"]))
                 yield row, path

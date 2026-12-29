@@ -40,7 +40,7 @@ def operation(cfg, op, **args):
             CHILD,
             input=json.dumps(dict(cfg=cfg, op=op, **args)).encode(),
             stdout=subprocess.PIPE,
-            timeout=15 if op in ('probe', 'capacity', 'remove') else 900,
+            timeout=15 if op in ('probe', 'capacity', 'remove', 'missing') else 900,
             **OPTIONS,
         )
     except subprocess.TimeoutExpired:
@@ -355,20 +355,35 @@ class NetworkArchive:
             )
             return False
 
-    def verify(self, job, path):
-        from timeline_metadata import archive_stat
+    def _needs_original(self, cfg, job):
+        return cfg['mode'] == 'backup' and job['status'] == 'copy' and job['day'] >= self.rules()[2]
 
+    def verify(self, job, path, *, local=False):
+        from timeline_metadata import archive_stat, receipt, receipt_path
+
+        identity = tuple(json.loads(job['identity']))
         if any(p.is_symlink() for p in (path, *path.parents[:3])) or media_identity(
-            archive_stat(path)
-        ) != tuple(json.loads(job['identity'])):
+            path.stat() if local else archive_stat(path)
+        ) != identity:
             raise OSError('nas_invalid')
+        if local:
+            # A previous expiry may have already cleared its receipt. Never
+            # discard a conflicting one, even if the original still matches.
+            marker = receipt_path(path)
+            if marker.is_symlink() or (marker.exists() and tuple(receipt(path)['identity']) != identity):
+                raise OSError('nas_invalid')
 
     def upload(self, cfg, job):
         from timeline_metadata import receipt_path
 
+        if self.deleting:
+            return
         path = Path(job['path'])
         self.verify(job, path)
         if job['status'] == 'copy' and not path.is_file():
+            if self._needs_original(cfg, job):
+                # Pressure alone cannot prove an earlier intentional handoff.
+                raise OSError('nas_invalid')
             # Interrupted between local unlink and the final database update.
             self.db._run(
                 "UPDATE nas_jobs SET status='remote',attempts=0,error=NULL,retry=0 "
@@ -387,7 +402,7 @@ class NetworkArchive:
         )
         elapsed = time.monotonic()-started
         with self.lock:
-            if cfg is not self.config or self.row(path) != job:
+            if self.deleting or cfg is not self.config or self.row(path) != job:
                 return
             self.verify(job, path)
             identity = tuple(json.loads(job['identity']))
@@ -411,48 +426,108 @@ class NetworkArchive:
                 self.used = max(0, self.used - job['size'])
                 self.db._run("UPDATE nas_jobs SET status='remote' WHERE object=?", (job['object'],))
 
+    def _missing_expiry_key(self, cfg, job, path):
+        """Only reconcile a fully removed, previously verified RC1 recording."""
+        from types import SimpleNamespace
+        from .backup_catalog import validate_job
+        from akealens_storage.base import sidecar_name
+        from timeline_metadata import receipt_path
+
+        camera = self.db.camera_by_id(job['camera'])
+        if not camera or not re.fullmatch('[0-9a-f]{64}', job['checksum'] or ''):
+            raise OSError('nas_invalid')
+        if self._needs_original(cfg, job):
+            # The original is still required. Its absence is not normal expiry.
+            raise OSError('nas_invalid')
+        validate_job(self.settings, dict(job, user_id=camera['user_id']), cfg['namespace'])
+        for item in (path, receipt_path(path), metadata_path(path), path.with_name(sidecar_name(path.name))):
+            try:
+                item.lstat()
+            except FileNotFoundError:
+                continue
+            raise OSError('nas_invalid')
+        _, inode, size, modified = json.loads(job['identity'])
+        return file_key(path, SimpleNamespace(st_ino=inode, st_size=size, st_mtime_ns=modified))
+
     def remove(self, cfg, job):
         from .integrity import mark_removal
         from akealens_storage.base import sidecar_name
         from timeline_metadata import receipt_path
 
         path = Path(job['path'])
-        if job['status'] != 'delete':
-            self.verify(job, path)
-        if job['status'] != 'expired':
-            with self.lock:
-                if self.config is not cfg or self.row(path) != job:
-                    return
-                self.deleting = True
-            try:
-                operation(self.credentials(cfg), 'remove', key=job['object'])
-            finally:
-                with self.lock:
-                    self.deleting = False
+        missing = False
         with self.lock:
-            if self.row(path) != job:
+            if self.deleting or self.config is not cfg or self.row(path) != job:
                 return
+            retain = self._needs_original(cfg, job)
             if job['status'] != 'delete':
-                self.verify(job, path)
-                _, _, cutoff = self.rules()
-                if path.is_file() and cfg['mode'] == 'backup' and job['day'] >= cutoff:
-                    receipt_path(path).unlink(missing_ok=True)
-                    self.db._run(
-                        """UPDATE nas_jobs SET status='expired',error=NULL,retry=0,attempts=0
-                                    WHERE object=?""",
-                        (job['object'],),
-                    )
+                index = self.index(job['camera'], path.parents[2].name)
+                try:
+                    self.verify(job, path, local=retain)
+                except FileNotFoundError:
+                    self._missing_expiry_key(cfg, job, path)
+                    missing = True
+                else:
+                    # Defer before destructive I/O if another writer is busy.
+                    # Never hold the transaction across SMB or prune on outage.
+                    if job['status'] != 'expired' and index.is_file():
+                        with closing(connect_index(index, timeout=.1)) as cache:
+                            cache.execute('BEGIN IMMEDIATE')
+            self.deleting = True
+        try:
+            if retain:
+                # A receipt can outlive its local original, especially after
+                # restore. Check the surviving bytes outside the archive lock.
+                with open(path, 'rb', opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW)) as src:
+                    if hashlib.file_digest(src, 'sha256').hexdigest() != job['checksum']:
+                        raise OSError('nas_invalid')
+                with self.lock:
+                    if self.row(path) != job:
+                        return
+                    self.verify(job, path, local=True)
+            if job['status'] != 'expired':
+                if missing:
+                    if operation(self.credentials(cfg), 'missing', key=job['object']) is not True:
+                        raise OSError('nas_invalid')
+                else:
+                    operation(self.credentials(cfg), 'remove', key=job['object'])
+            with self.lock:
+                if self.row(path) != job:
                     return
-                key = file_key(path)
-                mark_removal(self.db, job['camera'], job['day'], path.name, read_metadata(path))
-                path.unlink(missing_ok=True)
-                metadata_path(path).unlink(missing_ok=True)
-                path.with_name(sidecar_name(path.name)).unlink(missing_ok=True)
-                receipt_path(path).unlink(missing_ok=True)
-                self.db._run('DELETE FROM recording_deletions WHERE path=?', (str(path),))
-                self.state['invalidate_timeline_recording'](path)
-                discard_media(self.index(job['camera'], path.parents[2].name), [key])
-            self.db._run('DELETE FROM nas_jobs WHERE object=?', (job['object'],))
+                if missing:
+                    key = self._missing_expiry_key(cfg, job, path)
+                    # RC1 already removed the media and its receipt. A stale
+                    # cache must not keep a confirmed dead job in backups.
+                    try:
+                        discard_media(index, [key])
+                    except (OSError, sqlite3.Error):
+                        log.warning('Could not prune expired SMB index for camera %s', job['camera'])
+                    self.state['invalidate_timeline_recording'](path)
+                elif job['status'] != 'delete':
+                    self.verify(job, path, local=retain)
+                    _, _, cutoff = self.rules()
+                    if path.is_file() and cfg['mode'] == 'backup' and job['day'] >= cutoff:
+                        receipt_path(path).unlink(missing_ok=True)
+                        self.db._run(
+                            """UPDATE nas_jobs SET status='expired',error=NULL,retry=0,attempts=0
+                                        WHERE object=?""",
+                            (job['object'],),
+                        )
+                        return
+                    # An intervening writer can still race the preflight.
+                    # Keep the proof until the exact index key is retired.
+                    discard_media(index, [file_key(path)])
+                    mark_removal(self.db, job['camera'], job['day'], path.name, read_metadata(path))
+                    metadata_path(path).unlink(missing_ok=True)
+                    path.with_name(sidecar_name(path.name)).unlink(missing_ok=True)
+                    path.unlink(missing_ok=True)
+                    receipt_path(path).unlink(missing_ok=True)
+                    self.db._run('DELETE FROM recording_deletions WHERE path=?', (str(path),))
+                    self.state['invalidate_timeline_recording'](path)
+                self.db._run('DELETE FROM nas_jobs WHERE object=?', (job['object'],))
+        finally:
+            with self.lock:
+                self.deleting = False
 
     def run(self):
         import queue

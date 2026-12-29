@@ -590,6 +590,11 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 
 /* Daily export progress is per processing phase, not an overall time estimate. */
 #nvr-export-progress{flex:1 0 100%;max-width:100%}
+#nvr-export-status{white-space:pre-line;font-size:13px;font-variant-numeric:tabular-nums}
+#nvr-export-status strong{display:block;color:var(--ink);font-weight:700;padding:.45rem .6rem;margin-bottom:.25rem;border-inline-start:4px solid #d28a16;background:#d28a1620}
+.nvr-compact #nvr-export-status:has(strong){flex-basis:calc(100% - 54px)}
+.export-confirm{display:flex;align-items:center;gap:.55rem;flex:1 1 180px;min-height:44px;font-size:14px;cursor:pointer}
+.export-confirm input{width:18px;height:18px;flex:none;accent-color:var(--accent)}
 
 /* Issue #10: administration navigation, diagnostic snapshots and storage overview. */
 .drawer-section{color:var(--muted);font-size:.75rem;font-weight:700;padding:12px 9px 3px;border-top:1px solid var(--line);margin-top:4px;overflow-wrap:anywhere}

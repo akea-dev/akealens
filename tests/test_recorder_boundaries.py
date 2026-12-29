@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from akealens_motion import motion_states
 from camera_context import CameraContext
-from recorder.journal import Event, restore, snapshot
+from recorder.journal import Event, event_id, restore, saved_id, snapshot
 from recorder.notifications import notification_items
 
 
@@ -17,9 +17,9 @@ class RecorderBoundaries(unittest.TestCase):
         first = Event(100, 110, detections=[[101, 103, 'person']], **episode)
         active = Event(110, 120, continuation=True, part=1, detections=[], **episode)
         staged = Event(20, 50, qualified=False)
-        payload = snapshot(active, [first], [staged], {100: (2, 500)})
+        payload = snapshot(active, [first], [staged], {event_id(first): (2, 500)})
         pending, retries = restore(json.loads(json.dumps(payload)), 115)
-        self.assertEqual(retries, {100: (2, 145)})
+        self.assertEqual(retries, {event_id(first): (2, 145)})
         self.assertEqual(len(pending), 2)
         self.assertEqual(pending[0], first)
         tail = pending[1]
@@ -33,6 +33,19 @@ class RecorderBoundaries(unittest.TestCase):
         self.assertEqual(clips, [Event(3, 8)])
         with self.assertRaises(ValueError):
             restore({'active': {'start': 5, 'end': 4}}, 20)
+
+    def test_shared_boundary_has_independent_retry_and_interruption_state(self):
+        first = Event(100, 102, episode_id='a'*32, episode_start=100, nominal=2, pre=0,
+                      continuation=True)
+        other = Event(100, 104, episode_id='b'*32, episode_start=100, nominal=2, pre=0,
+                      interrupted=True, slot=1, final=True)
+        retries = {event_id(first): (2, 120), event_id(other): (1, 125)}
+        data = json.loads(json.dumps(snapshot(None, [first, other], [], retries)))
+        self.assertEqual([saved_id(item) for item in data['pending']], [100000000, 100000001])
+        self.assertEqual(restore(data, 110), ([first, other], retries))
+        data['pending'][1]['slot'] = -1
+        with self.assertRaises(ValueError):
+            restore(data, 110)
 
     def test_wire_input_and_policy_are_separate(self):
         xml = ('<NotificationMessage><Topic>CellMotionDetector/Motion</Topic><Message PropertyOperation="Changed">'
