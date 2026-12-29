@@ -222,6 +222,27 @@ The Timeline shows provisional recording ranges, including during live viewing. 
 
 The event journal records motion and its time window. Completed pre-roll and event segments are synced and atomically handed off on the persistent filesystem, including during long events and post-roll. The archive worker separately assembles, validates and publishes clips. On restart the recorder reconciles interrupted handoffs and tries to recover unfinished events. Recoverable source segments remain available for retry, and repeated assembly failures are retained under `buffer/quarantine`. Incomplete disk writes are retained as `.incomplete` for inspection.
 
+**Recovery after damage.** A bad journal row no longer discards independent,
+qualified work. Conflicting file or episode identities, ambiguous qualification
+and unreadable JSON require manual inspection. The controller pins closed disk
+segments and the damaged journal under that camera’s `buffer/quarantine`
+before replacing the journal. The original journal is also accessible as
+`motion-journal.corrupt-*.json`. These are hard links on the same filesystem.
+Keep a separate backup. The recovery limit per camera is 32 sets, 4,096 files
+per set and 2 GiB of logical payload in total. If that limit, a filesystem
+failure or low space prevents protection, the controller reports an error
+and retries without clearing the journal or pruning its sources. Check free
+space promptly. Preserve the stopped recording tree and matching keys before
+reviewing or moving evidence. Configured quarantine retention applies to
+completed sets. Never place unverified files directly in the archive.
+
+An MP4 or MOV already renamed but still awaiting journal acknowledgement
+is compared with its retained input tracks on replay. A playable prefix or
+different payload is isolated and the recorder retries from available
+segments. Actual camera gaps can remain. A pending index or unresolved
+handoff alone cannot establish missing footage. Normal new assemblies
+do not perform this extra comparison.
+
 A power cut can lose footage in the open segment, footage whose event has yet to be detected and files still waiting to sync. Physical durability depends on the drive and filesystem honouring flushes. Shorter segments reduce the normal handoff interval and increase filesystem work. Keyframes, delayed notifications and slow storage affect the interval. Keep the persistent disk reserve of at least 1 GiB above expected recording and archive needs. The reserve does not apply to tmpfs.
 
 ## Diagnostics and system capacity
