@@ -29,7 +29,9 @@ class SyncTest(unittest.TestCase):
         self.status = 'success'
         self.review = None
         self.mergeable = True
-        self.base_tested = self.develop
+        self.tested = self.preview
+        self.original_base = self.develop
+        self.preview_base = None
         self.files = []
         self.jobs = sync.JOBS[sync.IMAGE]
         self.state = 'clean'
@@ -58,12 +60,12 @@ class SyncTest(unittest.TestCase):
                 return {'ref': name, 'sha': sha, 'repo': {'full_name': sync.REPO}}
             return {'state': 'open', 'draft': False, 'mergeable': self.mergeable,
                     'merge_commit_sha': self.preview, 'mergeable_state': self.state,
-                    'head': ref('main', self.main), 'base': ref('develop', self.develop)}
+                    'head': ref('main', self.main), 'base': ref('develop', self.original_base)}
         if path == 'pulls/7/merge':
             self.assertEqual(data, {'sha': self.main, 'merge_method': 'merge'})
             return {'merged': True, 'sha': self.preview}
         if path == f'git/commits/{self.preview}':
-            return {'parents': [{'sha': self.develop}, {'sha': self.main}]}
+            return {'parents': [{'sha': self.preview_base or self.develop}, {'sha': self.main}]}
         if path == 'git/ref/heads/develop':
             return {'object': {'sha': self.tip or self.develop}}
         if path.startswith('compare/'):
@@ -72,10 +74,12 @@ class SyncTest(unittest.TestCase):
             return {'workflow_runs': [{
                 'id': 42, 'head_branch': 'main', 'head_sha': self.main,
                 'head_repository': {'full_name': sync.REPO}, 'path': '.github/workflows/image-smoke.yml',
-                'display_title': f'PR #7 on {self.base_tested} | sync',
+                'pull_requests': [{'number': 7}],
                 'status': 'completed' if self.status else 'queued', 'conclusion': self.status}]}
         if path.startswith('actions/runs/42/jobs'):
-            return {'jobs': [{'name': name, 'conclusion': 'success'} for name in self.jobs]}
+            return {'jobs': [{'name': name, 'conclusion': 'success',
+                              'steps': [{'name': f'Verify checkout {self.tested}', 'conclusion': 'success'}]}
+                             for name in self.jobs]}
         self.fail(path)
 
     def plan(self):
@@ -94,6 +98,7 @@ class SyncTest(unittest.TestCase):
         self.plan()
         old_base = self.develop
         self.develop = 'e' * 40
+        self.preview = 'f' * 40
         with self.assertRaisesRegex(sync.Blocked, 'develop changed'):
             sync.reconcile('merge', self.main, old_base)
         self.assertEqual(self.plan()['retest'], 'true')
@@ -129,18 +134,35 @@ class SyncTest(unittest.TestCase):
     def test_new_pr_waits_for_ci_and_plain_title_cannot_authorize_a_merge(self):
         with patch.object(sync, 'api', return_value={'workflow_runs': []}):
             with self.assertRaisesRegex(sync.Waiting, 'opened'):
-                sync.check_ci(7, self.main, self.develop, False, opened=True)
+                sync.check_ci(7, self.main, self.preview, False, opened=True)
             with self.assertRaisesRegex(sync.Blocked, 'Missing'):
-                sync.check_ci(7, self.main, self.develop, False)
+                sync.check_ci(7, self.main, self.preview, False)
         run = self.request('actions/runs?')['workflow_runs'][0]
         run.update(display_title='Merge stable changes from main into develop',
                    conclusion='action_required', pull_requests=[{'number': 7}])
         with patch.object(sync, 'api', return_value={'workflow_runs': [run]}):
             with self.assertRaisesRegex(sync.Waiting, 'Approve workflows'):
-                sync.check_ci(7, self.main, self.develop, False)
-            run['conclusion'] = 'success'
+                sync.check_ci(7, self.main, self.preview, False)
+            run.update(conclusion='success', pull_requests=[{'number': 8}])
             with self.assertRaisesRegex(sync.Blocked, 'Missing'):
-                sync.check_ci(7, self.main, self.develop, False)
+                sync.check_ci(7, self.main, self.preview, False)
+        self.assertFalse(self.writes)
+
+    def test_original_pr_base_can_lag_behind_the_actual_two_parent_preview(self):
+        self.original_base = 'f' * 40
+        self.assertEqual(self.plan()['retest'], 'false')
+        self.preview_base = self.original_base
+        with patch.object(sync.time, 'sleep'), self.assertRaisesRegex(sync.Blocked, 'two-parent'):
+            sync.reconcile('merge', self.main, self.develop)
+        self.assertEqual(len(self.writes), 1)
+
+    def test_all_required_jobs_must_verify_the_exact_preview(self):
+        jobs = self.request('actions/runs/42/jobs')
+        for steps in ([], [{'name': f'Verify checkout {self.preview}', 'conclusion': 'skipped'}],
+                      [{'name': 'Verify checkout other', 'conclusion': 'success'}]):
+            jobs['jobs'][0]['steps'] = steps
+            with patch.object(sync, 'api', side_effect=[self.request('actions/runs?'), jobs]):
+                self.assertTrue(sync.check_ci(7, self.main, self.preview, False))
         self.assertFalse(self.writes)
 
     def test_permissions_and_lab_fail_closed(self):
@@ -167,7 +189,7 @@ class SyncTest(unittest.TestCase):
                 sync.reconcile('merge', self.main, self.develop)
             self.contexts.pop()
         self.tip = 'e' * 40
-        with self.assertRaisesRegex(sync.Blocked, 'advanced'):
+        with self.assertRaisesRegex(sync.Blocked, 'develop changed'):
             sync.reconcile('merge', self.main, self.develop)
         self.assertEqual(len(self.writes), 1)
         self.tip = self.develop
@@ -193,7 +215,7 @@ class SyncTest(unittest.TestCase):
         self.git('branch', 'develop')
         self.main = self.commit('value', '2')
         self.git('switch', '-q', 'develop')
-        self.base_tested = self.develop = self.commit(path, contents)
+        self.develop = self.commit(path, contents)
         self.git('switch', '-q', '-c', 'preview')
 
     def test_text_conflict_in_temporary_repo(self):
@@ -207,7 +229,7 @@ class SyncTest(unittest.TestCase):
     def test_hotfix_and_feature_keep_both_histories(self):
         self.diverge('feature', 'independent')
         self.git('merge', '-q', '--no-ff', 'main', '-m', 'preview')
-        self.preview = self.git('rev-parse', 'HEAD')
+        self.tested = self.preview = self.git('rev-parse', 'HEAD')
         self.plan()
         sync.reconcile('merge', self.main, self.develop)
         self.git('switch', '-q', 'develop')
@@ -222,7 +244,7 @@ class SyncTest(unittest.TestCase):
     def test_clean_merge_with_incompatible_behavior(self):
         self.diverge('feature', 'requires 1')
         self.git('merge', '-q', '--no-ff', 'main', '-m', 'preview')
-        self.preview = self.git('rev-parse', 'HEAD')
+        self.tested = self.preview = self.git('rev-parse', 'HEAD')
         self.assertEqual(self.git('show', '-s', '--format=%P'), f'{self.develop} {self.main}')
         if self.git('show', 'HEAD:feature') != 'requires ' + self.git('show', 'HEAD:value'):
             self.status = 'failure'

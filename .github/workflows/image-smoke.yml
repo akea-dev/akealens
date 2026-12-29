@@ -1,8 +1,4 @@
 name: Independent image
-# The Actions API indexes PR runs by head SHA alone. Record the tested base too.
-run-name: >-
-  ${{ github.event_name == 'pull_request' &&
-      format('PR #{0} on {1} | {2}', github.event.number, github.event.pull_request.base.sha, github.event.pull_request.title) || '' }}
 on:
   workflow_dispatch:
   workflow_call:
@@ -34,6 +30,10 @@ jobs:
         with:
           ref: ${{ inputs.sync_sha || github.sha }}
           persist-credentials: false
+      - name: Verify checkout ${{ inputs.sync_sha || github.sha }}
+        env:
+          EXPECTED_SHA: ${{ inputs.sync_sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Check release metadata before building
         run: python3 tests/image/release.py
       - name: Build locally for the native runner
@@ -104,6 +104,10 @@ jobs:
         with:
           ref: ${{ inputs.sync_sha || github.sha }}
           persist-credentials: false
+      - name: Verify checkout ${{ inputs.sync_sha || github.sha }}
+        env:
+          EXPECTED_SHA: ${{ inputs.sync_sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.15'
