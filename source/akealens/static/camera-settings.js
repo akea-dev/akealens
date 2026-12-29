@@ -69,9 +69,10 @@
 
   const audio = page.querySelector('#native_audio');
   if (audio) {
-    const initial = audio.value;
+    const effective = () => audio.value === 'inherit' ? audio.dataset.default : audio.value;
+    const initial = effective();
     audio.addEventListener('change', () => {
-      page.querySelector('[data-audio-change]').hidden = initial === audio.value;
+      page.querySelector('[data-audio-change]').hidden = initial === effective();
     });
   }
 
@@ -114,7 +115,7 @@
       event.preventDefault();
       return;
     }
-    if (!form.matches('[data-connection-review]')) {
+    if (!form.matches('[data-connection-review], [data-recording-review]')) {
       window.removeEventListener('beforeunload', guard);
       return;
     }
@@ -124,6 +125,7 @@
     const send = async () => {
       const response = await fetch(form.action, {method:'POST', body:data, headers:{'X-Review':'camera'}});
       if (response.redirected) throw Error();
+      if (response.status === 409) return {error:window.akealensT('camera_edit_stale')};
       if (!response.ok) {
         const error = new DOMParser().parseFromString(await response.text(), 'text/html')
           .querySelector('#manage-detail > .alert-danger');
@@ -143,9 +145,12 @@
       if (result.error) return alert(result.error);
       if (!result.saved) throw Error();
       window.removeEventListener('beforeunload', guard);
-      // Reload even when saving from the camera's canonical URL.
-      if (location.pathname === new URL(form.action).pathname && location.hash === '#connection') location.reload();
-      else location.assign(form.action + '#connection');
+      // A hash-only change does not fetch the saved values or retry notice.
+      const target = new URL(result.target || form.action + '#connection', location.href);
+      if (location.pathname === target.pathname) {
+        history.replaceState(null, '', target);
+        location.reload();
+      } else location.assign(target);
     } catch {
       alert(window.akealensT('settings_invalid'));
     } finally {

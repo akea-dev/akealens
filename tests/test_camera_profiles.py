@@ -1,4 +1,5 @@
 """RC1 camera lifecycle and profile integration using disposable data only."""
+import re
 import sqlite3
 import sys
 import tempfile
@@ -71,6 +72,157 @@ class Profiles(unittest.TestCase):
 
     def status(self, cid):
         return self.db.camera_by_id(cid)
+
+    def recording_edit(self, cid, **options):
+        html = self.admin.get(f'/cameras/{cid}').text
+        stamp = re.search('name="recording_version" value="([0-9a-f]+)"', html)[1]
+        return dict(csrf_token='test', recording_version=stamp, **options)
+
+    def submit_recording(self, cid, data, status=200):
+        result = self.admin.post(f'/cameras/{cid}/recording', data=data, headers={'X-Review': 'camera'})
+        self.assertEqual(result.status_code, status)
+        return result.get_json(silent=True)
+
+    def test_review_atomic_commit_and_single_supervisor_restart(self):
+        from types import SimpleNamespace
+        starts, stops = [], []
+        def worker(ctx, report):
+            def stop():
+                stops.append(ctx.name)
+                instance.alive = False
+
+            instance = SimpleNamespace(ctx=ctx, alive=True, start=lambda: starts.append(ctx.name), stop=stop)
+            return instance
+
+        self.sup.worker_factory = worker
+        a = self.add(1, camera_user='local', camera_password='test-only', save_local_default=1)
+        b = self.add(2)
+        for cid in (a, b):
+            self.db.set_camera_status(cid, enabled=1)
+        self.sup.sync()
+        self.assertEqual(starts, ['camera-1', 'camera-2'])
+        starts.clear()
+        form = self.recording_edit(a, stream='stream2', native_audio='1', motion_post_seconds='17',
+                                   motion_events='IsPeople', motion_pre_seconds='0')
+        self.submit_recording(a, dict(form, motion_post_seconds='601'), 400)
+        self.submit_recording(a, dict(form, motion_pre_seconds=''), 400)
+        self.submit_recording(a, dict(form, inherit_motion_pre_seconds='1'), 400)
+        self.submit_recording(a, dict(form, stream=['stream2', 'stream1']), 400)
+        self.submit_recording(a, dict(form, motion_events='IsPeople,IsMotion'), 400)
+        review = self.submit_recording(a, form)
+        for value in ('Test 1', 'stream2', 'G.711', '17 s'):
+            self.assertIn(value, review['warning'])
+        approved = dict(form, review=review['review'])
+        self.submit_recording(a, dict(approved, motion_post_seconds='18'), 409)
+        self.assertEqual(self.status(a)['stream'], 'stream1')
+        self.assertEqual(self.status(a)['recording'], {})
+        self.probe.assert_not_called()
+        self.assertFalse(stops)
+        # Force a failure after the stream and verification state were updated.
+        with self.db._conn:
+            self.db._conn.execute("""CREATE TRIGGER stop_write BEFORE INSERT ON camera_recording
+                                   BEGIN SELECT RAISE(ABORT, 'simulated failure'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.submit_recording(a, approved)
+        with self.db._conn:
+            self.db._conn.execute('DROP TRIGGER stop_write')
+        self.assertTrue(self.status(a)['enabled'])
+        self.assertEqual(self.status(a)['stream'], 'stream1')
+        self.assertEqual(self.status(a)['recording'], {})
+        with patch.object(self.state['live_manager'], 'invalidate') as invalidate:
+            self.assertTrue(self.submit_recording(a, approved)['saved'])
+            invalidate.assert_not_called()
+            self.gateway.revoke.assert_not_called()
+        self.submit_recording(a, approved, 409)
+        self.sup.sync()
+        self.sup.sync()
+        self.assertEqual(stops, ['camera-1'])
+        self.assertEqual(starts, ['camera-1'])
+        self.assertEqual(self.probe.call_count, 1)
+        self.assertEqual(self.probe.call_args.args[0].stream, 'stream2')
+        ctx = self.sup.running[a]['worker'].ctx
+        self.assertEqual((ctx.stream, ctx.native_audio, ctx.post, ctx.pre), ('stream2', True, 17, 0))
+        self.assertEqual(ctx.motion_events, {'ispeople'})
+        reopened = self.open_db()
+        self.assertEqual(reopened.camera_by_id(a)['recording'],
+                         dict(native_audio=1, motion_pre_seconds=0, motion_post_seconds=17, motion_events='IsPeople'))
+        self.assertEqual(reopened.camera_by_id(b)['recording'], {})
+        self.assertEqual(reopened.camera_by_id(b)['stream'], 'stream1')
+        self.assertTrue(self.submit_recording(a, self.recording_edit(a, stream='stream2', native_audio='1'))['saved'])
+        self.sup.sync()
+        self.assertEqual(stops, ['camera-1'])
+        self.assertEqual(starts, ['camera-1'])
+        self.assertEqual(self.probe.call_count, 1)
+
+    def test_stream_preservation_concurrent_edits_and_paused_retry(self):
+        cid = self.add(1, stream='stream2', camera_user='local', camera_password='test-only')
+        self.db.set_camera_status(cid, enabled=1)
+        self.assertEqual(self.post('/cameras/1', name='Renamed', host=self.status(cid)['host']).status_code, 302)
+        self.assertEqual(self.status(cid)['stream'], 'stream2')
+        self.probe.assert_not_called()
+        settings = self.state['settings']
+        settings.save(dict(motion_events='IsPeople'))
+        first = self.recording_edit(cid, motion_pre_seconds=0)
+        stale = self.recording_edit(cid, motion_post_seconds=2)
+        self.submit_recording(cid, first)
+        self.submit_recording(cid, stale, 409)
+        old = self.recording_edit(cid, motion_events='IsMotion')
+        settings.save(dict(motion_events='Continuous'))
+        self.submit_recording(cid, old, 409)
+        form = self.recording_edit(cid, stream='stream1', native_audio=0)
+        self.probe.return_value = ProbeResult(True, False, True, 'unavailable')
+        review = self.submit_recording(cid, form)
+        result = self.submit_recording(cid, dict(form, review=review['review']))
+        self.assertTrue(result['target'].endswith('#overview'))
+        self.assertEqual(self.status(cid)['recording'], dict(motion_pre_seconds=0, native_audio=0))
+        self.assertTrue(self.status(cid)['resume_after_check'])
+        self.assertFalse(self.status(cid)['enabled'])
+        self.probe.return_value = self.success
+        self.assertEqual(self.post('/cameras/1/test').status_code, 200)
+        self.assertTrue(self.status(cid)['enabled'])
+        settings.save(dict(motion_events='IsPeople'))
+        self.assertIn('data-recording-mode="IsPeople"', self.admin.get('/cameras/1').text)
+        settings.save(dict(motion_events='IsMotion'))
+        self.assertIn('data-recording-mode="IsMotion"', self.admin.get('/cameras/1').text)
+        self.assertTrue(self.db.deactivate(cid))
+        self.probe.reset_mock()
+        self.state['resolver'].reset_mock()
+        change = self.recording_edit(cid, stream='stream2', native_audio=1, motion_events='Continuous')
+        self.assertTrue(self.submit_recording(cid, change)['saved'])
+        self.assertTrue(self.open_db().camera_by_id(cid)['manually_disabled'])
+        self.sup.sync()
+        self.probe.assert_not_called()
+        self.state['resolver'].assert_not_called()
+
+    def test_timing_change_during_event_and_people_qualification(self):
+        from queue import Queue
+        from dataclasses import replace
+        from test_recording_integrity import run_controller, Receipt
+        from akealens.cameras import context_for, recording_snapshot
+        cid = self.add(1, camera_user='local', camera_password='test-only')
+        self.db.set_camera_status(cid, enabled=1)
+        self.state['settings'].save(dict(motion_events='IsPeople', motion_post_seconds=4, motion_pre_seconds=0))
+        ctx = context_for(self.status(cid), self.vault, self.state['settings'])
+        snapshot = recording_snapshot(self.state['settings'], lambda: self.db.recording_options(cid))
+        ctx = replace(ctx, rotation_settings=snapshot, policy_slot=[ctx])
+        ctx.ensure_dirs()
+        events, starts, clips = Queue(), [], []
+        for at, name, state in [(0,'ismotion',True), (1,'ispeople',True), (2,'ispeople',False), (3,'ismotion',False),
+                                (10,'ismotion',True), (11,'ismotion',False), (20,'ismotion',True),
+                                (21,'ispeople',True), (22,'ispeople',False), (23,'ismotion',False)]:
+            events.put((Receipt(1000+at, 1000+at), name, state, '', 'changed'))
+        edit = self.recording_edit(cid, motion_post_seconds=1)
+        def report(kind, detail):
+            if kind == 'motion':
+                starts.append(ctx.policy_slot[0].post)
+                if len(starts) == 1:
+                    self.submit_recording(cid, edit)
+        run_controller(ctx, events, Receipt(1050, 1050), report, archive=lambda c, event: clips.append(event))
+        self.assertEqual(starts, [4, 1, 1])
+        self.assertEqual([(c.start, c.end) for c in clips], [(1000, 1007), (1020, 1024)])
+        self.assertEqual(self.status(cid)['recording'], {'motion_post_seconds': 1})
+        self.assertFalse(self.sup.wake.is_set())
+        self.probe.assert_not_called()
 
     def test_default_rotation_pinned_profiles_deactivation_and_restart(self):
         a = self.add(1, camera_user='first', camera_password='local-secret', tapo_password='speaker-secret',
