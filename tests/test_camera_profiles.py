@@ -184,6 +184,59 @@ class Profiles(unittest.TestCase):
         self.assertEqual(result.status_code, status)
         return result.get_json(silent=True)
 
+    def test_recording_save_during_webrtc_offer_preserves_both_viewers(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from akealens.gateway import Gateway
+        from test_gateway import sdp
+
+        cid = self.add(1, camera_user='local', camera_password='test-only')
+        self.db.set_camera_status(cid, enabled=1)
+        other = self.app.test_client()
+        with other.session_transaction() as session:
+            authenticate_fixture(self.db, session, self.viewer)
+            other_sid = session['sid']
+        gateway = self.state['gateway'] = Gateway()
+        gateway.enabled = True
+        gateway.proc = Mock(poll=lambda: None)
+        gateway.registered['example'] = ['test']
+        entered, resume = Event(), Event()
+
+        def delayed(*args, **kwargs):
+            entered.set()
+            self.assertTrue(resume.wait(5))
+            return b'v=0'
+
+        def offer(client):
+            return client.post(f'/cameras/{cid}/webrtc', data=dict(csrf_token='test', sdp=sdp(), quality='sd'))
+
+        with ThreadPoolExecutor(max_workers=1) as pool, patch.object(gateway, '_terminate') as terminate, \
+                patch.object(gateway, 'source', return_value='example'), \
+                patch('akealens.gateway.api', return_value=b'v=0') as api:
+            for client in (self.user, other):
+                self.assertEqual(offer(client).status_code, 200)
+            form = self.recording_edit(cid, stream='stream2', native_audio='1', motion_post_seconds='17')
+            form['review'] = self.submit_recording(cid, form)['review']
+            api.side_effect = delayed
+            waiting = pool.submit(offer, self.user)
+            try:
+                self.assertTrue(entered.wait(3))
+                self.assertTrue(self.submit_recording(cid, form)['saved'])
+            finally:
+                resume.set()
+            result = waiting.result(timeout=5)
+            self.assertEqual(result.status_code, 409)
+            self.assertEqual(result.json['reason'], 'stream_changed')
+            self.assertNotIn('sdp', result.json)
+            self.assertEqual(set(gateway.viewers), {(self.viewer, cid, sid) for sid in (self.sid, other_sid)})
+            self.assertEqual(offer(self.user).status_code, 200)
+            terminate.assert_not_called()
+            self.assertEqual(self.post(f'/cameras/{cid}/deactivate', confirm='yes').status_code, 303)
+            terminate.assert_called_once()
+            self.assertFalse(gateway.viewers)
+            self.assertEqual(offer(other).status_code, 409)
+        self.probe.assert_called_once()
+
     def test_review_atomic_commit_and_single_supervisor_restart(self):
         from types import SimpleNamespace
         starts, stops = [], []
