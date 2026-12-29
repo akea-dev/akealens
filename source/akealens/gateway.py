@@ -446,28 +446,40 @@ def register(app):
             return reply({'error': 'Bitte zuerst das Tapo-Kontopasswort in den Gegensprech-Einstellungen hinterlegen.' if app.current_user()['role']=='admin' else 'normal_talk_unconfigured'}, 409)
         user = app.current_user()
         key = user['id'], camera_id, session['sid']
-        fingerprint = db.check_fingerprint(camera, None, 'stream')
+        # Live quality is selected independently of the recording profile.
+        # A change of device or credentials still invalidates the old offer.
+        identity = ('host', 'port', 'onvif_port', 'username_enc', 'password_enc')
         generation = diagnostics(f'camera-{camera_id}').get('copy_generation')
         pending = False
 
-        def allowed():
+        def recheck():
             current = app.current_user(refresh=True)
             if not current or current['id'] != key[0]:
-                return None
+                return None, False
             now = db.camera_for_user(key[0], camera_id, action)
-            if (not now or not now['enabled'] or state.get('gateway') is not active
-                    or db.check_fingerprint(now, None, 'stream') != fingerprint
-                    or (quality == 'talk' and db.talk_secret(camera_id) != secret)
-                    or (quality != 'talk' and diagnostics(f'camera-{camera_id}').get('copy_generation') != generation)):
-                return None
-            return db.camera_session_expiry(*key, action)
+            if (not now or state.get('gateway') is not active
+                    or any(now[field] != camera[field] for field in identity)
+                    or (quality == 'talk' and db.talk_secret(camera_id) != secret)):
+                return None, False
+            expires = db.camera_session_expiry(*key, action)
+            if not now['enabled']:
+                return (expires if now['resume_after_check'] else None), True
+            changed = quality != 'talk' and (
+                now['stream'] != camera['stream']
+                or diagnostics(f'camera-{camera_id}').get('copy_generation') != generation)
+            return expires, changed
+
+        def retry_source():
+            return reply({'error': 'rtc_reconnecting', 'reason': 'stream_changed'}, 409)
 
         try:
             ctx = safe_context(camera, vault, state['settings'], resolver=state['resolver'])
             name = outside_access_lock(active.source, ctx, camera_id, quality, vault.decrypt(secret) if secret else None)
-            expires = allowed()
+            expires, changed = recheck()
             if not expires:
                 return reply({'error': 'unauthorized'}, 401)
+            if changed:
+                return retry_source()
             if isinstance(active, Gateway):
                 with active.lock:
                     process, registration = active.proc, active.registered.get(name)
@@ -505,17 +517,22 @@ def register(app):
                 except ValueError:
                     log.warning('Remote WebRTC rejected: private go2rtc UDP candidate missing')
                     return reply({'error': 'turn_peer_unavailable'}, 503)
-            expires = allowed()
+            expires, changed = recheck()
             if not expires:
                 return reply({'error': 'unauthorized'}, 401)
             if pending:
                 with active.lock:
+                    # Access is still valid. A superseded answer never reaches
+                    # the browser. Keep the expiry marker for any upstream peer
+                    # and avoid killing unrelated viewers in the shared gateway.
+                    pending = False
                     if (active.proc is not process or key not in active.viewers
                             or active.registered.get(name) is not registration
                             or (process is not None and process.poll() is not None)):
-                        return reply({'error': 'stream_changed'}, 409)
+                        return retry_source()
                     active.viewers[key] = expires
-                    pending = False
+            if changed:
+                return retry_source()
             return reply({'sdp': answer})
         except Exception as err:
             log.warning('WebRTC camera %s (%s) failed: %s', camera_id, quality, type(err).__name__)
