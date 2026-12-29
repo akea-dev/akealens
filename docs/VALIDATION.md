@@ -259,6 +259,26 @@ live stream.
 
 ### Adaptive camera capacity
 
+The capacity worker uses the smaller of CPU affinity and visible Linux CPU
+quotas, including fractional limits and tighter ancestor limits. An absent
+or unlimited quota leaves affinity in control. If affinity is unavailable the
+fallback is the OS CPU count, or one. A container cannot see stricter limits
+above its mounted cgroup hierarchy. Test again after changing resource limits.
+
+Recorder and simulator share one finalization slot per two effective CPUs
+(rounded down, minimum one). Each admission checks the current limits.
+The worker spaces starts using the same CPU count as its telemetry. With
+eight CPUs visible and a two-CPU quota that means one assembly at a time
+and four starts spaced 0.5 seconds apart. An unrestricted four-core Pi retains
+two slots and 0.15 second spacing for four starts. Workload version 11 marks
+earlier recommendations stale. No CPU or backlog threshold changes.
+
+Run `python -m unittest discover -s tests -p '*capacity*.py'` for the
+controller, shared locks, quota fixtures and worker launch path. Compare
+matching motion waves and continuous rotations with and without limits.
+Check coverage, audio, publication delay, peak and final backlog, CPU
+throttling and the drain period even if a stage is rejected.
+
 Automated tests use fixed telemetry and simulated stage outcomes to check
 the baseline plus four initial streams, growth from one stream to doubling,
 midpoint refinement after recoverable stops, and the conditions that prevent
