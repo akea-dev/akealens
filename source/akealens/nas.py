@@ -1,6 +1,7 @@
 """Local journal for finalized recordings. No network work under the archive lock."""
 
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -124,14 +125,23 @@ class NetworkArchive:
         except (KeyError, ValueError, VaultError):
             raise OSError('nas_auth') from None
 
-    def configure(self, form, save):
+    def policy_revision(self, cfg):
+        # Never include credentials or the address in the form token.
+        key = self.settings.secret_key
+        payload = json.dumps([cfg, self.settings.local_keep_days, self.settings.local_quota_gb,
+                              self.settings.disk_min_free_gb], sort_keys=True).encode()
+        return hmac.new(key.encode() if isinstance(key, str) else key, payload, hashlib.sha256).hexdigest()
+
+    def configure(self, form, save, *, web=False):
         old = self.config
+        if web and save and form.get('revision') != self.policy_revision(old):
+            raise OSError('impact_stale')
         mode = form.get('mode')
         if mode == 'local' and save:
             cfg = dict(old, mode='local')
         else:
             host, share, folder, user = (form.get(k, '').strip() for k in ('host', 'share', 'folder', 'user'))
-            days = int(form.get('days', '90'))
+            days = int(form.get('days', old['days']))
             if (
                 mode not in ('primary', 'backup', 'archive')
                 or not 1 <= days <= 36500
@@ -155,6 +165,9 @@ class NetworkArchive:
                 secret = self.state['vault'].encrypt(json.dumps(dict(user=user, password=password)))
             else:
                 raise ValueError
+            for key in ('overflow', 'require_encryption'):
+                if key in form and form[key] not in ('1', 'on', '0'):
+                    raise ValueError(key)
             cfg = dict(
                 host=host,
                 share=share,
@@ -162,17 +175,27 @@ class NetworkArchive:
                 secret=secret,
                 mode=mode,
                 days=days,
-                overflow=mode != 'primary' and bool(form.get('overflow')),
-                require_encryption=bool(form.get('require_encryption'))
-                or (not form.get('encryption_control') and old.get('require_encryption', 'secret' in old)),
+                overflow=old.get('overflow', False) if mode == 'primary' or 'overflow' not in form
+                else form['overflow'] in ('1', 'on'),
+                require_encryption=(form['require_encryption'] in ('1', 'on') if 'require_encryption' in form
+                                    else not form.get('encryption_control') and old.get('require_encryption', 'secret' in old)),
                 namespace=old.get('namespace') or uuid.uuid4().hex,
             )
+            if web and save and form.get('confirm') != '1' and (
+                mode != old['mode'] or not same or days < old['days']
+                or (cfg['overflow'] and not old.get('overflow'))
+            ):
+                raise OSError('storage_confirm')
             if not same and self.db._one('SELECT 1 FROM nas_jobs LIMIT 1'):
                 raise OSError('nas_locked')
             details = operation(self.credentials(cfg), 'probe')
             if not save:
                 return details
         with self.lock:
+            if web and form.get('revision') != self.policy_revision(self.config):
+                raise OSError('impact_stale')
+            if mode == 'archive' and not 0 < self.settings.local_keep_days < cfg['days']:
+                raise OSError('nas_days_error')
             if (
                 self.deleting
                 or self.config is not old
@@ -291,7 +314,7 @@ class NetworkArchive:
         free = shutil.disk_usage(root if root.is_dir() else self.settings.data_dir).free
         margin = 1.2 if self.pressure else 1
         self.pressure = bool(
-            cfg.get('overflow')
+            cfg['mode'] in ('backup', 'archive') and cfg.get('overflow')
             and (free < minimum * margin or (limit and self.used >= limit * (0.9 if self.pressure else 1)))
         )
         keep = self.settings.local_keep_days
@@ -602,6 +625,7 @@ class NetworkArchive:
 
         cfg = self.config
         result = {k: v for k, v in cfg.items() if k not in ('secret', 'namespace')}
+        result['revision'] = self.policy_revision(cfg)
         result['require_encryption'] = cfg.get('require_encryption', 'secret' in cfg)
         if 'secret' not in cfg:
             return result
@@ -636,6 +660,8 @@ class NetworkArchive:
 
 
 ERRORS = (
+    'impact_stale',
+    'storage_confirm',
     'nas_encryption',
     'nas_invalid',
     'nas_offline',
@@ -647,7 +673,7 @@ ERRORS = (
 
 
 def register(app):
-    from flask import request, flash, redirect, jsonify
+    from flask import abort, request, flash, redirect, jsonify
     from .i18n import t
 
     state = app.extensions['akealens']
@@ -659,9 +685,12 @@ def register(app):
     @app.post('/settings/storage/smb')
     @app.admin_required
     def storage_smb():
-        test = request.form.get('action') == 'test'
+        if (request.form.getlist('action') not in (['save'], ['test'])
+                or any(len(v) > 1 for _, v in request.form.lists())):
+            abort(400)
+        test = request.form['action'] == 'test'
         try:
-            details = manager.configure(request.form, not test)
+            details = manager.configure(request.form, not test, web=True)
             msg, ok = 'nas_test_ok' if test else 'nas_saved', True
         except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
             msg, ok = str(exc) if str(exc) in ERRORS else 'nas_invalid', False
@@ -672,4 +701,4 @@ def register(app):
                 message += f' SMB {details["dialect"]} · {label}'
             return jsonify(message=message, ok=ok, security=details if ok else None)
         flash(msg, 'success' if ok else 'danger')
-        return redirect('/settings/storage#nas')
+        return redirect('/settings/storage?tab=settings#nas')

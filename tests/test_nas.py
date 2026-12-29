@@ -93,7 +93,8 @@ class NetworkStorage(unittest.TestCase):
         self.op.assert_not_called()
         self.admin.post(url, data=dict(self.cfg, action='test'))
         self.assertFalse(self.nas.active)
-        self.admin.post(url, data=self.cfg)
+        self.admin.post(url, data=dict(self.cfg, action='save', confirm='1',
+                                       revision=self.nas.snapshot()['revision']))
         self.assertTrue(self.nas.active)
         html = self.admin.get('/settings/storage').get_data(as_text=True)
         self.assertIn('nas.home', html)
@@ -722,7 +723,7 @@ class NetworkStorage(unittest.TestCase):
                 page.context.add_cookies(
                     [dict(name='session', value=self.admin.get_cookie('session').value, url=origin)]
                 )
-                page.goto(origin + '/settings/storage')
+                page.goto(origin + '/settings/storage?tab=settings')
                 form = page.locator('#nas-form')
                 expect(form.locator('[name=host]')).to_be_hidden()
                 option = form.locator('[name=overflow]')
@@ -750,6 +751,8 @@ class NetworkStorage(unittest.TestCase):
                 form.locator('button[value=test]').click()
                 expect(form.locator('output')).to_contain_text('SMB 2.1 · Signed but unencrypted')
                 self.assertFalse(self.nas.active)
+                expect(form.locator('[name=confirm]')).to_be_visible()
+                form.locator('[name=confirm]').check()
                 form.locator('button[value=save]').click()
                 expect(form.locator('[name=password]')).to_have_value('')
                 self.assertEqual(self.nas.config['mode'], 'backup')

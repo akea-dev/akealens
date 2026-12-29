@@ -1,46 +1,21 @@
 """Central settings navigation; server-wide settings remain administrator only. No arbitrary environment or command editor."""
-from .runtime_settings import INTEGRITY_DEFAULT
-import hashlib
-import hmac
-import json
+from .runtime_settings import FIELDS, INTEGRITY_DEFAULT, RESTART_KEYS
+from .settings_form import editor, fields_for, proposal, revision
 import sqlite3
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from .application_log import camera_label, history
 from .impact import STORAGE, effects, estimate
 import time
 from flask import jsonify, abort, flash, redirect, render_template, request, url_for
-from .runtime_settings import FIELDS, RESTART_KEYS, validate
 
 
 def register(app):
     state = app.extensions['akealens']
     settings, db = state['settings'], state['db']
 
-    def revision(group, values, overrides, integrity=None):
-        keys = [f.key for f in FIELDS if group != 'tools' or f.group == group]
-        data = [group, integrity, [(k, values[k], k in overrides) for k in keys]]
-        return hmac.new(app.secret_key.encode() if isinstance(app.secret_key, str) else app.secret_key,
-                        json.dumps(data).encode(), hashlib.sha256).hexdigest()
-
     def stale(token):
         # Pre-upgrade clients have no revision and may submit partial updates.
         return 'revision' in request.form and request.form['revision'] != token
-
-    def proposal(fields, current, overrides, reset):
-        payload = {}
-        for field in fields:
-            key = field.key
-            if reset:
-                overrides.pop(key, None)
-            elif key in request.form:
-                items = request.form.getlist(key)
-                if len(items) != 1 and field.kind != 'events':
-                    abort(400)
-                value = validate(field, ','.join(items))
-                payload[key] = int(value) if field.kind == 'bool' else value
-                if value != current[key]:
-                    overrides[key] = value
-        return payload
 
     @app.get('/settings')
     @app.admin_required
@@ -53,27 +28,27 @@ def register(app):
                   'users': 'admin', 'checks': 'setup_checks'}
         if tab in legacy:
             return redirect(url_for(legacy[tab]))
-        if tab not in ('normal','advanced'): abort(404)
-        group = tab
-        with settings.lock:
-            values = settings.snapshot()
-            overrides = dict(settings.overrides)
+        if tab not in ('normal', 'advanced', 'effective'):
+            abort(404)
+        model = editor(settings, app.secret_key, tab)
         supervisor = state.get('supervisor')
-        return render_template('settings.html',
-                               now=time.time(), group=group, fields=[f for f in FIELDS if f.group==group],
-                               revision=revision(group, values, overrides), overrides=overrides,
-                               values=values, explicit_env=settings.explicit_env, defaults=settings.defaults, load_error=settings.load_error,
+        budget = getattr(supervisor, 'buffer_budget', None)
+        if tab == 'effective':
+            model.update(all_fields=FIELDS, rules=[
+                dict(id=c['id'], name=c['name'], recording=c['recording'])
+                for c in db.all_cameras() if c['recording']])
+        return render_template('settings.html', **model, now=time.time(),
+                               buffer=budget.snapshot() if budget and tab == 'advanced' else None,
                                recorder_state=supervisor.configuration_state() if supervisor else None,
                                separate_turn_host=bool(state['turn'] and state['turn'].separate_turn_host),
-                               turn_configured=bool(state["turn"]), turn_host=state["turn"].turn_host if state["turn"] else None,
-                               restart_pending=any(values[k]!=settings.startup[k] for k in RESTART_KEYS))
+                               turn_configured=bool(state['turn']), turn_host=state["turn"].turn_host if state["turn"] else None)
 
     def tools_form():
         with settings.lock:
             options = settings.snapshot()
             enabled = state['integrity'].enabled
             return dict(options=options, integrity_enabled=enabled,
-                        revision=revision('tools', options, settings.overrides, enabled))
+                        revision=revision(app.secret_key, 'tools', options, settings.overrides, enabled))
 
     state['tools_form'] = tools_form
 
@@ -119,11 +94,10 @@ def register(app):
                     current = settings.snapshot()
                     previous = dict(settings.overrides)
                     integrity = state['integrity']
-                    if stale(revision('tools', current, previous, integrity.enabled)):
+                    if stale(revision(app.secret_key, 'tools', current, previous, integrity.enabled)):
                         flash('impact_stale', 'danger')
                         return redirect(url_for('setup_checks', tab='tools'), 303)
-                    updated = previous.copy()
-                    proposal(fields, current, updated, reset)
+                    updated, _ = proposal(request.form, fields, current, previous, reset)
                     enabled = integrity.enabled
                     if combined and reset:
                         enabled = INTEGRITY_DEFAULT
@@ -245,9 +219,9 @@ def register(app):
     @app.admin_required
     def settings_save():
         group = request.form.get('tab')
-        if group not in ('normal','advanced'): abort(400)
-        fields = [f for f in FIELDS if f.group==group]
-        target = url_for('settings_page', tab=group)
+        if group not in ('normal', 'advanced', 'storage'): abort(400)
+        fields = fields_for(group)
+        target = url_for('storage_page', tab='settings') if group == 'storage' else url_for('settings_page', tab=group)
         diagnostics = app.extensions['akealens']['turn_checks']
         action = request.form.get('action')
         if action not in ('save', 'reset'):
@@ -255,12 +229,12 @@ def register(app):
         with settings.lock:
             current = settings.snapshot()
             overrides = dict(settings.overrides)
-            original = revision(group, current, overrides)
+            original = revision(app.secret_key, group, current, overrides)
         if stale(original):
             flash('impact_stale', 'danger')
             return redirect(target)
         try:
-            payload = proposal(fields, current, overrides, action == 'reset')
+            overrides, payload = proposal(request.form, fields, current, overrides, action == 'reset')
             proposed = settings._effective(settings.defaults, overrides)
             if proposed['turn_enabled'] and not current['turn_enabled'] and not state['turn']:
                 flash('turn_not_configured', 'danger')
@@ -284,7 +258,8 @@ def register(app):
             # Bind approval to effective settings, intent, camera scope and both
             # cleanup prefixes. Ordinary disk writes outside the risk set are OK.
             signer = URLSafeTimedSerializer(app.secret_key, salt='settings-review-v1')
-            plan = [group, action, original, overrides, dict(current), dict(proposed), warnings, [list(c) for c in cameras],
+            plan = [group, action, original, revision(app.secret_key, group, proposed, overrides),
+                    state['nas'].policy_revision(policy) if preview else None, warnings, [list(c) for c in cameras],
                     [list(c) for c in archives],
                     {k:v for k,v in preview.items() if k not in ('used','free')} if preview else None]
             try:
@@ -297,8 +272,9 @@ def register(app):
                     pending=any(proposed[k]!=settings.startup[k] for k in RESTART_KEYS),
                     storage=STORAGE, target=target, stale=bool(token), review=signer.dumps(plan),
                     group=group, action=action, payload=payload, revision=original)
-            with diagnostics.settings_change(), settings.lock:
-                if settings.snapshot() is not current:
+            # Coordinate local retention with a concurrent SMB policy edit.
+            with state['archive_lifecycle_lock'], diagnostics.settings_change(), settings.lock:
+                if settings.snapshot() is not current or state['nas'].config is not policy:
                     flash('impact_stale', 'danger')
                     return redirect(target)
                 if settings.load_error:

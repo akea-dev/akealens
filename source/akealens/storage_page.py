@@ -3,12 +3,13 @@ import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from flask import redirect, render_template
+from flask import redirect, render_template, request
 from .retention import local_storages
 from .quarantine import quarantine_usage
 from .cameras import camera_data_dir
 from .pending import size_label
 from .i18n import t
+from .settings_form import editor
 
 
 def register(app):
@@ -23,6 +24,9 @@ def register(app):
     @app.get('/settings/storage')
     @app.admin_required
     def storage_page():
+        if request.args.get('tab') == 'settings':
+            # Policy edits need no archive enumeration or duration lookups.
+            return render_template('storage.html', **editor(settings, app.secret_key, 'storage'))
         user = app.current_user()
         keep, quota = settings.local_keep_days, settings.local_quota_gb
         path = Path(settings.local_root)

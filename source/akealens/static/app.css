@@ -921,3 +921,15 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 /* Keep the camera selector and wrapped tabs visible after a switch or save. */
 .manage-detail [data-camera-panel] { scroll-margin-top:20rem; }
 .manage-detail button[type=submit] { white-space:normal; overflow-wrap:anywhere; }
+
+.settings-page > .settings-tabs { margin-block-end:16px; row-gap:.5rem; }
+.settings-tabs .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.settings-list li { padding:.4rem 0; overflow-wrap:anywhere; }
+.settings-list { list-style:none; margin:0; padding:0; }
+.settings-list li + li { border-top:1px solid var(--line); }
+.settings-list li { display:flex; flex-wrap:wrap; align-items:baseline; gap:.25rem .625rem; }
+.settings-list li > * { min-width:0; }
+#show-setting-sources:not(:checked) ~ .settings-list .settings-origin { display:none; }
+.settings-list .settings-origin { color:var(--muted); font-size:.875rem; line-height:1.4; }
+.settings-field[hidden] { display:none !important; }
+.settings-field h3 { overflow-wrap:anywhere; }

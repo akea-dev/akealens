@@ -26,6 +26,7 @@
   {% if edit_nas %}
   <form method="post" action="{{ url_for('storage_smb') }}" id="nas-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="revision" value="{{ nas.revision }}">
     <select class="form-control mb-3" name="mode" aria-label="{{ t('nas_title') }}">
       {% for key,label in modes.items() %}<option value="{{ key }}"{% if nas.mode == key %} selected{% endif %}>{{ t(label) }}</option>{% endfor %}
     </select>
@@ -39,7 +40,7 @@
       </div>
       {% if nas.host %}<p class="text-muted">{{ t('Username') }} / {{ t('Passwort:') }} {{ t('Leave empty to keep the current one') }}</p>{% endif %}
       <div><label><input type="checkbox" name="require_encryption" value="1" {% if nas.require_encryption %}checked{% endif %}> {{ t('nas_require') }}</label>
-      <input type="hidden" name="encryption_control" value="1"></div>
+</div>
       <div class="my-3" data-nas-overflow{% if nas.mode not in overflow %} hidden{% endif %}>
         <label>
           <input type="checkbox" name="overflow" aria-describedby="nas-overflow-help"{% if nas.overflow %} checked{% endif %}>
@@ -53,9 +54,11 @@
           {% endfor %}
         </p>
       </div>
-      <p><button class="btn btn-neutral" name="action" value="test">{{ t('nas_test') }}</button> <output role="status" data-error="{{ t('nas_offline') }}"></output></p>
+      <p><button class="btn btn-neutral" name="action" value="test" formnovalidate>{{ t('nas_test') }}</button> <output role="status" data-error="{{ t('nas_offline') }}"></output></p>
     </div>
     <p class="text-muted">{{ t('nas_info') }}</p>
+    {% if nas.mode == 'local' and nas.pending %}<p role="status" class="alert alert-warning">{{ t('storage_paused') }}</p>{% endif %}
+    <p data-confirm hidden><label><input type="checkbox" name="confirm" value="1"> {{ t('storage_confirm') }}</label></p>
     <button type="submit" name="action" value="save" class="btn btn-primary">{{ t('Speichern') }}</button>
   </form>
   <script src="{{ url_for('static', filename='network.js') }}"></script>

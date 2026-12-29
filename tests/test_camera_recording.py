@@ -251,11 +251,12 @@ class CameraRecording(unittest.TestCase):
                 self.assertNotIn('private camera', text)
                 self.assertTrue(content.evaluate('e=>e.scrollWidth<=e.clientWidth'))
                 page.keyboard.press('Escape')
-                retention = page.locator('#local_keep_days')
-                if not retention.is_visible():
-                    page.locator('#settings_category_retention').tap()
-                retention.fill('7')
+                self.assertFalse(page.locator('#local_keep_days').count())
+                forecast['age'] = 7
+                page.reload()
+                page.select_option('#motion_events', 'Continuous')
                 self.assertIn('7', help_button.get_attribute('data-help-text'))
+                forecast['age'] = 90
             for daily, free in [(14.5, None), (None, 100)]:
                 forecast.update(daily=daily, archive=free)
                 page.goto('http://localhost/settings')

@@ -152,8 +152,13 @@ class AdminOverview(unittest.TestCase):
                 tabs = re.findall(r'<nav class="settings-tabs".*?</nav>',html,re.S)
                 if url in ('/settings','/settings?tab=advanced'):
                     self.assertEqual(len(tabs),1)
-                    self.assertEqual(re.findall(r'href="([^"]+)"',tabs[0]),['/settings','/settings?tab=advanced',
+                    self.assertEqual(re.findall(r'href="([^"]+)"',tabs[0]),['/settings','/settings?tab=advanced','/settings?tab=effective',
                                       '/admin/backup','/settings/integrations'])
+                elif url == '/settings/storage':
+                    self.assertEqual(len(tabs), 1)
+                    self.assertEqual(re.findall(r'href="([^"]+)"', tabs[0]),
+                                     ['/settings/storage', '/settings/storage?tab=settings'])
+                    self.assertIn('href="/settings/storage" aria-current="page"', tabs[0])
                 else:
                     self.assertEqual(tabs,[])
                 self.assertIn('id="theme-toggle"',drawer)
@@ -456,14 +461,16 @@ class AdminOverview(unittest.TestCase):
         self.assertEqual(self.viewer.post('/diagnostics/advanced', data=form).status_code, 403)
         tools = '/diagnostics?tab=tools'
         self.assertNotIn('id="advanced-diagnostics"', self.admin.get('/diagnostics').text)
-        settings = self.admin.get(tools).text
+        self.assertNotIn('id="advanced-diagnostics"', self.admin.get(tools).text)
+        self.assertNotIn('id="advanced-diagnostics"', self.viewer.get('/profile').text)
+        settings = self.admin.get('/profile').text
         self.assertEqual(settings.count('id="advanced-diagnostics"'), 1)
         self.assertIn('data-help-key="advanced_diagnostics"', settings)
         self.assertNotIn('id="advanced-hint"', settings)
         saved = self.admin.post('/diagnostics/advanced', data=form)
         self.assertEqual(saved.status_code, 303)
-        self.assertTrue(saved.location.endswith('?tab=tools#advanced-diagnostics'))
-        self.assertIn('data-enabled="1" data-viewer=', self.admin.get(tools).text)
+        self.assertTrue(saved.location.endswith('/profile#advanced-diagnostics'))
+        self.assertIn('data-enabled="1" data-viewer=', self.admin.get('/profile').text)
         self.assertFalse(self.db.preferences(other).get('advanced_diagnostics'))
         self.assertIn('id="nvr-report"', self.admin.get('/', follow_redirects=True).text)
         self.assertIn('id="live-history"', self.admin.get('/diagnostics').text)
@@ -674,9 +681,9 @@ class AdminOverview(unittest.TestCase):
         from akealens.impact import GB
         settings = self.state['settings']
         before = settings.snapshot()
-        values = dict(csrf_token='test',tab='advanced',action='save',confirm='yes')
+        values = dict(csrf_token='test',tab='storage',action='save',confirm='yes')
         for f in FIELDS:
-            if f.group=='advanced':
+            if f.group=='storage':
                 v = before[f.key]
                 values[f.key] = str(int(v) if f.kind=='bool' else v)
         values['disk_min_free_gb']='50'
@@ -699,7 +706,7 @@ class AdminOverview(unittest.TestCase):
             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
             page.locator('.settings-actions a').focus()
             page.keyboard.press('Enter')
-            page.wait_for_url('**/settings?tab=advanced')
+            page.wait_for_url('**/settings/storage?tab=settings')
             self.assertIs(settings.snapshot(),before)
             browser.close()
         values['review']=re.search('name="review" value="([^"]+)"',result.text)[1]
@@ -995,8 +1002,13 @@ class AdminOverview(unittest.TestCase):
         html=self.admin.get('/settings/storage').get_data(as_text=True)
         self.assertIn('class="value-bar archive-meter" min="0" max="100" value="100.0"',html)
         self.assertIn('Share of total recording storage · <strong data-percent="100.0">', html)
-        self.assertIn('/settings#settings_category_retention',html)
-        self.assertIn('/settings?tab=advanced#settings_category_storage_protection',html)
+        self.assertNotIn('id="nas-form"', html)
+        self.assertNotIn('id="local_keep_days"', html)
+        with patch('akealens.storage_page.local_storages', side_effect=AssertionError):
+            policy = self.admin.get('/settings/storage?tab=settings').text
+        self.assertIn('id="settings_category_retention"', policy)
+        self.assertIn('id="settings_category_storage_protection"', policy)
+        self.assertIn('id="nas-form"', policy)
         self.assertIn('href="/?view=list"',html)
         with patch('akealens.storage_page.shutil.disk_usage', side_effect=OSError), \
              patch('akealens_storage.local.LocalStorage.inventory', side_effect=OSError):
@@ -1638,12 +1650,13 @@ class AdminOverview(unittest.TestCase):
                         render(self.admin,path)
                         if path == '/diagnostics?tab=recording':
                             self.assertTrue(page.locator('a[href*="tools#integrity-monitoring-note"]').is_visible())
-                        if path == '/diagnostics?tab=tools':
+                        if path == '/profile':
                             advanced = page.locator('#advanced-diagnostics')
                             advanced.locator('.setting-help-trigger').click()
                             self.assertEqual(page.locator('#setting-help-text').text_content(), CATALOGS[lang]['help_advanced_diagnostics'])
                             self.assertFalse(advanced.locator('input[type=checkbox]').is_checked())
                             page.keyboard.press('Escape')
+                        if path == '/diagnostics?tab=tools':
                             form = page.locator('form.settings-form')
                             self.assertEqual(form.locator('details.settings-category').count(), 2)
                             self.assertEqual(form.locator('input[type=checkbox]').count(), 4)

@@ -4,15 +4,31 @@
   const output = form.querySelector('output');
   const overflow = form.querySelector('[data-nas-overflow]');
   const descriptions = overflow.querySelectorAll('[data-overflow-mode]');
+  const confirmation = form.querySelector('[data-confirm]');
+  const savedMode = fields.mode.value;
   function update() {
     const mode = fields.mode.value;
     form.querySelector('[data-nas-fields]').hidden = mode === 'local';
     overflow.hidden = mode !== 'backup' && mode !== 'archive';
+    for (const input of form.querySelectorAll('[data-nas-fields] input')) {
+      input.disabled = !!input.closest('[hidden]');
+    }
+    const risk = mode !== 'local' && (mode !== savedMode ||
+      fields.days.valueAsNumber < Number(fields.days.defaultValue) ||
+      (!overflow.hidden && fields.overflow.checked && !fields.overflow.defaultChecked) ||
+      ['host', 'share', 'folder'].some(k => fields[k].value !== fields[k].defaultValue));
+    confirmation.hidden = !risk;
+    fields.confirm.required = risk;
+    fields.confirm.checked = false;
     for (const text of descriptions) text.hidden = text.dataset.overflowMode !== mode;
     output.textContent = '';
   }
-  fields.mode.addEventListener('change', update);
-  form.addEventListener('input', () => { output.textContent = ''; });
+  form.addEventListener('input', event => { if (event.target !== fields.confirm) update(); });
+  form.addEventListener('formdata', ({formData}) => {
+    for (const input of [fields.overflow, fields.require_encryption]) {
+      if (!input.disabled && !input.checked && input.defaultChecked) formData.set(input.name, '0');
+    }
+  });
   update();
   form.addEventListener('submit', async event => {
     if (event.submitter?.value !== 'test') return;
