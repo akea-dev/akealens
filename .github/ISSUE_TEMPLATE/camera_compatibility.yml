@@ -1,0 +1,48 @@
+name: Camera compatibility report
+description: Share a success or a problem with a camera, even for just one feature.
+title: "[Camera report] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** Omit credentials, stream URLs, IP addresses, hostnames, serial numbers, identifiable footage or audio, and raw diagnostic bundles.
+        For suspected security problems, follow [SECURITY.md](https://github.com/akea-dev/akealens/blob/main/SECURITY.md).
+
+        [Search existing reports](https://github.com/akea-dev/akealens/issues?q=is%3Aissue%20in%3Atitle%20%22Camera%20report%22) first. If your model is listed, add a comment there with your result and any differences.
+        A model and one result are enough. Leave unknown details blank. No logs, footage or pull request needed.
+  - type: input
+    id: model
+    attributes:
+      label: Camera model
+      placeholder: Tapo C210
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you try and what happened?
+      description: A single success, limitation or failure is useful.
+      placeholder: HD video played in Chrome. I have not tried event recording.
+    validations:
+      required: true
+  - type: input
+    id: revision
+    attributes:
+      label: Hardware revision and firmware
+      description: Include either or both if known.
+  - type: input
+    id: build
+    attributes:
+      label: Akealens version and build
+      description: Check the page footer or give the commit you tested.
+  - type: input
+    id: setup
+    attributes:
+      label: Test setup
+      description: Include the date, host, connection type, browser, codec or resolution if relevant.
+      placeholder: Raspberry Pi 4, camera on Wi-Fi, H.264 at 1080p
+  - type: textarea
+    id: features
+    attributes:
+      label: Other features you tried
+      description: Mention any HD or SD streams, WebRTC, HLS, continuous or event recording, motion or person alerts, audio, talkback, PTZ, presets or settings.

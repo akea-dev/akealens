@@ -36,7 +36,9 @@ Under **Cameras → select a camera → Recording**, each duration has its own *
 
 ## Tested hardware
 
-The project has been tested with **Tapo C200 and C210** cameras and on a **Raspberry Pi 4 running 64-bit Linux**. Other Tapo models with RTSP/ONVIF may work. Detection events, pan and tilt, camera settings and talkback depend on the firmware and configuration. The camera may require the Tapo app for initial setup. See the tested scenarios and remaining hardware checks in the [validation guide](docs/VALIDATION.md).
+The project has been tested with **Tapo C200 and C210** cameras on a **Raspberry Pi 4 running 64-bit Linux**. Check the [camera compatibility table](COMPATIBILITY.md) for firmware, recording formats, live video and controls. The camera may require the Tapo app for initial setup. See the [validation guide](docs/VALIDATION.md) for hardware checks.
+
+Using another camera or firmware version? [Share a camera compatibility report](https://github.com/akea-dev/akealens/issues/new?template=camera_compatibility.yml). One success or problem is enough. No pull request needed.
 
 ## Documentation
 

@@ -6,6 +6,8 @@ Bug reports, documentation fixes, translations and code changes are welcome. Ple
 
 Search [existing issues](https://github.com/akea-dev/akealens/issues) first. If you find a match, add any new evidence there. Otherwise, [report a bug](https://github.com/akea-dev/akealens/issues/new?template=bug_report.yml) or [suggest a feature](https://github.com/akea-dev/akealens/issues/new?template=feature_request.yml).
 
+Tried Akealens with a camera? Check the [compatibility table](COMPATIBILITY.md) and [report your result](https://github.com/akea-dev/akealens/issues/new?template=camera_compatibility.yml). Successful tests and partial results are welcome.
+
 **Issues and pull requests are public.** For suspected vulnerabilities, follow the [security policy](SECURITY.md). Use synthetic footage and fictional names in examples. Remove credentials, camera URLs, addresses, personal details and identifying images or audio. Keep environment files, databases and full diagnostic bundles private.
 
 For a recording issue, describe the event, the expected time range and what you could play back. Distinguish an alert from a confirmed gap in the saved video. For a larger change, discuss the use case in an issue before starting work.

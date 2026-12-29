@@ -131,6 +131,8 @@ In three separate remuxes each, median time was about 0.73 s with `+faststart` a
 
 The project has been field-tested with **Tapo C200** and **Tapo C210** cameras. The Raspberry Pi 4 with 64-bit Linux is a tested host. Results depend on hardware revision, firmware, camera configuration and network conditions.
 
+See [camera compatibility](../COMPATIBILITY.md) for results by model, hardware revision and feature. [Share a result](../COMPATIBILITY.md#community-reports) from any part of this checklist.
+
 | Model | What to check on your installation |
 | --- | --- |
 | C200 | Read back changes to motion sensitivity. Some firmware returned 80 after requests for 90 or 100. |
