@@ -13,6 +13,8 @@ for (const matrix of document.querySelectorAll('[data-rights]')) {
     if (kind === 'camera') scope = Object.values(rows.get(bulk.closest('[data-camera-row]')));
     if (kind === 'site') scope = [...bulk.closest('[data-site-group]').querySelectorAll('[data-right]')];
     if (kind === 'function') scope = all.filter(box => box.value === bulk.value);
+    // Only an individual camera checkbox may grant a remote archive change.
+    scope = scope.filter(box => !box.hasAttribute('data-individual'));
     // Require an explicit check in the permanent deletion column.
     if (kind !== 'function') scope = scope.filter(box => box.value !== 'purge');
     const editable = scope.filter(box => !box.disabled);

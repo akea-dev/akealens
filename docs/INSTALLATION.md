@@ -166,7 +166,7 @@ In **Live & Archive**, open **Events → Open in File View**. The current camera
 
 The timeline and File View use the same [camera permissions](#camera-permissions-and-default-credentials). If a role allows only one deletion method, the confirmation offers just that method. Check the warning before proceeding. **Hide recording** hides footage from all regular users while retaining the files under the existing retention rules. **Delete permanently** removes the selected footage and metadata after an explicit warning. This cannot be undone.
 
-File View offers only methods allowed for **every** camera in the selection. For example, if one camera allows only hiding and another allows only permanent deletion, select their recordings separately. A rights change can invalidate the confirmation or stop a multi-batch operation. Check the completed count before retrying.
+File View offers only methods allowed for **every** camera in the selection. For example, if one camera allows only hiding and another allows only permanent deletion, select their recordings separately. A rights change can invalidate the confirmation or stop a multi-batch operation. For [remote cameras](FEDERATION.md#changing-recordings-at-the-source), File View uses the controller's time zone and the timeline uses the source's. Select a remote camera or the combined group to include shared recordings. Verify unconfirmed results at the source before taking further action.
 
 ## Controlled stops and recorder changes
 
@@ -304,13 +304,15 @@ Open **Security → Users** to create an account or change its role. Every accou
 
 | Role | Current cameras | New local and newly shared cameras |
 | --- | --- | --- |
-| Administrator | All available rights and system administration | All available rights |
-| User | All available rights except permanent deletion by default. Administrators can restrict each camera or reset the role. | All available rights except permanent deletion |
+| Administrator | System administration and all available camera rights. Remote hiding and permanent deletion require individual grants. | All available rights except remote hiding and permanent deletion |
+| User | By default, all available rights except permanent deletion and remote hiding. Administrators can restrict each camera or reset the role. | All available rights except permanent deletion and remote hiding |
 | Custom | A new role starts with no access | No rights until granted |
 
 Under **Security → Roles**, select or clear all cameras, a site, a camera or one function across cameras. A dash means only part of a group is selected. Unavailable rights are disabled. Talkback and camera control require live video and sound. Export requires archive access. Anyone allowed to play a recording can save the delivered bytes. The export right controls explicit downloads and assembled exports.
 
-For each local camera, **Hide recording** and **Delete permanently** are independent. Both require archive access. Clearing **Archive** clears both permissions. Selecting a camera, site or all cameras leaves permanent deletion unchecked unless you have already granted it. Enable that right explicitly in its own column. A copied role also starts with permanent deletion unchecked. Remote cameras never allow deletion. An upgrade from Beta 15 preserves the ability to hide recordings for existing local archive viewers and leaves permanent deletion with administrators.
+For each local camera, **Hide recording** and **Delete permanently** are independent. Both require archive access. Clearing **Archive** clears both permissions. Selecting a camera, site or all cameras leaves permanent deletion unchecked unless you have already granted it. Enable that right explicitly in its own column. A copied role also starts with permanent deletion unchecked. An upgrade from Beta 15 preserves the ability to hide recordings for existing local archive viewers and leaves permanent deletion with administrators.
+
+[Federated recording changes](FEDERATION.md#changing-recordings-at-the-source) require explicit permission at both sites for each method, even for administrators. Only the source site can restore hidden recordings.
 
 | Hide | Delete permanently | Regular user experience |
 | --- | --- | --- |

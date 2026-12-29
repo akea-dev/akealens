@@ -959,8 +959,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const actionDialog=$('recording-dialog');
   let actionBusy=false, actionItem=null;
   function recordingMethods(item) {
-    if(selection().site)return [];
-    if(item.deleted)return admin?['restore','purge']:[];
+    if(!permitted('archive'))return [];
+    if(item.deleted)return admin&&!selection().site?['restore','purge']:[];
     const grants=selection().grants?.split(' ') || [];
     return ['delete','purge'].filter(action=>grants.includes(action));
   }
@@ -970,6 +970,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function updateRecordingActions(item) {
     $('recording-trash').hidden=mode!=='archive'||!actionable(item);
     $('recording-trash').disabled=actionBusy;
+    const label=window.akealensT(admin||selection().site?'recording_actions':'recording_user_delete');
+    $('recording-trash').title=label;
+    $('recording-trash').setAttribute('aria-label',label);
     if(actionDialog.open && actionItem?.player &&
        (!item || item.identity!==actionItem.recording.identity || item.url!==actionItem.recording.url ||
         !!item.deleted!==!!actionItem.recording.deleted)) actionDialog.close();
@@ -977,17 +980,19 @@ document.addEventListener('DOMContentLoaded', () => {
   async function openRecordingActions(item, player=false) {
     if(actionBusy||!actionable(item)||actionDialog.open)return;
     const methods=recordingMethods(item);
-    actionItem={recording:item,player,methods};
+    actionItem={recording:item,player,methods,remote:!!selection().site};
     if(player)video.pause();
     const choice=methods.length>1;
-    $('recording-dialog-title').textContent=window.akealensT(choice?'recording_actions':'recording_user_delete');
-    $('recording-dialog-note').textContent=window.akealensT(choice?(item.deleted?'recording_confirm_restore':'recording_confirm_delete'):'recording_user_confirm');
-    $('recording-delete').textContent=window.akealensT(choice?'recording_delete':'recording_user_delete');
+    $('recording-dialog-title').textContent=window.akealensT(choice?'recording_actions':
+      actionItem.remote?'recording_delete':'recording_user_delete');
+    $('recording-dialog-note').textContent=window.akealensT(actionItem.remote?'remote_hide':
+      choice?(item.deleted?'recording_confirm_restore':'recording_confirm_delete'):'recording_user_confirm');
+    $('recording-delete').textContent=window.akealensT(choice||actionItem.remote?'recording_delete':'recording_user_delete');
     $('recording-delete').hidden=!methods.includes('delete');
     if(admin)$('recording-restore').hidden=!methods.includes('restore');
     $('recording-purge').hidden=!methods.includes('purge');
     $('recording-purge-confirm').hidden=true;
-    const selection=actionItem;
+    const review=actionItem;
     const buttons=['delete','restore','purge','purge-confirm'].map(key=>$('recording-'+key)).filter(Boolean);
     buttons.forEach(button=>button.disabled=true);
     if(!choice && methods.includes('purge'))confirmPurge();
@@ -1003,14 +1008,16 @@ document.addEventListener('DOMContentLoaded', () => {
       const details=await response.json();
       if(!details.token || !Array.isArray(details.actions) || details.actions.length!==methods.length ||
          !methods.every(method=>details.actions.includes(method)))throw Error();
-      if(actionItem!==selection || !actionDialog.open)return;
-      selection.token=details.token;
+      if(actionItem!==review || !actionDialog.open)return;
+      review.token=details.token;
       const range=details.start?(details.approximate?'≈ ':'')+details.start+' – '+details.end:
         details.title+' · '+window.akealensT('integrity_unknown');
-      scope.textContent=details.camera+' · '+range+' · × '+details.count;
+      review.camera=details.camera;
+      scope.textContent=details.camera+' · '+range+' · × '+details.count+
+        (review.remote && details.timezone?' · '+details.timezone:'');
       buttons.forEach(button=>button.disabled=false);
     } catch {
-      if(actionItem===selection)scope.textContent=window.akealensT('recording_action_failed');
+      if(actionItem===review)scope.textContent=window.akealensT('recording_action_failed');
     }
   }
   function confirmPurge() {
@@ -1026,7 +1033,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function mutateRecording(action) {
     const item=actionItem?.recording;
     if(actionBusy||!actionItem?.token||!actionable(item)||!actionDialog.open)return;
-    const token=actionItem.token;
+    const {token,remote,camera}=actionItem;
     if(!actionItem.methods.includes(action) || !recordingMethods(item).includes(action))return;
     if(action==='purge'&&$('recording-purge-confirm').hidden)return;
     if(action==='restore'&&(!admin||!item.deleted))return;
@@ -1034,14 +1041,20 @@ document.addEventListener('DOMContentLoaded', () => {
     actionBusy=true;actionDialog.close();
     updateRecordingActions(selected||unplacedSelected);
     try {
-      const r=await fetch(item.action_url,{method:'POST',credentials:'same-origin',cache:'no-store',
+      const result=await window.recordingOutcome(check=>fetch(item.action_url,{method:'POST',credentials:'same-origin',cache:'no-store',
         headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf},
-        body:JSON.stringify({action,identity:item.identity,episode:item.episode,scope_token:token,confirm:true})});
-      if(!r.ok||r.redirected)throw Error('recording_action_failed');
+        body:JSON.stringify({action,identity:item.identity,episode:item.episode,scope_token:token,confirm:true,
+          permanent:action==='purge',status:check})}),remote);
+      if(result.ok!==true) {
+        await refresh(true);
+        const outcome=window.recordingTotals(result);
+        message(remote?camera+' · '+(outcome||window.akealensT('recording_action_failed')):window.akealensT('recording_action_failed'));
+        return;
+      }
       if(selected?.url===item.url||video.getAttribute('src')===item.url)stopPlayer();
       document.dispatchEvent(new Event('akealens-recording-changed'));
       await refresh(true);
-      message(window.akealensT(admin?'recording_action_ok':'recording_user_deleted'));
+      message((remote?camera+' · ':'')+window.akealensT(admin||remote?'recording_action_ok':'recording_user_deleted'));
     } catch(_){await refresh(true);message(window.akealensT('recording_action_failed'));}
     finally{actionBusy=false;updateRecordingActions(selected||unplacedSelected);}
   }
@@ -1388,7 +1401,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if(!item.invalid)button('Datei abspielen',()=>{enterArchive();stopPlayer();unplacedSelected=item;updateRecordingActions(item);autoNext=false;$('empty').hidden=true;setDownload(item);$('playing').textContent=item.title;message(window.akealensT('Datei ohne verlässliche Zeitzuordnung.'));stopArchive=window.archiveSource(video,item.url,offset=>{if(offset)video.currentTime=offset;video.play().catch(()=>message(window.akealensT('Wiedergabe mit der Play-Taste starten.')));});});
       if(actionable(item)){
         const b=document.createElement('button'), glyph=document.createElement('span');
-        b.type='button';b.className='nvr-icon';b.title=window.akealensT(admin?'recording_actions':'recording_user_delete');
+        b.type='button';b.className='nvr-icon';b.title=window.akealensT(admin||selection().site?'recording_actions':'recording_user_delete');
         b.setAttribute('aria-label',b.title);b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-controls',actionDialog.id);
         glyph.className='mi';glyph.setAttribute('aria-hidden','true');glyph.textContent='delete_outline';
         b.append(glyph);b.addEventListener('click',()=>openRecordingActions(item));tools.append(b);
@@ -1425,6 +1438,23 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if ($('motion-state')) $('motion-state').hidden=data.camera.motion_state!=='active';
   }
+  function fileLink(){
+    const link=$('files');
+    if(!link)return;
+    link.hidden=!data||!permitted('archive')||!!selection().site&&selection().files!=='1';
+    if(link.hidden)link.removeAttribute('href');
+    else link.href='/?'+new URLSearchParams({view:'list',camera:$('camera').value,day:data.day});
+  }
+  $('camera').addEventListener('archive-rights',()=>{
+    if(actionDialog.open)actionDialog.close();
+    updateRecordingActions(selected||unplacedSelected);
+    fileLink();
+    if(data){
+      renderEvents();
+      // The old payload omitted action URLs when neither method was granted.
+      if(recordingMethods({}).length)refresh(true);
+    }
+  });
   function render(newDay) {
     renderCameraStatus();
     if(selected){
@@ -1442,10 +1472,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const current=[...currentEvents(),...data.unplaced].find(e=>e.url===item.url&&e.identity===item.identity);
       if(!current||!!current.deleted!==!!item.deleted)actionDialog.close();
     }
-    if($('files')){
-      if(!selection().site)$('files').href='/?'+new URLSearchParams({view:'list',camera:$('camera').value,day:data.day});
-      $('files').hidden=!!selection().site || !permitted('archive');
-    }
+    fileLink();
     $('date-title').textContent=localDate(data.day)+(selection().site?' · '+data.timezone:'');$('date').value=data.day;
     if(newDay){customSpan=null;manualWindow=false;cancelGesture();month=dateObj(data.day.slice(0,7)+'-01');cursor=data.events.length?Math.max(data.start,data.events[0].start):data.day===data.today?clip(data.now,data.start,data.end):data.start;hours=Number(document.getElementById('timeline-app').dataset.zoom)||24;setWindow(cursor-span()/2);$('time').textContent=mode==='live'?window.akealensT('LIVE'):time(cursor);setZoomButtons();if(mode==='archive')message(data.events.length?window.akealensT('Klicke auf die Zeitachse oder ein Ereignis.'):data.indexing?window.akealensT('Aufnahmen werden indiziert.'):window.akealensT('Noch keine Aufnahmen an diesem Tag.'));}
     else if(mode==='archive' && !selected && video.getAttribute('src')===null && data.events.length && $('message').textContent===window.akealensT('Aufnahmen werden indiziert.'))message(window.akealensT('Klicke auf die Zeitachse oder ein Ereignis.'));

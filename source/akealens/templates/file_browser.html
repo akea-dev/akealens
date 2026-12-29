@@ -3,8 +3,13 @@
   <form id="file-filters" class="file-line">
     <label>{{ t('Kamera') }}
       <select name="camera" class="form-control">
-        <option value="">{{ t('integrity_all_cameras') }}</option>
+        <option value="">{{ t('local_cameras' if remote_cameras else 'integrity_all_cameras') }}</option>
+        {% if remote_cameras %}<option value="all" {% if selected=='all' %}selected{% endif %}>{{ t('remote_all_files') }}</option>{% endif %}
         {% for c in cameras %}<option value="{{ c.id }}" {% if c.id==selected %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        {% for c in remote_cameras|default([]) %}
+          {% set key=c.site ~ '.' ~ c.id %}
+          <option value="{{ key }}" {% if key==selected %}selected{% endif %}>{{ c.site_name }} · {{ c.name }}</option>
+        {% endfor %}
       </select>
     </label>
     {% for name,label in [('start','files_from'),('end','files_to')] %}
@@ -18,7 +23,8 @@
     <button class="btn btn-primary">{{ t('Aktualisieren') }}</button>
   </form>
   <p class="text-muted">{{ archive }} · {{ t('files_help') }}</p>
-  <p><a href="/?view=list&amp;legacy=1">{{ t('files_recent') }}</a></p>
+  <p id="file-remote-help" hidden>{{ t('remote_files_help') }}</p>
+  <p id="file-recent"><a href="/?view=list&amp;legacy=1">{{ t('files_recent') }}</a></p>
   <div class="file-line">
     <select id="file-sort" class="form-control" aria-label="{{ t('Dateiansicht') }}">
       {% for key,label in [('new','files_new'),('old','files_old'),('large','files_large'),('small','files_small')] %}<option value="{{ key }}">{{ t(label) }}</option>{% endfor %}
@@ -55,4 +61,5 @@
     </div>
   </dialog>
 </div>
+<script defer src="{{ url_for('static', filename='recording-outcome.js') }}"></script>
 <script defer src="{{ url_for('static', filename='files.js') }}"></script>
