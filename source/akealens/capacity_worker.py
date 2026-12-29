@@ -21,6 +21,7 @@ from akealens_motion import controller, pending_recordings, save_pending
 from akealens_storage.base import VIDEO_SUFFIXES
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
+from recorder.rotation import RotationSchedule
 from camera_worker import CameraWorker
 from coverage_map import TICK
 from durable_files import write_json
@@ -114,6 +115,7 @@ class VirtualCamera:
         ctx = CameraContext(name, '127.0.0.1', port=port, stream=stream, data_dir=source / name,
                             pre=profile['pre'], post=profile['post'], rotation_default=profile['rotation'],
                             finalization_dir=config.get("finalization_dir"),
+                            rotation_schedule=config.setdefault("rotation_schedule", RotationSchedule()),
                             archive_lock=config.setdefault('archive_lock', threading.RLock()),
                             native_audio=profile['audio'] == 'native',
                             motion_events=frozenset([profile['mode'].lower()]),

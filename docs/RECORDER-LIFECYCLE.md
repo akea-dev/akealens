@@ -12,6 +12,26 @@ files.
 | `recorder.pending.PendingClips` | Inspect closed-tail evidence and time, select each episode's first eligible part, reserve names, order splits and retries, stage a handoff and determine protected sources. | A busy slot costs no retry. A later part cannot overtake an earlier part that might still split. Independent episodes may proceed during backoff. |
 | `akealens_motion.controller` | Consume receipts and policy snapshots in order, coordinate spool and worker, write the journal and notify RecordingActivity. | One owner writes each camera journal. One assembly job per camera can run at once. Different cameras can finish concurrently. |
 
+## Continuous clip timing
+
+The supervisor and the isolated capacity worker each share one
+`recorder.rotation.RotationSchedule` among their own controllers. Recording
+starts immediately. For cameras with the same interval, the first part can
+be shorter to avoid a burst of writes, remuxes and media checks. Choose a
+whole-segment reduction that maximizes distance to the nearest other cut,
+including across the period boundary. Prefer the longest part once the gap
+reaches 1.5 segments. Keep at least half the interval and five segments.
+A single camera, minimum-length intervals and triggered recordings keep
+their original targets.
+
+Every successor uses the full configured interval from the actual cut.
+Only the existing closed-segment logic chooses that cut. A late keyframe,
+a reconnect or a common shutdown can still bunch completions together.
+No thread waits for another camera or for an archive slot to begin recording.
+The schedule holds no media or journal state. Leaving continuous mode or
+exiting the controller releases its reservation. Recovery still replays the
+original clip boundaries before a fresh run chooses its first target.
+
 ## Durable boundaries
 
 1. Advance the clock before accepting a new observation or changing an idle

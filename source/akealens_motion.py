@@ -994,7 +994,14 @@ def controller(ctx, events, stop, report=_ignore):
     retries = {}
     activity = ctx.recording_activity
 
-    max_clip = ctx.clip_duration()
+    rotations = ctx.rotation_schedule
+    rotation_owner = object()
+
+    def duration(start, *, first):
+        seconds = ctx.clip_duration()
+        if ctx.continuous and rotations is not None:
+            return rotations.plan(rotation_owner, start, seconds, ctx.segment, first=first)
+        return seconds
 
     # Recover unfinished events before any rolling-buffer cleanup. Never
     # rename away the journal until uncertain sources have durable links.
@@ -1258,6 +1265,8 @@ def controller(ctx, events, stop, report=_ignore):
                 stage_or_queue(event, now)
                 event = None
                 transitions.reset_markers()
+                if rotations is not None:
+                    rotations.release(rotation_owner)
                 changed = True
             episode = transitions.episode(receipt, event, pre=ctx.pre, continuous=ctx.continuous,
                                           observed=observed)
@@ -1267,7 +1276,7 @@ def controller(ctx, events, stop, report=_ignore):
                 previous_end = None
             if episode is not None:
                 if event is None:
-                    max_clip = ctx.clip_duration()
+                    max_clip = duration(episode.start, first=True)
                     event = transitions.open(episode, continuous=ctx.continuous, pre=ctx.pre,
                                              segment=ctx.segment, duration=max_clip)
                     history.event('recorder','Recording started' if episode.qualified else 'Motion detected',
@@ -1311,7 +1320,7 @@ def controller(ctx, events, stop, report=_ignore):
                         boundary = next((at for at, _ in closed if target <= at < limit), None)
                         if boundary is None:
                             break
-                    max_clip = ctx.clip_duration()
+                    max_clip = duration(boundary, first=False)
                     successor = transitions.rotate(event, boundary, max_clip, ctx.segment)
                     history.event('recorder','Rotation',ctx,clip=event_id(event),part=event.part)
                     stage_or_queue(event, now)
@@ -1438,6 +1447,8 @@ def controller(ctx, events, stop, report=_ignore):
                 last_prune = now
         consumed = True
     finally:
+        if rotations is not None:
+            rotations.release(rotation_owner)
         try:
             plan = ctx.drain
             if plan and plan.cutoff is not None and event is not None:
