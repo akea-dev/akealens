@@ -6,6 +6,7 @@ import hmac
 import json
 from itsdangerous import BadSignature, TimestampSigner
 import logging
+import re
 import shutil
 import socket
 import subprocess
@@ -158,6 +159,7 @@ class ProbeResult:
     onvif: bool
     detail: str
     rtsp_diagnostic: str = ''
+    video: str = ''
 
     @property
     def ok(self):
@@ -168,7 +170,7 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
     """Check, one stage at a time, that the server can reach the camera: the RTSP port, the video stream, ONVIF."""
     notes = []
     tcp = rtsp = onvif_ok = False
-    diagnostic = ''
+    diagnostic = video = ''
     try:
         with connect((ctx.host, ctx.port), timeout=5):
             tcp = True
@@ -179,10 +181,19 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
         diagnostic = 'setup_rtsp_recorder_verified'
     elif tcp:
         try:
-            done = runner(["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+            done = runner(["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height",
                            "-of", "default=nw=1", ctx.rtsp_url()],
                           capture_output=True, text=True, errors="replace", timeout=25)
             rtsp = done.returncode == 0 and "codec_name" in done.stdout
+            if rtsp:
+                # Reuse this explicit check. Record only bounded, typed properties.
+                fields = dict(line.split('=', 1) for line in done.stdout.splitlines() if '=' in line)
+                codec = fields.get('codec_name', '')
+                size = (fields.get('width', ''), fields.get('height', ''))
+                if re.fullmatch('[a-z0-9_]{1,16}', codec):
+                    video = codec
+                    if all(re.fullmatch('[1-9][0-9]{0,4}', item) for item in size):
+                        video += f' · {size[0]} × {size[1]}'
             if not rtsp:
                 # Never forward raw subprocess output: it may contain credentials.
                 error = (done.stderr or '').lower()
@@ -213,7 +224,7 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
     except Exception:
         notes.append("setup_onvif_error")
     detail = "; ".join(notes) if notes else (diagnostic or "RTSP and ONVIF capability reachable; event delivery is not tested.")
-    return ProbeResult(tcp, rtsp, onvif_ok, ctx.scrub(detail), diagnostic)
+    return ProbeResult(tcp, rtsp, onvif_ok, ctx.scrub(detail), diagnostic, video)
 
 
 def register(app):
@@ -253,6 +264,21 @@ def register(app):
         if camera is None:
             abort(404)
         return camera
+
+    @app.template_global()
+    def connection_version(camera=None):
+        # Include the named choices offered in the form. An administrator must
+        # see a new default before a new camera silently starts following it.
+        profiles = [db.profiles(kind) for kind in ('local', 'tapo')]
+        fields = ('id', 'name', 'host', 'enabled', 'manually_disabled', 'username_enc', 'password_enc',
+                  'inherit_local', 'inherit_tapo', 'local_profile', 'tapo_profile')
+        bound = [profiles, [camera[key] for key in fields] if camera else None,
+                 db.talk_secret(camera['id']) if camera else None]
+        return hmac.digest(app.secret_key.encode(), json.dumps(bound, sort_keys=True).encode(), 'sha256').hex()
+
+    def check_version(camera=None):
+        if 'connection_version' in request.form and request.form.getlist('connection_version') != [connection_version(camera)]:
+            abort(409)
 
     def read_form(camera=None):
         form = request.form
@@ -306,6 +332,7 @@ def register(app):
             with state['camera_access_lock']:
                 if (app.current_user(refresh=True) or {}).get('role') != 'admin':
                     abort(403)
+                check_version()
                 camera_id = db.add_camera(0, data["name"], data["host"], rtsp_port, onvif_port, data["stream"],
                                           data["username_enc"], data["password_enc"],
                                           inherit_local=data['local_mode'] == 'default',
@@ -317,6 +344,8 @@ def register(app):
         except ValueError as err:
             return form_page(str(err), 400)
         db.set_camera_status(camera_id, ptz_inverted=int(request.form.get("ptz_inverted") == "1"))
+        if request.headers.get('X-Review') == 'camera':
+            return dict(saved=True, target=url_for('camera_view', camera_id=camera_id))
         return redirect(url_for("camera_view",camera_id=camera_id))
 
     @app.get("/cameras/<int:camera_id>")
@@ -330,6 +359,7 @@ def register(app):
     @app.admin_required
     def camera_update(camera_id):
         camera = owned(camera_id)
+        check_version(camera)
         data, error = read_form(camera)
         if error:
             return render_template("camera_view.html", camera=camera, result=None, error=error, configured=bool(db.talk_secret(camera_id))), 400
@@ -337,7 +367,9 @@ def register(app):
         connection_changed = access_changed or data['stream'] != camera['stream']
         old_tapo = db.talk_secret(camera_id)
         talk_changed = not same_secret(vault, old_tapo, data['tapo_secret'])
-        if connection_changed and camera['enabled']:
+        detach = data['tapo_mode'] == 'individual' and (camera['inherit_tapo'] or camera['tapo_profile'])
+        disruptive = connection_changed and camera['enabled']
+        if disruptive or detach:
             # Bind both assignments and their effective profile versions to
             # this preview. Never send a saved credential to the browser.
             signer = TimestampSigner(app.secret_key, salt='connection-change')
@@ -345,6 +377,8 @@ def register(app):
             try:
                 tokens = [db.profile(kind, data[f'{kind}_mode'] == 'default', data[f'{kind}_profile'])
                           for kind in ('local', 'tapo')]
+                if detach:
+                    tokens.append(db.profile('tapo', camera['inherit_tapo'], camera['tapo_profile']))
             except ValueError:
                 abort(409)
             plan = json.dumps([camera_id, camera['host'], camera['stream'], camera['username_enc'],
@@ -356,13 +390,17 @@ def register(app):
                 approved = False
             if not approved:
                 if request.headers.get('X-Review') == 'camera':
-                    return dict(review=signer.sign(digest).decode(), warning=t('impact_camera'))
+                    warnings = [t('impact_camera')] if disruptive else []
+                    if detach:
+                        warnings.append(t('camera_detach', name=camera['name'], profile=tokens[-1]['name']))
+                    return dict(review=signer.sign(digest).decode(), warning='\n'.join(warnings))
                 return render_template("camera_view.html", camera=camera, result=None, error='impact_camera',
                                        configured=bool(old_tapo)), 409
         with state['camera_access_lock']:
             if (app.current_user(refresh=True) or {}).get('role') != 'admin':
                 abort(403)
             fresh = owned(camera_id)
+            check_version(fresh)
             fields = ('name', 'host', 'stream', 'username_enc', 'password_enc', 'enabled',
                       'manually_disabled', 'inherit_local', 'inherit_tapo', 'local_profile', 'tapo_profile')
             if (any(camera[k] != fresh[k] for k in fields) or db.camera_deletion(camera_id)
@@ -462,11 +500,35 @@ def register(app):
             return dict(saved=True, target=target)
         return redirect(target)
 
+    @app.post("/cameras/<int:camera_id>/check-ptz")
+    @app.admin_required
+    def camera_check_ptz(camera_id):
+        from .camera_evidence import check_ptz_profile
+        with state['live_manager'].camera_lock(camera_id):
+            camera = owned(camera_id)
+            if camera['manually_disabled'] or db.camera_deletion(camera_id):
+                abort(409)
+            try:
+                ctx = safe_context(camera, vault, settings, resolver=state['resolver'])
+                supported = check_ptz_profile(ctx)
+            except Exception:
+                # Timeout, incomplete XML and denied access are all inconclusive.
+                supported = None
+            if not db.save_camera_check(camera, None, 'ptz', supported is not None, {'supported': supported}):
+                abort(409)
+        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='features'), 303)
+
     @app.post("/cameras/<int:camera_id>/orientation")
     @app.admin_required
     def camera_orientation(camera_id):
         owned(camera_id)
-        db.set_camera_status(camera_id, ptz_inverted=int(request.form.get('ptz_inverted') == '1'))
+        values = request.form.getlist('ptz_inverted')
+        if values not in (['0'], ['1']):
+            abort(400)
+        db.set_camera_status(camera_id, ptz_inverted=int(values[0]))
+        if request.headers.get('X-Review') == 'camera':
+            flash('camera_settings_saved', 'info')
+            return dict(saved=True, target=url_for('camera_view', camera_id=camera_id, _anchor='features'))
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='features'))
 
     @app.get("/cameras/<int:camera_id>/guide")

@@ -204,6 +204,11 @@ class CameraRecording(unittest.TestCase):
         body = self.client.get('/cameras/1').get_data(as_text=True)
         self.assertNotIn('id="motion_events"', body)
         self.assertIn('data-recording-mode="Continuous"', body)
+        self.assertIn('href="/settings#settings_category_recording"', body)
+        self.assertIn('data-saved-policy', body)
+        self.assertRegex(body, r'data-saved-timing="motion_post_seconds" data-source="camera">[^<]*<dt>[^<]+</dt>\s*<dd>0 ·')
+        other = self.client.get('/cameras/2').text
+        self.assertRegex(other, r'data-saved-timing="motion_post_seconds" data-source="system">[^<]*<dt>[^<]+</dt>\s*<dd>25 ·')
         self.save(1, 409, motion_events='IsMotion')
         self.settings.save(dict(motion_events='IsMotion'))
         self.assertEqual(reader()['motion_events'], 'IsPeople')
