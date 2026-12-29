@@ -247,11 +247,23 @@ class CameraRecording(unittest.TestCase):
                 content = page.locator('#setting-help-text')
                 text = content.text_content()
                 self.assertIn(CATALOGS[lang]['continuous_global'], text)
+                self.assertIn(CATALOGS[lang]['impact_event'], text)
+                policy = page.locator('[data-option=motion_events]')
+                for key in ('continuous_global', 'impact_event'):
+                    self.assertNotIn(CATALOGS[lang][key], policy.inner_text())
                 self.assertIn('21', text)
                 self.assertNotIn('private camera', text)
                 self.assertTrue(content.evaluate('e=>e.scrollWidth<=e.clientWidth'))
                 page.keyboard.press('Escape')
                 self.assertFalse(page.locator('#local_keep_days').count())
+                for mode in ('IsPeople', 'IsMotion'):
+                    page.select_option('#motion_events', mode)
+                    help_button.focus()
+                    page.keyboard.press('Enter')
+                    self.assertIn(CATALOGS[lang]['impact_event'], content.inner_text())
+                    self.assertNotIn(CATALOGS[lang]['continuous_global'], content.inner_text())
+                    self.assertNotIn(CATALOGS[lang]['impact_event'], policy.inner_text())
+                    page.keyboard.press('Escape')
                 forecast['age'] = 7
                 page.reload()
                 page.select_option('#motion_events', 'Continuous')

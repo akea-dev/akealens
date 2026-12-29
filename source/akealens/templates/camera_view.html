@@ -22,9 +22,9 @@
 {% from 'security/credential_fields.html' import assignments, source_label with context %}
 {% from 'diagnostic_widgets.html' import audio_status with context %}
 {% set tabs = [('overview','camera_overview'), ('connection','camera_connection'), ('recording','camera_tab_recording'), ('features','camera_features'), ('advanced','camera_tab_advanced')] %}
-<nav class="camera-tabs" data-camera-url="{{ url_for('camera_view',camera_id=camera.id) }}" aria-label="{{ t('Kamera') }}">
+<nav class="camera-tabs" data-camera-url="{{ url_for('camera_view',camera_id=camera.id) }}" data-section-tabs aria-label="{{ t('Kamera') }}">
   {% for key, label in tabs %}
-    <a href="#{{ key }}" id="tab-{{ key }}" aria-controls="{{ key }}">{{ t(label) }}<span data-panel-dirty hidden>{{ t('camera_unsaved') }}</span></a>
+    <a class="btn btn-sm" href="#{{ key }}" id="tab-{{ key }}" aria-controls="{{ key }}">{{ t(label) }}<span data-panel-dirty hidden>{{ t('camera_unsaved') }}</span></a>
   {% endfor %}
 </nav>
 <div data-camera-panel id="overview" tabindex="0" aria-labelledby="tab-overview">

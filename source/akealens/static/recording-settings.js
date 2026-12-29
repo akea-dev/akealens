@@ -9,7 +9,7 @@
   function forecast() {
     if (!help || !hint) return;
     if (policy.value !== 'Continuous') {
-      help.dataset.helpText = original;
+      help.dataset.helpText = [original, hint.dataset.policyImpact].filter(Boolean).join('\n\n');
       return;
     }
     const format = new Intl.NumberFormat(window.akealensLocale, {maximumFractionDigits: 1});
@@ -22,7 +22,7 @@
         estimates.push(window.akealensT('forecast_days', {days:format.format(days)}));
       }
     }
-    help.dataset.helpText = [hint.dataset.summary, estimates.join(' · ')].filter(Boolean).join('\n\n');
+    help.dataset.helpText = [hint.dataset.summary, hint.dataset.policyImpact, estimates.join(' · ')].filter(Boolean).join('\n\n');
   }
   form.addEventListener('input', forecast);
   function showPolicy() {

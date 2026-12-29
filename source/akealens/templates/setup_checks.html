@@ -17,9 +17,9 @@
     </span>
   {% endmacro %}
 
-  <nav class="diagnostics-tabs" aria-label="{{ t('diagnostics') }}">
+  <nav class="diagnostics-tabs" data-section-tabs aria-label="{{ t('diagnostics') }}">
     {% for key, title in [('health', 'diag_health'), ('recording', 'diag_recording'), ('recorder','rec_diag'), ('performance', 'capacity_heading'), ('logs','log_title'), ('tools','diag_tools')] if (key!='recording' or integrity_enabled) and (key!='recorder' or incidents.enabled) %}
-      <a href="{{ url_for('setup_checks', tab=key) }}"{% if tab == key %} aria-current="page"{% endif %}>{{ t(title) }}{% if key=='recorder' and incidents is defined and incidents.mode[0]>now %} · {{ t('Aktiv') }}{% endif %}</a>
+      <a class="btn btn-sm" href="{{ url_for('setup_checks', tab=key) }}"{% if tab == key %} aria-current="page"{% endif %}>{{ t(title) }}{% if key=='recorder' and incidents is defined and incidents.mode[0]>now %} · {{ t('Aktiv') }}{% endif %}</a>
     {% endfor %}
   </nav>
   {% if tab in ('tools','logs','recorder') %}{% include 'tools.html' %}{% endif %}

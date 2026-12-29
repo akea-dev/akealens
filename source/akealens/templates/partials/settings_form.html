@@ -19,7 +19,7 @@
           <option value="IsPeople" {% if values[field.key] == 'IsPeople' %}selected{% endif %}>{{ t('recording_policy_people_only') }}</option>
           <option value="Continuous" {% if values[field.key] == 'Continuous' %}selected{% endif %}>{{ t('recording_policy_continuous') }}</option>
         </select>
-        <span data-continuous-hint hidden data-summary="{{ t('continuous_global') }}"
+        <span data-continuous-hint hidden data-policy-impact="{{ t('impact_event') }}" data-summary="{{ t('continuous_global') }}"
           {% if storage_forecast is defined %}data-forecast='{{ storage_forecast()|tojson }}'{% endif %}></span>
         {% elif field.key == 'native_audio' %}
         <div class="setting-help-row"><label class="settings-label" for="native_audio">{{ t('setting_native_audio') }}</label>{{ info(field.key, t('setting_native_audio')) }}</div>
@@ -55,9 +55,7 @@
           {% elif field.kind=='ip' %} · {{ t('private_ip_format') }}
           {% endif %}
         </small>
-        {% if field.key == 'motion_events' %}
-          <small class="settings-hint" data-when="continuous" hidden>{{ t('continuous_global') }}</small>
-        {% elif field.key == 'ram_buffer_enabled' %}
+        {% if field.key == 'ram_buffer_enabled' %}
           <small class="settings-hint">{{ t('hint_ram_buffer_mib') }}</small>
           {% if buffer %}
           <p class="settings-hint">{{ t('settings_current') }} · {{ (buffer.effective / 1048576)|round(1) }} MiB
@@ -73,7 +71,9 @@
         {% elif field.key == 'daily_export_enabled' %}
           <a href="{{ url_for('settings_page', tab='advanced', _anchor='settings_category_export') }}">{{ t('setting_max_export_hours') }} · {{ t('setting_daily_export_retention_minutes') }}</a>
         {% endif %}
-        <small hidden class="settings-hint" data-impact>{{ t('impact_event' if field.key in ('motion_pre_seconds','motion_post_seconds','motion_events','motion_state_timeout') else 'impact_rotate' if field.key=='max_clip_seconds' else 'export_load' if field.key=='daily_export_enabled' else 'hint_'+field.key) }}</small>
+        {% if field.key != 'motion_events' %}
+        <small hidden class="settings-hint" data-impact>{{ t('impact_event' if field.key in ('motion_pre_seconds','motion_post_seconds','motion_state_timeout') else 'impact_rotate' if field.key=='max_clip_seconds' else 'export_load' if field.key=='daily_export_enabled' else 'hint_'+field.key) }}</small>
+        {% endif %}
       </div>
 
       {% endfor %}
