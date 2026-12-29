@@ -42,8 +42,8 @@ from join_evidence import annotate, correct_tails, JoinEvidence, partition
 from mp4_coverage import (GAP_TOLERANCE, MAX_COVERAGE_RANGES, audio_boundary,
                           segment_coverage, segment_intervals, segment_profile)
 from recording_activity import recording_id
-from recording_validation import (media_identity, plausible_duration, take_validation, validate_and_publish,
-                                  validated_duration, validated_media, verification_key)
+from recording_validation import (media_identity, peek_validation, plausible_duration, take_validation,
+                                  validate_and_publish, validated_duration, validated_media, verification_key)
 from timeline_index import current_key, store_duration
 
 # the camera's subscription is short-lived: ask for a new one before it expires
@@ -1699,7 +1699,8 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
                 now = time.time()
                 if not activity.phase(id_, 'archiving', now) and metadata:
                     activity.track(id_, metadata['start'], metadata['requested_end'], 'archiving', now, metadata.get('episode_id'))
-            media = take_validation(clip, metadata, source_key)
+            handoff = peek_validation(clip, metadata, source_key)
+            media = handoff
             if media is None:
                 # Recovery has no in-memory proof of the atomic rename. Even
                 # a playable MOV ending at a fragment boundary can be short.
@@ -1735,6 +1736,11 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
             name_lock.release()
             return None
         try:
+            # A competing camera may have held the lock throughout a prior
+            # retry. Never refresh the proof or run media probes under lock.
+            if handoff is not None and take_validation(clip, metadata, source_key) is not handoff:
+                deferred = True  # Expired, evicted or already consumed.
+                continue
             if (clip.is_symlink() or verification_key(clip) != source_key
                     or read_metadata(clip) != metadata):
                 healthy = False
