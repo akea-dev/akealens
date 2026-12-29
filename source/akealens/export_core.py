@@ -11,6 +11,7 @@ import time
 import threading
 from contextlib import contextmanager, nullcontext
 
+from recorder import finalization
 from recording_validation import media_identity, stream_fields
 
 log = logging.getLogger('akealens.export')
@@ -170,8 +171,11 @@ def concat_files(paths, work, reserve, timeout=MAX_SECONDS, progress=None, prepa
         total = 0
         duration = 0.0
         report('preparing', 0, len(paths))
+        # Yield before snapshots, media probes and conversion locks. Use one
+        # budget for the entire job regardless of the number of input files.
+        finalization.yield_to_recorders(deadline, check_cancelled)
         for i, source in enumerate(paths, 1):
-            if time.monotonic() - started > timeout:
+            if time.monotonic() >= deadline:
                 raise ExportError('Zeitlimit für Tagesexport erreicht.')
             suffix = '.mov' if getattr(source, 'path', source).suffix == '.mov' else '.mp4'
             target = work / f'clip-{i:05d}{suffix}'

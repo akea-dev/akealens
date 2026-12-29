@@ -148,6 +148,24 @@ disk and replaced files must remain visible. Keep pruning, durable-file checks
 and acknowledgement in the controller and spool so a selection cannot authorize
 source deletion on its own.
 
+## Export admission during recording
+
+Day and range exports enter the existing preparation phase immediately.
+Before reading the first clip, the background job gives in-process clip
+assemblies up to ten seconds to finish. Idle exports proceed immediately.
+The wait counts against the original timeout, checks for cancellation at
+least every 200 ms while waiting and runs once per job. No camera, archive
+or conversion lock is held by the waiting worker. New recordings can still
+start at any time. The application and the isolated capacity process each
+prioritize their own recorder threads. Their existing cross-process assembly
+slot limit is unchanged. Direct playback and downloads do not use this wait.
+
+Run `test_export_index`, `test_recording_deletion` and
+`test_assembly_capacity`. Check the HTTP export and hide paths while an
+assembly owns a slot. No preparation should occur for an invalidated job.
+Compare export time as well as publication time under the same motion waves
+in the [Pi 4 comparison](PI4-CAPACITY.md).
+
 ## Historical daily export benchmark
 
 Measurements on Linux x86-64 (AMD EPYC VM, FFmpeg 7.1.6, temporary local filesystem), with 320 independent 6-second H.264/AAC files at 320×180. These are repeated synthetic clips totaling about 80 MB. Preparation ends when the final FFmpeg remux starts. The warm run used a fresh export manager with the same persistent index.

@@ -491,6 +491,35 @@ class RecordingDeletion(unittest.TestCase):
         self.assertFalse(self.a.exists());self.assertFalse(chapters.exists());self.assertFalse(meta.exists());self.assertTrue(self.b.exists())
         self.assertEqual(self.u_client.get(deleted['url']).status_code,404)
 
+    def test_hide_during_export_admission_never_opens_media(self):
+        from recorder import finalization
+        from akealens.export_core import concat_files
+        event = self.get(self.u_client)['events'][0]
+        manager = self.app.extensions['akealens']['exports']
+        entered, prepared = threading.Event(), threading.Event()
+
+        def observe(*args, **kwargs):
+            entered.set()
+            return concat_files(*args, **kwargs)
+
+        with finalization.slot(), patch('akealens.daily_export.concat_files', side_effect=observe), \
+                patch.object(manager, 'prepare', side_effect=lambda *args: prepared.set()):
+            response = self.u_client.post(f'/api/export/{self.cid}',
+                                          json={'start':self.day+'T09:00','end':self.day+'T11:00'},
+                                          headers={'X-CSRF-Token':'test'})
+            self.assertEqual(response.status_code, 202)
+            status = response.json['status_url']
+            jid = status.rsplit('/', 1)[1]
+            self.assertTrue(entered.wait(5))
+            self.assertFalse(prepared.wait(.25))
+            self.assertEqual(self.action(self.u_client, event, 'delete').status_code, 200)
+            self.assertEqual(self.u_client.get(status).status_code, 404)
+            deadline = time.monotonic() + 3
+            while (manager.root / jid).exists() and time.monotonic() < deadline:
+                time.sleep(.02)
+            self.assertFalse((manager.root / jid).exists())
+            self.assertFalse(prepared.is_set())
+
     def test_hide_invalidates_running_export_before_publication(self):
         event = self.get(self.u_client)['events'][0]
         started, resume = threading.Event(), threading.Event()
