@@ -2,6 +2,10 @@
 
 Use the [branch table](../CONTRIBUTING.md#prepare-a-change) before starting work. Keep `main` as the default branch. Create `develop` from the remote `main` once. Never recreate it to catch up.
 
+## Current plan
+
+The next regular release is 1.1.0. Keep 1.0.0 stable. Work on #93, #94, #95, #96 and #103 goes to `develop`. No maintenance release is scheduled. Only an explicitly requested urgent hotfix starts on the stable line.
+
 ## Normal operation
 
 [Sync main into develop](../.github/workflows/sync.yml) reads both remote tips on pushes to either branch and on manual starts. It also reacts to completion of the image and RTSP workflows for head branch `main`. One concurrency group serializes reconciliation. Each run reads the current tips, even when a newer event replaces a queued one.
