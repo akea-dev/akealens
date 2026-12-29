@@ -43,6 +43,8 @@ Keep the [project license](../LICENSE) and [third-party notices](../THIRD_PARTY_
 | Web assets | Keep the HLS.js 1.7.5 Apache 2.0 license, embedded credits, Material Icons license and browser notices. |
 | Optional services | coturn and the reverse proxy use separate images. They are outside the Akealens image. |
 
+Edit the root notice, then run `python3 tests/image/notices.py --write` to regenerate the packaged copy. Run the command without arguments to check both copies. The image audit checks every relative destination again inside the container. The build recipe belongs to the repository outside the image build context, so its packaged link opens the project repository. For the exact recipe use the matching source archive.
+
 ## Prepare the source archive locally
 
 From a clean checkout of the exact candidate commit, download both reports from the same successful run. Use Python 3.12, Git and Docker on Linux. No registry login or deployment is needed.
