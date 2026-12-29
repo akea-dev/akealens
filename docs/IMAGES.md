@@ -2,25 +2,25 @@
 
 For a first installation at home, start with [Your first Akealens recording](QUICKSTART.md).
 
-For [Akealens 1.0.0 RC1](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1), the templates below use the public Docker image `ghcr.io/akea-dev/akealens:v1.0.0-rc.1` by default. Docker Compose selects the image for your Linux host (AMD64 or ARM64). No registry login or local build is required.
+For [Akealens 1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0), the templates below use the public Docker image `ghcr.io/akea-dev/akealens:v1.0.0` by default. Docker Compose selects the image for your Linux host (AMD64 or ARM64). No registry login or local build is required.
 
-- [Direct LAN access](#single-file-lan-setup-rc1) with one Compose file.
+- [Direct LAN access](#single-file-lan-setup) with one Compose file.
 - [HTTPS through an existing Traefik network](TRAEFIK.md) with the file-provider route.
 - [External proxy with separate environment files](#new-installation-without-git) for the original deployment layout.
 - [Update an existing deployment](#updates-and-local-build-migration) without replacing keys or data.
 
-## Single-file LAN setup (RC1)
+## Single-file LAN setup
 
 Use this template for a **new installation on a trusted LAN**. The browser connects over HTTP. Anyone able to intercept that traffic could read passwords and video. Do not forward these ports to the internet. Use the [HTTPS setup](INSTALLATION.md#new-lan-installation) for remote access or browser microphone support.
 
 ### Get the file
 
-Use 64-bit Linux, Docker Engine and Compose v2. The command below downloads the RC1 template. For Beta 8, use its [tagged proxy instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.8/docs/IMAGES.md#new-installation-without-git).
+Use 64-bit Linux, Docker Engine and Compose v2. The command below downloads the versioned template. For Beta 8, use its [tagged proxy instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.8/docs/IMAGES.md#new-installation-without-git).
 
 ```sh
 umask 077
 mkdir akealens && cd akealens || exit 1
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0-rc.1/compose.lan.yaml -o compose.yaml
+curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0/compose.lan.yaml -o compose.yaml
 ```
 
 For a local build, follow the [installation guide](INSTALLATION.md).
@@ -66,7 +66,7 @@ On a 64-bit Linux Docker host with Compose v2, Python 3, curl and an HTTPS rever
 ```sh
 umask 077
 mkdir akealens && cd akealens || exit 1
-release=v1.0.0-rc.1
+release=v1.0.0
 base="https://raw.githubusercontent.com/akea-dev/akealens/$release"
 curl -fsSL "$base/compose.ghcr.yaml" -o compose.yaml
 curl -fsSL "$base/akealens.env.example" -o akealens.env
@@ -91,9 +91,9 @@ Skip create-admin for an existing account or a successful unattended bootstrap. 
 
 Before every change, [back up the stopped installation](../UPDATE.md#updating-a-published-image), including the complete data directory, archives, keys, .env, akealens.env, Compose files, overrides and prior image ID. Record the exact prior version and keep a usable copy. Confirm the previous snapshot is recoverable. Never run two instances against one data directory.
 
-For an existing local build, work in its deployment directory. Keep the Compose project, service and container names. Replace only the service image with `ghcr.io/akea-dev/akealens:${AKEALENS_TAG:-v1.0.0-rc.1}`, remove the service's build block and pull_policy: never. Compare with [compose.ghcr.yaml](../compose.ghcr.yaml). Preserve any custom ports, environment, authentication, proxy networks, tmpfs, storage paths and TURN override. Keep the same /data bind mount for tapo.db, camera IDs, credentials and queued media. Do not regenerate keys or bootstrap users.
+For an existing local build, work in its deployment directory. Keep the Compose project, service and container names. Replace only the service image with `ghcr.io/akea-dev/akealens:${AKEALENS_TAG:-v1.0.0}`, remove the service's build block and pull_policy: never. Compare with [compose.ghcr.yaml](../compose.ghcr.yaml). Preserve any custom ports, environment, authentication, proxy networks, tmpfs, storage paths and TURN override. Keep the same /data bind mount for tapo.db, camera IDs, credentials and queued media. Do not regenerate keys or bootstrap users.
 
-For subsequent updates edit AKEALENS_TAG in .env for compose.ghcr.yaml or change the image tag directly in the LAN or Traefik template. Pin a published version such as v1.0.0-rc.1 for controlled upgrades. The moving tags `rc` and `beta` follow their respective pre-release channels. Use `latest` only after a stable release exists. Check release notes and database compatibility before pulling.
+For subsequent updates edit AKEALENS_TAG in .env for compose.ghcr.yaml or change the image tag directly in the LAN or Traefik template. Pin a published version such as v1.0.0 for controlled upgrades. The moving tags `rc` and `beta` follow their respective pre-release channels. The `latest` channel follows stable releases. Check release notes and database compatibility before pulling.
 
 ```sh
 docker compose config --quiet
@@ -102,4 +102,4 @@ docker compose up -d
 docker compose ps
 ```
 
-To roll back, stop the new service, preserve new recordings separately and restore the original Compose files, matching image, keys and stopped snapshot together. Beta 15 cannot open an RC1 database with schema 27. Never edit the schema number or delete volumes to force a downgrade. Follow [rollback](../UPDATE.md) and verify old and new footage before retiring any backup.
+To roll back, stop the new service, preserve new recordings separately and restore the original Compose files, matching image, keys and stopped snapshot together. Beta 15 cannot open a 1.0.0 database with schema 27. Never edit the schema number or delete volumes to force a downgrade. Follow [rollback](../UPDATE.md) and verify old and new footage before retiring any backup.

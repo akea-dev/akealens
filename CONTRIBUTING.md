@@ -19,7 +19,7 @@ For a recording issue, describe the event, the expected time range and what you 
 
 ## Compatibility policy
 
-The compatibility baseline is [v1.0.0-rc.1](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1), app 1.0.0, build 26Q4.1-rc.1 and SQLite schema 27. Test the one-time transition from Beta 15 to RC1. For subsequent releases test RC1 and the previous release. Historical betas are outside the ongoing compatibility guarantee.
+The compatibility baseline is [v1.0.0-rc.1](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1), app 1.0.0, build 26Q4.1-rc.1 and SQLite schema 27. Test RC1 and the previous release. For 1.0.0 these are the same revision. Historical betas are outside the ongoing compatibility guarantee.
 
 - Preserve installations, environment and saved settings, account access, API behavior, archive namespaces, media and recoverable work across updates. A missing sidecar, an older device protocol or an interrupted startup can occur on a supported installation.
 - Keep the schema 20 bootstrap stable. Register each subsequent version in `MIGRATIONS` in `source/akealens/db.py` with a consecutive integer key starting at 21. Use the supplied connection and individual SQL statements. The runner owns the transaction and version row. Keep file operations outside that transaction.
@@ -36,6 +36,7 @@ python3.12 -m venv .venv
 python -m pip install -c source/constraints.txt -r source/requirements.txt -r source/requirements-camera.txt playwright
 python -m playwright install --with-deps chromium
 python -m unittest discover -s tests
+python tests/camera_wording.py
 ```
 
 The [validation guide](docs/VALIDATION.md#automated-tests) covers additional browser scenarios. For recorder timing changes, see the [RTSP variable frame rate lab](.github/workflows/vfr-lab.yml). For documentation changes, check the affected links and examples.

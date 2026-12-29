@@ -4,7 +4,7 @@
 
 ## Optional features after initial sign-in
 
-- Create or [restore a configuration backup](BACKUPS.md) as administrator. RC1 accepts backups from [Beta 15 through RC1](BACKUPS.md#compatible-configuration-backups). On a replacement host create a bootstrap administrator first and keep cameras isolated until review completes.
+- Create or [restore a configuration backup](BACKUPS.md) as administrator. 1.0.0 accepts backups from [schema 25 through 27](BACKUPS.md#compatible-configuration-backups). On a replacement host create a bootstrap administrator first and keep cameras isolated until review completes.
 - [Pair a remote site](FEDERATION.md) with a private HTTPS route and an explicit sharing policy. The [editable network diagram](diagrams/federation.drawio) includes the two-site test layout.
 - [Install the Home Assistant component](HOME-ASSISTANT.md) on Home Assistant. Start with a single monitored camera. Test the browser route to Akealens before granting live video.
 
@@ -14,8 +14,8 @@
 
 | Deployment | Start here |
 | --- | --- |
-| Trusted LAN, direct HTTP (RC1) | [Single Compose file](IMAGES.md#single-file-lan-setup-rc1) with a private host IP and an initial password |
-| Existing Traefik network (RC1) | [Traefik template and HTTPS route](TRAEFIK.md) |
+| Trusted LAN, direct HTTP | [Single Compose file](IMAGES.md#single-file-lan-setup) with a private host IP and an initial password |
+| Existing Traefik network | [Traefik template and HTTPS route](TRAEFIK.md) |
 | Published image with HTTPS proxy | [Docker Compose without Git](IMAGES.md#new-installation-without-git) |
 | Existing installation | [Update and restore](../UPDATE.md) |
 | Build from source with an HTTPS proxy | Follow the steps below |
@@ -309,7 +309,7 @@ For a Tapo API authentication error, check the password and the camera's lockout
 
 ## Persistent paths
 
-Keep `tapo.db`, `application-settings.json`, `capacity-result-*.json`, camera directories under `users/<namespace>/camera-<id>/` and the archive under `videos/<namespace>/camera-<id>/` or your configured archive mount. The camera ID and historical namespace remain stable. RC1 uses database schema 27. Upgrading from Beta 15 applies migrations 26 and 27 automatically. Back up the stopped installation before updating. Back up the entire data volume, the separate archive if present, both environment files, Compose overrides and any remote-access secrets together. Follow the [stopped snapshot procedure](../UPDATE.md#before-changing-the-running-service). Keep current and older deployment keys available for rollback.
+Keep `tapo.db`, `application-settings.json`, `capacity-result-*.json`, camera directories under `users/<namespace>/camera-<id>/` and the archive under `videos/<namespace>/camera-<id>/` or your configured archive mount. The camera ID and historical namespace remain stable. 1.0.0 uses the same database schema (27) as RC1. Upgrading from Beta 15 applies migrations 26 and 27 automatically. Back up the stopped installation before updating. Back up the entire data volume, the separate archive if present, both environment files, Compose overrides and any remote-access secrets together. Follow the [stopped snapshot procedure](../UPDATE.md#before-changing-the-running-service). Keep current and older deployment keys available for rollback.
 
 Use [validation](VALIDATION.md) for development commands and the [third-party notices](../THIRD_PARTY_NOTICES.md) before distributing source or images.
 

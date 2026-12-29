@@ -76,6 +76,7 @@ Use Python 3.15, FFmpeg/ffprobe, and Chromium/Playwright:
 python -m pip install -c source/constraints.txt -r source/requirements.txt -r source/requirements-camera.txt playwright
 python -m playwright install --with-deps chromium
 python -m unittest discover -s tests
+python tests/camera_wording.py
 TEST_LANG=th TEST_ROLE=user TEST_MOBILE=1 python tests/test_browser_mock.py
 TEST_TURN=1 TEST_LANG=en TEST_ROLE=user TEST_MOBILE=1 python tests/test_browser_mock.py
 ```
@@ -91,7 +92,7 @@ browser behavior. Browser mocks do not send actual camera or TURN packets.
 The [image workflow](../.github/workflows/image-smoke.yml) runs on pull requests and manual dispatch. It builds the independent image for
 native AMD64 and ARM64, tests fresh and upgraded fixtures, authenticated
 HTTP/media, bounded tmpfs recording with an isolated RTSP publisher, restart/SIGTERM,
-dependency versions and coturn/private relay. The upgrade job uses the pull request base for comparison. A manual run uses the selected revision for both checkouts. Use a separate previous checkout for a real cross-version test.
+dependency versions and coturn/private relay. Both native runners seed the upgrade fixture from the pinned RC1 revision, which is also the previous release for 1.0.0. Use that same checkout for local cross-version tests. For later releases test both the baseline and the previous version.
 Run container checks locally on an isolated Docker host:
 
 ```sh
@@ -303,6 +304,7 @@ Run these from the repository root with the regression dependencies and FFmpeg i
 
 ```sh
 python -m unittest discover -s tests
+python tests/camera_wording.py
 python tests/episode_browser.py
 TEST_LANG=th TEST_ROLE=user TEST_MOBILE=1 python tests/test_browser_mock.py
 TEST_TURN=1 TEST_LANG=en TEST_ROLE=user TEST_MOBILE=1 python tests/test_browser_mock.py

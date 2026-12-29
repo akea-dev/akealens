@@ -4,13 +4,13 @@ Use **Settings → Backup & Restore** as a local administrator. You can download
 
 > **Protect the backup like the installation itself.** It includes user accounts, password hashes, camera and network storage credentials, and the keys needed to use them. Prefer HTTPS with a trusted certificate for the web interface, including on a VPN. Anyone who can read an unencrypted backup may gain access to cameras, recordings and network storage. Protect both the destination and the data mount.
 
-RC1 snapshots include role policies, encrypted credential profiles, their assignments, manual camera state and personal diagnostics preferences. Verify those on an isolated restore. Check restricted archives with a regular account and ensure disabled cameras stay idle. Keep the original deployment keys and a complete stopped backup for rollback to Beta 15. Do not start Beta 15 on a schema 27 database.
+RC1 and 1.0.0 snapshots include role policies, encrypted credential profiles, their assignments, manual camera state and personal diagnostics preferences. Verify those on an isolated restore. Check restricted archives with a regular account and ensure disabled cameras stay idle. Keep the original deployment keys and a complete stopped backup for rollback to Beta 15. Do not start Beta 15 on a schema 27 database.
 
 ## Compatible configuration backups
 
-RC1 accepts configuration backups with database schemas **25 through 27**. Beta 15 (schema 25) is the earliest supported source. Verify the schema in the restore preview. A stopped copy of the data mount is a separate recovery method and cannot be uploaded as a configuration backup.
+1.0.0 accepts configuration backups with database schemas **25 through 27**. Beta 15 (schema 25) is the earliest supported source. Verify the schema in the restore preview. A stopped copy of the data mount is a separate recovery method and cannot be uploaded as a configuration backup.
 
-For older backups, prefer a fresh RC1 setup. Retain the original backup, keys, deployment files and independent media snapshots. If you need to recover older settings, try the [Beta 15 restore procedure](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.15/docs/BACKUPS.md) on an isolated copy with no route to production cameras, sites or storage. Recovery of older versions is not guaranteed. Only proceed after verifying the accounts, camera assignments, access restrictions and credentials. Create a new configuration backup in Beta 15 and rehearse its restore into a separate RC1 installation. Never edit the schema number or modify the original backup.
+For older backups, prefer a fresh 1.0.0 setup. Retain the original backup, keys, deployment files and independent media snapshots. If you need to recover older settings, try the [Beta 15 restore procedure](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.15/docs/BACKUPS.md) on an isolated copy with no route to production cameras, sites or storage. Recovery of older versions is not guaranteed. Only proceed after verifying the accounts, camera assignments, access restrictions and credentials. Create a new configuration backup in Beta 15 and rehearse its restore into a separate 1.0.0 installation. Never edit the schema number or modify the original backup.
 
 ## Download a backup
 

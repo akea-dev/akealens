@@ -5,11 +5,11 @@
 
 Akealens is a small, self-hosted network video recorder for TP-Link Tapo cameras. It saves event-triggered or continuous video to local storage and brings live view, camera controls and archive playback together in a browser. Normal recording keeps the camera's H.264 video without re-encoding it.
 
-**[Akealens 1.0.0 RC1](https://github.com/akea-dev/akealens/releases/tag/v1.0.0-rc.1)** (pre-release) · Build [26Q4.1-rc.1](https://github.com/akea-dev/akealens/blob/v1.0.0-rc.1/BUILD) · [Changelog](CHANGELOG.md)
+**[Akealens 1.0.0](VERSION)** · Build [26Q4.1](BUILD) · [Published releases](https://github.com/akea-dev/akealens/releases) · [Changelog](CHANGELOG.md)
 
 **New to Akealens?** [Make your first recording at home](docs/QUICKSTART.md) with one file and two settings. Already running a reverse proxy? [Use the Traefik guide](docs/TRAEFIK.md).
 
-The [product version](VERSION) follows MAJOR.MINOR.PATCH. The build identifies a release within its calendar quarter. RC1 is `1.0.0`, build `26Q4.1-rc.1`. Both values appear in the footer and live diagnostic reports. The [upgrade guide](UPDATE.md) covers the transition from Beta 15 and rollback.
+The [product version](VERSION) follows MAJOR.MINOR.PATCH. The build identifies a release within its calendar quarter. The stable build for version `1.0.0` is `26Q4.1`. Both values appear in the footer and live diagnostic reports. The [upgrade guide](UPDATE.md) covers the transition from RC1 and rollback.
 
 - Open **Cameras** to check a recorder, update its connection, change recording policy or pause a camera while keeping its archive. Manage reusable camera accounts under **Security → Credentials**.
 
@@ -42,7 +42,7 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 
 | Task | Guide |
 | --- | --- |
-| Set up the recorder | [Single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-rc1) / [HTTPS setup](docs/INSTALLATION.md#new-lan-installation) · [First recording](docs/INSTALLATION.md#3-start-and-record-an-event) · [Factory settings](docs/INSTALLATION.md#factory-settings) |
+| Set up the recorder | [Single-file LAN setup](docs/IMAGES.md#single-file-lan-setup) / [HTTPS setup](docs/INSTALLATION.md#new-lan-installation) · [First recording](docs/INSTALLATION.md#3-start-and-record-an-event) · [Factory settings](docs/INSTALLATION.md#factory-settings) |
 | Review recorder changes and capacity limits | [RC1 recorder design](docs/RECORDER-RC1.md) |
 | Understand the architecture | [Camera connections and ports](docs/INSTALLATION.md#camera-connectivity) · [Streaming and recording](docs/LIVE-STREAMING.md#streaming-and-recording) |
 | Find, save or delete footage | [File view](docs/INSTALLATION.md#file-view) · [Time-range export](docs/INSTALLATION.md#recording-duration-and-export) · [SMB storage](docs/SMB.md) |
@@ -54,7 +54,7 @@ The project has been tested with **Tapo C200 and C210** cameras and on a **Raspb
 
 Docker Compose pulls the official Akealens image from the GitHub Container Registry (GHCR) for 64-bit Linux (AMD64 or ARM64). You can install it without a GitHub account, a Git checkout or a local build.
 
-The templates pin `ghcr.io/akea-dev/akealens:v1.0.0-rc.1` by default so you control when to upgrade. The `rc` channel follows release candidates. The `beta` and `latest` channels are reserved for beta and stable releases respectively.
+Use the templates from your [published release](https://github.com/akea-dev/akealens/releases). The 1.0.0 templates pin `ghcr.io/akea-dev/akealens:v1.0.0` by default so you control when to upgrade. The `rc` channel follows release candidates. The `beta` and `latest` channels are reserved for beta and stable releases respectively.
 
 Pick **one** setup. Save the chosen template as `compose.yaml` in an empty private folder.
 
@@ -66,7 +66,7 @@ Pick **one** setup. Save the chosen template as `compose.yaml` in an empty priva
 
 Already installed? Follow the [update guide](UPDATE.md) to keep your settings, camera passwords and recordings.
 
-The [single-file LAN setup](docs/IMAGES.md#single-file-lan-setup-rc1) needs only the Docker host's private IPv4 address and an initial password. No separate environment file is required. Use this option only on a trusted network because HTTP is unencrypted.
+The [single-file LAN setup](docs/IMAGES.md#single-file-lan-setup) needs only the Docker host's private IPv4 address and an initial password. No separate environment file is required. Use this option only on a trusted network because HTTP is unencrypted.
 
 1. Save [compose.lan.yaml](compose.lan.yaml) as `compose.yaml` in a private directory and edit `x-lan-ip` and `ADMIN_PASSWORD`.
 2. Run `docker compose up -d` and sign in as `admin` at `http://<host-ip>:8080`.
