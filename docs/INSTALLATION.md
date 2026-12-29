@@ -284,7 +284,7 @@ Open **Security → Users** to create an account or change its role. Every accou
 | --- | --- | --- |
 | Administrator | All available rights and system administration | All available rights |
 | User | All available rights except permanent deletion by default. Administrators can restrict each camera or reset the role. | All available rights except permanent deletion |
-| Custom | A new role preselects available rights except permanent deletion for review | No rights until granted |
+| Custom | A new role starts with no access | No rights until granted |
 
 Under **Security → Roles**, select or clear all cameras, a site, a camera or one function across cameras. A dash means only part of a group is selected. Unavailable rights are disabled. Talkback and camera control require live video and sound. Export requires archive access. Anyone allowed to play a recording can save the delivered bytes. The export right controls explicit downloads and assembled exports.
 
@@ -296,6 +296,8 @@ For each local camera, **Hide recording** and **Delete permanently** are indepen
 | Yes | No | Delete with the usual confirmation |
 | No | Yes | Delete with an irreversible deletion warning |
 | Yes | Yes | Choose a method and confirm the result |
+
+Start with **Live only** or **Live and archive** for each selected camera. A preset replaces all editable rights for that camera, including any permission to delete. **No access** clears them. Use the matrix below to add individual rights or edit several cameras. The preview follows those changes. A sharing site can withhold a camera or action. Unavailable grants remain stored and may apply again when sharing resumes. Inactive accounts do not receive access until reactivated.
 
 Check **Affected accounts**, enter your administrator password and save. Changing an account's role signs it out. Changing a role's rights invalidates existing media grants and can interrupt active streams. Refresh an open tab to see newly available cameras. Reassign every account before deleting a custom role. The two built-in roles cannot be renamed or deleted. Keep at least one active local administrator.
 
