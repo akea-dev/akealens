@@ -908,6 +908,8 @@
   "integration_unobserved": "尚未观察到中继流量",
   "integration_older": "超过 5 分钟前",
   "integration_failed": "检查失败",
+  "turn_preference_on": "已保存为启用",
+  "turn_restart_needed": "更改 WebRTC 设置后需要重启",
   "integration_webrtc_off": "WebRTC 已禁用",
   "integration_sample": "建立远程视频连接后，服务器会抽查选中的中继和已发送的媒体字节数。这不能确认播放成功。重启或更改 TURN 配置后会清除记录。",
   "turn_status_missing": "尚未配置",

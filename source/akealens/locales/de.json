@@ -908,6 +908,8 @@
   "integration_unobserved": "Noch kein Relay-Verkehr beobachtet",
   "integration_older": "Vor mehr als 5 Minuten",
   "integration_failed": "Prüfung fehlgeschlagen",
+  "turn_preference_on": "Gespeichert als eingeschaltet",
+  "turn_restart_needed": "WebRTC-Änderung erfordert einen Neustart",
   "integration_webrtc_off": "WebRTC deaktiviert",
   "integration_sample": "Nach dem Aufbau von Fernvideo prüft der Server stichprobenartig den gewählten Relay-Pfad und gesendete Mediendaten. Das bestätigt keine Wiedergabe. Neustart oder Änderungen der TURN-Konfiguration löschen den Nachweis.",
   "turn_status_missing": "Nicht eingerichtet",

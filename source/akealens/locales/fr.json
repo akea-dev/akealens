@@ -908,6 +908,8 @@
   "integration_unobserved": "Aucun trafic relayé observé",
   "integration_older": "Il y a plus de 5 minutes",
   "integration_failed": "Échec de la vérification",
+  "turn_preference_on": "Enregistré comme activé",
+  "turn_restart_needed": "Redémarrage requis pour la modification WebRTC",
   "integration_webrtc_off": "WebRTC désactivé",
   "integration_sample": "Après la connexion vidéo à distance, le serveur échantillonne le relais choisi et les octets multimédias envoyés. Cela ne confirme pas la lecture. Le relevé est effacé au redémarrage ou après modification de TURN.",
   "turn_status_missing": "Non configuré",

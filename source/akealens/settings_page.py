@@ -41,7 +41,7 @@ def register(app):
                                buffer=budget.snapshot() if budget and tab == 'advanced' else None,
                                recorder_state=supervisor.configuration_state() if supervisor else None,
                                separate_turn_host=bool(state['turn'] and state['turn'].separate_turn_host),
-                               relay=state['turn_checks'].summary() if tab == 'remote' else None,
+                               relay=state['turn_checks'].summary() if tab in ('remote', 'effective') else None,
                                turn_configured=bool(state['turn']), turn_host=state["turn"].turn_host if state["turn"] else None)
 
     def tools_form():
