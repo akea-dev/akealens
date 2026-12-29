@@ -12,6 +12,7 @@ from collections import OrderedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import abort, jsonify, redirect, render_template, request, session, url_for
+from itsdangerous import Signer
 
 from . import __build__, __version__
 from .crypto import VaultError
@@ -142,11 +143,10 @@ class Federation:
             self.pairing = None
             return {"api": 1, "site": self.config["site"], "name": self.local_name, "secret": secret}
 
-    def prepare(self, name, endpoint, code):
+    def prepare(self, endpoint, code):
         """Keep the pairing code out of the confirmation page and session cookie."""
         if not re.fullmatch(r"[a-zA-Z0-9_-]{43}", code):
             raise ValueError("invalid code")
-        name = _name(name)
         result = read_json(
             send(endpoint, {"site": self.config["site"], "code": code, "action": "identify"})
         )
@@ -165,11 +165,11 @@ class Federation:
                 session["sid"],
                 time.monotonic() + 300,
                 review["ticket"],
-                (name, endpoint, code, site),
+                (None, endpoint, code, site),
             )
         return review
 
-    def confirm(self, ticket):
+    def confirm(self, ticket, *, cancel=False):
         with self.lock:
             if (
                 not self.pending
@@ -181,7 +181,8 @@ class Federation:
                 abort(403)
             args = self.pending[3]
             self.pending = None
-        self.connect(*args)
+        if not cancel:
+            self.connect(*args)
 
     def connect(self, name, endpoint, code, expected=None):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{43}", code):
@@ -189,9 +190,10 @@ class Federation:
         with self.lock:
             if len(self.config["out"]) >= LIMIT:
                 raise ValueError("site limit")
-            self.save(name=_name(name))
-            local = self.config["site"]
-        request_data = {"site": local, "name": self.local_name, "code": code, "action": "pair"}
+            if name is not None:
+                self.save(name=_name(name))
+            local, local_name = self.config["site"], self.local_name
+        request_data = {"site": local, "name": local_name, "code": code, "action": "pair"}
         if expected:
             request_data["expected"] = expected
         result = read_json(send(endpoint, request_data))
@@ -394,6 +396,13 @@ class Federation:
                 ).start()
             return snap["cameras"] if snap.get("valid", 0) > now else {}
 
+    def connection_status(self, site):
+        """Management pages show cached evidence only. Refresh is an explicit action."""
+        snap = self.snapshots.get(site, {})
+        if snap.get("valid", 0) > time.monotonic() and snap.get("ok"):
+            return "Online"
+        return "offline" if snap.get("error") else "integration_unverified"
+
     def _grants(self, user, peer, camera):
         if not user or not user["active"] or not camera:
             return []
@@ -526,6 +535,8 @@ def register(app):
         except FederationError as err:
             abort(err.status)
 
+    access_signer = Signer(app.secret_key, salt="site-access-revision")
+
     @app.route("/settings/federation", methods=["GET", "POST"])
     @app.admin_required
     def federation_settings():
@@ -534,11 +545,19 @@ def register(app):
         error = None
         cameras = fed.db.permission_cameras()
 
-        def grants(rows):
+        def revision():
+            state = [session["sid"], fed.config, fed.pairing, cameras]
+            return access_signer.get_signature(json.dumps(state, sort_keys=True).encode()).decode()
+
+        def grants(before):
             result = {}
-            for row in rows:
+            for row in cameras:
                 cid = str(row["id"])
-                actions = _actions(request.form.getlist(f"camera-{cid}"))
+                add = set(request.form.getlist(f"camera-{cid}"))
+                remove = set(request.form.getlist(f"off-camera-{cid}"))
+                if add.intersection(remove):
+                    abort(400)
+                actions = _actions((set(before.get(cid, ())) | add) - remove)
                 if actions:
                     result[cid] = actions
             return result
@@ -548,20 +567,30 @@ def register(app):
             op = form["operation"]
             site = form.get("site")
             try:
-                if op == "issue":
-                    code = fed.issue(app.current_user(refresh=True), form["name"], grants(cameras))
-                elif op == "prepare":
+                actor = app.current_user(refresh=True)
+                if not actor or actor["role"] != "admin":
+                    abort(403)
+                # Keep all network calls outside the lock. A pairing ticket only
+                # adds a new peer and cannot write back a stale local site name.
+                if op == "prepare":
                     peer = destination(
                         form["ip"], form.get("host", ""), form.get("pin", ""), form.get("port") or 443
                     )
-                    review = fed.prepare(form["name"], peer, form["code"].strip())
-                elif op == "pair":
-                    fed.confirm(form["ticket"])
+                    review = fed.prepare(peer, form["code"].strip())
+                elif op in ("pair", "cancel_review"):
+                    fed.confirm(form["ticket"], cancel=op == "cancel_review")
                 elif op == "refresh":
                     fed.refresh(fed.config["out"][site])
                 else:
                     with fed.lock:
-                        if op == "cancel":
+                        if form["revision"] != revision():
+                            error = "role_stale"
+                        elif op == "rename":
+                            fed.save(name=_name(form["name"]))
+                            fed.pending = None
+                        elif op == "issue":
+                            code = fed.issue(actor, fed.local_name, grants({}))
+                        elif op == "cancel":
                             fed.pairing = None
                         elif op in ("disconnect", "revoke"):
                             kind = "out" if op == "disconnect" else "in"
@@ -570,19 +599,45 @@ def register(app):
                                 fed.snapshots.pop(site, None)
                         elif op == "share":
                             peer = fed.config["in"][site]
-                            fed.change("in", site, dict(peer, grants=grants(cameras)))
+                            fed.change("in", site, dict(peer, grants=grants(peer["grants"])))
                         else:
                             abort(400)
-                if not code and not review:
+                if not code and not review and not error:
                     return redirect(url_for("federation_settings"))
             except (FederationError, ValueError, KeyError, VaultError):
                 error = "failure"
-        for peer in fed.config["out"].values():
-            fed._snapshot(peer)
+        with fed.lock:
+            config = fed.config
+            stamp = revision()
+            snapshots = fed.snapshots.copy()
+            statuses = {site: fed.connection_status(site) for site in config["out"]}
+        owners = {site: fed._owner(peer) for site, peer in config["in"].items()}
+        unavailable = {}
+        if owners:
+            enabled = {row["id"] for row in fed.db._all("SELECT id FROM cameras WHERE enabled=1")}
+            for site, peer in config["in"].items():
+                unavailable[site] = []
+                for camera in cameras:
+                    cid = camera["id"]
+                    configured = set(peer["grants"].get(str(cid), ()))
+                    available = configured.copy() if owners[site] else set()
+                    if cid not in enabled:
+                        available.intersection_update(("archive", "export"))
+                    if "talk" in available and not fed.db.talk_secret(cid):
+                        available.remove("talk")
+                    if not fed.state["settings"].daily_export_enabled:
+                        available.discard("export")
+                    if configured != available:
+                        unavailable[site].append((camera["name"], sorted(configured - available)))
         return render_template(
             "federation.html",
             fed=fed,
-            snapshots=fed.snapshots.copy(),
+            config=config,
+            revision=stamp,
+            snapshots=snapshots,
+            statuses=statuses,
+            owners=owners,
+            unavailable=unavailable,
             rows=cameras,
             actions=ACTIONS,
             code=code,
@@ -590,6 +645,6 @@ def register(app):
             f=labels(),
             error=error,
             timestamp=lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t)),
-        )
+        ), 409 if error == "role_stale" else 400 if error else 200
 
     return fed
