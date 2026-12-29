@@ -1,4 +1,4 @@
-{% set setup = camera_setup(camera) if camera_setup is defined else {'checks':{},'mode':none} %}
+{% if setup is not defined %}{% set setup = camera_setup(camera) if camera_setup is defined else {'checks':{},'mode':none} %}{% endif %}
 {% set verified = setup.checks.get(setup.mode) %}
 {% set data = data or (verified.data if verified else {}) %}
 <section id="camera-controls" aria-label="{{ t('camera_info_title') }}">
@@ -8,7 +8,7 @@
     <p class="text-muted">{{ t('camera_info_intro') }}</p>
     <p>{{ t('Address') }}: <code>{{ camera.host }}:443</code></p>
     {% if verified %}
-    <p>{{ t('setup_verified') }} · {{ t('camera_info_tapo_account' if setup.mode=='tapo' else 'camera_info_local_account') }} · {{ verified.at|session_date }}</p>
+    <p>{{ t('setup_stale' if observations is defined and observations.stale else 'setup_verified') }} · {{ t('camera_info_tapo_account' if setup.mode=='tapo' else 'camera_info_local_account') }} · {{ verified.at|session_date }}</p>
     <form method="post" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="btn btn-primary" name="action" value="read">{{ t('camera_info_read') }}</button>
@@ -35,9 +35,9 @@
   {% elif detection is not none %}
   <div class="card app-card">
     <h2 class="h5">{{ t(label) }}</h2>
-    <form method="post" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}">
+    <form method="post" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}" data-camera-write>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="settings-grid">
+      <div class="settings-grid" data-detector>
         <div><label for="{{ kind }}-enabled">{{ t('Status:') }}</label>
           <select id="{{ kind }}-enabled" name="enabled" class="form-control">
             <option value="on" {% if detection.enabled %}selected{% endif %}>{{ t('Aktiv') }}</option>
@@ -81,7 +81,8 @@
   <div class="card app-card">
     <h2 class="h5">{{ t(group) }}</h2>
     {% for kind in available.keys %}
-    <form method="post" class="mb-3" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}">
+    {% set inactive = kind in ('mic_volume', 'mic_noise') and data.mic_mute == 'on' or kind == 'night_vision' and data.day_night == 'off' %}
+    <form method="post" class="mb-3" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}" data-camera-write{% if inactive %} hidden{% endif %}>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="confirm" value="yes">
       <label for="control-{{ kind }}">{{ t('cam_' ~ kind) }}</label>

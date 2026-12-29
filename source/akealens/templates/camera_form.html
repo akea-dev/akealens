@@ -9,7 +9,8 @@
 <p class="alert alert-info">{{ t('camera_sharing') }} <a href="{{ url_for('admin_roles') }}">{{ t('roles') }}</a></p>
 {% if error %}<div class="alert alert-danger" role="alert">{{ t(error) }}</div>{% endif %}
 <div class="card app-card">
-  <form method="post" action="{{ url_for('camera_create') }}">
+  <form method="post" action="{{ url_for('camera_create') }}" data-camera-create>
+    <input type="hidden" name="connection_version" value="{{ connection_version() if connection_version is defined }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-group"><div class="setting-help-row"><label for="name">{{ t("Name") }}</label>{{ info('camera_name', t("Name")) }}</div>
       <input class="form-control" id="name" name="name" maxlength="60" required value="{{ request.form.get('name', '') }}"></div>
@@ -23,7 +24,10 @@
         <option value="stream1">{{ t("High (stream1)") }}</option>
         <option value="stream2" {% if request.form.get('stream') == 'stream2' %}selected{% endif %}>{{ t("Low (stream2)") }}</option>
       </select></div>
-    <label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if request.form.get("ptz_inverted")=="1" %}checked{% endif %}> {{ t("ptz_inverted") }}</label><p class="text-muted">{{ t("ptz_inverted_help") }}</p>
+    <details class="camera-optional">
+      <summary>{{ t('setup_optional') }} · {{ t('ptz_orientation') }}</summary>
+      <label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if request.form.get("ptz_inverted")=="1" %}checked{% endif %}> {{ t("ptz_inverted") }}</label><p class="text-muted">{{ t("ptz_inverted_help") }}</p>
+    </details>
     <button class="btn btn-primary btn-round" type="submit">{{ t("camera_save") }}</button>
   </form>
 </div>
