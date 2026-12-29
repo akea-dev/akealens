@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -345,15 +346,25 @@ class FederationTest(unittest.TestCase):
         return peer
 
     def test_admin_settings_enroll_revoke(self):
+        def stamp(client):
+            return re.search(
+                r'name="revision" value="([^"]+)"', client.get("/settings/federation").text
+            )[1]
+
         self.assertEqual(self.viewer.get("/settings/federation").status_code, 403)
         self.assertEqual(self.client.post("/settings/federation").status_code, 400)
         self.assertEqual(self.client.get("/settings/federation").status_code, 200)
+        name = {"csrf_token": "test", "operation": "rename", "revision": stamp(self.issuer),
+                "name": "Thailand"}
+        self.assertEqual(self.issuer.post("/settings/federation", data=name).status_code, 302)
+        name["name"] = "old value"
+        self.assertEqual(self.issuer.post("/settings/federation", data=name).status_code, 409)
         page = self.issuer.post(
             "/settings/federation",
             data={
                 "csrf_token": "test",
                 "operation": "issue",
-                "name": "Thailand",
+                "revision": stamp(self.issuer),
                 "camera-1": ["archive", "live", "delete", "purge"],
             },
         )
@@ -368,6 +379,13 @@ class FederationTest(unittest.TestCase):
         self.assertFalse(self.remote.config["in"])
         self.assertNotIn(code.encode(), page.data)
         pair = {"ticket": self.fed.pending[2], "operation": "pair", "csrf_token": "test"}
+        cancel = dict(pair, operation="cancel_review")
+        self.assertEqual(self.client.post("/settings/federation", data=cancel).status_code, 302)
+        self.assertIsNone(self.fed.pending)
+        self.assertEqual(self.client.post("/settings/federation", data=pair).status_code, 403)
+        self.client.post("/settings/federation", data=dict(
+            self.addr, operation="prepare", code=code, csrf_token="test"))
+        pair["ticket"] = self.fed.pending[2]
         self.assertEqual(
             self.browser(self.base, self.admin).post("/settings/federation", data=pair).status_code, 403
         )
@@ -388,9 +406,18 @@ class FederationTest(unittest.TestCase):
         self.assertEqual(self.viewer.get(self.timeline).status_code, 200)
         main = self.viewer.get("/")
         self.assertIn((self.remote.config["site"] + ".1").encode(), main.data)
+        edit = {"csrf_token": "test", "operation": "share", "site": self.fed.config["site"],
+                "revision": stamp(self.issuer), "camera-1": "live"}
+        self.assertEqual(self.issuer.post("/settings/federation", data=edit).status_code, 302)
+        self.assertEqual(self.remote.config["in"][edit["site"]]["grants"]["1"], ["archive", "live"])
+        edit["off-camera-1"] = "archive"
+        self.assertEqual(self.issuer.post("/settings/federation", data=edit).status_code, 302)
+        self.assertEqual(self.remote.config["in"][edit["site"]]["grants"]["1"], ["live"])
+        self.assertEqual(self.issuer.post("/settings/federation", data=edit).status_code, 409)
         self.issuer.post(
             "/settings/federation",
-            data={"csrf_token": "test", "operation": "revoke", "site": self.fed.config["site"]},
+            data={"csrf_token": "test", "operation": "revoke", "site": self.fed.config["site"],
+                  "revision": stamp(self.issuer)},
         )
         self.assertEqual(self.viewer.get(self.timeline).status_code, 403)
         self.fed.refresh(self.fed.config["out"][self.remote.config["site"]])

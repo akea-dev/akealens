@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 import re
 
-from timeline_metadata import valid_detections, valid_triggers
+from timeline_metadata import valid_detections, valid_people, valid_triggers
 
 # Keep conversion to archive calendar days safe in every time zone.
 LAST_TIMESTAMP = 253402214400  # 9999-12-31 UTC
@@ -29,6 +29,10 @@ class Event:
     # Disambiguate a shared GOP in the numeric filename only. Never shift
     # a media boundary, the trigger time or segment selection.
     slot: int = 0
+    # Event mode is fixed at qualification policy selection, never reconstructed
+    # from today's settings. Only 24/7 clips use the detections sentinel above.
+    recording_mode: str | None = None
+    people: list | None = None
 
 
 def event_id(event):
@@ -92,8 +96,10 @@ def restore(saved, now, *, damage=None, excluded=None):
         retry_map = {}
         damage.add('retries')
 
+    evidence = saved.get('recording_evidence')
+
     def recover(item):
-        clip = Event(**item)
+        clip = Event(**item, recording_mode=None, people=None)
         if (type(clip.qualified) is not bool or type(clip.slot) is not int or not 0 <= clip.slot < 1_000_000
                 or type(clip.part) is not int or not 0 <= clip.part < 2**63
                 or (clip.slot and (not clip.episode_id or type(clip.interrupted) is not bool))):
@@ -114,6 +120,14 @@ def restore(saved, now, *, damage=None, excluded=None):
                 or type(clip.final) is not bool
                 or clip.pre is None or clip.nominal is None):
             raise ValueError('invalid episode journal')
+        if clip.episode_id and clip.detections is None and isinstance(evidence, dict):
+            entry = evidence.get(str(event_id(clip)))
+            if (isinstance(entry, dict) and entry.get('episode') == clip.episode_id
+                    and type(entry.get('part')) is int and entry['part'] == clip.part
+                    and entry.get('mode') in ('motion', 'person')):
+                clip.recording_mode = entry['mode']
+                if clip.recording_mode == 'motion' and valid_people(entry.get('people')):
+                    clip.people = entry['people']
         if not clip.slot and clip.start in continuations:
             clip.continuation = True
         if not clip.slot:
@@ -197,4 +211,23 @@ def snapshot(event, pending, staged, retries):
     if retries:
         payload["retries"] = {str(event_id(item)): retries[event_id(item)]
                               for item in pending if event_id(item) in retries}
+    # Older controllers construct Event(**item) directly. Keep additive
+    # evidence outside those records so rollback can still assemble the media.
+    evidence = {}
+    for clip in clips:
+        if clip.episode_id and clip.recording_mode in ('motion', 'person') and clip.detections is None:
+            entry = dict(episode=clip.episode_id, part=clip.part, mode=clip.recording_mode)
+            if clip.people and clip.recording_mode == 'motion':
+                entry['people'] = clip.people
+            evidence[str(event_id(clip))] = entry
+    if evidence:
+        payload['recording_evidence'] = evidence
+        # Only inspect large backlogs twice. Optional annotations must not
+        # push a recoverable journal over the reader's 4 MiB safety limit.
+        if len(clips) > 32:
+            if len(json.dumps(payload, separators=(',', ':'))) > 4 * 1024**2:
+                for entry in evidence.values():
+                    entry.pop('people', None)
+                if len(json.dumps(payload, separators=(',', ':'))) > 4 * 1024**2:
+                    payload.pop('recording_evidence')
     return payload
