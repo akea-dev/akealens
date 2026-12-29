@@ -153,7 +153,7 @@ class AdminOverview(unittest.TestCase):
                 if url in ('/settings','/settings?tab=advanced'):
                     self.assertEqual(len(tabs),1)
                     self.assertEqual(re.findall(r'href="([^"]+)"',tabs[0]),['/settings','/settings?tab=advanced',
-                                      '/admin/backup','/settings/federation','/settings/home-assistant'])
+                                      '/admin/backup','/settings/integrations'])
                 else:
                     self.assertEqual(tabs,[])
                 self.assertIn('id="theme-toggle"',drawer)
@@ -368,6 +368,7 @@ class AdminOverview(unittest.TestCase):
                             self.assertEqual(preview.inner_text(), CATALOGS[lang]['role_none'])
                         else:
                             self.assertFalse(page.locator('[data-right][value=purge],[data-right][value=delete]').count())
+                            page.locator('details:has(button[value=issue]) > summary').first.tap()
                         per_camera = 6 if local else 5
                         if not all_rights.is_checked():
                             all_rights.tap()
@@ -1395,7 +1396,7 @@ class AdminOverview(unittest.TestCase):
             dialog.dismiss()
         page.once('dialog', cancel)
         page.tap('#connection button[type=submit]')
-        page.wait_for_function("!document.querySelector('[data-connection-review]').inert")
+        expect(page.locator('[data-connection-review]')).to_have_js_property('inert', False)
         self.assertEqual(dialogs, [CATALOGS['en']['impact_camera']])
         expect(page.locator('#tab-connection [data-panel-dirty]')).to_be_visible()
         expect(page.locator('#host')).to_have_value('192.0.2.11')
@@ -1446,7 +1447,7 @@ class AdminOverview(unittest.TestCase):
             with page.expect_response(lambda r: r.url.endswith('/info')) as busy:
                 submit.tap()
             self.assertEqual(busy.value.status, 409)
-            page.wait_for_function("!document.querySelector('#control-mic_volume').form.inert")
+            expect(page.locator('form:has(#control-mic_volume)')).to_have_js_property('inert', False)
         self.assertEqual(messages, [CATALOGS['en']['camera_info_busy']])
         expect(volume).to_have_value('57')
         expect(page.locator('#tab-features [data-panel-dirty]')).to_be_visible()

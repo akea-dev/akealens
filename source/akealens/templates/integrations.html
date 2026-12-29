@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% block title %}{{ t('integrations_title') }} · Akealens{% endblock %}
+{% block page_title %}{{ t('integrations_title') }}{% endblock %}
+{% block content %}
+<section class="nvr-page settings-page">
+  {% set settings_tab='integrations' %}{% include 'settings_nav.html' %}
+  <div class="settings-grid">
+    <section class="card app-card text-break">
+      <div class="nvr-panel-heading">
+        <h2>{{ t('federation_title') }}</h2>
+        {% if not (outgoing or sharing) %}<span class="text-muted">{{ t('Nicht aktiv') }}</span>{% endif %}
+      </div>
+      <p>{{ t('integration_sites') }}</p>
+      {% if outgoing or sharing %}
+      <ul>
+        {% for name, status in outgoing %}<li>{{ name }} · {{ t(status) }}</li>{% endfor %}
+        {% for name in sharing %}<li>{{ t('local_cameras') }} → {{ name }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      <a class="btn btn-neutral" href="{{ url_for('federation_settings') }}">{{ t('federation_title') }} →</a>
+    </section>
+    <section class="card app-card text-break">
+      <div class="nvr-panel-heading">
+        <h2>{{ t('ha_title') }}</h2>
+        <span class="text-muted">{{ t('ha_active' if configured else 'ha_inactive') }}</span>
+      </div>
+      <p>{{ t('integration_ha') }}</p>
+      {% if configured %}
+      <p>{{ t('integration_owner') }} · {{ owner_name }}<br>{{ t('Kameras') }} · {{ count }}</p>
+      <p>{{ t('ha_request') }} · {{ contact or t('integration_unverified') }}</p>
+      {% if not recent %}<p class="settings-hint">{{ t('ha_check') }}</p>{% endif %}
+      {% elif has_token %}<p class="alert alert-warning">{{ t('integration_owner_missing') }}</p>{% endif %}
+      <a class="btn btn-neutral" href="{{ url_for('ha_settings') }}">{{ t('ha_title') }} →</a>
+    </section>
+  </div>
+</section>
+{% endblock %}
