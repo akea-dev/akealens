@@ -221,6 +221,74 @@ def check_export_selection(page):
  page.locator('.export-range summary').click()
  print('Edited selection, reversed responses and extra footage confirmation')
 
+def check_abandoned_hls(browser, viewer, serve):
+ # The second viewer stays on WebRTC. Two more pages exercise a stalled
+ # manifest and an unresolved play() promise in parallel, with real deadlines.
+ pages = []
+ errors = []
+ for stalled in ('manifest', 'play'):
+  page = browser.new_page()
+  pages.append(page)
+  page.on('pageerror', lambda err: errors.append(str(err)))
+  page.route('**/*', serve)
+  page.add_init_script(setup)
+  page.goto('http://akealens.test/')
+  page.wait_for_function("document.querySelector('#nvr-transport').textContent.startsWith('WebRTC')")
+  page.evaluate("""stalled => {
+    window.acceptHLS=true;
+    window.hlsLoads=window.hlsDestroyed=window.hlsPlays=0;
+    const timer=window.setTimeout;
+    // Accelerate only LAN probe scheduling. Keep the actual 12 s deadline.
+    window.setTimeout=(fn,ms,...args)=>timer(fn,ms===60000?250:ms,...args);
+    const post=window.fetch;
+    window.conflicts=0;
+    window.fetch=(u,o)=>{
+      if(String(u).includes('/webrtc_offer/')&&conflicts++<2)
+        return Promise.resolve(new Response(JSON.stringify({error:'stream_changed'}),{status:409}));
+      return post(u,o);
+    };
+    const play=HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play=function(){
+      if(!this.srcObject){
+        hlsPlays++;
+        return new Promise((resolve,reject)=>window.cancelPlay=()=>reject(new DOMException('cancelled','AbortError')));
+      }
+      return play.call(this);
+    };
+    window.Hls=class {
+      static isSupported(){return true;}
+      static Events={ERROR:'err',MEDIA_ATTACHED:'attach',MANIFEST_PARSED:'manifest'};
+      constructor(){window.abandoned=this;this.callbacks={};}
+      on(k,fn){this.callbacks[k]=fn;}
+      attachMedia(){this.callbacks.attach();}
+      loadSource(){hlsLoads++;if(stalled==='play')this.callbacks.manifest();}
+      destroy(){hlsDestroyed++;}
+    };
+  }""",stalled)
+  page.select_option('#nvr-quality','sd')
+ for page in pages:
+  page.wait_for_function("hlsDestroyed===1 && document.querySelector('#nvr-transport').textContent.startsWith('WebRTC · SD')", timeout=6000)
+  page.evaluate("""() => {
+    window.recovered=peers.at(-1);window.playCount=testPlayCalls;
+    window.cancelPlay?.();
+  }""")
+ viewer.wait_for_timeout(15500)
+ assert viewer.evaluate('peers.length===1 && peers[0].connectionState==="connected" && !hlsStarts')
+ for page in pages:
+  page.evaluate("""() => {
+    abandoned.callbacks.attach();
+    abandoned.callbacks.manifest();
+    abandoned.callbacks.err('err',{fatal:true,response:{code:403}});
+  }""")
+  actual = page.evaluate("""() => [hlsStarts,hlsLoads,hlsDestroyed,testPlayCalls-playCount,
+    recovered.connectionState,peers.filter(p=>p.connectionState!=='closed').length]""")
+  assert actual == [1,1,1,0,'connected',1], actual
+  assert page.evaluate("conflicts===3")
+  page.close()
+ assert not errors, errors
+ print('Recovered WebRTC survived stale HLS timer, promise and callbacks for 15 s alongside a second viewer')
+
+
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'),args=['--no-sandbox','--disable-dev-shm-usage'],timeout=8000)
  mobile=os.environ.get('TEST_MOBILE')=='1'
@@ -269,6 +337,8 @@ with sync_playwright() as p:
   if os.environ.get('TEST_ROLE')!='user':
    assert page.evaluate("JSON.stringify(sessionStorage).includes('WebRTC · HD')")
  print('Simulated WebRTC HD started'+(' through TURN' if remote else ' directly'))
+ if not remote and not mobile:
+  check_abandoned_hls(b,page,serve)
  # Same document and camera, changing authoritative ingress, no Network Information API required.
  for path in (not remote, remote):
   if path==remote:

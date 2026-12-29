@@ -244,17 +244,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function watchLive(token,pc,onPath){
     unwatch?.();
+    const active=()=>token===liveRun&&liveWanted&&
+      (pc?peer===pc&&liveTransport==='webrtc':liveTransport==='hls');
     unwatch=monitor.watch(pc,reason=>{
-      if(token!==liveRun||!liveWanted)return;
+      if(!active())return;
       stopTalk();
       if(pc){
         backoff({});
         startLive(false,{force:true,hls:true,retry:true});
       }else retryHls(token,window.akealensT('live_stall'));
-    },()=>{hlsFailures=0;},onPath);
+    },()=>{if(active())hlsFailures=0;},onPath);
   }
   function retryHls(token,text,error={}){
-    if(token!==liveRun||!liveWanted||mode!=='live')return;
+    if(token!==liveRun||!liveWanted||mode!=='live'||!['hls','hls-starting'].includes(liveTransport))return;
     if(error.auth)return liveFailure(token,error.message||text);
     if(selectedOffline())return waitForCamera();
     const sd=hlsProfile==='HD'||hlsProfile==='SD';
@@ -529,25 +531,28 @@ document.addEventListener('DOMContentLoaded', () => {
       if(!current())return;
       if(!ready)throw Error(window.akealensT('Kein Livebild empfangen. Bitte erneut versuchen.'));
       $('empty').hidden=true;message(window.akealensT('Livebild wird geladen …'));
+      // An RTC probe takes over within the same live run. Late HLS callbacks
+      // and rejected play() promises must also check transport ownership.
+      liveTransport='hls';
+      const playingHls=()=>current()&&liveTransport==='hls';
       // Manifest loading can stall before play() and leave the element paused.
-      firstPlayTimer=setTimeout(()=>{if(current()&&!document.hidden)retryHls(token,window.akealensT('live_stall'));},12000);
+      firstPlayTimer=setTimeout(()=>{if(playingHls()&&!document.hidden)retryHls(token,window.akealensT('live_stall'));},12000);
       const play=()=>{
-        if(!current())return;
+        if(!playingHls())return;
         clearTimeout(firstPlayTimer);
-        playLive(current).catch(e=>{
-          if(!current())return;
+        playLive(playingHls).catch(e=>{
+          if(!playingHls())return;
           if(e.name==='NotAllowedError')message(window.akealensT('Wiedergabe mit der Play-Taste starten.'));
           else retryHls(token,window.akealensT('live_stall'));
         });
       };
-      liveTransport='hls';
       watchLive(token,null);
       recordPath($('transport').textContent+(quality==='hls'?'':' · '+failure),Math.round(performance.now()-started));
       if(window.Hls&&Hls.isSupported()){
         const player=new Hls({enableWorker:false,lowLatencyMode:true,liveSyncDurationCount:2,liveMaxLatencyDurationCount:4,liveSyncOnStallIncrease:0.5,maxLiveSyncPlaybackRate:1.25,maxBufferLength:4,maxMaxBufferLength:6,maxBufferSize:2*1024*1024,backBufferLength:3});
         liveHls=player;
-        player.on(Hls.Events.ERROR,(_event,d)=>{if(d.fatal&&current()&&liveHls===player&&liveTransport==='hls')retryHls(token,window.akealensT('Live-Stream unterbrochen: ')+window.akealensT('rtc_reconnecting'),{status:d.response?.code,auth:[401,403].includes(d.response?.code)});});
-        player.on(Hls.Events.MEDIA_ATTACHED,()=>{if(current())player.loadSource(url.href);});
+        player.on(Hls.Events.ERROR,(_event,d)=>{if(d.fatal&&playingHls()&&liveHls===player)retryHls(token,window.akealensT('Live-Stream unterbrochen: ')+window.akealensT('rtc_reconnecting'),{status:d.response?.code,auth:[401,403].includes(d.response?.code)});});
+        player.on(Hls.Events.MEDIA_ATTACHED,()=>{if(playingHls())player.loadSource(url.href);});
         player.on(Hls.Events.MANIFEST_PARSED,play);player.attachMedia(video);
       }else{video.src=url.href;play();}
       if(quality!=='hls'&&current())scheduleRTCRecovery(token);
@@ -755,7 +760,7 @@ document.addEventListener('DOMContentLoaded', () => {
     trace('advancing',{ms:Math.round(performance.now()-started)});
     if(probe){
       if(document.hidden||microphone||micPending)return;
-      unwatch?.();clearTimeout(upgradeTimer);hlsRoute=hlsProfile='';
+      unwatch?.();clearTimeout(firstPlayTimer);clearTimeout(upgradeTimer);hlsRoute=hlsProfile='';
       liveTransport='webrtc-switching';
       if(liveHls){const old=liveHls;liveHls=null;old.destroy();}
       video.pause();video.removeAttribute('src');video.load();video.playbackRate=1;
