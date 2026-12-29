@@ -1,5 +1,8 @@
 """Central settings navigation; server-wide settings remain administrator only. No arbitrary environment or command editor."""
 from .runtime_settings import INTEGRITY_DEFAULT
+import hashlib
+import hmac
+import json
 import sqlite3
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from .application_log import camera_label, history
@@ -12,6 +15,32 @@ from .runtime_settings import FIELDS, RESTART_KEYS, validate
 def register(app):
     state = app.extensions['akealens']
     settings, db = state['settings'], state['db']
+
+    def revision(group, values, overrides, integrity=None):
+        keys = [f.key for f in FIELDS if group != 'tools' or f.group == group]
+        data = [group, integrity, [(k, values[k], k in overrides) for k in keys]]
+        return hmac.new(app.secret_key.encode() if isinstance(app.secret_key, str) else app.secret_key,
+                        json.dumps(data).encode(), hashlib.sha256).hexdigest()
+
+    def stale(token):
+        # Pre-upgrade clients have no revision and may submit partial updates.
+        return 'revision' in request.form and request.form['revision'] != token
+
+    def proposal(fields, current, overrides, reset):
+        payload = {}
+        for field in fields:
+            key = field.key
+            if reset:
+                overrides.pop(key, None)
+            elif key in request.form:
+                items = request.form.getlist(key)
+                if len(items) != 1 and field.kind != 'events':
+                    abort(400)
+                value = validate(field, ','.join(items))
+                payload[key] = int(value) if field.kind == 'bool' else value
+                if value != current[key]:
+                    overrides[key] = value
+        return payload
 
     @app.get('/settings')
     @app.admin_required
@@ -26,15 +55,27 @@ def register(app):
             return redirect(url_for(legacy[tab]))
         if tab not in ('normal','advanced'): abort(404)
         group = tab
-        values = settings.snapshot()
+        with settings.lock:
+            values = settings.snapshot()
+            overrides = dict(settings.overrides)
         supervisor = state.get('supervisor')
         return render_template('settings.html',
                                now=time.time(), group=group, fields=[f for f in FIELDS if f.group==group],
+                               revision=revision(group, values, overrides), overrides=overrides,
                                values=values, explicit_env=settings.explicit_env, defaults=settings.defaults, load_error=settings.load_error,
                                recorder_state=supervisor.configuration_state() if supervisor else None,
                                separate_turn_host=bool(state['turn'] and state['turn'].separate_turn_host),
                                turn_configured=bool(state["turn"]), turn_host=state["turn"].turn_host if state["turn"] else None,
                                restart_pending=any(values[k]!=settings.startup[k] for k in RESTART_KEYS))
+
+    def tools_form():
+        with settings.lock:
+            options = settings.snapshot()
+            enabled = state['integrity'].enabled
+            return dict(options=options, integrity_enabled=enabled,
+                        revision=revision('tools', options, settings.overrides, enabled))
+
+    state['tools_form'] = tools_form
 
     @app.get('/diagnostics/logs')
     @app.admin_required
@@ -68,44 +109,43 @@ def register(app):
         try:
             if action == 'delete' and request.form.get('confirm') == 'yes':
                 history.clear(settings)
-            elif action in ('save', 'reset'):
-                # Integrity has its own SQLite epochs. Validate before changing either store.
-                fields = [f for f in FIELDS if f.group == 'tools']
-                reset = action == 'reset'
-                if not reset:
-                    changes = {f.key: validate(f, request.form.get(f.key, '0') if f.kind == 'bool'
-                                               else request.form[f.key]) for f in fields}
-                    if request.form.get('integrity_enabled', '0') not in ('0', '1'):
-                        abort(400)
+            elif action in ('save', 'reset', 'logs', 'recorder'):
+                combined = action in ('save', 'reset')
+                fields = [f for f in FIELDS if (f.group == 'tools' if combined else f.key in keys)]
+                reset = action == 'reset' or (not combined and bool(request.form.get('reset')))
                 with settings.lock:
                     if settings.load_error:
                         raise OSError('settings locked')
-                    if reset:
-                        settings.reset({f.key for f in fields})
-                    else:
-                        # Leave unchanged ENV-backed values inherited, as on General.
-                        current = settings.snapshot()
-                        changed = {k:v for k,v in changes.items() if current[k] != v}
-                        if changed:
-                            settings.save(changed)
-                    state['incidents'].configure(settings.rec_enabled)
-                    history.configure(settings)
+                    current = settings.snapshot()
+                    previous = dict(settings.overrides)
+                    integrity = state['integrity']
+                    if stale(revision('tools', current, previous, integrity.enabled)):
+                        flash('impact_stale', 'danger')
+                        return redirect(url_for('setup_checks', tab='tools'), 303)
+                    updated = previous.copy()
+                    proposal(fields, current, updated, reset)
+                    enabled = integrity.enabled
+                    if combined and reset:
+                        enabled = INTEGRITY_DEFAULT
+                    elif combined and 'integrity_enabled' in request.form:
+                        if request.form.getlist('integrity_enabled') not in (['0'], ['1']):
+                            abort(400)
+                        enabled = request.form['integrity_enabled'] == '1'
+                    if updated != previous:
+                        settings._commit(updated)
                     try:
-                        state['integrity'].set_enabled(INTEGRITY_DEFAULT if reset else request.form.get('integrity_enabled') == '1')
+                        if enabled != integrity.enabled:
+                            integrity.set_enabled(enabled)
                     except (OSError, sqlite3.Error):
+                        if updated != previous:
+                            settings._commit(previous)
                         flash('integrity_setting_error', 'danger')
                         return redirect(url_for('setup_checks', tab='tools'), 303)
+                    if current['rec_enabled'] != settings.rec_enabled:
+                        state['incidents'].configure(settings.rec_enabled)
+                    if any(current[k] != settings.snapshot()[k] for k in ('log_mode','log_keep','log_capacity')):
+                        history.configure(settings)
                 flash('settings_saved', 'success')
-            elif action in ('logs','recorder'):
-                if request.form.get('reset'):
-                    settings.reset(keys)
-                else:
-                    settings.save({f.key:validate(f,request.form[f.key]) for f in FIELDS if f.key in keys})
-                if action == 'recorder':
-                    state['incidents'].configure(settings.rec_enabled)
-                else:
-                    history.configure(settings)
-                flash('settings_saved','success')
             else:
                 abort(400)
         except ValueError:
@@ -212,35 +252,20 @@ def register(app):
         action = request.form.get('action')
         if action not in ('save', 'reset'):
             abort(400)
-        current = settings.snapshot()
-        try:
+        with settings.lock:
+            current = settings.snapshot()
             overrides = dict(settings.overrides)
-            payload = {}
-            for f in fields:
-                if action == 'reset':
-                    overrides.pop(f.key, None)
-                    continue
-                if f.key in ('max_clip_seconds', 'max_export_hours', 'hls_profile', 'hls_max_cameras', 'native_audio') and f.key not in request.form:
-                    continue
-                if f.key == 'native_audio' and len(request.form.getlist(f.key)) != 1:
-                    abort(400)
-                raw = ','.join(request.form.getlist(f.key)) if f.kind=='events' else request.form.get(f.key, '')
-                if f.kind == 'bool' and not raw:
-                    raw = '0'
-                if (f.key in ('motion_pre_seconds', 'motion_post_seconds') and f.key not in request.form
-                        and request.form.get('motion_events') == 'Continuous'):
-                    continue
-                if f.key == 'ram_buffer_mib' and not raw:
-                    raw = current[f.key]
-                value = validate(f, raw)
-                payload[f.key] = int(value) if f.kind == 'bool' else value
-                if value != current[f.key]:
-                    overrides[f.key] = value
+            original = revision(group, current, overrides)
+        if stale(original):
+            flash('impact_stale', 'danger')
+            return redirect(target)
+        try:
+            payload = proposal(fields, current, overrides, action == 'reset')
             proposed = settings._effective(settings.defaults, overrides)
             if proposed['turn_enabled'] and not current['turn_enabled'] and not state['turn']:
                 flash('turn_not_configured', 'danger')
                 return redirect(target)
-            if group == 'advanced' and proposed['turn_tls_enabled'] and not (
+            if proposed['turn_tls_enabled'] and not current['turn_tls_enabled'] and not (
                     state['turn'] and state['turn'].separate_turn_host):
                 flash('hint_turn_tls_enabled', 'danger')
                 return redirect(target)
@@ -259,7 +284,7 @@ def register(app):
             # Bind approval to effective settings, intent, camera scope and both
             # cleanup prefixes. Ordinary disk writes outside the risk set are OK.
             signer = URLSafeTimedSerializer(app.secret_key, salt='settings-review-v1')
-            plan = [group, action, dict(current), dict(proposed), warnings, [list(c) for c in cameras],
+            plan = [group, action, original, overrides, dict(current), dict(proposed), warnings, [list(c) for c in cameras],
                     [list(c) for c in archives],
                     {k:v for k,v in preview.items() if k not in ('used','free')} if preview else None]
             try:
@@ -271,7 +296,7 @@ def register(app):
                     current=current, proposed=proposed, preview=preview, cameras=cameras, archives=archives,
                     pending=any(proposed[k]!=settings.startup[k] for k in RESTART_KEYS),
                     storage=STORAGE, target=target, stale=bool(token), review=signer.dumps(plan),
-                    group=group, action=action, payload=payload)
+                    group=group, action=action, payload=payload, revision=original)
             with diagnostics.settings_change(), settings.lock:
                 if settings.snapshot() is not current:
                     flash('impact_stale', 'danger')
