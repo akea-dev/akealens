@@ -25,3 +25,9 @@ Keep one controller per camera. It serializes event qualification, changes betwe
 Move notification normalization into `recorder/notifications.py` and the event record, journal validation and reconstruction into `recorder/journal.py`. These operations can be tested independently with malformed input, mixed event types, rotation continuations and interrupted clips. Keep tests at the controller boundary as well. In particular, a mocked save must actually receive the qualified event, and a retry must retain its source segments.
 
 Splitting every state transition into a separate service or rewriting the controller would spread ordering decisions across more owners. A broader change would need deterministic replay of event, segment, storage and shutdown timings. Revisit that decision if contention or a reproducible ordering failure appears. Longer field runs, physical storage interruptions, night transitions and real high-event workloads remain tracked in [#52](https://github.com/akea-dev/akealens/issues/52).
+
+## Follow-up after RC1 · overlapping pre-roll
+
+Two motion episodes can span the same recording format change. Their pre-roll can include the same first frame and even identical media bytes. [Issue #90](https://github.com/akea-dev/akealens/issues/90) showed that using the timestamp alone could lose the second episode's ending.
+
+The controller checks the episode and part before accepting an existing assembly. A filename collision can add a small integer offset to the numeric suffix. The journal records this optional `slot` before assembly retries. Media times, source selection and the timeline sidecar stay unchanged. Publication also checks ownership when an archive name is already occupied, including pending RC1 files. Keep the matching stopped snapshot for [rollback](../UPDATE.md#rollback). The fix cannot reconstruct footage that RC1 already discarded.

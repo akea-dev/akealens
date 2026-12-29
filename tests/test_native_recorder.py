@@ -1,4 +1,5 @@
 """Recorder-side native MOV validation, offline H.264 and G.711 camera inputs."""
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
 from http.client import HTTPConnection
@@ -6,6 +7,7 @@ import json
 from pathlib import Path
 import queue
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -23,7 +25,7 @@ from mp4_coverage import audio_boundary, segment_profile
 from recorder.command import ffmpeg_cmd
 from recorder.audio import RecordingAudio, recorded_audio
 from recorder.native import FormatBoundary, expected_content, layout
-from recording_activity import recording_id
+from recording_activity import RecordingActivity, recording_id
 from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool, recover_transfers
 from segment_clock import SegmentClock
 from timeline_metadata import read_metadata, write_metadata
@@ -324,3 +326,114 @@ class NativeMedia(unittest.TestCase):
         self.assertTrue(save_pending(self.ctx))
         self.assertEqual(len(list(self.ctx.storage.root.rglob('*.mov'))), 1)
         self.assertEqual(len(list(self.ctx.storage.root.rglob('*.mp4'))), 2)
+
+    def test_shared_format_boundary_survives_replay_and_immediate_publication(self):
+        # Use closed two-second fragments after AAC encoder startup.
+        for immediate, post, first, rest in ((False, 0, self.mov[0], self.mp4), (True, 1, self.mp4[1], self.mov)):
+            with self.subTest(immediate=immediate):
+                root = self.root / str(post)
+                ctx = replace(self.ctx, data_dir=root, pre=5, post=post, storage=LocalStorage(root/'archive', 'Tapo'),
+                              recording_activity=RecordingActivity('test'))
+                ctx.ensure_dirs()
+                journal = ctx.data_dir / 'motion-journal.json'
+                for i, path in enumerate((first, rest[1], rest[2])):
+                    shutil.copyfile(path, ctx.buffer_dir / filename(2*i, path.suffix))
+
+                def drive(ticks):
+                    stop = threading.Event()
+                    events = iter(ticks)
+                    now = BASE
+
+                    def tick(timeout):
+                        nonlocal now
+                        if immediate:
+                            self.assertTrue(save_pending(ctx))
+                        at, state = next(events)
+                        now = BASE+at
+                        if state == 'stop':
+                            stop.set()
+                        if not isinstance(state, bool):
+                            raise queue.Empty
+                        return now, 'ismotion', state
+
+                    with patch('akealens_motion.time.time', lambda: now):
+                        controller(ctx, SimpleNamespace(get=tick), stop)
+
+                drive([(2.25, True), (3, False), (4.25, True), (5, False), (5.1+post, 'stop')])
+                a, b = json.loads(journal.read_text())['pending']
+                ids = [a['episode_id'], b['episode_id']]
+                self.assertNotEqual(*ids)
+                drain = [(20, None)]*10 + [(20, 'stop')]
+                if immediate:
+                    drive(drain)
+                else:
+                    # Interrupt after the final rename, before journal acknowledgement.
+                    def interrupt(context, clip):
+                        saved = save_clip(context, clip)
+                        if clip.episode_id == ids[1] and clip.final:
+                            raise SystemExit
+                        return saved
+
+                    with patch('akealens_motion.save_clip', interrupt), self.assertRaises(SystemExit):
+                        drive(drain)
+                    tail, = json.loads(journal.read_text())['pending']
+                    self.assertEqual((tail['episode_id'], tail['part']), (ids[1], 1))
+                    self.assertEqual(len(list(pending_recordings(ctx))), 4)
+                    self.assertTrue((ctx.buffer_dir / filename(4, rest[2].suffix)).exists())
+                    ctx = replace(ctx, recording_activity=RecordingActivity('test'))
+                    self.assertTrue(save_pending(ctx))
+                    self.assertEqual(len(list(pending_recordings(ctx))), 1)
+                    with patch('akealens_motion.join', side_effect=AssertionError('duplicated part')):
+                        drive(drain)
+                self.assertTrue(save_pending(ctx))
+                drive([(60, 'stop')])
+                self.assertTrue(save_pending(ctx))
+                self.assertEqual(json.loads(journal.read_text()), {'active': None, 'pending': []})
+                self.assertFalse(list(pending_recordings(ctx)))
+                self.assertFalse(segments(ctx))
+                paths = sorted(ctx.storage.root.rglob('*.m??'))
+                self.assertEqual(len(paths), 4)
+                self.assertEqual(len({recording_id(p.name) for p in paths}), 4)
+                metadata = [read_metadata(path) for path in paths]
+                self.assertCountEqual([(m['episode_id'], m['part'], m['final']) for m in metadata],
+                                      [(episode, part, bool(part)) for episode in ids for part in (0, 1)])
+                last = next(p for p, m in zip(paths, metadata) if m['episode_id'] == ids[1] and m['final'])
+                self.assertEqual(packets(last, 'a'), packets(rest[1], 'a') + packets(rest[2], 'a'))
+
+                def frames(path):
+                    data = run('ffmpeg', '-v', 'error', '-xerror', '-i', str(path), '-an',
+                               '-fps_mode', 'passthrough', '-f', 'framemd5', '-')
+                    return [line.split(b',')[-1] for line in data.splitlines() if not line.startswith(b'#')]
+
+                self.assertEqual(frames(last), frames(rest[1]) + frames(rest[2]))
+                with closing(sqlite3.connect(root/'timeline-index.sqlite3')) as db:
+                    rows = db.execute("""SELECT episode, part, final, start-?, end-?, value
+                                        FROM episode_parts JOIN coverage_media USING (key)
+                                        JOIN durations USING (key)""", (BASE, BASE)).fetchall()
+                self.assertCountEqual(rows, [(ids[0], 0, 0, 0, 2, 2), (ids[0], 1, 1, 2, 4, 2),
+                                             (ids[1], 0, 0, 0, 2, 2), (ids[1], 1, 1, 2, 6, 4)])
+
+    def test_identical_bytes_are_not_proof_of_part_ownership(self):
+        shutil.copyfile(self.mov[0], self.ctx.buffer_dir / filename(0))
+        first = replace(self.event(0, 2, pre=0), episode_start=BASE)
+        second = replace(first, part=1, final=True)
+        self.assertTrue(save_clip(self.ctx, first))
+        with self.assertRaises(FileExistsError):
+            save_clip(self.ctx, second)
+        self.assertTrue(save_pending(self.ctx))
+        self.assertTrue(save_clip(self.ctx, second))
+        pending = clip_target(self.ctx, second)
+        unlink = Path.unlink
+
+        def stop_after_publication(path, *args, **kwargs):
+            if path == pending:
+                raise OSError('interrupted after publication')
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, 'unlink', stop_after_publication), self.assertRaises(OSError):
+            save_pending(self.ctx)
+        self.assertTrue(pending.is_file())
+        self.assertTrue(save_pending(self.ctx))
+        self.assertFalse(pending.exists())
+        archived = self.ctx.storage.root.rglob('*.mov')
+        self.assertCountEqual([read_metadata(path)['part'] for path in archived], [0, 1])

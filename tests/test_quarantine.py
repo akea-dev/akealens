@@ -55,6 +55,14 @@ class QuarantineTests(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(new.exists())
 
+    def test_expiry_respects_journal_filename_slot(self):
+        first = self.event(2)
+        second = self.event(3).rename(self.root / "2000001")
+        self.journal.write_text(json.dumps({"pending": [{"start": 2, "slot": 1}], "active": None}))
+        self.assertEqual(prune_quarantine(self.work, 200_000, keep_days=1), 1)
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists())
+
     def test_invalid_journal_is_non_destructive(self):
         old = self.event(1)
         self.journal.write_text("not JSON")

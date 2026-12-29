@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 from akealens_storage.base import StorageError, VIDEO_SUFFIXES
 from recorder import finalization
-from recorder.journal import Event, event_id, restore, snapshot
+from recorder.journal import Event, event_id, restore, saved_id, snapshot
 from recorder.notifications import check_declarations, notification_items
 from recorder.native import FormatBoundary, expected_content, layout
 from akealens.application_log import history, PROPERTIES
@@ -742,6 +742,10 @@ def quarantine_clip(ctx, event):
             raise OSError("invalid quarantine directory")
         marker = folder / "event.json"
         if marker.is_file() and not marker.is_symlink():
+            if event.episode_id:
+                prior = json.loads(marker.read_bytes())
+                if (prior.get('episode_id'), prior.get('part')) != (event.episode_id, event.part):
+                    raise OccupiedName("Different recording already in quarantine")
             return folder
         for _, path in event_segments(ctx, event, persistent_only=True):
             target = folder / path.name
@@ -805,8 +809,9 @@ class SplitRecording(Exception):
         if boundary <= clip.start:
             left.start, left.pre, left.continuation = first, 0, True
             left.episode_start = min(first, clip.episode_start)
+            left.slot = 0
         right = replace(clip, start=boundary, continuation=True, pre=0,
-                        episode_start=left.episode_start, part=clip.part + 1)
+                        episode_start=left.episode_start, part=clip.part + 1, slot=0)
         if clip.triggers:
             left.triggers = [row for row in clip.triggers if row[0] < boundary]
             right.triggers = [row for row in clip.triggers if row[0] >= boundary]
@@ -814,6 +819,10 @@ class SplitRecording(Exception):
             left.detections = detection_slice(clip.detections, left.start, boundary)
             right.detections = detection_slice(clip.detections, boundary, clip.end)
         self.clips = left, right
+
+
+class OccupiedName(FileExistsError):
+    """Ask the controller to journal a different filename before assembly."""
 
 
 def save_clip(ctx, event):
@@ -830,9 +839,18 @@ def _save_clip(ctx, event):
     target = clip_target(ctx, event)
     day_dir = target.parent
     if target.is_file():
-        # An earlier clock epoch can have exactly the same wall timestamp.
-        if event.detections is not None and (read_metadata(target) or {}).get('episode_id') != event.episode_id:
-            raise FileExistsError("Different continuous recording already pending at this timestamp")
+        # Two independent pre-rolls may split at the very same GOP. A prior
+        # atomic rename is proof only for its own journal entry.
+        prior = read_metadata(target) or {}
+        if event.episode_id:
+            if (prior.get('episode_id'), prior.get('part')) != (event.episode_id, event.part):
+                if event.slot >= 999_999:
+                    raise FileExistsError("No free recording filename")
+                raise OccupiedName("Different recording already pending at this timestamp")
+            if prior['motion'] != event.start or prior['requested_end'] != event.end:
+                raise FileExistsError("Pending recording window differs from the journal")
+        elif prior.get('episode_id'):
+            raise FileExistsError("Pending recording belongs to a different episode")
         # A previous attempt can have renamed the file before a directory sync failed.
         sync_file(target)
         sync_dir(target.parent)
@@ -840,6 +858,8 @@ def _save_clip(ctx, event):
     if parts and parts[0].suffix == '.mov':
         target = target.with_suffix('.mov')
     if recover_part(target):
+        if event.episode_id:
+            raise OccupiedName("Recovered legacy recording already pending")
         return True
     if getattr(ctx.segment_spool, 'diagnostics', None):
         ctx.segment_spool.observe('selection', event, parts, ctx.pre if event.pre is None else event.pre)
@@ -1022,6 +1042,13 @@ def controller(ctx, events, stop, report=_ignore):
         if activity is not None:
             pre = 0 if clip.continuation else (ctx.pre if clip.pre is None else clip.pre)
             activity.track(str(event_id(clip)), clip.start - pre, clip.end, phase, now, clip.episode_id)
+
+    def reserve(clip):
+        # An earlier failed part may still be waiting for retry, with no
+        # pending file yet. Never share its retry budget or acknowledgement.
+        used = {event_id(item) for item in pending if item is not clip}
+        while event_id(clip) in used:
+            clip.slot += 1
 
     for clip in pending:
         track(clip, 'pending', time.time())
@@ -1376,7 +1403,7 @@ def controller(ctx, events, stop, report=_ignore):
                 job = None
             elif not job:
                 for candidate in pending:
-                    failures, retry_at = retries.get(candidate.start, (0, 0))
+                    failures, retry_at = retries.get(event_id(candidate), (0, 0))
                     closed_split = candidate.episode_id and not candidate.final and spool
                     complete_at = 0 if candidate.interrupted or closed_split else candidate.end + ctx.segment + 3
                     if now < max(retry_at, complete_at):
@@ -1400,12 +1427,24 @@ def controller(ctx, events, stop, report=_ignore):
                     if future:
                         future.result()
                     else:
-                        assemble(clip, retries.get(clip.start, (0, 0))[0])
+                        assemble(clip, retries.get(event_id(clip), (0, 0))[0])
                 except finalization.Busy:
                     # No attempt was made. The journal, retries and protection
                     # still include this clip, even if shutdown follows now.
                     track(clip, 'pending', time.time())
                     continue
+                except OccupiedName:
+                    # No assembly attempt. Keep this clip and all its sources
+                    # protected until the new name is durable and acknowledged.
+                    old = event_id(clip)
+                    clip.slot += 1
+                    reserve(clip)
+                    if old in retries:
+                        retries[event_id(clip)] = retries.pop(old)
+                    if activity is not None:
+                        activity.discard(str(old))
+                    track(clip, 'pending', time.time())
+                    dirty = True
                 except SplitRecording as split:
                     # The writer may have moved on while the assembly worker
                     # inspected the closed inputs. Only the controller mutates
@@ -1416,20 +1455,21 @@ def controller(ctx, events, stop, report=_ignore):
                             other.episode_start = split.clips[0].episode_start
                     index = pending.index(clip)
                     pending[index:index+1] = split.clips
-                    retries.pop(clip.start, None)
+                    retries.pop(event_id(clip), None)
                     if activity is not None:
                         activity.discard(str(event_id(clip)))
                     for half in split.clips:
+                        reserve(half)
                         track(half, 'pending', time.time())
                     dirty = True
                 except Exception as err:
                     log.exception("could not save or preserve clip; will retry")
                     report("error", ctx.scrub(str(err)))
-                    retries[clip.start] = (retries.get(clip.start, (0, 0))[0] + 1, time.time() + 30)
+                    retries[event_id(clip)] = (retries.get(event_id(clip), (0, 0))[0] + 1, time.time() + 30)
                     track(clip, 'assembly_error', time.time())
                 else:
                     pending.remove(clip)
-                    failures, _ = retries.pop(clip.start, (0, 0))
+                    failures, _ = retries.pop(event_id(clip), (0, 0))
                     if activity is not None:
                         acknowledgements[str(event_id(clip))] = clip_target(ctx, clip) if failures < 3 else None
                     dirty = True
@@ -1500,7 +1540,7 @@ def journal_references(ctx, clip):
         events = payload["pending"]
         if payload["active"]:
             events.append(payload["active"])
-        return any(str(round(item["start"] * 1_000_000)) == suffix for item in events)
+        return any(str(saved_id(item)) == suffix for item in events)
     except FileNotFoundError:
         return False
     except (OSError, ValueError, TypeError, KeyError):
@@ -1515,6 +1555,40 @@ def pending_recordings(ctx):
 
 class ArchiveConflict(StorageError):
     """One occupied destination must not stall unrelated publications."""
+
+
+def archive_destination(folder, title, clip, metadata):
+    """Resolve already archived episodes, including conflicting RC1 pending files."""
+    # Identical pre-roll bytes can belong to different episodes. Never
+    # conflate them, even on hard links. Check the sidecar before the bytes.
+    for _ in range(128):
+        dest = folder / (title + clip.suffix)
+        local = dest.exists()
+        if dest.is_symlink() or (local and not dest.is_file()):
+            raise ArchiveConflict("Invalid archive destination; pending source retained")
+        remote = not local and dest.with_suffix(clip.suffix + '.nas').exists()
+        if not local and not remote:
+            return title, dest
+        previous = read_metadata(dest) or {}
+        if not metadata or not metadata.get('episode_id'):
+            if previous.get('episode_id'):
+                raise ArchiveConflict("Unknown pending owner; pending source retained")
+            break
+        if not previous.get('episode_id'):
+            raise ArchiveConflict("Unknown archive owner; pending source retained")
+        if (previous['episode_id'], previous['part']) == (metadata['episode_id'], metadata['part']):
+            if previous != metadata:
+                raise ArchiveConflict("Existing archive metadata differs; pending source retained")
+            break
+        prefix, _, stamp = title.rpartition('_')
+        if not stamp.isdigit() or int(stamp) >= 10**18 - 1:
+            raise ArchiveConflict("Existing archive differs; pending source retained")
+        title = f"{prefix}_{int(stamp) + 1}"
+    else:
+        raise ArchiveConflict("No free archive filename; pending source retained")
+    if remote:
+        raise ArchiveConflict("Already archived on NAS; pending source retained")
+    return title, dest
 
 
 def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
@@ -1600,11 +1674,7 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
                 continue
             publication_started = time.monotonic()
             # Never overwrite a finalized archive with an unrelated clip.
-            dest = ctx.storage._folder(f"{when:%Y-%m-%d}") / (title + clip.suffix)
-            if dest.is_symlink() or (dest.exists() and not dest.is_file()):
-                raise ArchiveConflict("Invalid archive destination; pending source retained")
-            if dest.with_suffix(clip.suffix + '.nas').exists() and not dest.exists():
-                raise ArchiveConflict("Already archived on NAS; pending source retained")
+            title, dest = archive_destination(ctx.storage._folder(f"{when:%Y-%m-%d}"), title, clip, metadata)
             if dest.exists():
                 if not dest.samefile(clip):
                     if dest.stat().st_size != clip.stat().st_size:

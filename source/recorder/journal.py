@@ -23,10 +23,21 @@ class Event:
     # None means an event-triggered clip. An empty list is quiet 24/7 video.
     detections: list | None = None
     triggers: list | None = None
+    # Disambiguate a shared GOP in the numeric filename only. Never shift
+    # a media boundary, the trigger time or segment selection.
+    slot: int = 0
 
 
 def event_id(event):
-    return round(event.start * 1_000_000)
+    return round(event.start * 1_000_000) + event.slot
+
+
+def saved_id(item):
+    stamp = round(item["start"] * 1_000_000)
+    slot = item.get("slot", 0)
+    if type(slot) is not int or not 0 <= slot < 1_000_000:
+        raise ValueError('invalid clip slot')
+    return stamp + slot
 
 
 def restore(saved, now):
@@ -46,6 +57,9 @@ def restore(saved, now):
 
     def recover(item):
         clip = Event(**item)
+        if (type(clip.slot) is not int or not 0 <= clip.slot < 1_000_000
+                or (clip.slot and (not clip.episode_id or type(clip.interrupted) is not bool))):
+            raise ValueError('invalid clip slot')
         if clip.detections is not None and not valid_detections(clip.detections):
             clip.detections = []
         if not valid_triggers(clip.triggers):
@@ -57,19 +71,20 @@ def restore(saved, now):
                 or type(clip.pre) is not int or clip.pre < 0
                 or type(clip.nominal) is not int or clip.nominal <= 0):
             raise ValueError('invalid episode journal')
-        if clip.start in continuations:
+        if not clip.slot and clip.start in continuations:
             clip.continuation = True
         if (not all(type(v) in (int, float) and math.isfinite(v) for v in (clip.start, clip.end))
                 or clip.end < clip.start or type(clip.continuation) is not bool):
             raise ValueError("invalid journal timestamps")
-        clip.interrupted = clip.start in interrupted
+        if not clip.slot:
+            clip.interrupted = clip.start in interrupted
         return clip
 
     unqualified = saved.get("unqualified", [])
     if not isinstance(unqualified, list) or not all(type(t) in (int, float) for t in unqualified):
         raise ValueError("invalid journal qualification")
     pending = [recover(item) for item in saved.get("pending", [])
-               if item["start"] not in unqualified]
+               if item["start"] not in unqualified or item.get("slot")]
     if saved.get("active") is not None and saved["active"]["start"] not in unqualified:
         recovered = recover(saved["active"])
         if recovered.detections is None or now >= recovered.start:
@@ -81,7 +96,7 @@ def restore(saved, now):
         if isinstance(retry, list) and len(retry) == 2 and type(retry[0]) is int and retry[0] >= 0:
             when = retry[1]
             if type(when) in (float, int) and math.isfinite(when):
-                retries[clip.start] = (retry[0], min(now + 30, when))
+                retries[event_id(clip)] = (retry[0], min(now + 30, when))
     return pending, retries
 
 
@@ -97,6 +112,9 @@ def snapshot(event, pending, staged, retries):
             item['triggers'] = clip.triggers
         if clip.stop_reason:
             item['stop_reason'] = clip.stop_reason
+        if clip.slot:
+            # Timestamp lists can't distinguish two clips at this boundary.
+            item.update(slot=clip.slot, continuation=clip.continuation, interrupted=clip.interrupted)
         return item
 
     clips = pending + staged + ([event] if event else [])
@@ -105,10 +123,10 @@ def snapshot(event, pending, staged, retries):
     if staged or (event and not event.qualified):
         payload["unqualified"] = [clip.start for clip in clips if not clip.qualified]
     for key, attr in (("continuations", "continuation"), ("interrupted", "interrupted")):
-        stamps = [item.start for item in clips if getattr(item, attr)]
+        stamps = [item.start for item in clips if not item.slot and getattr(item, attr)]
         if stamps:
             payload[key] = stamps
     if retries:
-        payload["retries"] = {str(event_id(item)): retries[item.start]
-                              for item in pending if item.start in retries}
+        payload["retries"] = {str(event_id(item)): retries[event_id(item)]
+                              for item in pending if event_id(item) in retries}
     return payload

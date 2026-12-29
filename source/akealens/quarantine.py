@@ -5,6 +5,7 @@ import re
 import shutil
 import threading
 from pathlib import Path
+from recorder.journal import saved_id
 
 log = logging.getLogger("akealens")
 LOCK = threading.RLock()
@@ -58,7 +59,7 @@ def prune_quarantine(work, now, *, keep_days=0, quota_gb=0):
                 return 0
             if data.get("active") is not None:
                 pending = pending + [data["active"]]
-            protected = {str(round(item["start"] * 1_000_000)) for item in pending}
+            protected = {str(saved_id(item)) for item in pending}
         except (OSError, ValueError, TypeError, KeyError, OverflowError):
             return 0  # uncertain journal: preserve every recovery candidate
         entries = _inventory(work / "buffer" / "quarantine")

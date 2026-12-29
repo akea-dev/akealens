@@ -15,6 +15,7 @@ from datetime import datetime
 from akealens_storage.base import StorageError, VIDEO_SUFFIXES
 from recording_stop import StopBudget
 from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool
+from recorder.journal import saved_id
 
 from .application_log import history
 from .cameras import camera_data_dir, prefers_native_audio, recording_snapshot, safe_context
@@ -63,8 +64,8 @@ def pending_at_stop(directory):
             data = json.loads(journal.read_bytes())
             unqualified = set(data.get('unqualified', []))
             for item in [*data['pending'], data.get('active')]:
-                if item and item['start'] not in unqualified:
-                    pending.add(str(round(item['start'] * 1_000_000)))
+                if item and (item.get('slot') or item['start'] not in unqualified):
+                    pending.add(str(saved_id(item)))
     except (OSError, ValueError, OverflowError, TypeError, KeyError, AttributeError):
         pass
     return len(pending)
