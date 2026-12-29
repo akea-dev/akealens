@@ -1,5 +1,6 @@
 """Admin-only, on-demand Tapo information and narrowly scoped detection controls."""
 from .runtime_settings import INTEGRITY_DEFAULT
+import hmac
 import ipaddress
 import json
 import math
@@ -13,6 +14,7 @@ import time
 
 from flask import abort, flash, make_response, redirect, render_template, request, url_for
 from .integrity_alerts import digest
+from .i18n import t
 from .camera_controls import CONTROLS, DETECTORS
 from .security import checked_host, UnsafeHost
 from .tapo_local.errors import safe_retry_delay
@@ -204,13 +206,24 @@ def register(app):
         data, attempted = guard.run(host, manual, query)
         return data, (200 if 'error' not in data else 502 if attempted else 429), attempted
 
+    def tapo_revision(camera, secret):
+        # Bind the action to the exact source described to this administrator.
+        # No candidate or stored credential travels back to the browser.
+        profile = (db.credential_default('tapo') if camera['inherit_tapo']
+                   else db.profiles('tapo').get(camera['tapo_profile']))
+        bound = [camera['id'], camera['name'], camera['host'], camera['inherit_tapo'],
+                 camera['tapo_profile'], profile and (profile['id'], profile['name']), secret]
+        return hmac.digest(app.secret_key.encode(), json.dumps(bound).encode(), 'sha256').hex()
+
     def setup_for(camera):
-        secret = db.talk_secret(camera['id'])
+        return setup_snapshot(camera, db.talk_secret(camera['id']))
+
+    def setup_snapshot(camera, secret):
         stale = {}
         checks = db.camera_checks(camera, secret, stale=stale)
         mode = active_auth_method(checks)
         return {'checks': checks, 'stale': stale, 'mode': mode, 'configured': bool(secret),
-                'auth_block': guard.status(camera['host'])}
+                'auth_block': guard.status(camera['host']), 'revision': tapo_revision(camera, secret)}
 
 
     app.jinja_env.globals.update(camera_setup=setup_for, controls=CONTROLS)
@@ -420,14 +433,41 @@ def register(app):
             abort(409)
         return redirect(url_for('setup_checks', _anchor='remote-access'), code=303)
 
+    def accept_result(camera, secret, mode, data, ok, candidate, adopt, revision):
+        # Never hold the access lock while talking to a camera.
+        cid = camera['id']
+        with state['camera_access_lock']:
+            if (app.current_user(refresh=True) or {}).get('role') != 'admin':
+                abort(403)
+            current = db.camera_by_id(cid)
+            if not current or current['manually_disabled'] or db.camera_deletion(cid):
+                return False
+            if mode == 'tapo' and tapo_revision(current, db.talk_secret(cid)) != revision:
+                return False
+            if candidate and not (adopt and ok):
+                # An unsaved candidate proves nothing about the stored source.
+                if ok:
+                    flash(t('candidate_verified', name=camera['name']), 'info')
+                return True
+            snapshot = {key: data[key] for key in ('info', 'night_modes', 'error', *CONTROLS, *DETECTORS)
+                        if key in data}
+            saved = db.save_camera_check(camera, secret, mode, ok, snapshot,
+                                         vault.encrypt(candidate) if adopt else None)
+            if saved and adopt:
+                flash('credential_defaults_saved', 'success')
+                if state.get('gateway'):
+                    state['gateway'].forget(cid)
+            return saved
+
     @app.route('/cameras/<int:camera_id>/info', methods=['GET', 'POST'])
     @app.admin_required
     def camera_info(camera_id):
-        camera = db.camera_for_user(app.current_user()['id'], camera_id)
-        if not camera or db.camera_deletion(camera_id):
-            abort(404)
-        secret = db.talk_secret(camera_id)
-        setup = setup_for(camera)
+        with db._lock:
+            camera = db.camera_for_user(app.current_user()['id'], camera_id)
+            if not camera or db.camera_deletion(camera_id):
+                abort(404)
+            secret = db.talk_secret(camera_id)
+            setup = setup_snapshot(camera, secret)
         mode = setup['mode'] or 'camera'
         data = {}
         status = 200
@@ -444,6 +484,13 @@ def register(app):
                 candidate = ''
             if candidate and (not from_checks or mode != 'tapo' or action != 'read' or len(candidate) > 512):
                 abort(400)
+            adopt = request.form.get('adopt') == 'yes'
+            if (len(request.form.getlist('password')) > 1 or '\x00' in candidate
+                    or 'adopt' in request.form and (not adopt or not candidate)):
+                abort(400)
+            if (adopt or 'tapo_revision' in request.form and mode == 'tapo') and (
+                    request.form.get('tapo_revision') != setup['revision']):
+                abort(409)
             if from_checks and action != 'read':
                 abort(400)
             if mode == 'tapo' and not (secret or candidate):
@@ -476,16 +523,9 @@ def register(app):
                         data, status = {'error':'camera_info_local_only'}, 400
                     except Exception:
                         data, status = {'error':'camera_info_failed'}, 502
-                    ok = status == 200
-                    # A failed candidate must never replace a previously verified credential.
-                    if attempted and (not candidate or ok or not secret):
-                        snapshot = {key: data[key] for key in ('info', 'night_modes', 'error', *CONTROLS, *DETECTORS) if key in data}
-                        saved = db.save_camera_check(camera, secret, mode, ok, snapshot,
-                                                     vault.encrypt(candidate) if candidate and ok else None)
-                        if not saved:
-                            data, status = {'error':'setup_changed'}, 409
-                        elif candidate and ok and state.get('gateway'):
-                            state['gateway'].forget(camera_id)
+                    if attempted and not accept_result(camera, secret, mode, data, status == 200, candidate,
+                                                       adopt, setup['revision']):
+                        data, status = {'error':'setup_changed'}, 409
                 finally:
                     CONTROL_LOCK.release()
             if from_checks:
