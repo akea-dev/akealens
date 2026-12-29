@@ -328,11 +328,11 @@ with sync_playwright() as p:
  live_play_count=page.evaluate('window.testPlayCalls')
  for stage,key in (('recording','timeline_provisional_recording'),('processing','timeline_provisional_processing')):
   page.evaluate('(stage) => {window.testPublication=stage; window.testTimelinePoll();}',stage)
-  page.wait_for_function("(key) => document.querySelector('#nvr-provisional-events small')?.textContent === window.akealensT(key)",arg=key)
-  assert page.locator('#nvr-provisional-events [data-recording-id=motion-test]').count()==1
-  assert page.locator('#nvr-provisional-events :is(button,a)').count()==0
+  page.wait_for_function("(key) => document.querySelector('#nvr-events .nvr-provisional-event small')?.textContent === window.akealensT(key)",arg=key)
+  assert page.locator('#nvr-events [data-recording-id=motion-test]').count()==1
+  assert page.locator('#nvr-events .nvr-provisional-event:is(button,a)').count()==0
  page.evaluate("window.testPublication='ready';window.testTimelinePoll();")
- page.wait_for_function("document.querySelector('#nvr-events [data-event-id=new]') && document.querySelector('#nvr-provisional-events').hidden")
+ page.wait_for_function("document.querySelector('#nvr-events [data-event-id=new]') && !document.querySelector('#nvr-events .nvr-provisional-event')")
  assert page.evaluate('window.testPlayCalls')==live_play_count
  assert page.locator('#nvr-live').get_attribute('aria-pressed')=='true'
  page.evaluate("window.testPublication=null;window.testTimelinePoll();")
@@ -517,13 +517,13 @@ with sync_playwright() as p:
  assert_live_layout_all_widths()
  set_audio(True);set_audio(False)
  page.evaluate('window.testContinuous=true;testTimelinePoll()')
- page.wait_for_function("document.querySelectorAll('#nvr-detection-list button').length===2")
+ page.wait_for_function("document.querySelectorAll('#nvr-events button:is(.motion,.person)').length===2")
  page.locator('#nvr-detection-link').click()
- assert page.evaluate("document.activeElement===document.querySelector('#nvr-detections summary')")
+ assert page.evaluate("document.activeElement===document.querySelector('#nvr-events-panel summary')")
  page.locator('#nvr-show-motion').uncheck()
- assert page.locator('#nvr-detection-list button').count()==1
- page.locator('#nvr-detection-list .person').click()
- assert page.locator('#nvr-time').text_content()==page.locator('#nvr-detection-list .person strong').text_content()
+ assert page.locator('#nvr-events button:is(.motion,.person)').count()==1
+ page.locator('#nvr-events .person').click()
+ assert page.locator('#nvr-time').text_content()==page.locator('#nvr-events .person strong').text_content()
  page.evaluate('window.testContinuous=false;testTimelinePoll()')
  page.wait_for_function("document.querySelector('#nvr-detections').hidden")
  # Choose a gap between the two test recordings and ensure the next clip is selected.
@@ -869,8 +869,12 @@ with sync_playwright() as p:
    window.emitVideo=type=>v.dispatchEvent(new Event(type));
    await testTimelinePoll();
  }""",rows)
+ # The activity shortcut and motion filter persisted for this account.
+ assert not page.locator('#nvr-show-motion').is_checked()
+ assert page.locator('#nvr-detection-count').text_content()=='0 / 2'
+ page.locator('#nvr-show-motion').evaluate('el=>el.click()')
  assert page.locator('#nvr-detection-count').text_content()=='2'
- buttons=page.locator('#nvr-detection-list button.motion')
+ buttons=page.locator('#nvr-events button.motion')
  assert buttons.count()==2
  page.locator('#nvr-speed').evaluate("e=>{e.value='2'}")
  buttons.last.evaluate('e=>e.click()')
@@ -886,6 +890,7 @@ with sync_playwright() as p:
  assert page.locator('#nvr-time').text_content()==buttons.first.locator('strong').text_content()
  page.evaluate("nativeVideo.ended=true;emitVideo('ended')")
  assert page.evaluate("nativeVideo.src==='/media/test-b.mp4' && document.querySelector('#nvr-original').hidden")
+ page.locator('#nvr-activity-view button[value=all]').evaluate('el=>el.click()')
  page.evaluate("window.growing=1;testTimelinePoll()")
  page.locator('[data-event-id=growing]').evaluate('e=>e.click()')
  assert page.locator('#nvr-download').get_attribute('aria-disabled')=='true'
