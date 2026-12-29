@@ -66,6 +66,14 @@ def valid_detections(rows):
         and row[0] < row[1] for row in rows)
 
 
+def valid_people(rows):
+    # Optional classifications must never invalidate the measured coverage.
+    return (isinstance(rows, list) and len(rows) <= 1024 and all(
+        isinstance(row, list) and len(row) == 3 and row[2] == 'person'
+        and all(type(t) in (int, float) and 0 <= t < 253402214400 for t in row[:2])
+        and row[0] < row[1] for row in rows))
+
+
 def valid_triggers(rows):
     return isinstance(rows, list) and len(rows) <= 128 and all(
         isinstance(row, list) and len(row) == 2 and type(row[0]) in (int, float)
@@ -103,6 +111,10 @@ def read_metadata(path):
         if raw.get('continuous') is True:
             result['continuous'] = True
             if valid_detections(raw.get('detections')):
+                result['detections'] = raw['detections']
+        elif raw.get('recording_mode') in ('motion', 'person'):
+            result['recording_mode'] = raw['recording_mode']
+            if result['recording_mode'] == 'motion' and valid_people(raw.get('detections')):
                 result['detections'] = raw['detections']
         if raw.get('stop_reason') in ('shutdown', 'reconfigure'):
             result['stop_reason'] = raw['stop_reason']

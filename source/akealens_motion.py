@@ -50,6 +50,8 @@ from timeline_index import current_key, store_duration
 SUBSCRIPTION_SECONDS = 300
 MAX_UNQUALIFIED_SECONDS = 1800
 MAX_UNQUALIFIED_BYTES = 512 * 1024**2
+# Keep camera classification chatter off the durable motion control path.
+PERSON_CHECKPOINT_SECONDS = 5
 # An object identity cannot be supplied as the name of an ONVIF property.
 EXTERNAL_TRIGGER = object()
 
@@ -517,10 +519,12 @@ class DetectionTrack:
     def __init__(self):
         self.open = {}
 
-    def update(self, rows, policy, now):
+    def update(self, rows, policy, now, *, classifications=False, observed=None):
         changed = False
         person, receipt = policy.states.get(PERSON, (False, None))
         signals = {'motion': policy.active_receipt, 'person': receipt if person else None}
+        if classifications:
+            del signals['motion']
         for kind, signal in signals.items():
             active = signal and now.elapsed_since(signal) < policy.timeout
             current = self.open.get(kind)
@@ -536,6 +540,12 @@ class DetectionTrack:
                 if current:
                     current[1] = expiry
                 elif len(rows) < 1024:
+                    # A subscription's initial state may predate this event.
+                    # Only a real rising edge starts an All Motion marker.
+                    if classifications and not (observed and observed.name == PERSON
+                                                and observed.kind == 'transition'
+                                                and observed.reason == 'classification'):
+                        continue
                     self.open[kind] = [now.wall, expiry, kind]
                     rows.append(self.open[kind])
                     changed = True
@@ -798,6 +808,9 @@ class SplitRecording(Exception):
         if clip.detections is not None:
             left.detections = detection_slice(clip.detections, left.start, boundary)
             right.detections = detection_slice(clip.detections, boundary, clip.end)
+        if clip.people:
+            left.people = detection_slice(clip.people, first, boundary)
+            right.people = detection_slice(clip.people, boundary, clip.end)
         self.clips = left, right
 
 
@@ -951,6 +964,17 @@ def _save_clip(ctx, event):
                 metadata['triggers'].pop()
             if not metadata['triggers']:
                 metadata.pop('triggers')
+        if event.recording_mode in ('motion', 'person') and event.detections is None:
+            metadata['recording_mode'] = event.recording_mode
+            if event.recording_mode == 'motion' and event.people:
+                left = max(metadata['start'], event.start - (event.pre or 0))
+                metadata['detections'] = detection_slice(event.people, left, event.end)
+                while metadata['detections'] and len(json.dumps(metadata, separators=(',', ':'))) > 65536:
+                    del metadata['detections'][-32:]
+                if not metadata['detections']:
+                    metadata.pop('detections')
+            if len(json.dumps(metadata, separators=(',', ':'))) > 65536:
+                metadata.pop('recording_mode')
         write_metadata(target, metadata)
         if target.suffix == '.mov':
             join(paths, target, ctx.drain, expected=expected)
@@ -1020,6 +1044,7 @@ def controller(ctx, events, stop, report=_ignore):
     event = None
     policy = MotionPolicy(ctx.motion_state_timeout, 0 if ctx.continuous else ctx.post, people_only(ctx.motion_events))
     markers = DetectionTrack()
+    people = []
     last_status = None
     retries = {}
     acknowledgements = {}
@@ -1058,7 +1083,8 @@ def controller(ctx, events, stop, report=_ignore):
     def track(clip, phase, now):
         if activity is not None:
             pre = 0 if clip.continuation else (ctx.pre if clip.pre is None else clip.pre)
-            activity.track(str(event_id(clip)), clip.start - pre, clip.end, phase, now, clip.episode_id)
+            mode = 'continuous' if clip.detections is not None else clip.recording_mode
+            activity.track(str(event_id(clip)), clip.start - pre, clip.end, phase, now, clip.episode_id, mode)
 
     def reserve(clip):
         # An earlier failed part may still be waiting for retry, with no
@@ -1074,8 +1100,16 @@ def controller(ctx, events, stop, report=_ignore):
             if not journal_references(ctx, path):
                 activity.acknowledge(recording_id(path.name), path, time.time())
 
+    person_changes = False
+    checkpoint = None
+
     def persist():
-        write_json(journal, snapshot(event, pending, staged, retries))
+        nonlocal person_changes, checkpoint
+        at = last_tick.wall if last_tick else None
+        write_json(journal, snapshot(event, pending, staged, retries, observed_at=at))
+        # An open interval is only durable up to the last processed receipt.
+        person_changes = bool(event and event.people and at is not None and event.people[-1][1] > at)
+        checkpoint = last_tick
         if activity is not None:
             for id_, target in acknowledgements.items():
                 if target is None:
@@ -1176,6 +1210,8 @@ def controller(ctx, events, stop, report=_ignore):
                       ctx,clip=event_id(event),reason=(episode.reason or 'post_roll_elapsed')
                       if episode.qualified else 'not_qualified')
         if episode.qualified and event.end >= event.start:
+            if event.people is not None:
+                event.people = detection_slice(event.people, event.start - event.pre, event.end)
             stage_or_queue(event, now)
         elif activity is not None:
             activity.discard(str(event_id(event)))
@@ -1268,7 +1304,12 @@ def controller(ctx, events, stop, report=_ignore):
                 log.warning("motion %s: %s expired after %ds without confirmation",
                             ctx.name, previous_source, ctx.motion_state_timeout)
 
+            if policy.receipt is None and people:
+                # A clock step breaks the mapping to the pre-roll buffer.
+                people = []
+                markers = DetectionTrack()
             external = name is EXTERNAL_TRIGGER
+            observed = None
             initial = False
             if external:
                 ctx = idle_policy(ctx, policy, details[0] if details else None)
@@ -1302,6 +1343,19 @@ def controller(ctx, events, stop, report=_ignore):
                 event = None
                 markers = DetectionTrack()
                 changed = True
+            if ctx.continuous or policy.only_people:
+                if people:
+                    people = []
+                    markers = DetectionTrack()
+            else:
+                # Remember recent classifications for pre-roll without opening
+                # an episode or writing a journal while the camera is idle.
+                classified = markers.update(people, policy, receipt, classifications=True, observed=observed)
+                if event is None:
+                    if people and people[0][1] <= logical_now - ctx.pre:
+                        people[:] = [row for row in people if row[1] > logical_now - ctx.pre]
+                else:
+                    person_changes |= classified
             episode = policy.episode
             if ctx.continuous:
                 if episode and previous_active is None and policy.last_active is not None:
@@ -1315,6 +1369,10 @@ def controller(ctx, events, stop, report=_ignore):
                                   episode_id=secrets.token_hex(16), episode_start=episode.start,
                                   pre=0 if ctx.continuous else ctx.pre, nominal=ctx.segment,
                                   detections=[] if ctx.continuous else None)
+                    if not ctx.continuous:
+                        event.recording_mode = 'person' if policy.only_people else 'motion'
+                        if not policy.only_people:
+                            event.people = people
                     history.event('recorder','Recording started' if episode.qualified else 'Motion detected',
                                   ctx,clip=event_id(event),pre=event.pre,
                                   trigger='Continuous' if ctx.continuous else 'External' if external
@@ -1367,6 +1425,9 @@ def controller(ctx, events, stop, report=_ignore):
                     if ctx.continuous:
                         event.final = True
                         remaining = markers.split(event, boundary)
+                    elif event.people is not None:
+                        event.people = detection_slice(people, event.start - event.pre, boundary)
+                        people = [row for row in people if row[1] > boundary]
                     history.event('recorder','Rotation',ctx,clip=event_id(event),part=event.part)
                     stage_or_queue(event, now)
                     max_clip = ctx.clip_duration()
@@ -1375,7 +1436,9 @@ def controller(ctx, events, stop, report=_ignore):
                                   episode_id=secrets.token_hex(16) if ctx.continuous else event.episode_id,
                                   episode_start=boundary if ctx.continuous else event.episode_start,
                                   part=0 if ctx.continuous else event.part + 1, pre=0, nominal=ctx.segment,
-                                  detections=remaining, triggers=next_triggers)
+                                  detections=remaining, triggers=next_triggers,
+                                  recording_mode=event.recording_mode,
+                                  people=people if event.recording_mode == 'motion' else None)
                     changed = True
                 if external:
                     if event.triggers is None:
@@ -1398,7 +1461,11 @@ def controller(ctx, events, stop, report=_ignore):
                 report("motion_state", status)
                 last_status = status
 
-            dirty |= changed
+            # Every mandatory checkpoint includes the current classifications.
+            # Batch only additional writes. A sudden power loss may truncate
+            # recent markers, never a recording obligation or its boundaries.
+            dirty |= changed or (person_changes and (
+                checkpoint is None or receipt.elapsed_since(checkpoint) >= PERSON_CHECKPOINT_SECONDS))
             if changed and event:
                 track(event, 'recording' if ctx.continuous or policy.last_active is not None else 'postroll', now)
             if now < retry_storage_at:
@@ -1533,7 +1600,7 @@ def controller(ctx, events, stop, report=_ignore):
                 event = None
                 discard_staged()
                 dirty = True
-            if dirty:
+            if dirty or person_changes:
                 persist()
             if spool:
                 protect()
@@ -1698,7 +1765,9 @@ def save_pending(ctx, report=_ignore, *, clips=None, retries=None):
             if activity is not None and id_:
                 now = time.time()
                 if not activity.phase(id_, 'archiving', now) and metadata:
-                    activity.track(id_, metadata['start'], metadata['requested_end'], 'archiving', now, metadata.get('episode_id'))
+                    mode = 'continuous' if metadata.get('continuous') else metadata.get('recording_mode')
+                    activity.track(id_, metadata['start'], metadata['requested_end'], 'archiving', now,
+                                   metadata.get('episode_id'), mode)
             handoff = peek_validation(clip, metadata, source_key)
             media = handoff
             if media is None:
