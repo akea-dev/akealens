@@ -222,6 +222,28 @@ The Timeline shows provisional recording ranges, including during live viewing. 
 
 The event journal records motion and its time window. Completed pre-roll and event segments are synced and atomically handed off on the persistent filesystem, including during long events and post-roll. The archive worker separately assembles, validates and publishes clips. On restart the recorder reconciles interrupted handoffs and tries to recover unfinished events. Recoverable source segments remain available for retry, and repeated assembly failures are retained under `buffer/quarantine`. Incomplete disk writes are retained as `.incomplete` for inspection.
 
+**Recovery after damage.** A bad journal row no longer discards independent,
+qualified work. Conflicting file or episode identities, ambiguous qualification
+and unreadable JSON require manual inspection. The controller pins closed disk
+segments and the damaged journal under that camera’s `buffer/quarantine`
+before replacing the journal. The original journal is also accessible as
+`motion-journal.corrupt-*.json`. These are hard links on the same filesystem.
+Keep a separate backup. The recovery limit per camera is 32 sets, 4,096 files
+per set and 2 GiB of logical payload in total. If that limit, a filesystem
+failure or low space prevents protection, the controller reports an error
+and retries without clearing the journal or pruning its sources. Check free
+space promptly. A journal larger than the 4 MiB inspection limit also stays
+in place for manual review. Preserve the stopped recording tree and matching keys before
+reviewing or moving evidence. Configured quarantine retention applies to
+completed sets. Never place unverified files directly in the archive.
+
+An MP4 or MOV already renamed but still awaiting journal acknowledgement
+is compared with its retained input tracks on replay. A playable prefix or
+different payload is isolated and the recorder retries from available
+segments. Actual camera gaps can remain. A pending index or unresolved
+handoff alone cannot establish missing footage. Normal new assemblies
+do not perform this extra comparison.
+
 A power cut can lose footage in the open segment, footage whose event has yet to be detected and files still waiting to sync. Physical durability depends on the drive and filesystem honouring flushes. Shorter segments reduce the normal handoff interval and increase filesystem work. Keyframes, delayed notifications and slow storage affect the interval. Keep the persistent disk reserve of at least 1 GiB above expected recording and archive needs. The reserve does not apply to tmpfs.
 
 ## Diagnostics and system capacity
@@ -284,7 +306,7 @@ Open **Security → Users** to create an account or change its role. Every accou
 | --- | --- | --- |
 | Administrator | All available rights and system administration | All available rights |
 | User | All available rights except permanent deletion by default. Administrators can restrict each camera or reset the role. | All available rights except permanent deletion |
-| Custom | A new role preselects available rights except permanent deletion for review | No rights until granted |
+| Custom | A new role starts with no access | No rights until granted |
 
 Under **Security → Roles**, select or clear all cameras, a site, a camera or one function across cameras. A dash means only part of a group is selected. Unavailable rights are disabled. Talkback and camera control require live video and sound. Export requires archive access. Anyone allowed to play a recording can save the delivered bytes. The export right controls explicit downloads and assembled exports.
 
@@ -296,6 +318,8 @@ For each local camera, **Hide recording** and **Delete permanently** are indepen
 | Yes | No | Delete with the usual confirmation |
 | No | Yes | Delete with an irreversible deletion warning |
 | Yes | Yes | Choose a method and confirm the result |
+
+Start with **Live only** or **Live and archive** for each selected camera. A preset replaces all editable rights for that camera, including any permission to delete. **No access** clears them. Use the matrix below to add individual rights or edit several cameras. The preview follows those changes. A sharing site can withhold a camera or action. Unavailable grants remain stored and may apply again when sharing resumes. Inactive accounts do not receive access until reactivated.
 
 Check **Affected accounts**, enter your administrator password and save. Changing an account's role signs it out. Changing a role's rights invalidates existing media grants and can interrupt active streams. Refresh an open tab to see newly available cameras. Reassign every account before deleting a custom role. The two built-in roles cannot be renamed or deleted. Keep at least one active local administrator.
 
@@ -329,7 +353,9 @@ New recorder segments use fragmented MP4 by default or fragmented MOV with origi
 
 ## Recording audio
 
-In camera setup and **Connection**, **Recording quality** selects the stream for buffering and future recordings. Existing clips keep their original quality. Home Assistant uses the recording feed. The separate HD/SD selector belongs to the Akealens WebRTC player. Emergency HLS uses the other profile. When you change the stream on an active camera, confirm the pause for automatic verification. Recording resumes on success. If the check fails, review the connection settings and repeat the connection test. Recording stays paused until the test succeeds.
+In camera setup and **Cameras → Recording**, **Recording quality** selects the stream for buffering and future recordings. Existing clips keep their original quality. Home Assistant uses the recording feed. The separate HD/SD selector belongs to the Akealens WebRTC player. Emergency HLS uses the other profile. When you change the stream on an active camera, confirm the pause for automatic verification. Recording resumes on success. If the check fails, review the connection settings and repeat the connection test. Recording stays paused until the test succeeds.
+
+Save quality, format, mode and event timing together under **Recording**. The server validates them before committing the change. Review a disruptive change once, even if you change both quality and format. The previous event keeps its timing until the event boundary. Unchanged effective settings do not restart a recorder. Select **System default** on each value you want to inherit. An explicit zero or a value equal to today’s default stays independent. **Use default mode and timing** leaves quality and format alone. Hiding timing by selecting 24/7 keeps the previously saved timing.
 
 As an administrator, open **Settings → Advanced → Recording format**. The default is **Compatible** (MP4 with AAC). Choose **Prefer original audio** to prefer direct copy where supported. The optional deployment default is `NATIVE_AUDIO=0`. Review the change before applying it. Recorders whose effective preference changes drain and restart, which can briefly interrupt coverage. Check the first finalized recording after a change.
 
@@ -348,7 +374,7 @@ Compare [Pi audio measurements](measurements/native-audio.md) before changing re
 Available from Beta 12. Under **Settings → Recording → Recording policy**, select **Continuous recording (24/7)** to record every enabled camera. Open the question mark beside the policy to see the estimated daily size and, when available, approximate local storage time. The deployment default is configurable with `MOTION_EVENTS=Continuous`. The factory setting remains **All motion**.
 
 - The preview uses indexed local clips from the last seven days, up to 24 entries per camera with at least 60 seconds of usable samples. Otherwise it assumes 3 Mbit/s. Day and night rates may differ. The estimate uses current free space after reserve, capped by the shared archive limit and age policy. It excludes motion-only cameras, existing quota consumption, temporary writes and export space. Work and archive space can refer to the same disk. Network retention is unknown. The preview never triggers cleanup.
-- A global 24/7 policy hides per-camera recording controls. Returning to a global motion policy restores the individual settings. To mix policies, use a motion policy globally and choose 24/7 under **Cameras → select a camera → Recording** for each continuous camera.
+- A global 24/7 policy temporarily takes precedence over event mode and timing. The retained rule is shown. Quality and format remain editable. Returning to a global motion policy restores the individual settings. To mix policies, use a motion policy globally and choose 24/7 under **Cameras → select a camera → Recording** for each continuous camera.
 - Pre-roll and post-roll are inactive during 24/7 recording. In motion modes each duration follows **System default** independently until you clear its checkbox. Changes apply between motion episodes, after any post-roll.
 - The recorder saves the same stream without waiting for ONVIF notifications. The clip duration and closed video segment boundaries determine file rotation. The default target is two minutes. Finalized files use normal retention and SMB rules. Check available storage before enabling this mode. A 3 Mbit/s stream produces about 32.4 GB of video per day, plus audio, temporary working space and container overhead.
 - The timeline shows continuous footage in blue, motion in orange and people in red. A person takes visual priority when detections overlap. Markers appear after the file is archived and indexed. They are stored in the existing timeline sidecar and follow the recording through retention.
