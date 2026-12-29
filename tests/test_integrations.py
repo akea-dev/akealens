@@ -100,6 +100,75 @@ class IntegrationSettings(unittest.TestCase):
             self.assertIsNone(proof.at)
             self.assertFalse(checks.summary()["failure"])
 
+    def test_turn_preference_and_effective_availability(self):
+        from akealens.app import create_app
+        from akealens.runtime_settings import RuntimeSettings
+        from akealens.i18n import CATALOGS
+        from test_turn import CFG
+        from playwright.sync_api import expect
+
+        fx = self.fx
+        settings = fx.state["settings"]
+        settings.save(dict(turn_enabled=True, go2rtc_enabled=False))
+        fx.db.save_preferences(fx.admin_id, language="de")
+        effective = "/settings?tab=effective"
+
+        def restart():
+            current = RuntimeSettings(settings.base, {})
+            fresh = create_app(current, fx.db)
+            # Swap the application behind one origin with the original login.
+            fx.app.wsgi_app = fresh.wsgi_app
+            state = fresh.extensions["akealens"]
+            with state["turn_checks"].settings_change():
+                state["turn"] = CFG
+            return current, state
+
+        current, state = restart()
+        page, origin = fx.camera_browser()
+        requests = []
+        page.on("request", lambda req: requests.append(req.url) if req.method != "GET" else None)
+
+        def compare(status, pending=False):
+            before = dict(current.overrides)
+            for path in (ENTRY, effective):
+                page.goto(origin + path)
+                section = page.locator(".integration-card").last if path == ENTRY else page.locator(".settings-list")
+                expect(section).to_contain_text(CATALOGS["de"][status], timeout=1500)
+                if pending:
+                    expect(section).to_contain_text(CATALOGS["de"]["turn_restart_needed"])
+                if path == effective and current.turn_enabled:
+                    expect(section).to_contain_text(CATALOGS["de"]["turn_preference_on"])
+                if status != "integration_relay":
+                    self.assertNotIn(CATALOGS["de"]["integration_relay"], section.inner_text())
+            self.assertEqual(current.overrides, before)
+            self.assertFalse(requests)
+
+        with patch("akealens.gateway.api") as api, patch("akealens.turn_checks.setup_rows") as probe:
+            compare("integration_webrtc_off")
+            with state["turn_checks"].settings_change():
+                current.reset(["go2rtc_enabled"])
+            self.assertNotIn("go2rtc_enabled", current.overrides)
+            compare("integration_webrtc_off", pending=True)
+            self.assertIn(CATALOGS["de"]["setting_go2rtc_enabled"], page.locator(".settings-list").inner_text())
+            current, state = restart()
+            page.set_viewport_size({"width": 360, "height": 800})
+            compare("integration_unobserved")
+            import time
+            state["turn_checks"].relay.at = time.time()
+            compare("integration_relay")
+            with state["turn_checks"].settings_change():
+                current.save(dict(go2rtc_enabled=False))
+            compare("integration_webrtc_off", pending=True)
+            with state["turn_checks"].settings_change():
+                current.save(dict(turn_enabled=False))
+            compare("Deaktiviert")
+            state["turn"] = None
+            with state["turn_checks"].settings_change():
+                current.save(dict(turn_enabled=True, go2rtc_enabled=True))
+            compare("turn_status_missing")
+            api.assert_not_called()
+            probe.assert_not_called()
+
     def test_integration_tabs_and_history(self):
         from playwright.sync_api import expect
 

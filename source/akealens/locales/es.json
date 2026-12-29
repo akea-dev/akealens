@@ -908,6 +908,8 @@
   "integration_unobserved": "Aún no se ha observado tráfico por relé",
   "integration_older": "Hace más de 5 minutos",
   "integration_failed": "Comprobación fallida",
+  "turn_preference_on": "Guardado como activado",
+  "turn_restart_needed": "El cambio de WebRTC requiere reiniciar",
   "integration_webrtc_off": "WebRTC desactivado",
   "integration_sample": "Tras establecer el vídeo remoto, el servidor comprueba por muestreo el relé seleccionado y los bytes de medios enviados. Esto no confirma la reproducción. El registro se borra al reiniciar o cambiar la configuración de TURN.",
   "turn_status_missing": "Sin configurar",

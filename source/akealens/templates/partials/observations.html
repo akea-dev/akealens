@@ -8,6 +8,6 @@
 {%- endmacro %}
 
 {% macro turn_status(relay) -%}
-  <p>{{ t(relay.status) }}{% if relay.contact %} · {{ when(relay.contact) }}{% endif %}</p>
+  <p>{{ t(relay.status) }}{% if relay.pending %} · {{ t('turn_restart_needed') }}{% endif %}{% if relay.contact %} · {{ when(relay.contact) }}{% endif %}</p>
   {% if relay.failure %}<p class="alert alert-warning">{{ t('integration_failed') }} · {{ when(relay.failure) }}</p>{% endif %}
 {%- endmacro %}

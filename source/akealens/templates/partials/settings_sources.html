@@ -1,3 +1,4 @@
+{% from 'partials/observations.html' import turn_status with context %}
 {% macro show(key,value) -%}
   {%- if key == 'native_audio' -%}{{ t('audio_native' if value else 'audio_compatible') }}
   {%- elif key == 'motion_events' -%}{{ t('recording_policy_continuous' if value=='Continuous' else 'recording_policy_people_only' if value=='IsPeople' else 'recording_policy_all_motion') }}
@@ -9,16 +10,20 @@
   <input type="checkbox" id="show-setting-sources">
   <label for="show-setting-sources">{{ t('settings_show_sources') }}</label>
   <ul class="settings-list">
-  {% for field in all_fields if field.kind != 'ip' and origins[field.key] != 'settings_factory' %}
+  {% for field in all_fields if field.kind != 'ip' and (
+      origins[field.key] != 'settings_factory' or
+      (field.key in startup and startup[field.key] != values[field.key])) %}
     {% set key=field.key %}
     {% set inactive = (key in ('motion_pre_seconds','motion_post_seconds') and values.motion_events=='Continuous')
        or (key=='ram_buffer_mib' and not values.ram_buffer_enabled)
        or (key in ('max_export_hours','daily_export_retention_minutes') and not values.daily_export_enabled)
-       or (key in ('turn_ttl_seconds','turn_tls_enabled') and not values.turn_enabled) %}
+       or (key in ('turn_ttl_seconds','turn_tls_enabled') and
+           (not values.turn_enabled or relay.status in ('integration_webrtc_off','turn_status_missing'))) %}
     <li>
       <a href="{{ url_for('setup_checks',tab='tools',_anchor=key) if field.group=='tools' else url_for('storage_page', tab='settings', _anchor=key) if field.group=='storage' else url_for('settings_page',tab=field.group,_anchor=field.category) }}">{{ t('setting_' ~ key) }}</a>
-      <strong>{{ show(key, values[key]) }}</strong>
+      <strong>{{ t('turn_preference_on') if key=='turn_enabled' and values[key] else show(key, values[key]) }}</strong>
       <small class="settings-origin">{{ t('settings_environment' if origins[key]=='ENV' else origins[key]) }}</small>
+      {% if key=='turn_enabled' and values[key] %}{{ turn_status(relay) }}{% endif %}
       {% if inactive %} · {{ t('settings_dormant') }}{% endif %}
       {% if key in startup and startup[key]!=values[key] %} · {{ t('settings_restart_pending') }} · {{ t('settings_current') }} {{ show(key,startup[key]) }}{% endif %}
     </li>

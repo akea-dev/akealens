@@ -908,6 +908,8 @@
   "integration_unobserved": "No relay traffic observed yet",
   "integration_older": "Over 5 minutes ago",
   "integration_failed": "Check failed",
+  "turn_preference_on": "Saved as enabled",
+  "turn_restart_needed": "Restart required for the WebRTC change",
   "integration_webrtc_off": "WebRTC disabled",
   "integration_sample": "After remote video setup, the server samples the selected relay and sent media bytes. This does not confirm playback. Observations clear on restart or TURN configuration changes.",
   "turn_status_missing": "Not configured",

@@ -63,7 +63,8 @@ class TurnChecks:
         if not settings.turn_enabled:
             return dict(status='Deaktiviert')
         if not settings.go2rtc_enabled or not settings.startup['go2rtc_enabled']:
-            return dict(status='integration_webrtc_off')
+            return dict(status='integration_webrtc_off',
+                        pending=settings.go2rtc_enabled != settings.startup['go2rtc_enabled'])
         with self.lock:
             record = self.db.read_turn_checks()
             if record.get('fingerprint') != self.fingerprint():
