@@ -57,7 +57,7 @@ Paths are relative to the repository root. Start with the named boundary, then f
 | --- | --- | --- |
 | Configuration and migrations | [Settings](../source/akealens/runtime_settings.py) · [SQLite](../source/akealens/db.py) · [Installation keys](../source/akealens/startup.py) | [Factory defaults](../tests/test_factory_defaults.py) · [Schema](../tests/test_schema.py) |
 | Web interface | [Templates](../source/akealens/templates) · [Browser code](../source/akealens/static) · [Translations](../source/akealens/locales) | [UI matrix](../tests/ui_matrix.py) · [Languages](../tests/test_i18n.py) |
-| Camera setup | [Camera routes](../source/akealens/cameras.py) · [Creation](../source/akealens/camera_actions.py) · [Recording options](../source/akealens/camera_recording.py) · [Credential profiles](../source/akealens/credential_profiles.py) | [Profiles](../tests/test_camera_profiles.py) · [Policy](../tests/test_camera_recording.py) |
+| Camera setup | [Camera routes](../source/akealens/cameras.py) · [Creation](../source/akealens/camera_actions.py) · [Connection edits](../source/akealens/camera_connection.py) · [Recording options](../source/akealens/camera_recording.py) · [Credential profiles](../source/akealens/credential_profiles.py) | [Connection](../tests/test_camera_connection.py) · [Profiles](../tests/test_camera_profiles.py) · [Policy](../tests/test_camera_recording.py) |
 | Event recording | [Controller](../source/akealens_motion.py) · [Recorder modules](../source/recorder) | [Transitions](../tests/test_recorder_transitions.py) · [Lifecycle](../tests/test_recording_lifecycle.py) |
 | Playback and export | [Media](../source/akealens/media.py) · [File View](../source/akealens/file_view.py) · [Exports](../source/akealens/daily_export.py) | [File View](../tests/test_file_view.py) · [Downloads](../tests/test_media_downloads.py) |
 | Live paths | [Source selection](../source/akealens/live_source.py) · [Gateway](../source/akealens/gateway.py) · [HLS](../source/akealens/live.py) | [Gateway](../tests/test_gateway.py) · [Live recovery](../tests/test_live_monitor.py) |
@@ -70,14 +70,19 @@ Paths are relative to the repository root. Start with the named boundary, then f
 
 ### Changing the camera editor
 
-The local routes and the managed site call `camera_actions.create` and
-`camera_recording.save` on the recording site. Creation returns the inserted ID.
-Recording returns either a signed preview or a saved result with an optional
-connection check. Keep [preview wording](../source/akealens/camera_review.py)
-and navigation outside the write. The managed endpoint selects the fields for
-the reply and receipt explicitly.
+The local routes and the managed endpoint call the same actions on the
+recording site. `camera_actions.create` returns the inserted ID.
+`camera_connection.save` and `camera_recording.save` return a signed preview
+or a saved result with the outcome of any connection check. The connection
+action binds confirmation to the submitted fields, camera and credential
+profiles. It rechecks access and the revision before writing, releases shared
+locks before probing, then checks authority again before saving the result.
 
-Run `PYTHONPATH=source:tests python -m unittest test_camera_profiles test_managed_cameras`
+Keep [preview wording](../source/akealens/camera_review.py) and navigation
+outside the actions. The managed endpoint translates warnings using the
+editor's language and selects the fields for the reply and receipt explicitly.
+
+Run `PYTHONPATH=source:tests python -m unittest test_camera_connection test_camera_profiles test_managed_cameras`
 to exercise the actions directly and through Flask, paired sites and Chromium.
 The paired fixture uses the same camera number on both sites. Set each site's
 `state['probe']` to a synthetic probe before changing an active stream.

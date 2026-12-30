@@ -1,15 +1,33 @@
-"""Present a signed recording preview in the editor's language."""
+"""Present signed camera previews in the editor's language."""
 from .camera_recording import POLICIES
 from .i18n import CATALOGS, t
 
 
-def warning(preview, language=None):
+def _labels(language):
     # A managed editor can request its own locale. Preserve the original
     # review/warning response for controllers that predate this hint.
     catalog = CATALOGS.get(language) if isinstance(language, str) else None
 
-    def label(key):
-        return catalog.get(key, CATALOGS['en'].get(key, key)) if catalog else t(key)
+    if not catalog:
+        return t
+
+    def label(key, **values):
+        text = catalog.get(key, CATALOGS['en'].get(key, key))
+        return text.format(**values) if values else text
+
+    return label
+
+
+def connection_warning(preview, language=None):
+    label = _labels(language)
+    warnings = [label('impact_camera')] if preview.disruptive else []
+    if preview.detach_profile is not None:
+        warnings.append(label('camera_detach', name=preview.name, profile=preview.detach_profile))
+    return '\n'.join(warnings)
+
+
+def warning(preview, language=None):
+    label = _labels(language)
 
     def describe(key, value, default):
         actual = default if value is None else value

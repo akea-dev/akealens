@@ -2,9 +2,6 @@
 from .runtime_settings import BY_KEY, FACTORY, env_default
 from types import MappingProxyType
 import dataclasses
-import hmac
-import json
-from itsdangerous import BadSignature, TimestampSigner
 import logging
 import re
 import shutil
@@ -18,9 +15,8 @@ from dataclasses import dataclass
 
 from camera_context import CameraContext
 
-from . import camera_actions, camera_review, credential_ui, camera_recording as recording_edit
+from . import camera_actions, camera_connection, camera_review, credential_ui, camera_recording as recording_edit
 from .camera_recording import RECORDING_KEYS
-from .credential_profiles import same_account, same_secret
 from .crypto import VaultError
 from .security import UnsafeHost, checked_host
 
@@ -285,12 +281,6 @@ def register(app):
     def connection_version(camera=None):
         return camera_actions.connection_version(app.secret_key, db, camera)
 
-    def check_version(camera):
-        try:
-            camera_actions.check_version(app.secret_key, db, request.form, camera)
-        except camera_actions.StaleEdit:
-            abort(409)
-
     def form_error(err):
         if isinstance(err, UnsafeHost):
             return t("address_not_allowed", detail=host_detail(str(err)))
@@ -344,79 +334,29 @@ def register(app):
     @app.post("/cameras/<int:camera_id>")
     @app.admin_required
     def camera_update(camera_id):
-        camera = owned(camera_id)
-        check_version(camera)
+        ajax = request.headers.get('X-Review') == 'camera'
         try:
-            data = camera_actions.connection_data(state, request.form, camera)
+            result = camera_connection.save(state, app.secret_key, camera_id, request.form,
+                                            lambda: app.current_user(refresh=True))
+        except camera_actions.AccessDenied:
+            abort(403)
+        except camera_actions.StaleEdit:
+            abort(409)
+        except camera_connection.CameraNotFound:
+            abort(404)
         except ValueError as err:
-            if getattr(g, 'managed_check', None):
-                from .managed_edge import form_error_key
-                return dict(form_error=form_error_key(err)), 400
-            return render_template("camera_view.html", camera=camera, result=None, error=form_error(err),
+            return render_template("camera_view.html", camera=owned(camera_id), result=None, error=form_error(err),
                                    configured=bool(db.talk_secret(camera_id))), 400
-        access_changed = data['host'] != camera['host'] or not same_account(vault, data, camera)
-        connection_changed = access_changed or data['stream'] != camera['stream']
-        old_tapo = db.talk_secret(camera_id)
-        talk_changed = not same_secret(vault, old_tapo, data['tapo_secret'])
-        detach = data['tapo_mode'] == 'individual' and (camera['inherit_tapo'] or camera['tapo_profile'])
-        disruptive = connection_changed and camera['enabled']
-        if disruptive or detach:
-            # Bind both assignments and their effective profile versions to
-            # this preview. Never send a saved credential to the browser.
-            signer = TimestampSigner(app.secret_key, salt='connection-change')
-            form = {k: v for k, v in request.form.items() if k not in ('csrf_token', 'review')}
-            try:
-                tokens = [db.profile(kind, data[f'{kind}_mode'] == 'default', data[f'{kind}_profile'])
-                          for kind in ('local', 'tapo')]
-                if detach:
-                    tokens.append(db.profile('tapo', camera['inherit_tapo'], camera['tapo_profile']))
-            except ValueError:
-                abort(409)
-            plan = json.dumps([camera_id, camera['host'], camera['stream'], camera['username_enc'],
-                               camera['password_enc'], old_tapo, form, tokens], sort_keys=True).encode()
-            digest = signer.get_signature(plan)
-            try:
-                approved = hmac.compare_digest(signer.unsign(request.form.get('review',''), max_age=300), digest)
-            except BadSignature:
-                approved = False
-            if not approved:
-                if request.headers.get('X-Review') == 'camera':
-                    warnings = [t('impact_camera')] if disruptive else []
-                    if detach:
-                        warnings.append(t('camera_detach', name=camera['name'], profile=tokens[-1]['name']))
-                    return dict(review=signer.sign(digest).decode(), warning='\n'.join(warnings))
-                return render_template("camera_view.html", camera=camera, result=None, error='impact_camera',
-                                       configured=bool(old_tapo)), 409
-        with state['camera_access_lock']:
-            if (app.current_user(refresh=True) or {}).get('role') != 'admin':
-                abort(403)
-            fresh = owned(camera_id)
-            check_version(fresh)
-            fields = ('name', 'host', 'stream', 'username_enc', 'password_enc', 'enabled',
-                      'manually_disabled', 'inherit_local', 'inherit_tapo', 'local_profile', 'tapo_profile')
-            if (any(camera[k] != fresh[k] for k in fields) or db.camera_deletion(camera_id)
-                    or old_tapo != db.talk_secret(camera_id)):
-                abort(409)
-            for kind in ('local', 'tapo'):
-                try:
-                    p = db.profile(kind, data[f'{kind}_mode'] == 'default', data[f'{kind}_profile'])
-                except ValueError:
-                    abort(409)
-                if p and (p['password_enc'] != data['password_enc' if kind == 'local' else 'tapo_secret']
-                          or kind == 'local' and p['username_enc'] != data['username_enc']):
-                    abort(409)
-            if (connection_changed or talk_changed or data['name'] != camera['name']
-                    or any(camera[f'{kind}_profile'] != data[f'{kind}_profile']
-                           or bool(camera[f'inherit_{kind}']) != (data[f'{kind}_mode'] == 'default')
-                           for kind in ('local', 'tapo'))):
-                db.save_connection(camera_id, data, connection_changed)
-            if access_changed or talk_changed:
-                credential_ui.revoke(state, [camera_id])
-        if not connection_changed or credential_ui.reconnect(state, [camera_id], invalidate=access_changed):
-            flash("camera_settings_saved", "info")
-        elif getattr(g, 'managed_check', None):
-            return dict(saved=True, probe_ok=False)
-        if request.headers.get('X-Review') == 'camera':
+        if isinstance(result, camera_connection.Review):
+            if ajax:
+                return dict(review=result.token, warning=camera_review.connection_warning(result))
+            return render_template("camera_view.html", camera=owned(camera_id), result=None, error='impact_camera',
+                                   configured=bool(db.talk_secret(camera_id))), 409
+        if result.probe_ok is False:
+            target = url_for('camera_view', camera_id=camera_id, _anchor='overview')
+            return dict(saved=True, target=target) if ajax else redirect(target)
+        flash("camera_settings_saved", "info")
+        if ajax:
             return dict(saved=True)
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='connection'))
 

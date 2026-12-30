@@ -56,6 +56,12 @@
     });
     window.addEventListener('hashchange', show);
     show();
+    // Wrapped tabs and long site names can push the pause notice below
+    // the fold. Scroll only as far as needed to show it beside the retry.
+    if (location.hash === '#overview') {
+      const notice = page.querySelector('[data-camera-paused]');
+      if (notice) window.addEventListener('pageshow', () => notice.scrollIntoView({block: 'nearest'}), {once: true});
+    }
   }
 
   for (const select of page.querySelectorAll('[data-credential-target], [data-profile-edit] select[name=source]')) {
@@ -226,7 +232,13 @@
       window.removeEventListener('beforeunload', guard);
       // A hash-only change does not fetch the saved values or retry notice.
       const target = new URL(result.target || endpoint + '#connection', location.href);
+      // Even a rename can leave a previous connection failure unresolved.
+      if (form.matches('[data-connection-review]') && page.querySelector('[data-camera-paused]')) {
+        target.hash = 'overview';
+      }
       if (location.pathname === target.pathname) {
+        // Restoring the submit button's scroll position can hide the retry action.
+        if (target.hash === '#overview') history.scrollRestoration = 'manual';
         history.replaceState(null, '', target);
         location.reload();
       } else location.assign(target);

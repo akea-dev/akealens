@@ -63,7 +63,7 @@ def register(app, fed):
 
         payload = dict(op=operation, admin=True, actor=uid, binding=binding,
                        until=time.time()+120, purge=guard(), **values)
-        if operation == 'recording':
+        if operation in ('recording', 'connection'):
             payload['language'] = language()
         result = fed.post(peer, cid, 'manage', payload, before_send=before_send)
         guard()
@@ -127,12 +127,13 @@ def register(app, fed):
     def managed_camera(site, camera_id):
         return render_template('camera_view.html', **context(manager(site), camera_id))
 
-    def recording_target(peer, cid, result):
-        # Older sites only acknowledge the save. The overview renders the
-        # current pause notice and retry button, even after a lost response.
-        if result.get('probe_ok') is True or result.get('probe_skipped') is True:
+    def editor_target(peer, cid, operation, result):
+        # Older sites reported failed connection checks explicitly but
+        # acknowledged recording saves without a check outcome.
+        if (result.get('probe_ok') is True or result.get('probe_skipped') is True
+                or operation == 'connection' and 'probe_ok' not in result):
             flash('camera_settings_saved', 'info')
-            anchor = 'recording'
+            anchor = operation
         else:
             anchor = 'overview'
         return url_for('managed_camera', site=peer['site'], camera_id=cid, _anchor=anchor)
@@ -159,9 +160,9 @@ def register(app, fed):
                 flash('camera_info_saved' if verified else 'camera_info_unverified',
                       'success' if verified else 'warning')
                 return redirect(url_for('managed_camera', site=site, camera_id=cid, _anchor='features'), 303)
-            if result['operation'] == 'recording' and result['state'] == 'completed':
+            if result['operation'] in ('recording', 'connection') and result['state'] == 'completed':
                 fed.refresh(peer)
-                return redirect(recording_target(peer, cid, result), 303)
+                return redirect(editor_target(peer, cid, result['operation'], result), 303)
             ok = result['state'] == 'completed' and result.get('probe_ok',True)
             flash('files_done' if ok else 'files_failed', 'success' if ok else 'warning')
             fed.refresh(peer)
@@ -220,7 +221,7 @@ def register(app, fed):
             if device_edit and result.get('state') == 'unverified':
                 return dict(error=t('camera_info_unverified'), verified=False), 409
             # A recorded rejection is final. Only unresolved writes need a later status check.
-            rejected = (operation in ('create', 'recording') and result.get('operation') == operation
+            rejected = (operation in ('create', 'recording', 'connection') and result.get('operation') == operation
                         and result.get('state') == 'rejected' and result.get('http') in (400, 403, 404, 409))
             if not rejected and (result.get('state') != 'completed' or operation == 'device'):
                 pending_edit = device_edit and result.get('state') in (None, 'uncertain', 'unknown')
@@ -264,20 +265,17 @@ def register(app, fed):
             return result
         if operation == 'delete':
             return redirect(url_for('cameras_index'), 303)
-        if operation == 'recording':
-            target = recording_target(peer, cid, result)
+        if operation in ('recording', 'connection'):
+            target = editor_target(peer, cid, operation, result)
             if review == 'camera':
                 return dict(saved=True, target=target)
             return redirect(target, 303)
         if operation == 'test':
             flash('Connection OK. Recording is enabled.' if result.get('probe_ok')
                   else 'The connection test failed.', 'success' if result.get('probe_ok') else 'warning')
-        elif operation == 'connection' and result.get('probe_ok') is False:
-            flash('camera_recheck', 'warning')
         elif operation not in ('check','device'):
             flash('camera_settings_saved', 'info')
-        anchor = {'connection':'connection','device':'camera-controls',
-                  'check':'features','orientation':'features'}.get(operation, 'overview')
+        anchor = {'device':'camera-controls','check':'features','orientation':'features'}.get(operation, 'overview')
         target = url_for('managed_camera', site=site, camera_id=cid, _anchor=anchor)
         if review == 'camera':
             return dict(saved=True, target=target)

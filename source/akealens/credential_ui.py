@@ -119,15 +119,18 @@ def check_connection(state, camera, *, activate=True, reactivate=False, before_s
             and db.needs_ptz_setup(camera['id'])):
         from .ptz_position import setup_home
         ptz_setup = setup_home(ctx, result.ptz_services)
-    if before_save:
-        before_save()
-    elif has_request_context() and getattr(g, 'managed_check', None) and not g.managed_check():
-        abort(403)
-    saved = db.save_camera_check(camera, None, 'stream', result.ok,
-                                 {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
-                                  'rtsp_diagnostic': result.rtsp_diagnostic, 'video': getattr(result, 'video', '')},
-                                 activation_error=(result.detail or '') if activate else None,
-                                 reactivate=reactivate, ptz_setup=ptz_setup)
+    # Grant changes use the same lock. Keep the final check and activation
+    # together, after all camera I/O has finished.
+    with db._lock:
+        if before_save:
+            before_save()
+        elif has_request_context() and getattr(g, 'managed_check', None) and not g.managed_check():
+            abort(403)
+        saved = db.save_camera_check(camera, None, 'stream', result.ok,
+                                     {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
+                                      'rtsp_diagnostic': result.rtsp_diagnostic, 'video': getattr(result, 'video', '')},
+                                     activation_error=(result.detail or '') if activate else None,
+                                     reactivate=reactivate, ptz_setup=ptz_setup)
     if saved and result.ok and activate and supervisor and not camera['enabled']:
         supervisor.wake.set()
     return result, saved
