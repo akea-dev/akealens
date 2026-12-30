@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 
-from .ptz import DIRECTIONS, oriented_direction
+from .ptz import DIRECTIONS, Released, oriented_direction
 from .ptz_position import Positioning, Unconfirmed, point, close
 
 log = logging.getLogger('akealens.ptz')
@@ -277,11 +277,21 @@ class Controls:
             elif action in ('fixed', 'save', 'remove'):
                 self.edit(cam, cfg, ch, data, action, allowed, valid)
             else:
-                if time.monotonic() - ch.last_move < .45:
-                    raise Busy
+                settle = .45 - (time.monotonic() - ch.last_move)
+                if settle > 0:
+                    if action == 'move' or not manual:
+                        raise Busy
+                    # Return/recall may follow a completed short step directly.
+                    # Preserve the camera's quiet interval and recheck access.
+                    time.sleep(settle)
+                    if not valid():
+                        raise Denied
                 previous = ch.last_move
                 try:
                     self.adjust(cam, cfg, ch, data, action, manual, cancel, valid, allowed)
+                except Released:
+                    ch.last_move = previous
+                    return dict(self.view(cfg, ch, allowed), released=True)
                 finally:
                     if ch.last_move != previous:
                         ch.next_stop = ch.deadline = 0
@@ -403,13 +413,16 @@ class Controls:
             if data.get('direction') not in DIRECTIONS:
                 raise ValueError
             if cancel.is_set():
+                if data.get('hold') == '1':
+                    raise Released
                 raise InterruptedError
             direction = oriented_direction(data['direction'], cam.get('ptz_inverted'))
             before = None
             if update:
                 if self.tracking(cid):
                     raise Unconfirmed
-                before = Positioning(ctx).stable()
+                device = Positioning(ctx)
+                before = device.stable()
             ch.feedback = None
             ch.last_move = time.monotonic()
             self.move(ctx, direction, fine=data.get('fine') == '1', hold=data.get('hold') == '1',
@@ -418,7 +431,7 @@ class Controls:
             ch.status = 'ptz_sent'
             if update:
                 time.sleep(.4)
-                position = Positioning(ctx).stable()
+                position = device.stable()
                 if close(before, position) or self.tracking(cid):
                     raise Unconfirmed
                 if not valid() or not allowed('ptz_home'):

@@ -115,7 +115,8 @@
     const video = el('video'), pad = el('ptz-pad'), toggle = el('ptz-toggle'), lens = el('lens');
     const zoom = el('magnify'), state = el('ptz-state'), camera = el('camera');
     const live = () => root.dataset.mode === 'live';
-    const can = key => live() && allowed(key) && camera.selectedOptions[0]?.dataset.enabled !== '0';
+    const can = key => live() && allowed(key) && camera.selectedOptions[0]?.dataset.enabled !== '0'
+      && camera.selectedOptions[0]?.dataset.fixed !== '1';
     const endpoint = () => camera.selectedOptions[0]?.dataset.ptz;
     let epoch = 0, active, model = {}, countdown, origin = [50,50], pan;
     const request = async (body, run = epoch) => {
@@ -177,7 +178,7 @@
         const result = await request(body,run);
         state.textContent = '';
         render(result);
-        if (body.action === 'move' && !result.status) state.textContent = t('Bewegung gesendet.');
+        if (body.action === 'move' && !result.released && !result.status) state.textContent = t('Bewegung gesendet.');
         return true;
       } catch (err) {
         if (run === epoch) state.textContent = err.status === 429 ? t('Kamera wird bereits gesteuert.') :
@@ -202,13 +203,14 @@
       const job = active = {direction,url:endpoint(),run:epoch};
       job.timer = setTimeout(async function repeat() {
         if (active !== job || job.run !== epoch || document.hidden || pad.hidden) return;
+        const started = performance.now();
         job.holding = true; job.token = token();
         centerButton();
         const ok = await command({action:'move',direction,token:job.token,hold:'1',
           temporary:Number(el('temporary').checked),fine:Number(el('fine').checked)});
         if (active !== job) return;
         if (!ok) { release(true); return; }
-        job.timer = setTimeout(repeat,150);
+        job.timer = setTimeout(repeat,Math.max(150, 510 - (performance.now()-started)));
       },300);
     }
     function end() {

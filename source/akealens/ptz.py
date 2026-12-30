@@ -15,6 +15,10 @@ SCHEMA = 'http://www.onvif.org/ver10/schema'
 DIRECTIONS = {'left': (0.5, 0), 'right': (-0.5, 0), 'up': (0, 0.5), 'down': (0, -0.5)}
 
 
+class Released(InterruptedError):
+    """The operator released a hold before any move reached the camera."""
+
+
 def oriented_direction(direction, inverted=False):
     if direction not in DIRECTIONS:
         raise ValueError('Invalid PTZ direction')
@@ -58,8 +62,10 @@ def move_camera(ctx, direction, call=soap, sleep=time.sleep, *, fine=False, hold
     service, token, relative = discover(ctx, call)
     profile = f'<ProfileToken>{token}</ProfileToken>'
     ns = f'xmlns="{PTZ}" xmlns:tt="{SCHEMA}"'
-    if not allowed() or cancelled and cancelled.is_set():
+    if not allowed():
         raise InterruptedError
+    if cancelled and cancelled.is_set():
+        raise Released
     scale = .05 if fine else .24
     if not hold and relative.endswith('/TranslationGenericSpace'):
         body = (f'<RelativeMove {ns}>{profile}<Translation>'

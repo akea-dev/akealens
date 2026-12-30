@@ -510,6 +510,20 @@ with sync_playwright() as p:
   page.evaluate("document.querySelector('#nvr-camera').selectedOptions[0].dataset.grants=window.oldGrants")
   page.locator('#nvr-ptz-close').click()
  assert page.locator('#nvr-video').evaluate("e=>!e.style.transform")
+ page.evaluate("""() => {
+   document.querySelector('#nvr-camera').selectedOptions[0].dataset.fixed='1';
+   document.querySelector('#timeline-app').dispatchEvent(new Event('ptz-rights'));
+ }""")
+ assert not page.locator('#nvr-ptz-toggle').is_visible()
+ page.locator('#nvr-lens').click()
+ assert not edges.is_visible() and not page.locator('.ptz-directions').is_visible()
+ page.locator('#nvr-magnify').press('ArrowRight')
+ assert page.locator('#nvr-video').evaluate("e=>e.style.transform==='scale(1.25)'")
+ page.locator('#nvr-lens').click()
+ page.evaluate("""() => {
+   delete document.querySelector('#nvr-camera').selectedOptions[0].dataset.fixed;
+   document.querySelector('#timeline-app').dispatchEvent(new Event('ptz-rights'));
+ }""")
  assert before_ptz==page.evaluate('[peers.length,testOffers.length,hlsStarts,document.querySelector("#nvr-video").muted,document.querySelector("#nvr-quality").value]')
  assert page.locator('#nvr-video').evaluate('(e)=>e.controls && !e.muted && e.srcObject.getAudioTracks().length===1')
  assert page.locator('#nvr-live').count()==1

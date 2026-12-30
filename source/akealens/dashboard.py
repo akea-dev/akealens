@@ -1,4 +1,5 @@
 """Local camera dashboard and optional file view."""
+import json
 import logging
 import re
 import time
@@ -74,12 +75,20 @@ def list_files(storage, camera_id, prefix=PLAYLIST_PREFIX, label="", limit=10, s
 
 
 def camera_cards(db, supervisor, user_id, now=None):
+    from .camera_info import CHECK_MAX_AGE
     cards = []
+    # A single read of explicit ONVIF results, without probing any camera.
+    checked = {row["camera_id"]: row for row in db._all(
+        "SELECT camera_id,fingerprint,result FROM camera_checks WHERE kind='ptz' AND ok=1 AND tested_at>=?",
+        (time.time() - CHECK_MAX_AGE,))}
     for camera in db.cameras_for_user(user_id):
+        profile = checked.get(camera["id"])
+        fixed = bool(profile and profile["fingerprint"] == db.check_fingerprint(camera, None, "ptz")
+                     and json.loads(profile["result"]).get("supported") is False)
         live = supervisor.status(camera["id"]) if supervisor else {"running": False, "pending_clips": 0}
         cards.append({
             "id": camera["id"], "name": camera["name"], "grants": camera["grants"], "enabled": bool(camera["enabled"]),
-            "manually_disabled": bool(camera.get("manually_disabled")),
+            "manually_disabled": bool(camera.get("manually_disabled")), "fixed": fixed,
             "offline": bool(camera["enabled"] and getattr(supervisor, "offline", lambda _: False)(camera)),
             "status": camera["status"], "running": live["running"],
             "online": camera["status"] == "online" and live["running"],

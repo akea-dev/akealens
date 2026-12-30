@@ -181,6 +181,21 @@ class PTZControls(unittest.TestCase):
         self.send("remove", preset=key)
         self.assertFalse(self.config()["linked"])
 
+    def test_home_after_step_waits_but_early_release_does_not_arm_a_return(self):
+        from akealens.ptz import Released
+        self.device.stable.return_value = [.2, -.4]
+        self.send("fixed")
+        self.send("configure", mode="fixed", delay="5")
+        self.move.side_effect = Released
+        self.assertTrue(self.send("move", direction="left", hold="1")["released"])
+        self.assertFalse(self.ch.deadline)
+        self.assertFalse(self.ch.history)
+        self.move.side_effect = None
+        self.send("move", direction="left")
+        self.send("move", direction="right", status=429)
+        self.send("home")
+        self.assertEqual(self.device.go.call_args.args[0], [.2, -.4])
+
     def test_short_delay_is_not_extended_by_the_manual_override(self):
         self.device.stable.return_value = [.1, .2]
         self.send("fixed")
@@ -343,7 +358,8 @@ class PTZControls(unittest.TestCase):
 
         self.move.side_effect = hold
         self.send("stop", token="b" * 32)
-        self.send("move", token="b" * 32, direction="left", hold="1", status=409)
+        released = self.send("move", token="b" * 32, direction="left", hold="1")
+        self.assertTrue(released["released"])
         self.move.assert_not_called()
         with ThreadPoolExecutor(max_workers=1) as executor:
             active = executor.submit(self.send, "move", token=token, direction="up", hold="1")
