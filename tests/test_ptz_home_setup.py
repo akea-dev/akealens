@@ -201,6 +201,30 @@ class HomeReturn(unittest.TestCase):
             self.run_once()
         self.assertEqual(f.device.go.call_args.args[0], [.1, .3])
 
+    def test_cancelled_preflight_preserves_due_home_if_operator_never_moves(self):
+        f = self.fx
+        f.send('move', direction='right', client=f.viewer)
+        f.device.stable.side_effect = lambda: f.ch.automatic.set()
+        f.tick(60)
+        f.device.go.assert_not_called()
+        self.assertGreater(f.ch.deadline, f.now)
+        f.device.stable.side_effect = None
+        f.tick(1)
+        f.device.go.assert_called_once()
+
+    def test_tracking_at_dispatch_defers_but_interrupted_transport_never_replays(self):
+        f = self.fx
+        f.send('move', direction='right', client=f.viewer)
+        with patch.object(f.controls, 'tracking', side_effect=[False, True]):
+            f.tick(60)
+        self.assertGreater(f.ch.deadline, f.now)
+        self.assertEqual(f.ch.status, 'ptz_tracking')
+        f.device.go.side_effect = InterruptedError()
+        with patch.object(f.controls, 'tracking', side_effect=[False, True]):
+            with self.assertRaises(InterruptedError):
+                f.tick(1)
+        self.assertFalse(f.ch.deadline)
+
     def test_tracking_and_manual_activity_defer_return(self):
         f = self.fx
         f.controls.became_online(dict(f.camera, status='offline'))

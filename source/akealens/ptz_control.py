@@ -724,12 +724,16 @@ class Controls:
             raise Unconfirmed
 
         cancelled = threading.Event()
+        deferred = False
 
         def current():
+            nonlocal deferred
             latest = self.db.camera_by_id(cid)
-            return (not self.quit.is_set() and not cancelled.is_set() and latest and latest['enabled']
+            if cancelled.is_set() or self.tracking(cid):
+                deferred = True
+                return False
+            return (not self.quit.is_set() and latest and latest['enabled']
                     and latest['status'] == 'online' and not self.db.camera_deletion(cid)
-                    and not self.tracking(cid)
                     and (not ch.patrol_allowed or ch.patrol_allowed('ptz_patrol'))
                     and (not triggered or self.valid_source(cfg))
                     and self.load(latest) == cfg)
@@ -742,21 +746,27 @@ class Controls:
                 device.stable()
             except Exception:
                 # Only retry a *read*, never an ambiguously acknowledged move.
-                if key or cancelled.is_set() or ch.retries >= 3:
+                if key or ch.retries >= 3:
                     raise
                 ch.deadline = time.monotonic() + (3, 10, 30)[ch.retries]
                 ch.retries += 1
                 ch.status = 'ptz_unconfirmed'
                 return
             if cancelled.is_set():
+                # The requesting operator may already have timed out. Only
+                # an actual manual move replaces a pending Home deadline.
+                if not key:
+                    ch.deadline = time.monotonic() + 1
                 return
             try:
                 ch.feedback = device.go(point(target), current)
             except InterruptedError:
-                # The idle check and dispatch can straddle a tracking event.
-                if key or cancelled.is_set() or not self.tracking(cid):
+                # Defer only when the guard blocked dispatch. A transport
+                # interruption after sending AbsoluteMove is ambiguous.
+                if key or not deferred:
                     raise
-                ch.status = 'ptz_tracking'
+                if not cancelled.is_set():
+                    ch.status = 'ptz_tracking'
                 ch.deadline = time.monotonic() + 1
                 return
         finally:
