@@ -82,6 +82,11 @@ def apply(camera, kind, payload, night_modes, authorize):
             expected['sensitivity'] = requested
             if requested != current['sensitivity']:
                 fields[spec.field] = str(requested)
+        # C200 V5 accepts an enabled-only BCD write but resets the level to
+        # low. Preserve the fresh device value even when the selector is
+        # hidden or unchanged. Never invent a level for an unreadable field.
+        if kind == 'baby' and expected['sensitivity'] in BABY_LEVELS:
+            fields[spec.field] = expected['sensitivity']
     else:
         spec = CONTROLS[kind]
         expected = payload['value']
@@ -199,9 +204,11 @@ def run(payload, factory, authorize=lambda: None):
                     verified = result['groups'][key].get('values') == {**change['before'], **change['fields']}
                 elif key in DETECTORS:
                     reported = result[key] or {}
+                    level = change.get('sensitivity')
+                    if key == 'baby' and level is None:
+                        level = change.get('before', {}).get('sensitivity')
                     verified = (reported.get('enabled') == change['enabled'] and
-                                (change.get('sensitivity') is None or
-                                 reported.get('sensitivity') == change['sensitivity']))
+                                (level is None or reported.get('sensitivity') == level))
                 else:
                     verified = result[key] == change['value']
                 if not verified:
