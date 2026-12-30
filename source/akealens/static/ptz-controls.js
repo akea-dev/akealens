@@ -56,8 +56,8 @@
       if (action === 'remove') note.textContent = t('ptz_remove') + ' · ' + item.name + '?';
       if (action === 'save' && item) {
         const home = item.uses?.includes('home');
-        confirm.disabled = home && !maySetHome;
-        note.textContent = confirm.disabled ? t('ptz_denied') + ' · ' + t('ptz_home') :
+        confirm.disabled = item.protected || home && !maySetHome;
+        note.textContent = item.protected ? t('ptz_hidden_rule') : confirm.disabled ? t('ptz_denied') + ' · ' + t('ptz_home') :
           t('ptz_replace') + ' · ' + item.name + (home ? ' · ' + t('ptz_home') : '');
       }
       if (action === 'rename') note.textContent = item.name;
@@ -114,6 +114,8 @@
     const can = key => root.dataset.mode === 'live' && allowed(key) &&
       camera.selectedOptions[0]?.dataset.enabled !== '0' && camera.selectedOptions[0]?.dataset.fixed !== '1';
     const endpoint = () => camera.selectedOptions[0]?.dataset.ptz;
+    const settings = el('ptz-settings'), options = document.getElementById('ptz-editor');
+    const management = ['live','ptz','ptz_home','ptz_recall','ptz_manage','ptz_patrol','ptz_settings'];
     let epoch = 0, sequence = 0, active, model = {}, countdown, origin = [50,50], pan;
     let showPad = true, permissions;
     const request = async (body, run = epoch, timeout = 20000) => {
@@ -138,10 +140,12 @@
       el('temporary-label').hidden = !move || model.mode !== 'last' || !can('ptz_home');
       el('tour').textContent = t(model.touring ? 'ptz_stop' : 'ptz_patrol');
       el('tour').hidden = !can('ptz_patrol') || !(model.touring || model.has_route);
+      settings.hidden = !model.editor || !management.every(can);
     }
     function render(cfg) {
       const views = el('views'), manage = can('ptz_manage'), recall = can('ptz_recall');
       const previous = model;
+      if (cfg.editor == null) cfg.editor = previous.editor;
       model = cfg;
       availability();
       clearTimeout(countdown);
@@ -192,7 +196,7 @@
       clearTimeout(countdown);
       const run = epoch;
       countdown = setTimeout(() => {
-        if (run === epoch && !document.hidden && !pad.hidden && !active && !dialog.open) refresh();
+        if (run === epoch && !document.hidden && !pad.hidden && !active && !dialog.open && !options.open) refresh();
       }, delay);
     }
     function save(action, id) {
@@ -219,6 +223,7 @@
       } catch (err) {
         if (run === epoch && current === sequence) state.textContent = err.status === 429 ? t('Kamera wird bereits gesteuert.') :
           err.status === 400 && body.action === 'move' ? t('Ungültige Richtung.') : report(err);
+        if (run === epoch && current === sequence && body.action === 'move' && err.status === 409) refreshAfter(600);
       }
     }
     // A press owns one token. Keep renews an existing movement only. Stop
@@ -259,10 +264,11 @@
         if (active !== job) return;
         release(true);
         state.textContent = report(err);
+        if (err.status === 429) refreshAfter(600);
       }
     }
     function start(button, input) {
-      if (active || !button || pad.hidden || !can('ptz') || dialog.open || document.hidden) return;
+      if (active || !button || pad.hidden || !can('ptz') || dialog.open || options.open || document.hidden) return;
       const direction = button.dataset.ptzEdge || button.dataset.direction;
       const job = active = {button, token:token(), url:endpoint(), run:epoch, ...input};
       job.params = {direction, token:job.token, fine:Number(button.hasAttribute('data-fine')),
@@ -317,6 +323,21 @@
     el('tour').onclick = () => command({action:'patrol',start:model.touring?'0':'1',revision:model.revision});
     el('set-home').onclick = () => save('set_home');
     el('set-preset').onclick = () => save('save');
+    settings.onclick = () => {
+      if (settings.hidden || !management.every(can) || options.open) return;
+      release(true);
+      ++sequence;
+      clearTimeout(countdown);
+      const run = epoch, selected = camera.selectedOptions[0], target = endpoint();
+      const admin = root.dataset.admin === '1' && (!selected.dataset.site || selected.dataset.managed === '1');
+      const base = target.replace(/\/live\/ptz$/, '').replace(/(\/federation\/[^/]+)\/cameras\//, '$1/manage/cameras/');
+      window.ptzEditorTools.open({
+        endpoint:target, csrf:root.dataset.csrf, name:selected.textContent,
+        device:admin ? base + '#features' : null,
+        valid:() => run === epoch && endpoint() === target && management.every(can),
+        closed:() => { if (run === epoch && !pad.hidden) refresh(true); }
+      });
+    };
     switcher.onclick = () => { release(true); showPad = !showPad; availability(); };
     function scale(value) {
       zoom.value = value;
@@ -353,7 +374,7 @@
     const observer = new ResizeObserver(fitEdges);
     video.addEventListener('resize',fitEdges);
     function rights() {
-      const granted = ['ptz','ptz_recall','ptz_manage','ptz_patrol','ptz_home'].filter(can).join(' ');
+      const granted = management.slice(1).filter(can).join(' ');
       const changed = permissions !== granted;
       permissions = granted;
       if (!pad.hidden && changed) {
@@ -361,6 +382,7 @@
         release(true);
         clearTimeout(countdown);
         if (dialog.open) dialog.close();
+        if (options.open) options.close();
         el('views').replaceChildren();
         model = {};
         state.textContent = '';
@@ -377,6 +399,7 @@
       ++epoch; ++sequence;
       release(true); clearTimeout(countdown);
       if (dialog.open) dialog.close();
+      if (options.open) options.close();
       pad.hidden = true;
       root.classList.remove('ptz-open');
       for (const trigger of [toggle,lens]) trigger.setAttribute('aria-expanded','false');
@@ -401,7 +424,7 @@
     root.addEventListener('ptz-exit', exit);
     camera.addEventListener('change', () => { if (!pad.hidden) exit(); });
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !dialog.open && !pad.hidden) el('ptz-close').click();
+      if (event.key === 'Escape' && !dialog.open && !options.open && !pad.hidden) el('ptz-close').click();
     });
     for (const key of ['blur','pagehide']) window.addEventListener(key,()=>release(true));
     document.addEventListener('visibilitychange',()=>{if(document.hidden)release(true);});

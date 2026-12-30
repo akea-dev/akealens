@@ -1,4 +1,5 @@
-{% from 'setting_help.html' import info, category_card, checkbox, save_actions with context %}
+{% from 'setting_help.html' import info, category_card, checkbox, save_actions, setting_name with context %}
+{% if manager_name and group != 'remote' %}<p class="settings-hint">{{ t('site_managed_by', name=manager_name) }}</p>{% endif %}
   {% set details = {
         'go2rtc_enabled': t('settings_hls_only'),
         'motion_sync_enabled': t('hint_motion_sync_enabled'),
@@ -22,8 +23,8 @@
       {% elif field.kind=='ip' %}{% set extra=t('private_ip_format') %}{% endif %}
       <div class="settings-field" data-option="{{ field.key }}">
         {% if field.kind == 'events' %}
-        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ t('setting_'+field.key) }}</label>{{ info(field.key, t('setting_'+field.key), extra=extra) }}</div>
-        <select class="form-control" id="{{ field.key }}" name="{{ field.key }}">
+        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ setting_name(field.key) }}</label>{{ info(field.key, t('setting_'+field.key), extra=extra) }}</div>
+        <select class="form-control" id="{{ field.key }}" name="{{ field.key }}"{% if field.key in managed_keys %} disabled{% endif %}>
           <option value="IsMotion" {% if values[field.key] == 'IsMotion' %}selected{% endif %}>{{ t('recording_policy_all_motion') }}</option>
           <option value="IsPeople" {% if values[field.key] == 'IsPeople' %}selected{% endif %}>{{ t('recording_policy_people_only') }}</option>
           <option value="Continuous" {% if values[field.key] == 'Continuous' %}selected{% endif %}>{{ t('recording_policy_continuous') }}</option>
@@ -31,8 +32,8 @@
         <span data-continuous-hint hidden data-policy-impact="{{ t('impact_event') }}" data-summary="{{ t('continuous_global') }}"
           {% if storage_forecast is defined %}data-forecast='{{ storage_forecast()|tojson }}'{% endif %}></span>
         {% elif field.key == 'native_audio' %}
-        <div class="setting-help-row"><label class="settings-label" for="native_audio">{{ t('setting_native_audio') }}</label>{{ info(field.key, t('setting_native_audio')) }}</div>
-        <select class="form-control" id="native_audio" name="native_audio">
+        <div class="setting-help-row"><label class="settings-label" for="native_audio">{{ setting_name(field.key) }}</label>{{ info(field.key, t('setting_native_audio')) }}</div>
+        <select class="form-control" id="native_audio" name="native_audio"{% if field.key in managed_keys %} disabled{% endif %}>
           <option value="0"{% if not values.native_audio %} selected{% endif %}>{{ t('audio_compatible') }}</option>
           <option value="1"{% if values.native_audio %} selected{% endif %}>{{ t('audio_native') }}</option>
         </select>
@@ -49,8 +50,8 @@
         {{ checkbox(field.key, values[field.key], extra=extra) }}
         {% endif %}
         {% else %}
-        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ t('setting_'+field.key) }}</label>{{ info(field.key, t('setting_'+field.key), extra=extra) }}</div>
-        <input class="form-control" {% if field.kind!='ip' %}required{% endif %} id="{{ field.key }}" name="{{ field.key }}" value="{{ values[field.key] }}" {% if field.kind == 'ip' %}type="text" inputmode="decimal" maxlength="15"{% else %}type="number" min="{{ field.low }}" max="{{ field.high }}" step="{{ '0.001' if field.kind=='float' else '1' }}"{% endif %}>
+        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ setting_name(field.key) }}</label>{{ info(field.key, t('setting_'+field.key), extra=extra) }}</div>
+        <input class="form-control" {% if field.kind!='ip' %}required{% endif %} id="{{ field.key }}" name="{{ field.key }}"{% if field.key in managed_keys %} disabled{% endif %} value="{{ values[field.key] }}" {% if field.kind == 'ip' %}type="text" inputmode="decimal" maxlength="15"{% else %}type="number" min="{{ field.low }}" max="{{ field.high }}" step="{{ '0.001' if field.kind=='float' else '1' }}"{% endif %}>
         {% endif %}
         {% if field.key == 'max_clip_seconds' %}
         <small class="settings-hint" id="clip-count" role="status" hidden

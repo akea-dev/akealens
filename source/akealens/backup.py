@@ -283,6 +283,7 @@ def _check_db(path, vault, *, imported=False):
         with c:
             c.execute("DELETE FROM login_sessions")
             c.execute("DELETE FROM application_meta WHERE key IN ('federation_v1','home_assistant_v1')")
+            c.execute("DELETE FROM application_meta WHERE key GLOB 'managed_defaults:*'")
             # This is the private snapshot, never the running installation.
             c.execute("DELETE FROM nas_jobs WHERE status='delete'")
             c.execute("DELETE FROM application_meta WHERE key GLOB 'restore_copy:*' OR key GLOB 'ptz_preview:*'")

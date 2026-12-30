@@ -35,12 +35,6 @@ CAMERA_FIELDS = ('id', 'name', 'host', 'stream', 'port', 'onvif_port', 'ptz_inve
 DEFAULTS = (*RECORDING_KEYS, 'native_audio')
 
 
-def manager_active(fed, peer):
-    current = fed.config['in'].get(peer['site'])
-    return bool(current and current.get('mode') == 'managed' and current['auth'] == peer['auth']
-                and fed._owner(current))
-
-
 def stamp(app, fed, peer, cam, binding):
     helpers = app.jinja_env.globals
     db = fed.db
@@ -151,7 +145,7 @@ def register_edge(app, fed):
             review = 'camera'
 
         def guard():
-            if manager_active(fed, peer) and payload['until'] >= time.time():
+            if fed.managed(peer) and payload['until'] >= time.time():
                 return fed._owner(peer)
 
         params = {'camera_id':cid} if cid else {}
@@ -184,7 +178,7 @@ def register_edge(app, fed):
 
     def manage(peer, cid, payload):
         op = payload.get('op')
-        if (not manager_active(fed, peer) or type(cid) is not int or not 0 <= cid < 2**63
+        if (not fed.managed(peer) or type(cid) is not int or not 0 <= cid < 2**63
                 or not isinstance(payload.get('binding'), str) or len(payload['binding']) != 64
                 or payload.get('admin') is not True or type(payload.get('actor')) is not int
                 or type(payload.get('until')) not in (float,int) or not time.time() <= payload['until'] <= time.time()+180):

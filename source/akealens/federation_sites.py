@@ -28,8 +28,10 @@ from .federation_transport import (
     send,
 )
 from .i18n import t
+from . import managed_defaults
 from .permission_groups import read_row
 from .roles import LOCAL_ACTIONS, BUILTINS, actions as _actions
+from .runtime_settings import BY_KEY, validate
 from .timeline import archive_zone
 
 CONFIG = "federation_v1"
@@ -68,6 +70,7 @@ class Federation:
         self.contacts = {}
         self.checking = set()
         self.slots = threading.BoundedSemaphore(8)
+        self.defaults = managed_defaults.ManagedDefaults(self)
         row = self.db._one("SELECT value FROM application_meta WHERE key=?", (CONFIG,))
         self.config = (
             json.loads(row["value"])
@@ -404,6 +407,11 @@ class Federation:
             else None
         )
 
+    def managed(self, peer):
+        current = modes.manager(self)
+        return bool(current and current["site"] == peer["site"] and current["auth"] == peer["auth"]
+                    and self._owner(current))
+
     def edge_allowed(self, peer, cid, action):
         current = self.config["in"].get(peer["site"])
         cam = self.db.camera_by_id(cid)
@@ -440,6 +448,9 @@ class Federation:
                     "export_enabled": self.state["settings"].daily_export_enabled,
                     "export_hours": self.state["settings"].max_export_hours,
                     "segment": segment,
+                    **({"exceptions": {k: v for k, v in cam["recording"].items()
+                                       if k in managed_defaults.EXCEPTIONS}}
+                       if peer.get("mode") == "managed" else {}),
                 }
             )
         try:
@@ -507,6 +518,8 @@ class Federation:
                     "status": _name(cam["status"]),
                     "files": recordings,
                     "grants": _actions(cam["grants"], local=recordings),
+                    "exceptions": {k: validate(BY_KEY[k], v) for k, v in cam.get("exceptions", {}).items()
+                                   if peer.get("mode") == "managed" and k in managed_defaults.EXCEPTIONS},
                     "export_enabled": cam.get("export_enabled", True) is True,
                     "export_hours": cam.get("export_hours") if type(cam.get("export_hours")) is int
                     and 1 <= cam["export_hours"] <= 24 else None,
@@ -549,6 +562,8 @@ class Federation:
                     self.db.remember_camera_defaults(site, defaults)
                 self.snapshots[site] = snap
             self.checking.discard(site)
+        if snap["ok"] and peer.get("mode") == "managed":
+            self.defaults.sync(peer)
 
     def _snapshot(self, peer):
         # Never let a slow site block the local dashboard or recorder.
@@ -639,6 +654,7 @@ def register(app):
 
     state = app.extensions["akealens"]
     fed = state["federation"] = Federation(state)
+    managed_defaults.register(app, fed)
     fed.recordings = RemoteRecordings(app, fed)
     register_archive(app, fed)
     from . import managed_controller, managed_edge
@@ -688,17 +704,24 @@ def register(app):
             if action == "pair_ack":
                 return jsonify(fed.acknowledge(raw, data, request.headers.get("Authorization", "")))
             peer = fed.authenticate(raw, data, request.headers.get("Authorization", ""))
-            if action == "manage":
-                if not isinstance(data.get("data"), dict):
-                    abort(400)
+            if action in ('defaults','manage'):
+                if not fed.managed(peer) or not isinstance(data.get('data'), dict):
+                    abort(403)
                 if not fed.slots.acquire(blocking=False):
                     abort(429)
                 try:
-                    result = fed.management(peer, data.get("cid"), data["data"])
-                    if not managed_edge.manager_active(fed, peer):
+                    if action == 'manage':
+                        result = fed.management(peer, data.get('cid'), data['data'])
+                    else:
+                        if type(data.get('cid')) is not int or data['cid'] != 0:
+                            abort(403)
+                        result = fed.defaults.receive(peer, data['data'])
+                    if not fed.managed(peer):
                         abort(403)
-                    fed.note_contact("in", peer)
+                    fed.note_contact('in', peer)
                     return jsonify(result)
+                except (OSError, sqlite3.Error):
+                    abort(503)
                 finally:
                     fed.slots.release()
             if action == "inventory":
