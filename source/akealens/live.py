@@ -19,7 +19,7 @@ from pathlib import Path
 from flask import abort, g, jsonify, redirect, request, session, url_for
 
 from .cameras import safe_context
-from .ptz import move_camera
+from .ptz import move_camera, UnknownDirection
 from .ptz_control import Controls, ACTIONS, Denied, Busy, Unconfirmed
 
 log = logging.getLogger('akealens.live')
@@ -412,6 +412,8 @@ def register(app):
             return reply({'error': 'ptz_busy'}, 429)
         except (KeyError, TypeError, ValueError):
             return reply({'error': 'ptz_invalid'}, 400)
+        except UnknownDirection:
+            return reply({'error': 'ptz_identity_failed'}, 409)
         except (Unconfirmed, InterruptedError):
             return reply({'error': 'ptz_unconfirmed'}, 409)
         except Exception as err:

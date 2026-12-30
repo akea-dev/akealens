@@ -1,4 +1,6 @@
 {
+  "ptz_mount_hint": "C200/C210 sin datos de rotación recientes – antes de mantener pulsado, comprueba que el montaje coincida con la rotación en la sede de la cámara.",
+  "ptz_identity_failed": "Modelo desconocido. Comprueba los datos ONVIF en la sede de la cámara.",
   "ptz_pad": "Control circular",
   "ptz_large": "Pasos grandes",
   "ptz_set_home": "Fijar inicio",

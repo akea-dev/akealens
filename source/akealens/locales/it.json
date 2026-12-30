@@ -1,4 +1,6 @@
 {
+  "ptz_mount_hint": "C200/C210 senza dati di rotazione recenti – prima di tenere premuto, verifica che montaggio e rotazione coincidano nel sito della telecamera.",
+  "ptz_identity_failed": "Modello sconosciuto. Verifica i dati ONVIF nel sito della telecamera.",
   "ptz_pad": "Comando circolare",
   "ptz_large": "Passi ampi",
   "ptz_set_home": "Imposta home",

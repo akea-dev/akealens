@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 
-from .ptz import DIRECTIONS, Released, oriented_direction, velocity_axis
+from .ptz import DIRECTIONS, Released, UnknownDirection, VelocityIdentity, oriented_direction, velocity_axis
 from .ptz_position import Positioning, Unconfirmed, point, close
 
 log = logging.getLogger('akealens.ptz')
@@ -77,6 +77,7 @@ class Hold:
 
 @dataclass
 class Channel:
+    identity: VelocityIdentity = field(default_factory=VelocityIdentity)
     lock: object = field(default_factory=threading.Lock)
     guard: object = field(default_factory=threading.Lock)
     cancellations: deque = field(default_factory=lambda: deque(maxlen=32))
@@ -181,6 +182,12 @@ class Controls:
         checks = self.db.camera_checks(camera, self.db.talk_secret(camera['id']))
         return checks.get(active_auth_method(checks))
 
+    def velocity_axis(self, camera):
+        from .camera_info import CHECK_MAX_AGE
+        observed = self.device_check(camera)
+        if observed and time.time() - observed['at'] <= CHECK_MAX_AGE:
+            return velocity_axis(observed['data'])
+
     def tracking(self, cid):
         signals = self.signals(cid)
         if not signals:
@@ -256,6 +263,8 @@ class Controls:
             if not any(allowed(key) for key in set(ACTIONS.values()) - {'live'}):
                 raise Denied
             result = self.view(self.load(cam), ch, allowed)
+            if not result['status'] and allowed('ptz') and not self.velocity_axis(cam):
+                result['status'] = 'ptz_mount_hint'
             if data.get('previews') == '1' and allowed('ptz_recall'):
                 for key, item in result.get('presets', {}).items():
                     row = self.db._one('SELECT value FROM application_meta WHERE key=?',
@@ -320,6 +329,7 @@ class Controls:
             current = self.db.camera_by_id(cid)
             return (not self.quit.is_set() and current and current['enabled']
                     and not self.db.camera_deletion(cid) and allowed(right)
+                    and (action != 'move' or current.get('ptz_inverted') == cam.get('ptz_inverted'))
                     and self.db.check_fingerprint(current, None, 'ptz') ==
                     self.db.check_fingerprint(cam, None, 'ptz'))
 
@@ -403,6 +413,10 @@ class Controls:
             if action in ('configure', 'patrol', 'fixed', 'set_home', 'rename', 'remove', 'save'):
                 self.schedule(cid, cfg, ch)
             return self.view(cfg, ch, allowed)
+        except UnknownDirection:
+            ch.feedback = None
+            ch.status = 'ptz_identity_failed'
+            raise
         except (Unconfirmed, OSError, RuntimeError):
             ch.feedback = None
             ch.status = 'ptz_unconfirmed'
@@ -531,8 +545,12 @@ class Controls:
                     raise Unconfirmed
                 device = Positioning(ctx)
                 before = device.stable()
-            observed = self.device_check(cam)
-            axis = velocity_axis(observed['data']) if observed else None
+            axis = self.velocity_axis(cam)
+
+            def resolve(ctx, call):
+                fingerprint = self.db.check_fingerprint(cam, None, 'ptz')
+                return ch.identity.axis(ctx, call, fingerprint, cam.get('ptz_inverted'))
+
             ch.feedback = None
             # A rejected or failed discovery must leave the patrol and
             # Home timers intact. A lost reply after dispatch counts as motion.
@@ -543,6 +561,7 @@ class Controls:
 
             self.move(ctx, direction, fine=data.get('fine') == '1', hold=data.get('hold') == '1',
                       cancelled=cancel, allowed=valid, reverse_velocity=axis,
+                      resolve_velocity=None if axis else resolve,
                       sustain=ch.hold.remaining if ch.hold else None, on_dispatch=dispatched)
             ch.history.append(time.time())
             ch.status = 'ptz_sent'

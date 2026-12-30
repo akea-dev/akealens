@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 from akealens.app import create_app
@@ -24,6 +25,7 @@ from akealens.crypto import Vault
 from akealens.db import Database
 from akealens.federation_archive import _playlist, _recording_link
 from akealens.federation_transport import PATH, FederationError, destination, encode
+from akealens.ptz import move_camera
 from session_fixture import authenticate_fixture
 from werkzeug.exceptions import BadGateway
 from werkzeug.serving import WSGIRequestHandler, make_server
@@ -645,6 +647,60 @@ class FederationTest(unittest.TestCase):
         response = self.viewer.post(url, data=dict(direction="left", csrf_token="test"))
         self.assertEqual(response.status_code, 200)
         legacy.assert_called_once()
+
+    def test_stream_only_ptz_owner_resolves_orientation_for_matching_local_ids(self):
+        peer = self.pair(("live", "ptz"))
+        target = self.prefix + "/cameras/1/live/ptz"
+        controls = self.remote.state["ptz"]
+        ch = controls.channel(1)
+        self.fed.db.set_camera_status(1, ptz_inverted=1)
+        self.fed.db.save_camera_check(self.fed.db.camera_by_id(1), None, 'camera', True,
+                                      dict(info=dict(model='C200'), flip='center'))
+        self.enterContext(patch("akealens.live.safe_context", return_value=SimpleNamespace(onvif_netloc="owner.test")))
+        discovery = self.enterContext(patch("akealens.ptz.discover", return_value=("ptz", "p", "")))
+        moves, identities = [], []
+
+        def wire(ctx, url, body, timeout):
+            if 'GetDeviceInformation' in body:
+                identities.append(url)
+                return ('<Envelope><GetDeviceInformationResponse><Manufacturer>tp-link</Manufacturer>'
+                        f'<Model>Tapo {model}</Model></GetDeviceInformationResponse></Envelope>')
+            moves.append(ET.fromstring(body))
+            ch.active[1].set()
+
+        def control(*args, **kw):
+            return move_camera(*args, call=wire, **kw)
+
+        self.enterContext(patch("akealens.live.move_camera", side_effect=control))
+        for model, inverted in [('C210', 0), ('C200', 1)]:
+            self.remote.db.set_camera_status(1, ptz_inverted=inverted, onvif_port=2020 + inverted)
+            for kind, speed in [('legacy', .5), ('fine', .3), ('large', .5)]:
+                for index, arrow in enumerate(('right', 'up', 'left', 'down')):
+                    ch.last_move = 0
+                    moves.clear()
+                    # An old controller has no model metadata or PTZ capabilities.
+                    if kind == 'legacy':
+                        self.fed.post(peer, 1, 'ptz', dict(direction=arrow))
+                    else:
+                        form = dict(direction=arrow, csrf_token='test', action='begin', fine=int(kind == 'fine'),
+                                    token=f'{inverted}{int(kind == "fine")}{index}'.zfill(32),
+                                    ptz_inverted=str(1-inverted), reverse_velocity='y', flip='center')
+                        self.assertEqual(self.viewer.post(target, data=form).status_code, 200)
+                        self.assertTrue(ch.lock.acquire(timeout=1))
+                        ch.lock.release()
+                    self.assertEqual(len(moves), 2)
+                    self.assertTrue(moves[0].tag.endswith('ContinuousMove'))
+                    self.assertTrue(moves[1].tag.endswith('Stop'))
+                    axis = 'xy'[index % 2]
+                    self.assertEqual(float(moves[0].find('.//{*}PanTilt').get(axis)),
+                                     speed if index < 2 else -speed)
+        self.assertEqual(identities, ['http://owner.test/onvif/device_service'] * 2)
+        discovery.return_value = ("ptz", "p", "/TranslationGenericSpace")
+        moves.clear()
+        ch.last_move = 0
+        self.fed.post(peer, 1, 'ptz', dict(direction='right'))
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(float(moves[0].find('.//{*}PanTilt').get('x')), .12)
 
     def test_federated_hold_requires_both_grants_for_every_renewal(self):
         peer = self.pair()

@@ -1,4 +1,6 @@
 {
+  "ptz_mount_hint": "C200/C210 无最新旋转数据时，请先在摄像头所在站点核对安装方向和画面旋转，再长按。",
+  "ptz_identity_failed": "型号未知。请在摄像头所在站点检查 ONVIF 设备信息。",
   "ptz_pad": "环形控制器",
   "ptz_large": "大步移动",
   "ptz_set_home": "设为初始位",

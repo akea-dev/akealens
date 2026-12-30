@@ -1,4 +1,6 @@
 {
+  "ptz_mount_hint": "C200/C210 ohne aktuelle Bilddaten – vor dem Halten Montage und Bilddrehung am Kamerastandort abgleichen.",
+  "ptz_identity_failed": "Modell unbekannt. ONVIF-Geräteinformationen am Kamerastandort prüfen.",
   "ptz_pad": "Runde Steuerung",
   "ptz_large": "Grosse Schritte",
   "ptz_set_home": "Home setzen",
