@@ -165,6 +165,7 @@ class ProbeResult:
     detail: str
     rtsp_diagnostic: str = ''
     video: str = ''
+    ptz_services: tuple | None = dataclasses.field(default=None, repr=False)
 
     @property
     def ok(self):
@@ -211,9 +212,11 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
             notes.append("Reading the video stream timed out.")
         except OSError as err:
             notes.append(f"ffprobe could not run on the server ({type(err).__name__}).")
+    services = None
     if onvif is None:
         import akealens_motion
         def onvif(context):
+            nonlocal services
             device = f"http://{context.onvif_netloc}/onvif/device_service"
             reply = akealens_motion.soap(
                 context, device,
@@ -223,13 +226,21 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
             )
             if "Events" not in reply:
                 raise RuntimeError("ONVIF events capability not found")
+            # Reuse the explicit test. Service paths stay on the validated address.
+            from .ptz import endpoint, xml_reply
+            from xml.etree.ElementTree import ParseError
+            try:
+                caps = xml_reply(reply)
+                services = endpoint(context, caps, 'Media'), endpoint(context, caps, 'PTZ')
+            except (ValueError, ParseError):
+                pass
     try:
         onvif(ctx)
         onvif_ok = True
     except Exception:
         notes.append("setup_onvif_error")
     detail = "; ".join(notes) if notes else (diagnostic or "RTSP and ONVIF capability reachable; event delivery is not tested.")
-    return ProbeResult(tcp, rtsp, onvif_ok, ctx.scrub(detail), diagnostic, video)
+    return ProbeResult(tcp, rtsp, onvif_ok, ctx.scrub(detail), diagnostic, video, services)
 
 
 def register(app):

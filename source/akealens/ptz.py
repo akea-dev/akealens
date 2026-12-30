@@ -19,6 +19,10 @@ class Released(InterruptedError):
     """The operator released a hold before any move reached the camera."""
 
 
+class NoMotionProfile(ValueError):
+    """Media profiles were returned, none with a usable PTZ configuration."""
+
+
 class UnknownDirection(Exception):
     """A velocity command would rely on an unidentified camera."""
 
@@ -104,13 +108,17 @@ def discover(ctx, call):
                          f'<GetCapabilities xmlns="{DEVICE}"><Category>All</Category></GetCapabilities>', timeout=4))
     media = endpoint(ctx, caps, 'Media')
     ptz = endpoint(ctx, caps, 'PTZ')
+    token, config = profile_for_motion(ctx, call, media)
+    return ptz, token, config.findtext('{*}DefaultRelativePanTiltTranslationSpace', '')
+
+
+def profile_for_motion(ctx, call, media):
     profiles = xml_reply(call(ctx, media, f'<GetProfiles xmlns="{MEDIA}"/>', timeout=4))
     for profile in profiles.findall('.//{*}Profiles'):
         config = profile.find('{*}PTZConfiguration')
         if config is not None and profile.get('token'):
-            relative = config.findtext('{*}DefaultRelativePanTiltTranslationSpace', '')
-            return ptz, escape(profile.get('token')), relative
-    raise ValueError('No PTZ-enabled media profile')
+            return escape(profile.get('token')), config
+    raise NoMotionProfile('No PTZ-enabled media profile')
 
 
 def move_camera(ctx, direction, call=soap, sleep=time.sleep, *, fine=False, hold=False,

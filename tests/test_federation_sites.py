@@ -696,6 +696,40 @@ class FederationTest(unittest.TestCase):
         self.assertEqual(len(moves), 1)
         self.assertEqual(float(moves[0].find('.//{*}PanTilt').get('x')), .12)
 
+    def test_control_only_fixed_return_runs_on_owner_after_disconnect(self):
+        peer = self.pair(('live', 'ptz', 'ptz_recall', 'ptz_patrol'))
+        url = self.prefix + '/cameras/1/live/ptz'
+        controls = self.remote.state['ptz']
+        camera = self.remote.db.camera_by_id(1)
+        target = [.25, -.2]
+        controls.store(camera, dict(controls.load(camera), mode='fixed', fixed=target, delay=60, reconnect=True))
+        cfg = controls.load(camera)
+        self.fed.db.save_role('user', 'user', {peer['site'] + '.1': ['live', 'ptz', 'ptz_recall', 'ptz_patrol']})
+
+        def send(action):
+            return self.viewer.post(url, data=dict(action=action, direction='right', mode='fixed',
+                                                   revision=cfg['revision'], delay=0, csrf_token='test'))
+
+        def move(*args, **kw):
+            kw['on_dispatch']()
+
+        with patch('akealens.live.safe_context'), patch('akealens.live.move_camera', side_effect=move), \
+                patch('akealens.ptz_control.Positioning') as device:
+            self.assertEqual(send('move').status_code, 200)
+            for denied in ('set_home', 'fixed', 'configure'):
+                self.assertEqual(send(denied).status_code, 403)
+            ch = controls.channel(1)
+            self.assertGreater(ch.deadline, time.monotonic() + 50)
+            self.assertFalse(self.fed.state['ptz'].channel(1).deadline)
+            self.fed.db.save_role('user', 'user', {peer['site'] + '.1': []})
+            ch.manual_until = 0
+            ch.deadline = time.monotonic() - 1
+            with patch.object(self.fed, 'post', side_effect=AssertionError('controller unavailable')):
+                controls.tick(camera, controls.load(camera), ch)
+            device.return_value.go.assert_called_once()
+            self.assertEqual(device.return_value.go.call_args.args[0], target)
+        self.assertEqual(controls.load(camera), cfg)
+
     def test_federated_hold_requires_both_grants_for_every_renewal(self):
         peer = self.pair()
         controls = self.edge.extensions['akealens']['ptz']

@@ -152,6 +152,7 @@ def main(argv=None, environ=None, *, recovery=None):
     from .application_log import history
     history.restore(app.extensions['akealens']['settings'])
     app.extensions["akealens"]["nas"].start()
+    supervisor.camera_online = app.extensions["akealens"]["ptz"].became_online
     supervisor.start()
     app.extensions["akealens"]["federation"].defaults.start(supervisor._stop)
     app.extensions["akealens"]["ptz"].start()

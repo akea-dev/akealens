@@ -35,6 +35,7 @@
   "ptz_new": "Nouvelle position",
   "ptz_save": "Enregistrer la vue",
   "ptz_home_mode": "Mode de retour",
+  "ptz_missing_home": "La position fixe de départ est manquante. Définissez-la pour que la caméra puisse revenir automatiquement.",
   "ptz_camera_note": "La caméra gère le retour. Un mouvement peut modifier le point de retour du suivi.",
   "ptz_delay": "Retour après inactivité en secondes (0 = non, minimum 5)",
   "ptz_restart": "Revenir après reconnexion",

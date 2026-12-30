@@ -127,7 +127,9 @@ class Diagnostics(unittest.TestCase):
         camera = dict(status='offline',last_error=None)
         db = Mock()
         db.camera_by_id.return_value = camera
-        supervisor = SimpleNamespace(db=db,clock=lambda:1,integrity=None)
+        transitions = []
+        supervisor = SimpleNamespace(db=db, clock=lambda: 1, integrity=None,
+                                     camera_online=lambda prior: transitions.append(prior['status']))
         with patch('akealens.supervisor.history',self.h):
             Supervisor._on_status(supervisor,2,'online','')
             camera['status']='online'
@@ -137,6 +139,7 @@ class Diagnostics(unittest.TestCase):
             self.h.configure(self.settings)
             Supervisor._on_status(supervisor,2,'online','renewed')
             self.assertEqual(self.h.rows[-1][2:6],('DEBUG','ONVIF',2,'Subscription renewed'))
+            self.assertEqual(transitions, ['offline'])
 
     def test_levels(self):
         for mode, expected in enumerate((3,4,5)):

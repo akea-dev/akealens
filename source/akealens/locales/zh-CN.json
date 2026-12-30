@@ -35,6 +35,7 @@
   "ptz_new": "新建预置位",
   "ptz_save": "保存当前视角",
   "ptz_home_mode": "归位模式",
+  "ptz_missing_home": "尚未设置固定归位点。设置后，摄像机才能自动返回。",
   "ptz_camera_note": "摄像机管理归位。移动可能改变跟踪后的返回点。",
   "ptz_delay": "空闲后归位（秒，0 关闭，最少 5）",
   "ptz_restart": "重新连接后归位",
