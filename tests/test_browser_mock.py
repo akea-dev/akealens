@@ -435,19 +435,73 @@ with sync_playwright() as p:
   assert page.locator('#nvr-quality option').count()==2
  page.keyboard.press('Escape');page.wait_for_function("!document.querySelector('#app-menu').open")
  page.wait_for_function("document.querySelector('#menu-open').getAttribute('aria-expanded')==='false'")
+ assert not page.locator('#nvr-ptz-edges').is_visible()
  before_ptz=page.evaluate('[peers.length,testOffers.length,hlsStarts,document.querySelector("#nvr-video").muted,document.querySelector("#nvr-quality").value]')
  page.locator('#nvr-ptz-toggle').click();assert page.locator('#nvr-ptz-pad').is_visible()
  assert not page.locator('.nvr-integrated-timeline').is_visible()
  page.locator('[data-nvr-ptz=left]').click()
  page.wait_for_function("""window.ptzRequests.length===1 && window.ptzRequests[0]==="left" && !document.querySelector('[data-nvr-ptz=left]').disabled""")
+ edges=page.locator('#nvr-ptz-edges')
+ assert edges.is_visible()
+ for direction in ('up','down','left','right'):
+  zone=page.locator(f'[data-ptz-edge="{direction}"]')
+  assert zone.evaluate("""e=>{
+   const r=e.getBoundingClientRect();
+   return r.width>=43.9 && r.height>=43.9 && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e;
+  }"""), direction
+  zone.tap() if mobile else zone.click()
+ assert page.evaluate('window.ptzRequests')==['left','up','down','left','right']
+ assert edges.evaluate("""e=>{
+  const r=e.getBoundingClientRect();
+  return !e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+ }""")
  page.locator('#nvr-magnify').press('ArrowRight')
  assert page.locator('#nvr-video').evaluate("e=>e.style.transform==='scale(1.25)'")
  page.locator('#nvr-ptz-pad').focus()
  page.keyboard.down('ArrowUp')
- page.wait_for_function("window.ptzRequests.length>1",timeout=3000)
+ page.wait_for_function("window.ptzRequests.length>5",timeout=3000)
  page.keyboard.up('ArrowUp')
  page.wait_for_function("!!window.stoppedPTZ",timeout=3000)
+ assert not page.locator('#nvr-ptz-settings').is_visible()
+ page.evaluate('window.stoppedPTZ=null')
+ zone=page.locator('[data-ptz-edge="left"]')
+ zone.hover()
+ page.mouse.down()
+ page.wait_for_function('window.ptzRequests.length>6',timeout=3000)
+ page.evaluate("window.dispatchEvent(new Event('blur'))")
+ page.wait_for_function('!!window.stoppedPTZ',timeout=3000)
+ page.mouse.up()
  page.locator('#nvr-ptz-toggle').click();assert not page.locator('#nvr-ptz-pad').is_visible()
+ assert not edges.is_visible()
+ if not remote:
+  page.evaluate("""() => {
+   const cam=document.querySelector('#nvr-camera').selectedOptions[0];
+   window.oldGrants=cam.dataset.grants;
+   cam.dataset.grants+=' ptz_recall ptz_manage ptz_home ptz_settings ptz_patrol';
+  }""")
+  page.locator('#nvr-ptz-toggle').click()
+  page.locator('#nvr-ptz-settings').click()
+  page.locator('#ptz-editor [data-command=configure]:enabled').wait_for()
+  assert not page.locator('#ptz-editor [data-command=remove]').is_visible()
+  assert not page.locator('#ptz-return-options').is_visible()
+  page.locator('#ptz-mode').select_option('preset')
+  assert page.locator('#ptz-link-box').is_visible()
+  page.locator('#ptz-delay').fill('38')
+  page.locator('#ptz-name').fill('Garden')
+  page.locator('#ptz-editor [data-command=save]').click()
+  page.wait_for_function("document.querySelector('#ptz-result').textContent===window.akealensT('ptz_confirmed')")
+  assert page.locator('#ptz-mode').input_value()=='preset' and page.locator('#ptz-delay').input_value()=='38'
+  assert page.locator('#ptz-editor').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+  page.keyboard.press('Escape')
+  assert page.locator('#nvr-ptz-pad').is_visible()
+  if page.evaluate('document.fullscreenEnabled'):
+   page.locator('#nvr-fullscreen').click()
+   page.wait_for_function("!!document.fullscreenElement")
+   assert page.locator('#nvr-ptz-pad').evaluate('e=>document.fullscreenElement.contains(e)')
+   page.locator('#nvr-fullscreen').click()
+   page.wait_for_function("!document.fullscreenElement")
+  page.evaluate("document.querySelector('#nvr-camera').selectedOptions[0].dataset.grants=window.oldGrants")
+  page.locator('#nvr-ptz-close').click()
  assert page.locator('#nvr-video').evaluate("e=>!e.style.transform")
  assert before_ptz==page.evaluate('[peers.length,testOffers.length,hlsStarts,document.querySelector("#nvr-video").muted,document.querySelector("#nvr-quality").value]')
  assert page.locator('#nvr-video').evaluate('(e)=>e.controls && !e.muted && e.srcObject.getAudioTracks().length===1')

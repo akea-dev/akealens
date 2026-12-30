@@ -34,6 +34,7 @@ document.addEventListener('DOMContentLoaded', () => {
   fullscreen.addEventListener('click', async () => {
     state.textContent = '';
     try {
+      if (document.fullscreenElement) { await document.exitFullscreen(); return; }
       // iOS native media fullscreen preserves the established rotation behavior.
       if (video.closest('.nvr-player-card')?.requestFullscreen && document.fullscreenEnabled) await video.closest('.nvr-player-card').requestFullscreen();
       else if (typeof video.webkitEnterFullscreen === 'function' && video.webkitSupportsFullscreen !== false) video.webkitEnterFullscreen();

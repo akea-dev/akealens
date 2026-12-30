@@ -1117,8 +1117,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     ctx.restore();
     if(cursor >= viewStart && cursor <= end){const px=x(cursor);ctx.strokeStyle=color('--nvr-marker');ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(px,24);ctx.lineTo(px,72);ctx.stroke();ctx.fillStyle=color('--nvr-marker');ctx.beginPath();ctx.moveTo(px-5,72);ctx.lineTo(px+5,72);ctx.lineTo(px,79);ctx.fill();}
-    for(const at of data.camera.ptz_marks || [])if(at>=viewStart && at<=end){
-      ctx.fillStyle='#168593';ctx.fillText('PTZ',Math.min(width-25,x(at)),89);
+    let lastMark = -30;
+    for (const at of data.camera?.ptz_marks || []) {
+      if (at < viewStart || at > end) continue;
+      const mark = Math.max(0, Math.min(width - 25, x(at)));
+      if (mark - lastMark < 28) continue;
+      ctx.fillStyle = '#168593';
+      ctx.fillText('PTZ', mark, 89);
+      lastMark = mark;
     }
     if(data.day===data.today && data.now>=viewStart && data.now<=end){ctx.fillStyle='#20a878';ctx.fillRect(x(data.now),26,2,5);}
     seek.max=Math.max(1,Math.floor(span()-1));seek.value=Math.round(clip(cursor-viewStart,0,Number(seek.max)));
@@ -1547,7 +1553,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('camera').addEventListener('change',()=>{clearCamera();cameraTools();startLive();});$('date').addEventListener('change',()=>changeDay($('date').value));$('today').addEventListener('click',()=>{if(data)changeDay(data.today);});
   $('month-prev').addEventListener('click',()=>{if(month){month.setUTCMonth(month.getUTCMonth()-1);renderCalendar(true);}});$('month-next').addEventListener('click',()=>{if(month){month.setUTCMonth(month.getUTCMonth()+1);renderCalendar(true);}});
   $('refresh').addEventListener('click',()=>refresh(true));document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
-  document.addEventListener('keydown',e=>{if(actionDialog.open||document.getElementById('app-menu')?.open||e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|SELECT|BUTTON|A|VIDEO|TEXTAREA|SUMMARY)$/.test(e.target.tagName)||e.target.isContentEditable)return;if(e.key==='ArrowRight'){e.preventDefault();next();}else if(e.key==='ArrowLeft'){e.preventDefault();previous();}else if(e.code==='Space'&&(liveActive||video.getAttribute('src'))){e.preventDefault();if(video.paused)video.play().catch(()=>{});else video.pause();}});
+  document.addEventListener('keydown',e=>{if(e.defaultPrevented||!$('ptz-pad').hidden||actionDialog.open||document.getElementById('app-menu')?.open||e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|SELECT|BUTTON|A|VIDEO|TEXTAREA|SUMMARY)$/.test(e.target.tagName)||e.target.isContentEditable)return;if(e.key==='ArrowRight'){e.preventDefault();next();}else if(e.key==='ArrowLeft'){e.preventDefault();previous();}else if(e.code==='Space'&&(liveActive||video.getAttribute('src'))){e.preventDefault();if(video.paused)video.play().catch(()=>{});else video.pause();}});
   if(window.ResizeObserver)new ResizeObserver(draw).observe(canvas);else window.addEventListener('resize',draw);
   new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
   window.setupPTZ(root,livePost,permitted);

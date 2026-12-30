@@ -41,6 +41,11 @@
           <video id="nvr-video" controls playsinline{% if preferences().play_audio == 0 %} muted{% endif %} preload="none" aria-label="{{ t('Kamera Livebild oder Archivaufnahme') }}"></video>
           <button type="button" hidden id="nvr-unmute" class="btn btn-primary">{{ t('enable_sound') }}</button>
           <div id="nvr-empty" class="nvr-empty"><span class="mi" aria-hidden="true">play_circle_outline</span><strong id="nvr-empty-title">{{ t("Livebild wird geladen …") }}</strong><span id="nvr-empty-note">{{ t("Verbindung zur Kamera") }}</span></div>
+          <div id="nvr-ptz-edges" hidden>
+            {% for direction, label in [('left','Nach links'),('up','Nach oben'),('down','Nach unten'),('right','Nach rechts')] %}
+            <button type="button" class="ptz-edge" data-ptz-edge="{{ direction }}" aria-label="{{ t(label) }}" tabindex="-1"></button>
+            {% endfor %}
+          </div>
           <div class="nvr-floating">
             <div class="nvr-floating-right">
               <div id="nvr-live-tools" class="nvr-overlay-group">
@@ -78,7 +83,7 @@
             <button id="nvr-recording-cancel" type="button" class="btn btn-neutral" autofocus>{{ t('recording_cancel') }}</button>
           </div>
         </dialog>
-        <div class="nvr-status-line"><div class="nvr-compact-status"><span id="nvr-transport" role="status"></span><span id="nvr-turn-state" role="status"></span><span id="nvr-talk-state" role="status"></span><span id="nvr-ptz-state" role="status"></span><span id="nvr-fullscreen-state" role="status"></span></div>
+        <div class="nvr-status-line"><div class="nvr-compact-status"><span id="nvr-transport" role="status"></span><span id="nvr-turn-state" role="status"></span><span id="nvr-talk-state" role="status"></span><span id="nvr-fullscreen-state" role="status"></span></div>
         <p id="nvr-message" role="status" class="nvr-message">{{ t('Die Zeitachse wird geladen.') }}</p></div>
       {% if current_user().role=='admin' and preferences().advanced_diagnostics %}
       <div class="nvr-button-group">
@@ -91,6 +96,7 @@
           <output id="nvr-position"></output>
           <button type="button" id="nvr-ptz-close" class="nvr-icon" aria-label="{{ t('Close') }}"><span class="mi" aria-hidden="true">close</span></button>
         </div>
+        <div id="nvr-ptz-state" role="status"></div>
         <div class="ptz-controls">
           <div class="ptz-directions" data-right-ptz="ptz">
           {% for direction, label, icon in [('left','Nach links','arrow_back'),('up','Nach oben','arrow_upward'),('down','Nach unten','arrow_downward'),('right','Nach rechts','arrow_forward')] %}

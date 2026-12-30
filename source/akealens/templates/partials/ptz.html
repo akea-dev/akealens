@@ -18,8 +18,8 @@
     <button type="button" class="btn btn-neutral" data-command="fixed">{{ t('ptz_set_fixed') }}</button>
   </fieldset>
   <fieldset data-access="ptz_settings">
-    <legend>{{ t('ptz_settings') }}</legend>
-    <label>{{ t('ptz_home_mode') }}<select class="form-control" id="ptz-mode">
+    <legend>{{ t('ptz_home_mode') }}</legend>
+    <label><span class="sr-only">{{ t('ptz_home_mode') }}</span><select class="form-control" id="ptz-mode">
       {% for mode in ['camera','last','fixed','preset'] %}<option value="{{ mode }}">{{ t('ptz_' ~ mode) }}</option>{% endfor %}
     </select></label>
     <p id="ptz-note">{{ t('ptz_camera_note') }}</p>

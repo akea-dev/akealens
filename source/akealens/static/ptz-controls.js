@@ -5,6 +5,8 @@
   const dialog = field('editor');
   if (!dialog) return;
   const report = error => t(error.auth ? 'ptz_denied' :
+    error.status === 502 ? 'ONVIF-Steuerung fehlgeschlagen. Firmware bzw. PTZ-Unterstützung prüfen.' :
+    error.name === 'AbortError' ? 'ONVIF antwortet nicht.' :
     /^ptz_\w+$/.test(error.message) ? error.message : error.status === 429 ? 'ptz_busy' : error.status === 400 ? 'ptz_invalid' : 'ptz_unconfirmed');
   const choices = (input, items, selected = '', empty = '') => {
     input.replaceChildren();
@@ -26,27 +28,34 @@
     const buttons = [...dialog.querySelectorAll('[data-command]')];
     const busy = value => buttons.forEach(b => b.disabled = value);
     const status = field('result');
-    function display(data) {
+    const remove = dialog.querySelector('[data-command="remove"]');
+    function display(data, preserve = false) {
+      const selected = id => field(id).value;
+      const stops = [...field('stops').querySelectorAll(':checked')].map(c => c.value);
       cfg = data;
       const presets = cfg.presets || {};
       choices(field('edit-view'), presets, '', t('ptz_new'));
       field('name').value = '';
+      remove.hidden = true;
       field('edit-view').onchange = () => {
+        remove.hidden = !field('edit-view').value;
         field('name').value = presets[field('edit-view').value]?.name || '';
       };
-      for (const id of ['mode','delay','interval','schedule','event']) field(id).value = cfg[id] ?? '';
+      if (!preserve) {
+        for (const id of ['mode','delay','interval','schedule','event']) field(id).value = cfg[id] ?? '';
+        field('reconnect').checked = !!cfg.reconnect;
+      }
       field('mode').disabled = field('linked').disabled = !can('ptz_home');
-      choices(field('linked'), presets, cfg.linked);
-      field('reconnect').checked = !!cfg.reconnect;
+      choices(field('linked'), presets, preserve ? selected('linked') : cfg.linked);
       field('stops').replaceChildren();
       for (const [key,item] of Object.entries(presets)) {
         const label = document.createElement('label'), check = document.createElement('input');
         label.className = 'settings-check';
-        check.type = 'checkbox'; check.value = key; check.checked = cfg.patrol?.includes(key);
+        check.type = 'checkbox'; check.value = key; check.checked = (preserve ? stops : cfg.patrol)?.includes(key);
         label.append(check, item.name); field('stops').append(label);
       }
-      choices(field('trigger'), cfg.sources, cfg.trigger, '–');
-      choices(field('target'), presets, cfg.target);
+      choices(field('trigger'), cfg.sources, preserve ? selected('trigger') : cfg.trigger, '–');
+      choices(field('target'), presets, preserve ? selected('target') : cfg.target);
       field('patrol-settings').hidden = !can('ptz_patrol') || !can('ptz_recall');
       field('events').hidden = !can('ptz_recall') || !Object.keys(cfg.sources || {}).length;
       dependencies();
@@ -85,7 +94,7 @@
         if (action === 'configure') dialog.close();
         else {
           const updated = await post({action:'state',previews:'1'});
-          display(updated); refresh?.(updated);
+          display(updated, true); refresh?.(updated);
           status.textContent = t('ptz_confirmed');
         }
       } catch (err) { status.textContent = report(err); busy(false); }
@@ -96,12 +105,13 @@
     const res = await fetch(editor.dataset.endpoint, {method:'POST',body:new URLSearchParams(body),
       headers:{'X-CSRF-Token':editor.dataset.csrf},cache:'no-store'});
     const result = await res.json();
-    if (!res.ok) throw Error(result.error);
+    if (!res.ok) throw Object.assign(Error(result.error), {status:res.status, auth:[403,404].includes(res.status)});
     return result;
   }, () => true);
 
   window.setupPTZ = (root, livePost, allowed) => {
     const el = id => document.getElementById('nvr-' + id);
+    const edges = el('ptz-edges');
     const video = el('video'), pad = el('ptz-pad'), toggle = el('ptz-toggle'), lens = el('lens');
     const zoom = el('magnify'), state = el('ptz-state'), camera = el('camera');
     const live = () => root.dataset.mode === 'live';
@@ -131,6 +141,7 @@
       el('tour').hidden = !can('ptz_patrol') || !(cfg.touring || cfg.has_route);
       clearTimeout(countdown);
       if (cfg.status) state.textContent = t(cfg.status);
+      else if (cfg.ok) state.textContent = '';
       if (cfg.remaining != null || cfg.touring) {
         const run = epoch;
         if (cfg.remaining != null) state.textContent = t('ptz_return') + ' · ' + cfg.remaining + ' s';
@@ -157,14 +168,16 @@
     }
     async function command(body) {
       const run = epoch;
-      state.textContent = t('Kamera wird bewegt …');
+      state.textContent = t(body.action === 'probe' ? 'Bitte kurz warten.' : 'Kamera wird bewegt …');
       try {
         const result = await request(body,run);
-        state.textContent = t('Bewegung gesendet.');
+        state.textContent = '';
         render(result);
+        if (body.action === 'move' && !result.status) state.textContent = t('Bewegung gesendet.');
         return true;
       } catch (err) {
-        if (run === epoch) state.textContent = report(err);
+        if (run === epoch) state.textContent = err.status === 429 ? t('Kamera wird bereits gesteuert.') :
+          err.status === 400 && body.action === 'move' ? t('Ungültige Richtung.') : report(err);
         return false;
       }
     }
@@ -180,7 +193,7 @@
     }
     const token = () => [...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,'0')).join('');
     function start(direction) {
-      if (active || pad.hidden || !can('ptz')) return;
+      if (active || pad.hidden || !can('ptz') || dialog.open) return;
       const job = active = {direction,url:endpoint(),run:epoch};
       job.timer = setTimeout(async function repeat() {
         if (active !== job || job.run !== epoch || document.hidden || pad.hidden) return;
@@ -201,25 +214,29 @@
           temporary:Number(el('temporary').checked)});
       }
     }
-    for (const button of pad.querySelectorAll('[data-nvr-ptz]')) {
-      const direction = button.dataset.nvrPtz;
+    for (const button of root.querySelectorAll('[data-nvr-ptz],[data-ptz-edge]')) {
+      const direction = button.dataset.nvrPtz || button.dataset.ptzEdge;
       button.onpointerdown = event => {
-        if (event.button || !event.isPrimary) return;
+        if (event.button || !event.isPrimary || active) return;
+        if (button.dataset.ptzEdge) event.preventDefault();
         button.setPointerCapture(event.pointerId);
         start(direction);
+        if (active) active.pointerId = event.pointerId;
       };
-      button.onpointerup = event => { if(event.isPrimary) end(); };
-      button.onpointercancel = button.onlostpointercapture = () => release(true);
+      button.onpointerup = event => { if (active?.pointerId === event.pointerId) end(); };
+      button.onpointercancel = button.onlostpointercapture = event => {
+        if (active?.pointerId === event.pointerId) release(true);
+      };
       button.onclick = event => { if (!event.detail && !active) { start(direction); end(); } };
       button.oncontextmenu = event => event.preventDefault();
     }
     const keys = {ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'};
     pad.onkeydown = event => {
-      if (!keys[event.key] || event.target === zoom) return;
-      event.preventDefault();
+      if (!keys[event.key] || event.target === zoom || !can('ptz')) return;
+      event.preventDefault(); event.stopPropagation();
       if (!event.repeat) start(keys[event.key]);
     };
-    document.addEventListener('keyup', event => { if (keys[event.key] === active?.direction && active) end(); });
+    document.addEventListener('keyup', event => { if (active && active.pointerId == null && keys[event.key] === active.direction) end(); });
     el('ptz-stop').onclick = () => release(true);
     el('probe').onclick = () => command({action:'probe'});
     el('go-home').onclick = () => command({action:'home'});
@@ -251,8 +268,23 @@
       scale(zoom.value);
     });
     video.addEventListener('lostpointercapture',()=>{pan=null;});
+    // Keep the four touch zones on the picture when object-fit adds bars.
+    // Leave the middle available for playback and dragging a magnified image.
+    function fitEdges() {
+      if (edges.hidden) return;
+      const ratio = video.videoWidth && video.videoHeight ? video.videoWidth/video.videoHeight : 16/9;
+      const w = video.clientWidth, h = video.clientHeight;
+      const dx = Math.max(0, (w-h*ratio)/2);
+      const dy = Math.max(0, (h-w/ratio)/2);
+      edges.style.inset = dy+'px '+dx+'px '+Math.max(dy,video.controls ? 44 : 0)+'px';
+    }
+    const observer = new ResizeObserver(fitEdges);
+    video.addEventListener('resize',fitEdges);
     function rights() {
       const physical = ['ptz','ptz_recall','ptz_manage','ptz_patrol','ptz_settings','ptz_home'].some(can);
+      edges.hidden = pad.hidden || !can('ptz');
+      if (edges.hidden) { observer.disconnect(); release(true); }
+      else { observer.observe(video); fitEdges(); }
       toggle.hidden = !physical;
       lens.hidden = physical;
       for (const part of pad.querySelectorAll('[data-right-ptz]')) part.hidden = !can(part.dataset.rightPtz);
@@ -271,13 +303,16 @@
     async function open() {
       if (!pad.hidden) {exit();return;}
       const run = ++epoch;
+      pad.hidden = false;
+      root.classList.add('ptz-open');
       rights();
       el('temporary').checked = false;
       render({});
-      pad.hidden = false;
-      root.classList.add('ptz-open');
       (toggle.hidden ? lens : toggle).setAttribute('aria-expanded','true');
       pad.focus({preventScroll:true});
+      if (pad.getBoundingClientRect().top > innerHeight - 180) {
+        pad.scrollIntoView({block:'nearest'});
+      }
       if (!toggle.hidden) {
         try { render(await request({action:'state',previews:'1'},run)); }
         catch(err) { if(run===epoch) state.textContent=report(err); }
