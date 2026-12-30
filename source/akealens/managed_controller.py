@@ -26,7 +26,10 @@ def register(app, fed):
                         cameras = list(fed._snapshot(peer).values())
                         sites.append(dict(id=peer['site'], name=peer['name'], cameras=cameras,
                                           status=fed.connection_status(peer['site'])))
-        return dict(managed_sites=sites, local_site_name=fed.local_name)
+        receipt = session.get('site_receipt')
+        pending = next((s for s in sites if receipt and receipt['site'] == s['id']
+                        and receipt['expires'] > time.time()), None)
+        return dict(managed_sites=sites, local_site_name=fed.local_name, pending_site=pending)
 
     def manager(site):
         peer = fed.config['out'].get(site)
@@ -111,6 +114,30 @@ def register(app, fed):
     def managed_camera(site, camera_id):
         return render_template('camera_view.html', **context(manager(site), camera_id))
 
+    @app.post('/federation/<site>/manage/receipt')
+    @app.admin_required
+    def managed_receipt(site):
+        receipt = session.get('site_receipt')
+        if not receipt or receipt['site'] != site:
+            abort(404)
+        if request.form.get('dismiss') == 'yes':
+            session.pop('site_receipt')
+            return redirect(url_for('cameras_index'),303)
+        peer = manager(site)
+        try:
+            result = send(peer, receipt['cid'], 'status', ticket=receipt['ticket'])
+        except FederationError:
+            result = {}
+        if result.get('state') in ('completed', 'rejected'):
+            session.pop('site_receipt')
+            ok = result['state'] == 'completed' and result.get('probe_ok',True)
+            flash('files_done' if ok else 'files_failed', 'success' if ok else 'warning')
+            fed.refresh(peer)
+            cid = result.get('created') or receipt['cid']
+            if cid and result['operation'] != 'delete':
+                return redirect(url_for('managed_camera',site=site,camera_id=cid),303)
+        return redirect(url_for('cameras_index'),303)
+
     @app.post('/federation/<site>/manage/cameras/<int:camera_id>/<operation>')
     @app.admin_required
     def managed_edit(site, camera_id, operation):
@@ -133,6 +160,12 @@ def register(app, fed):
             except FederationError:
                 result = {}
             if result.get('state') != 'completed' or operation == 'device':
+                if operation not in ('device','status') and len(ticket) < 256:
+                    # Keep only a signed receipt. No submitted fields, camera address or password.
+                    session['site_receipt'] = dict(site=site,cid=camera_id,ticket=ticket,
+                                                   expires=time.time()+1800)
+                    if not review:
+                        return redirect(url_for('cameras_index'),303)
                 return dict(error=t('site_uncertain')), 503
             result['saved'] = True
         status = result.pop('http', 502)

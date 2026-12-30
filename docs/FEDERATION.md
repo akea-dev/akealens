@@ -111,3 +111,53 @@ The initial version uses an administrator-provided HTTPS endpoint. Automatic cer
 `tests/test_federation_recordings.py` and `tests/test_federation_actions_ui.py` cover both grants, mixed selections, lost responses and source-side recovery with disposable data. See the [two-process recording tests](measurements/federation-recordings.md).
 
 `tests/test_federation_sites.py` runs two isolated Flask installations over loopback TLS with a temporary certificate. Tests cover scoped discovery, identity confirmation, replay rejection, revocation, range playback, previews, indexing and FFmpeg exports. Chromium exercises live HLS, archive playback, download and revocation with synthetic video and a simulated PTZ controller. To exercise the packaged HLS.js player in a source checkout, point `HLS_JS` at a local copy of the bundled script. A real camera speaker, VPN impairments, NAS availability and long recording runs require separate field verification. See [Validation](VALIDATION.md).
+
+## Managing cameras on another site
+
+A confirmed **Managed Site** lets an administrator on A use **Cameras** to switch
+between sites. Choose the site at the top of **Add a camera**, even when that
+site is empty. An existing custom or limited share does not offer these controls.
+Review roles at both sites before activation. The site and camera number together
+identify the target. Changing the site opens a different form.
+
+Provide a private IPv4 address reachable from B. B enforces its own address
+policy, looks up named credential profiles locally, and runs the probes and
+recorder. A has no need for a route to the camera. Remote administration requires
+a private IPv4 literal for camera connection changes and device checks. Configure
+other destinations locally. A new individual secret travels over the authenticated
+link to B. The controller does not keep it. Leave individual account fields blank
+to preserve existing credentials. A receives profile names and opaque revisions,
+never stored usernames or passwords.
+
+Use **Overview** to test, activate, deactivate or reactivate the camera. Check
+the result at the selected site. Deactivating stops capture while keeping the
+archive accessible to authorised viewers. Disconnecting a site removes central
+access. Permanent removal additionally requires the controller administrator's
+explicit permanent deletion permission for this camera and pairing. The preview
+identifies the site, camera, all its recordings and the number of users losing
+their last local camera. Review the consequences and confirm. A changed selection
+or a newly archived recording invalidates that preview.
+
+Changes use the camera site's connection and recording revisions. B reserves
+each write before acting and retains a result record without submitted fields.
+A asks for the result after a lost response. If the site stays offline, reopen
+**Cameras** in the same session and use **Refresh** on the pending result within
+30 minutes. Closing the notice only dismisses it. Check the actual state before
+submitting a new change. A device request can still have an uncertain outcome.
+Read back settings or check restart recovery before any further action.
+
+### Local and remote controls
+
+| Area | Managed Site behaviour |
+| --- | --- |
+| Connection and recording | Same form, address validation on B, B's stream test, high or low stream, recording format, event mode and timing exceptions. Global continuous recording takes precedence. |
+| Camera features | The same PTZ and Tapo controls use B's current checks, model-specific capabilities and local write validation. A PTZ-only role does not acquire device administration. |
+| Audio, alerts and detection | Refresh explicitly. Availability, ranges and verification come from B. Camera audio recording is separate from Akealens recording format. |
+| Maintenance | Scheduled settings are distinct from restarting now. Confirm the site and camera before restart. Check recording recovery separately. No firmware search or installation is triggered. |
+| Diagnostics | B supplies stream, audio, API freshness and recorder observations. Open site-local diagnostics for complete host history, network recovery, storage configuration or credential profile administration. |
+| Retention | Site-wide under managed recording defaults, with impact review where needed. No per-camera retention override is introduced. |
+
+The UI is rendered by A. The authenticated link only accepts the defined
+camera operations and returns structured data. An older site without managed
+pairing continues to use its existing shares. It cannot be administered by
+selecting its numeric camera ID on the other site.

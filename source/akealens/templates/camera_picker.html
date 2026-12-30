@@ -7,6 +7,14 @@
   {%- endif -%}
 {%- endmacro %}
 {% macro picker(cameras, selected=none) %}
+{% if pending_site %}
+<form class="alert alert-warning" method="post" action="{{ url_for('managed_receipt',site=pending_site.id) }}">
+  <input name="csrf_token" type="hidden" value="{{ csrf_token() }}">
+  <strong>{{ pending_site.name }}</strong> · {{ t('site_uncertain') }}
+  <button class="btn btn-sm btn-neutral">{{ t('Aktualisieren') }}</button>
+  <button class="btn btn-sm btn-neutral" name="dismiss" value="yes">{{ t('Close') }}</button>
+</form>
+{% endif %}
 <div class="page-toolbar camera-toolbar">
   {% if cameras or managed_sites %}
   <details class="camera-picker">

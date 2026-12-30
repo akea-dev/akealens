@@ -194,7 +194,7 @@ def register_edge(app, fed):
             except (BadSignature, ValueError, TypeError):
                 abort(409)
             key = 'managed-op:' + hashlib.sha256(
-                f"{peer['auth']}:{payload['actor']}:{cid}:{unique}".encode()).hexdigest()
+                f"{peer['auth']}:{payload['actor']}:{payload['binding']}:{cid}:{unique}".encode()).hexdigest()
             if op == 'status':
                 row = db._one("SELECT value FROM application_meta WHERE key=?", (key,))
                 return json.loads(row['value']) if row else {'state':'unknown'}

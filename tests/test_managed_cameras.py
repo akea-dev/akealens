@@ -243,3 +243,28 @@ class ManagementTest(unittest.TestCase):
                 self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
             browser.close()
             self.assertFalse(errors)
+
+    def test_check_after_full_outage_without_replaying_create(self):
+        self.case.manage()
+        url = self.button(self.page('new'),'create')
+        send = self.a.post
+        def outage(peer,cid,op,body,**kw):
+            if op == 'manage' and body['op'] == 'status':
+                raise FederationError()
+            result = send(peer,cid,op,body,**kw)
+            if op == 'manage' and body['op'] == 'create':
+                raise FederationError()
+            return result
+        with patch.object(self.a,'post',side_effect=outage):
+            result = self.post(url,name='Outage', host='192.168.2.5',camera_user='alex',
+                               camera_password='transient-only')
+        self.assertEqual(result.status_code,503)
+        receipt = self.fx.prefix+'/manage/receipt'
+        self.assertIn(receipt,self.client.get('/cameras').text)
+        with self.client.session_transaction() as session:
+            self.assertNotIn('transient-only',str(session))
+        check = self.post(receipt)
+        self.assertEqual(check.status_code,303)
+        self.assertIn(self.root,check.location)
+        self.assertEqual(self.b.db.camera_count(),2)
+        self.assertNotIn(receipt,self.client.get('/cameras').text)
