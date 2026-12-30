@@ -7,18 +7,17 @@ import hmac
 import json
 import logging
 import ipaddress
-import re
 import secrets
 import sqlite3
 import threading
 import time
-from urllib.parse import urlsplit
 
 from flask import abort, g, session, url_for
 from itsdangerous import BadSignature, TimestampSigner
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import HTTPException
 
+from . import camera_actions
 from .camera_recording import RECORDING_KEYS
 from .credential_ui import mode_for
 from .security import assert_public_host, UnsafeHost
@@ -33,6 +32,14 @@ OPERATIONS = {
 CAMERA_FIELDS = ('id', 'name', 'host', 'stream', 'port', 'onvif_port', 'ptz_inverted',
                  'manually_disabled', 'enabled', 'resume_after_check', 'status', 'recording')
 DEFAULTS = (*RECORDING_KEYS, 'native_audio')
+
+
+def form_error_key(error):
+    # Only fixed keys may leave this site. Never include form or host data.
+    allowed = ('credential_profile_invalid', 'credential_defaults_missing',
+               'Give the camera a name of up to 60 characters.', 'Choose stream1 or stream2.',
+               'Enter the camera account username and password (created in the Tapo app).')
+    return str(error) if str(error) in allowed else 'settings_invalid'
 
 
 def stamp(app, fed, peer, cam, binding):
@@ -141,12 +148,25 @@ def register_edge(app, fed):
                 abort(400)
         if op == 'device' and review not in ('device', 'tracking'):
             review = 'device'
-        if op in ('create','connection','recording'):
+        if op in ('connection','recording'):
             review = 'camera'
 
         def guard():
             if fed.managed(peer) and payload['until'] >= time.time():
                 return fed._owner(peer)
+
+        if op == 'create':
+            if not guard():
+                abort(403)
+            try:
+                created = camera_actions.create(fed.state, app.secret_key, values, guard)
+            except camera_actions.AccessDenied:
+                abort(403)
+            except camera_actions.StaleEdit:
+                abort(409)
+            except ValueError as err:
+                return dict(http=400, form_error=form_error_key(err))
+            return dict(http=200, saved=True, created=created)
 
         params = {'camera_id':cid} if cid else {}
         path = url_for(OPERATIONS[op], **params)
@@ -164,9 +184,6 @@ def register_edge(app, fed):
                 clean = {k:result[k] for k in ('review','warning','saved','error','verified','status','at',
                          'device_result','device_error','form_error','auth','probe_ok','tracking','supported','enabled',
                          'message','checked','stale','recovery') if k in result}
-                if op == 'create' and result.get('saved'):
-                    target = urlsplit(result['target']).path
-                    clean['created'] = int(re.fullmatch(r'/cameras/(\d+)',target)[1])
                 clean['http'] = 200 if response.status_code in (302,303) else response.status_code
                 return clean
             finally:

@@ -18,11 +18,11 @@ from dataclasses import dataclass
 
 from camera_context import CameraContext
 
-from . import credential_ui, camera_recording as recording_edit
-from .camera_recording import RECORDING_KEYS, STREAMS
+from . import camera_actions, credential_ui, camera_recording as recording_edit
+from .camera_recording import RECORDING_KEYS
 from .credential_profiles import same_account, same_secret
 from .crypto import VaultError
-from .security import UnsafeHost, assert_public_host, checked_host
+from .security import UnsafeHost, checked_host
 
 log = logging.getLogger("akealens.web")
 
@@ -283,46 +283,21 @@ def register(app):
 
     @app.template_global()
     def connection_version(camera=None):
-        # Include the named choices offered in the form. An administrator must
-        # see a new default before a new camera silently starts following it.
-        profiles = [db.profiles(kind) for kind in ('local', 'tapo')]
-        fields = ('id', 'name', 'host', 'enabled', 'manually_disabled', 'username_enc', 'password_enc',
-                  'inherit_local', 'inherit_tapo', 'local_profile', 'tapo_profile')
-        bound = [profiles, [camera[key] for key in fields] if camera else None,
-                 db.talk_secret(camera['id']) if camera else None]
-        return hmac.digest(app.secret_key.encode(), json.dumps(bound, sort_keys=True).encode(), 'sha256').hex()
+        return camera_actions.connection_version(app.secret_key, db, camera)
 
-    def check_version(camera=None):
-        if 'connection_version' in request.form and request.form.getlist('connection_version') != [connection_version(camera)]:
+    def check_version(camera):
+        try:
+            camera_actions.check_version(app.secret_key, db, request.form, camera)
+        except camera_actions.StaleEdit:
             abort(409)
 
-    def read_form(camera=None):
-        form = request.form
-        name, host = form.get("name", "").strip(), form.get("host", "").strip()
-        stream = form.get("stream", camera["stream"] if camera else "stream1")
-        if not 1 <= len(name) <= 60:
-            return None, "Give the camera a name of up to 60 characters."
-        if stream not in STREAMS:
-            return None, "Choose stream1 or stream2."
-        try:
-            if not camera or camera['host'] != host:
-                assert_public_host(host, settings.allow_private_hosts, state["resolver"])
-            credentials = credential_ui.assignments(db, vault, form, camera)
-        except UnsafeHost as err:
-            return None, t("address_not_allowed", detail=host_detail(str(err)))
-        except ValueError as err:
-            return None, str(err)
-        return dict(credentials, name=name, host=host, stream=stream), None
+    def form_error(err):
+        if isinstance(err, UnsafeHost):
+            return t("address_not_allowed", detail=host_detail(str(err)))
+        return str(err)
 
     def form_page(error=None, status=200, camera=None):
         return render_template("camera_form.html", error=error, camera=camera), status
-
-    def managed_form_error(error):
-        # Only fixed keys may leave this site. Never include form or host data.
-        allowed = ('credential_profile_invalid', 'credential_defaults_missing',
-                   'Give the camera a name of up to 60 characters.', 'Choose stream1 or stream2.',
-                   'Enter the camera account username and password (created in the Tapo app).')
-        return dict(form_error=error if error in allowed else 'settings_invalid'), 400
 
     def management_cameras():
         from .dashboard import camera_cards
@@ -347,28 +322,14 @@ def register(app):
     @app.post("/cameras/new")
     @app.admin_required
     def camera_create():
-        data, error = read_form()
-        if error:
-            if getattr(g, 'managed_check', None):
-                return managed_form_error(error)
-            return form_page(error, 400)
-        rtsp_port, onvif_port = 554, 2020  # local Tapo connection, no WAN port forwarding
         try:
-            with state['camera_access_lock']:
-                if (app.current_user(refresh=True) or {}).get('role') != 'admin':
-                    abort(403)
-                check_version()
-                camera_id = db.add_camera(0, data["name"], data["host"], rtsp_port, onvif_port, data["stream"],
-                                          data["username_enc"], data["password_enc"],
-                                          inherit_local=data['local_mode'] == 'default',
-                                          inherit_tapo=data['tapo_mode'] == 'default',
-                                          tapo_secret=data['tapo_secret'], local_profile=data['local_profile'],
-                                          tapo_profile=data['tapo_profile'],
-                                          save_local_default=request.form.get('save_local_default') == '1',
-                                          save_tapo_default=request.form.get('save_tapo_default') == '1')
+            camera_id = camera_actions.create(state, app.secret_key, request.form, lambda: app.current_user(refresh=True))
+        except camera_actions.AccessDenied:
+            abort(403)
+        except camera_actions.StaleEdit:
+            abort(409)
         except ValueError as err:
-            return form_page(str(err), 400)
-        db.set_camera_status(camera_id, ptz_inverted=int(request.form.get("ptz_inverted") == "1"))
+            return form_page(form_error(err), 400)
         if request.headers.get('X-Review') == 'camera':
             return dict(saved=True, target=url_for('camera_view', camera_id=camera_id))
         return redirect(url_for("camera_view",camera_id=camera_id))
@@ -385,11 +346,14 @@ def register(app):
     def camera_update(camera_id):
         camera = owned(camera_id)
         check_version(camera)
-        data, error = read_form(camera)
-        if error:
+        try:
+            data = camera_actions.connection_data(state, request.form, camera)
+        except ValueError as err:
             if getattr(g, 'managed_check', None):
-                return managed_form_error(error)
-            return render_template("camera_view.html", camera=camera, result=None, error=error, configured=bool(db.talk_secret(camera_id))), 400
+                from .managed_edge import form_error_key
+                return dict(form_error=form_error_key(err)), 400
+            return render_template("camera_view.html", camera=camera, result=None, error=form_error(err),
+                                   configured=bool(db.talk_secret(camera_id))), 400
         access_changed = data['host'] != camera['host'] or not same_account(vault, data, camera)
         connection_changed = access_changed or data['stream'] != camera['stream']
         old_tapo = db.talk_secret(camera_id)
