@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 import test_home_assistant as fixture
 from session_fixture import authenticate_fixture
-from akealens.ptz import move_camera
+from akealens.ptz import move_camera, oriented_direction, velocity_axis
 from akealens.ptz_control import Controls, home
 from akealens.ptz_position import Positioning, Unconfirmed, point
 from akealens.roles import PTZ_ACTIONS
@@ -109,6 +109,65 @@ class PTZControls(unittest.TestCase):
         self.assertEqual(self.device.go.call_args.args[0], target)
         self.send("save", client=self.viewer, preset=key, name="Replacement", status=404)
         self.assertEqual(home(self.config()), target)
+
+    def test_set_home_is_atomic_and_does_not_require_configuration_rights(self):
+        self.send("configure", mode="last", delay="60", reconnect="1")
+        self.send("set_home", mode="last", client=self.viewer, status=404)
+        self.delegate("ptz_home")
+        self.send("set_home", mode="camera", client=self.viewer, status=429)
+        self.device.stable.assert_not_called()
+        self.device.stable.return_value = [.1, -.1]
+        self.ch.deadline = self.now + 8
+        self.send("set_home", mode="last", client=self.viewer, delay="5", patrol="x")
+        cfg = self.config()
+        self.assertEqual((cfg["mode"], home(cfg), cfg["delay"], cfg["reconnect"], cfg["patrol"]),
+                         ("fixed", [.1, -.1], 60, True, []))
+        self.assertFalse(self.ch.deadline)
+        self.device.stable.side_effect = Unconfirmed()
+        self.send("set_home", mode="fixed", client=self.viewer, status=409)
+        self.assertEqual(self.config(), cfg)
+        self.send("configure", mode="camera", client=self.viewer, status=404)
+
+    def test_rename_changes_only_label_and_route_runs_in_selection_order(self):
+        keys = {name: self.save(name, [i / 10, 0]) for i, name in enumerate("ABC")}
+        a, b, c = keys.values()
+        self.send("configure", mode="preset", linked=a, patrol=','.join((c, a, b)),
+                  interval="10", target=a, event="person", trigger="2")
+        row = 'ptz_preview:1:' + a
+        self.db._run('INSERT INTO application_meta VALUES (?,?)', (row, 'jpeg'))
+        self.delegate("ptz_manage")
+        self.send("remove", client=self.viewer, status=403, preset=a)
+        self.send("remove", client=self.viewer, status=400, preset=b)
+        self.send("rename", client=self.viewer, status=400, preset=a, name='c')
+        self.send("rename", client=self.viewer, status=400, preset=a, name=' ')
+        before = self.config()
+        expected = self.config()
+        expected["revision"] += 1
+        expected["presets"][a]["name"] = "Alpha"
+        reply = self.send("rename", client=self.viewer, preset=a, name="Alpha")
+        self.assertEqual(reply["presets"][a]["uses"], ["home", "patrol", "trigger"])
+        self.assertEqual(reply["presets"][c]["uses"], ["patrol"])
+        self.assertNotIn("trigger", reply)
+        self.assertEqual(self.config(), expected)
+        self.assertEqual(self.send("state", previews="1")["presets"][a]["preview"], "jpeg")
+        self.send("rename", preset=a, name="A", revision=str(before["revision"]), status=429)
+        self.delegate("ptz_recall")
+        self.send("rename", client=self.viewer, preset=a, name="X", status=404)
+        self.assertNotIn("uses", self.send("state", client=self.viewer)["presets"][a])
+        self.db.set_camera_status(1, status="online")
+        for order in ((c, a, b), (c, b, a)):
+            self.send("configure", patrol=','.join(order))
+            self.send("configure", delay="12")
+            saved = self.send("state")
+            self.assertEqual(saved["patrol"], list(order))
+            self.assertEqual(list(self.config()["presets"]), [a, b, c])
+            self.assertEqual(saved["preset_order"], [a, b, c])
+            self.send("patrol", start="1")
+            for key in (*order, c):
+                self.tick(11)
+                self.assertEqual(self.device.go.call_args.args[0], saved["presets"][key]["position"])
+            self.send("patrol", start="0")
+        self.assertEqual(self.device.go.call_count, 8)
 
     def test_authorized_position_restarts_delay_and_supersedes_old_return(self):
         garden, driveway = [.1, -.1], [.4, .3]
@@ -345,6 +404,94 @@ class PTZControls(unittest.TestCase):
             self.assertEqual(self.device.go.call_args.args[0], garden)
         self.assertEqual(home(self.config()), garden)
 
+    def finish_hold(self):
+        self.assertTrue(self.ch.lock.acquire(timeout=2))
+        self.ch.lock.release()
+
+    def test_direction_correction_uses_only_the_selected_verified_device(self):
+        for model, flip, expected in [('Tapo C200', 'center', 'y'), ('C210', 'off', 'x'), ('Other', 'off', None)]:
+            self.db.save_camera_check(self.camera, None, "camera", True, dict(info=dict(model=model), flip=flip))
+            self.send("move", direction="left")
+            self.assertEqual(self.move.call_args.kwargs["reverse_velocity"], expected)
+            self.now += 1
+        self.db.save_camera_check(self.camera, None, "camera", False, dict(info=dict(model='C200'), flip='off'))
+        self.send("move", direction="left")
+        self.assertIsNone(self.move.call_args.kwargs["reverse_velocity"])
+
+    def test_hold_has_one_owner_and_release_is_final(self):
+        token = "1" * 32
+        other = "2" * 32
+        entered = Event()
+        self.send("begin", direction="up", token="", status=400)
+        self.send("begin", direction="sideways", token=token, status=400)
+        self.send("stop", token=other)
+        self.send("begin", direction="up", token=other, status=429)
+        self.move.assert_not_called()
+
+        def hold(*args, **kw):
+            entered.set()
+            kw["cancelled"].wait(3)
+
+        self.move.side_effect = hold
+        self.send("configure", mode="last", delay="8")
+        self.device.stable.side_effect = [[0, 0], [.35, .2]]
+        self.assertTrue(self.send("begin", direction="up", token=token, fine="1")["running"])
+        self.assertTrue(entered.wait(2))
+        try:
+            self.send("begin", direction="down", token=token, status=429)
+            self.send("keep", token=other, status=429)
+            self.send("stop", token=other)
+            for _ in range(4):
+                self.now += .6
+                self.assertTrue(self.send("keep", token=token)["running"])
+            self.assertFalse(home(self.config()))
+        finally:
+            self.send("stop", token=token)
+            self.finish_hold()
+        self.move.assert_called_once()
+        self.assertTrue(self.move.call_args.kwargs["fine"])
+        self.assertEqual(home(self.config()), [.35, .2])
+        self.assertEqual(len(self.ch.history), 1)
+        self.assertTrue(self.ch.deadline)
+        self.now += 1
+        self.send("keep", token=token, status=429)
+        self.send("begin", direction="left", token=token, status=429)
+        self.move.assert_called_once()
+
+    def test_hold_cancellation_expiry_and_revocation_do_not_teach_home(self):
+        self.send("configure", mode="last")
+        self.device.stable.return_value = [0, 0]
+        for i, cause in enumerate(("cancel", "lost", "revoked")):
+            entered, proceed = Event(), Event()
+            self.delegate("ptz", "ptz_home")
+            token = str(i) * 32
+
+            def hold(*args, **kw):
+                entered.set()
+                proceed.wait(2)
+                if not kw["allowed"]() or not kw["sustain"]():
+                    return
+                raise AssertionError("A cancelled hold is still running")
+
+            self.move.side_effect = hold
+            self.send("begin", direction="up", token=token, client=self.viewer)
+            self.assertTrue(entered.wait(2))
+            try:
+                if cause == "cancel":
+                    self.send("stop", token=token, cancel="1", client=self.viewer)
+                elif cause == "lost":
+                    self.now += 1
+                    self.send("keep", token=token, status=429, client=self.viewer)
+                else:
+                    self.delegate("ptz_home")
+                    self.send("keep", token=token, status=404, client=self.viewer)
+            finally:
+                proceed.set()
+                self.finish_hold()
+            self.assertIsNone(home(self.config()))
+            self.now += 2
+        self.assertEqual(self.device.stable.call_count, 3)
+
     def test_competing_users_and_early_or_late_stop_are_scoped_to_the_move(self):
         started = Event()
         stopped = Event()
@@ -409,6 +556,84 @@ class ONVIFPosition(unittest.TestCase):
         self.assertEqual(move.findtext("{*}Timeout"), "PT1S")
         self.assertTrue(stop.tag.endswith("Stop"))
         self.assertEqual(stop.findtext("{*}PanTilt"), "true")
+
+    def test_tapo_relative_and_continuous_axis_conventions(self):
+        # Measured position signs for positive velocity. Verify the physical
+        # direction after applying the firmware's interpretation of the wire.
+        for model, rotation, inverted, response in (
+                ("C200", "center", True, (1, -1)), ("C210", "off", False, (-1, 1))):
+            correction = velocity_axis(dict(info=dict(model=model), flip=rotation))
+            for arrow, expected in [('left', (1, 0)), ('right', (-1, 0)), ('up', (0, 1)), ('down', (0, -1))]:
+                direction = oriented_direction(arrow, inverted)
+                for fine in (True, False):
+                    for held, relative in [(False, True), (False, False), (True, True), (True, False)]:
+                        service = ("ptz", "p", "/TranslationGenericSpace" if relative else "")
+                        calls = []
+                        cancelled = Event()
+
+                        def send(ctx, service, body, timeout):
+                            calls.append(ET.fromstring(body))
+                            cancelled.set()
+
+                        with patch("akealens.ptz.discover", return_value=service):
+                            move_camera(None, direction, call=send, fine=fine, hold=held, cancelled=cancelled,
+                                        sustain=(lambda: .85) if held else None, reverse_velocity=correction)
+                        step = not held and relative
+                        self.assertEqual(len(calls), 1 if step else 2)
+                        self.assertTrue(calls[0].tag.endswith("RelativeMove" if step else "ContinuousMove"))
+                        axis = calls[0].find(".//{*}PanTilt")
+                        xy = [float(axis.get(a)) for a in ("x", "y")]
+                        physical = [v * sign for v, sign in zip(xy, (1, 1) if step else response)]
+                        self.assertEqual(tuple((v > 0) - (v < 0) for v in physical),
+                                         tuple(-a if inverted else a for a in expected))
+                        if step:
+                            self.assertEqual(max(map(abs, xy)), .025 if fine else .12)
+                        else:
+                            self.assertTrue(calls[1].tag.endswith("Stop"))
+                            self.assertEqual(calls[0].findtext("{*}Timeout"), "PT1S")
+                            if held:
+                                self.assertEqual(max(map(abs, xy)), .3 if fine else .5)
+        for info in ({}, {"info": {"model": "C200"}}, {"info": {"model": "Other"}, "flip": "off"}):
+            self.assertIsNone(velocity_axis(info))
+
+    def test_one_stop_for_a_sustained_ride_and_no_late_restarts(self):
+        self.enterContext(patch("akealens.ptz.discover", return_value=("ptz", "t", "")))
+        clock = self.enterContext(patch("akealens.ptz.time.monotonic"))
+        for reason in ("release", "timeout", "lost", "revoked"):
+            now = [0.]
+            calls = []
+            clock.side_effect = lambda: now[0]
+            cancel = Event()
+
+            def wait(delay):
+                now[0] += delay
+                if reason == "release" and now[0] > 1:
+                    cancel.set()
+                return cancel.is_set()
+
+            def send(ctx, service, body, timeout):
+                calls.append(ET.fromstring(body))
+
+                if reason == "timeout":
+                    now[0] += 1.1
+
+            cancel.wait = wait
+            def allowed():
+                return reason != "revoked" or len(calls) < 2
+
+            def run():
+                move_camera(None, "up", hold=True, cancelled=cancel, call=send, allowed=allowed,
+                            sustain=lambda: max(0, 1.15-now[0]))
+            if reason in ("timeout", "revoked"):
+                self.assertRaises(InterruptedError, run)
+            else:
+                run()
+            self.assertTrue(calls[-1].tag.endswith("Stop"))
+            moves = calls[:-1]
+            self.assertEqual(len(moves), {"release": 3, "lost": 3, "timeout": 1, "revoked": 2}[reason])
+            for move in moves:
+                self.assertTrue(move.tag.endswith("ContinuousMove"))
+                self.assertEqual(move.findtext("{*}Timeout"), "PT1S")
 
     def test_unknown_requires_repeated_readback_and_failed_return_stops(self):
         with patch("akealens.ptz_position.discover", return_value=("service", "token", "")):

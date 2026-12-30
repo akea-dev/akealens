@@ -631,6 +631,44 @@ class FederationTest(unittest.TestCase):
             self.assertEqual(self.viewer.post(url, data=form).status_code, 403)
             move.assert_called_once()
 
+    def test_federated_hold_requires_both_grants_for_every_renewal(self):
+        peer = self.pair()
+        controls = self.edge.extensions['akealens']['ptz']
+        controller = self.fed.config["site"]
+        edge = self.remote.config["in"][controller]
+        url = self.prefix + "/cameras/1/live/ptz"
+        started, done = threading.Event(), threading.Event()
+        motion = []
+
+        def send(action, code, client=None):
+            form = dict(action=action, token='d'*32, direction='up', csrf_token='test')
+            self.assertEqual((client or self.viewer).post(url, data=form).status_code, code)
+
+        def drive(ctx, direction, **kw):
+            started.set()
+            end = time.monotonic() + 3
+            while time.monotonic() < end and kw['sustain']() and kw['allowed']():
+                motion.append(direction)
+                kw['cancelled'].wait(.03)
+            done.set()
+
+        with patch("akealens.live.safe_context"), patch("akealens.live.move_camera", side_effect=drive) as move:
+            send("begin", 200)
+            self.assertTrue(started.wait(1))
+            send("keep", 200)
+            self.fed.db.save_role("user", "user", {peer["site"] + ".1": ["live"]})
+            send("keep", 403)
+            self.remote.change("in", controller, dict(edge, grants={"1": ["live"]}))
+            send("keep", 403, self.client)
+            self.assertTrue(done.wait(1.2))
+            self.assertTrue(controls.channel(1).lock.acquire(timeout=1))
+            controls.channel(1).lock.release()
+            self.assertIn('up', motion)
+            self.remote.change("in", controller, edge)
+            send("keep", 429, self.client)
+            send("begin", 429, self.client)
+            move.assert_called_once()
+
     def test_federated_home_needs_both_sites_even_for_a_linked_preset(self):
         peer = self.pair(("live", "ptz"))
         controller = self.fed.config["site"]
@@ -660,6 +698,10 @@ class FederationTest(unittest.TestCase):
             send(self.viewer, "recall", preset=preset)
             self.assertEqual(device.return_value.go.call_args.args[0], [.2, -.4])
             send(self.viewer, "fixed", 403, rights="ptz_home")
+            send(self.viewer, "set_home", 403, mode="preset", rights="ptz_home")
+            renamed = send(self.viewer, "rename", preset=preset, name="Entry")
+            self.assertEqual(renamed["presets"][preset]["uses"], ["home"])
+            self.assertEqual(controls.load(cam)["linked"], preset)
             send(self.viewer, "save", 403, name="New gate", preset=preset, rights="ptz_home")
             send(self.viewer, "remove", 403, preset=preset)
             send(self.viewer, "configure", 403, mode="camera")
@@ -669,12 +711,15 @@ class FederationTest(unittest.TestCase):
             self.remote.change("in", controller, dict(edge, grants={"1": scope}))
             send(self.viewer, "save", 403, name="New gate", preset=preset)
             send(self.client, "fixed", 403)
+            send(self.client, "set_home", 403, mode="preset")
             self.assertEqual(controls.load(cam)["presets"][preset]["position"], [.2, -.4])
             device.return_value.stable.assert_called_once()
             self.remote.change("in", controller, dict(edge, grants={"1": [*scope, "ptz_home"]}))
             device.return_value.stable.return_value = [.3, .7]
             send(self.viewer, "save", name="New gate", preset=preset)
             self.assertEqual(controls.load(cam)["presets"][preset]["position"], [.3, .7])
+            send(self.viewer, "set_home", mode="preset")
+            self.assertEqual(controls.load(cam)["mode"], "fixed")
             self.fed.db.revoke_login_sessions(self.regular)
             self.assertIn(self.viewer.post(url, data=dict(action="recall", preset=preset,
                                                         csrf_token="test")).status_code, (302, 401, 403))
