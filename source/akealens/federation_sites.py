@@ -399,7 +399,7 @@ class Federation:
                 if type(cid) is not int or not 0 < cid < 2**63 or cid in cameras:
                     raise ValueError("invalid camera")
                 defaults[cid] = (cam.get("control_default") is True
-                                 or peer.get("mode") in ("live", "recordings", "managed"))
+                                 or not peer.get("converted") and peer.get("mode") in ("live", "recordings", "managed"))
                 cameras[cid] = {
                     "id": cid,
                     "name": _name(cam["name"]),
