@@ -19,7 +19,7 @@ from pathlib import Path
 from flask import abort, g, jsonify, redirect, request, session, url_for
 
 from .cameras import safe_context
-from .ptz import move_camera
+from .ptz import move_camera, UnknownDirection
 from .ptz_control import Controls, ACTIONS, Denied, Busy, Unconfirmed
 
 log = logging.getLogger('akealens.live')
@@ -405,6 +405,15 @@ def register(app):
             if data.get('action') == 'state' and allowed('ptz_settings'):
                 result['sources'] = {str(c['id']): c['name'] for c in state['db'].all_enabled_cameras()
                                      if c['id'] != camera['id'] and allowed('source', c['id'])}
+                if data.get('editor') == '1':
+                    from .timeline import archive_zone
+                    from .camera_info import active_auth_method, CHECK_MAX_AGE
+                    from .tapo_panel import tracking_status
+                    result['timezone'] = archive_zone()
+                    stale = {}
+                    checks = state['db'].camera_checks(camera, state['db'].talk_secret(camera['id']), stale=stale)
+                    setup = dict(checks=checks, mode=active_auth_method(checks), stale=stale)
+                    result['tracking'] = tracking_status(setup, time.time() - CHECK_MAX_AGE)
             return reply(result)
         except Denied:
             return reply({'error': 'ptz_denied'}, 403)
@@ -412,6 +421,8 @@ def register(app):
             return reply({'error': 'ptz_busy'}, 429)
         except (KeyError, TypeError, ValueError):
             return reply({'error': 'ptz_invalid'}, 400)
+        except UnknownDirection:
+            return reply({'error': 'ptz_identity_failed'}, 409)
         except (Unconfirmed, InterruptedError):
             return reply({'error': 'ptz_unconfirmed'}, 409)
         except Exception as err:

@@ -15,8 +15,7 @@ from timeline_metadata import valid_detections
 
 from .federation_transport import FederationError
 from .live import SEGMENT
-from .ptz_control import ACTIONS as PTZ_COMMANDS
-from .roles import PTZ_ACTIONS
+from .federation_ptz import register_ptz
 from .media import NAME_RE
 from .timeline import DETECTION_GAP_SECONDS, visible_detections
 
@@ -109,7 +108,7 @@ def register(app, fed):
         owner["role"] = "user"
         download = options.pop("download", False)
         lease = Lease(cid, lambda: fed.edge_allowed(peer, cid, action) and (
-            not download or (state["settings"].daily_export_enabled and fed.edge_allowed(peer, cid, "export"))
+            not download or fed.edge_allowed(peer, cid, "export")
         ))
         if not lease.allowed():
             abort(403)
@@ -162,28 +161,6 @@ def register(app, fed):
                 query_string={"offset": data.get("offset", "0")},
             )
         abort(404)
-
-    def edge_ptz(peer, cid, data):
-        # An old controller sends only a direction. It cannot acquire
-        # any new privilege, including implicit updates in last mode.
-        rights = data.get("rights", ["ptz"])
-        if not isinstance(rights, list) or any(not isinstance(r, str) for r in rights):
-            abort(400)
-        expires = data.get("expires")
-        if expires is None and "rights" not in data:
-            # Legacy requests support only a single bounded direction command.
-            expires = time.time() + 10
-        if type(expires) not in (int, float):
-            abort(403)
-
-        def allowed(right, source=None):
-            return (source is None and time.time() < expires and right in rights
-                    and fed.edge_allowed(peer, cid, right))
-
-        return state["control_ptz"](fed.db.camera_by_id(cid), data, allowed)
-
-    for action in ("ptz", "ptz_state", "ptz_gesture", *PTZ_ACTIONS):
-        fed.handler(action)(edge_ptz)
 
     @fed.handler("hls")
     def hls(peer, cid, data):
@@ -418,45 +395,7 @@ def register(app, fed):
             response.headers.set("Content-Disposition", "attachment", filename=filename)
         return response
 
-    @app.post(LIVE + "/ptz")
-    @app.login_required
-    def federation_ptz(site, camera_id):
-        data = request.form.to_dict()
-        command = data.get("action", "move")
-        action = PTZ_COMMANDS.get(command)
-        if not action:
-            abort(400)
-        if action == "live":
-            action = "ptz_state"
-        elif action == "ptz" and (command != "move" or data.get("fine") == "1" or data.get("hold") == "1"):
-            # A 1.0 edge turns every "ptz" payload into a direction-only
-            # coarse tap. Unknown handlers are rejected before any movement.
-            action = "ptz_gesture"
-        uid, sid = app.current_user()["id"], session["sid"]
-        peer, lease = access(site, camera_id, action)
-
-        def permitted():
-            user = fed.db.viewer_session(uid, sid)
-            return [r for r in ("live", "ptz", *PTZ_ACTIONS)
-                    if user and fed.allowed(uid, site, camera_id, r, user=user)]
-
-        data.pop("csrf_token", None)
-        data["rights"] = permitted()
-        session_row = fed.db._one("SELECT expires FROM login_sessions WHERE id=? AND user_id=?", (sid, uid))
-        if not session_row:
-            abort(403)
-        data["expires"] = session_row["expires"]
-
-        def current():
-            if not lease.allowed() or data["rights"] != permitted():
-                raise FederationError(403)
-
-        try:
-            result = fed.post(peer, camera_id, action, data, before_send=current)
-            current()
-            return result
-        except FederationError as error:
-            return {"error": "ptz_unconfirmed"}, error.status
+    register_ptz(app, fed, access, LIVE + "/ptz")
 
     @app.post(LIVE + "/start")
     @app.login_required

@@ -71,7 +71,7 @@ window.fetch=async(url,opts={})=>{
    if(['begin','keep'].includes(action))return ok({ok:true,running:true});
    if(action==='save')window.ptzPresets={gate:{name:data.get('name'),uses:[]}};
    if(action==='set_home')window.fixedHome=true;
-   return ok({ok:true,revision:1,ready:!!window.hasHome,mode:window.fixedHome?'fixed':'camera',presets:window.ptzPresets||{},delay:0,interval:60});
+   return ok({ok:true,editor:true,revision:1,ready:!!window.hasHome,mode:window.fixedHome?'fixed':'camera',presets:window.ptzPresets||{},delay:0,interval:60,timezone:'Europe/Paris',sources:{2:'Entrance'},trigger:0});
  }
  if(u.includes('/webrtc_offer/')){const p=new URLSearchParams(opts.body);window.testOffers.push({quality:p.get('quality'),offer:p.get('sdp')});return ((window.rejectRTC&&p.get('quality')!=='talk')||(window.rejectTalk&&p.get('quality')==='talk'))?new Response(JSON.stringify({error:'test fallback'}),{status:503}):ok({sdp:'v=0\r\n'});}
  if(u.startsWith('/api/recordings/')){

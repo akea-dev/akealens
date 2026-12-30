@@ -9,7 +9,9 @@ Open **Live View**, select a camera and press the four-arrow button. The control
 - With a control focused, use the arrow keys. Shift plus an arrow selects a fine adjustment on the visible rings. Tab to a particular sector and use Space or Enter to operate it directly.
 - Hold a direction for 300 ms to start one continuous movement. Release to finish. **Stop** in the panel header cancels a hold. Losing focus, pointer capture, visibility or movement access also cancels it, as does changing fullscreen mode, exiting PTZ or switching cameras. Cancellation does not teach a new last position.
 - During a hold, the browser renews the same command about every 250 ms. Each renewal waits for the previous response. The server ends the hold after 850 ms without a renewal. Late renewals cannot start movement. ONVIF uses a one-second device timeout and a final Stop. A camera that ignores its own timeout cannot be stopped over a broken connection.
-- A tap uses relative translation when the camera advertises the generic relative space. Otherwise it uses a short timed velocity command. For tested C200 and C210 cameras the stored Tapo image rotation informs the velocity correction. Refresh device information after changing rotation. The separate mounting preference applies to both movement types.
+- A tap uses relative translation when the camera advertises the generic relative space. Otherwise it uses a short timed velocity command. Holds use velocity. Both movement types apply the mounting preference once, at the site that owns the camera. Federation sends the direction of the arrow.
+- For Tapo C200 and C210, verify that the **Invert controls** setting matches the mounting and the camera's own 180° image rotation before holding a direction. A current device check takes precedence for velocity correction. Refresh device information after changing native rotation if it differs from the mounting.
+- Without current rotation data, the first velocity command identifies the camera through ONVIF. No Tapo login is needed. For the two tested models, Akealens assumes rotation follows mounting. Other models keep their generic velocity mapping. The owner caches the model match for 15 minutes, separately for each ONVIF endpoint and credentials. If identification fails, velocity is blocked for 30 seconds before another attempt. Check ONVIF access at the camera site. Generic relative taps remain available.
 - For diagnostics, open **Camera features → PTZ settings → Check position**. The values use the normalised ONVIF pan and tilt range. Akealens requires two stable samples and verifies the destination after absolute moves. Missing coordinates or an unstable result leave the saved target unchanged. Check connectivity and tracking before retrying.
 - Digital zoom works in live video and recordings. Drag the magnified picture to reposition it. Press the multiplier to reset. On cameras without movement permissions, use the magnifier. Native video-only fullscreen on some mobile browsers cannot display HTML controls. Exit native fullscreen to use the panel.
 
@@ -21,7 +23,7 @@ Frame the view in Live View. **Set home** shows the current mode and asks for co
 
 Select a preset thumbnail to recall it. If the recorder feed is available, saving a preset can capture a small JPEG. These local previews are excluded from configuration backups. A view without a thumbnail can still be recalled. Akealens leaves the device's own preset list alone.
 
-Use **⋮** next to a preset in Live View or the camera's PTZ settings to rename or delete it. A rename preserves the position, thumbnail and all references. The menu identifies links that block deletion. First change the Home mode, remove the patrol stop or clear the event target as applicable and save those changes. Users with only the management grant can use the menus in Live View independently of permission to move the camera, recall views or operate a patrol.
+Use **⋮** next to a preset in Live View or the camera's PTZ settings to rename or delete it. A rename preserves the position, thumbnail and all references. The menu identifies links that block deletion. First change the Home mode, remove the patrol stop or clear the event target as applicable and save those changes. Earlier preset-only grants still allow these menus independently of movement or patrol rights.
 
 | Home mode | When the target changes |
 | --- | --- |
@@ -52,18 +54,29 @@ The timeline marks recent movements with **PTZ**. Nearby marks are grouped visua
 
 ## Grants
 
-The five additional local grants default to administrators. Assign them explicitly per camera. Local and federated controls require live access. Existing movement permissions do not acquire any of the new grants.
+Under **Security → Roles** or in an existing Federation share, select a level for each camera. Both active levels require Live. Removing Live also removes PTZ. Only the rights allowed at both sites apply.
 
-| Grant | Permitted action |
+| Level | Permitted actions |
 | --- | --- |
-| PTZ control | Move, stop a hold, check position or request a return |
-| Update home | Save a fixed target or allow a confirmed manual move to update last position |
-| Recall presets | View and recall saved entries |
-| Manage presets | Create, rename, replace and remove entries, subject to home and route protection |
-| Patrol | Start and stop an existing route |
-| PTZ settings | Configure timing and automation. Changing the home mode or target also requires update home. Routes require patrol and recall. Event rules require recall and visibility of the source camera. |
+| Off | No PTZ operations |
+| PTZ Control | Move, stop a hold, check position, return Home, view and recall presets, start and stop an existing patrol |
+| PTZ Management | All Control actions plus Home updates, preset creation, replacement, renaming and deletion, routes, schedules, automatic return and event rules |
 
-[Federation](FEDERATION.md) checks the controller and the camera site. Upgrade both sites for the full controller. A site that only understands the 1.0 direction command can still accept a normal tap. It rejects a fine tap or a held gesture before movement, which avoids an unintended full step. Configure cross-camera events locally at the camera site. The camera site checks its current share and the supplied session expiry for an explicitly started remote patrol. Early controller logout is not pushed to an already running remote patrol. Stop it before logging out or revoke the share on the camera site. [Home Assistant](HOME-ASSISTANT.md) uses separate scopes, including a recall-only selector.
+Control moves remain temporary even in last-authorised mode. A deliberate move can update that target only with Home permission and verified feedback. Linked presets retain their protections and event rules require visibility of the source camera. PTZ Management gives no general camera, Tapo, account or archive administration.
+
+New cameras default to **PTZ Control** for the built-in User role. This does not enable a disabled camera or give it capabilities it lacks. A remote camera also needs Live and a corresponding site grant. Existing cameras retain their previous defaults, including basic movement and return Home where applicable. An explicit role selection takes precedence.
+
+The camera overview counts each active account at its assigned level. Existing partial grants appear individually. A legacy `ptz_manage` grant covers preset editing only. Review the listed rights and choose a level explicitly to replace them. Storage, backup and Federation preserve the granular actions. Control includes `ptz`, `ptz_recall` and `ptz_patrol`. Management adds `ptz_home`, `ptz_manage` and `ptz_settings`.
+
+## Editing a local or shared camera
+
+With Live access and full PTZ Management, open **Live View → Camera controls → PTZ settings**. This opens the same editor as **Camera features** without requiring a camera administrator. Check the selected camera and site in the heading. Use **Set preset** to save the current position or replace a selected view. The three-dot menu renames or deletes an entry. These operations and **Set home** take effect immediately after confirmation. Save the form to apply the Home mode, return timing, route, schedule and event changes. If another operator saves first, reopen the editor before trying again.
+
+Starting a route at a set time uses the time zone displayed beside the schedule. It belongs to the camera site. Only cameras at that site with Live access on both sides can provide an event. The camera site rejects circular dependencies. If a source is hidden, unrelated edits preserve its rule and its target position is protected. The camera site runs scheduled patrols, event rules and returns independently during a Federation outage.
+
+An Akealens patrol visits selected presets. A camera's own sweep, image rotation and motion tracking are separate device settings. An authorised administrator can follow **Camera features** to manage supported features. PTZ Management alone shows stored tracking status and does not permit changing those device settings.
+
+[Federation](FEDERATION.md) checks the controller and camera site. Upgrade both for the full editor. A 1.0 edge can still accept a normal tap and rejects fine taps and holds before movement. On updated peers the controller renews an explicitly started remote patrol every five seconds while the viewer session and role allow it. Without a renewal the camera site ends that patrol after eight seconds. An expired session or withdrawn camera-site grant can stop it sooner. Older peers may rely on the original session expiry. Stop a manual patrol before logging out when using mixed versions. [Home Assistant](HOME-ASSISTANT.md) uses separate scopes, including a recall-only selector.
 
 ## Hardware limits and verification
 

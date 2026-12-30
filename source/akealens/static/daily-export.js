@@ -38,7 +38,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   const from=document.getElementById('export-start'), to=document.getElementById('export-end');
   const summary=document.getElementById('export-summary'), panel=button.closest('.nvr-export');
-  const hours=Number(panel.dataset.hours);
+  let hours=Number(panel.dataset.hours);
   const initialStatus=status.textContent;
   let zone, format, busy=false, generation=0;
   function hideDownload(){
@@ -81,6 +81,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   document.addEventListener('archive-day',({detail:data})=>{
     reset();
+    const selected=camera.selectedOptions[0]?.dataset;
+    hours=Number(selected?.exportHours || (selected?.site ? 24 : panel.dataset.hours));
+    const limit=document.getElementById('export-limit');
+    if(limit)limit.textContent=selected?.site && !selected.exportHours ? '' : window.akealensT('export_limit',{hours});
     zone=data.timezone;
     format=new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',
       hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});

@@ -328,6 +328,10 @@ class AdminOverview(unittest.TestCase):
         from werkzeug.serving import make_server
 
         self.db.add_camera(0, 'Second lens', 'localhost', 554, 2020, 'stream1', 'u', 'p')
+        # Exercise an existing share independently of the new pairing flow.
+        fed = self.state['federation']
+        code = fed.issue(self.db.user_by_id(self.admin_id), 'Edge', {'1': ['live']})
+        fed.accept(dict(code=code, action='pair', site='a' * 32, name='Controller'))
         server = make_server('127.0.0.1', 0, self.app, threaded=True)
         Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -350,8 +354,17 @@ class AdminOverview(unittest.TestCase):
                         for width in (1280, 768, 320):
                             page.set_viewport_size(dict(width=width, height=720))
                             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
-                        all_rights = page.locator('[data-bulk=all]')
                         local = path.startswith('/settings/roles')
+                        scope = page.locator('[data-rights]' if local else '[data-site-share] [data-rights]')
+                        all_rights = scope.locator('[data-bulk=all]')
+                        self.assertEqual(scope.locator('[value=export], [data-right][value^=ptz]').count(), 0)
+                        levels = scope.locator('[data-ptz-level]')
+                        self.assertEqual(levels.count(), 2)
+                        self.assertEqual(levels.first.input_value(), 'off')
+                        levels.first.select_option('management')
+                        self.assertTrue(scope.locator('[data-right][value=live]').first.is_checked())
+                        scope.locator('[data-right][value=live]').first.uncheck()
+                        self.assertEqual(levels.first.input_value(), 'off')
                         if local:
                             self.assertEqual(page.locator('[data-right][value=purge]:checked').count(), 0)
                             self.assertFalse(page.locator('[data-right]:checked').count())
@@ -371,26 +384,26 @@ class AdminOverview(unittest.TestCase):
                             archive.press('Space')
                             self.assertEqual(row.locator('[data-right]:checked').count(), 0)
                         else:
-                            page.locator('details:has(button[value=issue]) > summary').first.tap()
-                            self.assertEqual(page.locator('[data-individual]').count(), 4)
+                            self.assertEqual(scope.locator('[data-individual]').count(), 4)
                             for action in ('purge', 'delete'):
-                                self.assertTrue(page.locator(f'[data-bulk=function][value={action}]').is_disabled())
-                        per_camera = 6 if local else 5
+                                self.assertTrue(scope.locator(f'[data-bulk=function][value={action}]').is_disabled())
+                        per_camera = 4 if local else 3
                         if not all_rights.is_checked():
                             all_rights.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera)
-                        self.assertFalse(page.locator('[data-individual]:checked').count())
-                        page.locator('[data-bulk=function][value=live]').press('Space')
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera-6)
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), 2*per_camera)
+                        self.assertFalse(scope.locator('[data-individual]:checked').count())
+                        self.assertEqual(levels.first.input_value(), 'off')
+                        scope.locator('[data-bulk=function][value=live]').press('Space')
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), 2*per_camera-4)
                         self.assertTrue(all_rights.evaluate('el=>el.indeterminate'))
-                        page.locator('[data-right][value=talk]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera-4)
-                        page.locator('[data-bulk=site]').tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera)
-                        page.locator('[data-bulk=camera]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), per_camera)
-                        page.locator('[data-right][value=export]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), per_camera+2)
+                        scope.locator('[data-right][value=talk]').first.tap()
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), 2*per_camera-2)
+                        scope.locator('[data-bulk=site]').tap()
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), 2*per_camera)
+                        scope.locator('[data-bulk=camera]').first.tap()
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), per_camera)
+                        scope.locator('[data-right][value=archive]').first.tap()
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), per_camera+1)
                         if local:
                             page.locator('[data-bulk=function][value=purge]').tap()
                             self.assertEqual(page.locator('[data-right][value=purge]:checked').count(), 2)
