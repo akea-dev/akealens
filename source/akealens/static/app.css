@@ -1099,7 +1099,7 @@ button.ptz-view:hover,.ptz-more:hover {background:var(--nvr-soft);color:var(--ac
 #ptz-editor .ptz-tracking {margin:10px 0;padding:10px;border-radius:9px;background:var(--bg);font-size:.875rem}
 #ptz-refresh {margin-left:auto!important}
 #ptz-checked {color:var(--muted)}
-#ptz-conflicts:not(:empty) {border-left:3px solid #d08b21;padding:2px 0 2px 10px;margin-block:6px}
+.ptz-conflict {border-left:3px solid #d08b21;padding:2px 0 2px 10px;margin-block:6px}
 #ptz-tracking-error,#nvr-save-form #nvr-save-error {font-weight:600;color:var(--ink)}
 .ptz-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px}
 .ptz-footer,#nvr-save-form .ptz-line:last-child {margin-top:12px;justify-content:flex-end}

@@ -117,13 +117,19 @@ class PTZEditor(unittest.TestCase):
 
         self.open()
         self.assertEqual([entry["action"] for entry in self.requests], [["status"]])
-        expect(self.find("#ptz-conflicts")).to_be_empty()
+        expect(self.find(".ptz-conflict:visible")).to_have_count(0)
         self.find("#ptz-stops label").first.click()
         self.find("#ptz-mode").select_option("last")
         self.find("#ptz-delay").fill("5")
         self.find("#ptz-events summary").click()
         self.find("#ptz-trigger").select_option(index=1)
-        expect(self.find("#ptz-conflicts p")).to_have_count(3)
+        for selector in ("#ptz-return-options .ptz-conflict", "#ptz-sequence + .ptz-conflict",
+                         "#ptz-events + .ptz-conflict"):
+            expect(self.find(selector)).to_be_visible()
+        self.find("#ptz-delay").fill("0")
+        expect(self.find(".ptz-conflict:visible")).to_have_count(2)
+        expect(self.find("#ptz-conflict-home")).to_be_hidden()
+        self.find("#ptz-delay").fill("5")
         if directory := os.environ.get("PTZ_CAPTURE_DIR"):
             for label, width in (("desktop", 1280), ("phone", 375)):
                 self.page.set_viewport_size(dict(width=width, height=900))
@@ -139,7 +145,7 @@ class PTZEditor(unittest.TestCase):
             self.tracking = status
             self.find("#ptz-refresh").click()
             expect(self.find("#ptz-tracking-value")).to_have_text(value)
-            expect(self.find("#ptz-conflicts p")).to_have_count(3 if status == "on" else 0)
+            expect(self.find(".ptz-conflict:visible")).to_have_count(3 if status == "on" else 0)
         self.tracking = "error"
         self.page.once("dialog", lambda d: d.accept())
         self.find("#ptz-disable").click()

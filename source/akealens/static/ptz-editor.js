@@ -27,18 +27,11 @@
     field('return-options').hidden = mode === 'camera';
     field('delay').disabled = mode === 'camera';
     field('trigger-options').hidden = !trigger;
-    const conflicts = field('conflicts');
-    conflicts.replaceChildren();
-    if (tracking === 'on') {
-      const explain = key => {
-        const message = document.createElement('p');
-        message.textContent = t(key);
-        conflicts.append(message);
-      };
-      if (route.length) explain('ptz_tracking_patrol');
-      if (mode !== 'camera' && (+field('delay').value || field('reconnect').checked)) explain('ptz_tracking_home');
-      if (trigger) explain('ptz_tracking_event');
-    }
+    const enabled = tracking === 'on';
+    field('conflict-home').hidden = !enabled || mode === 'camera' ||
+      !(+field('delay').value || field('reconnect').checked);
+    field('conflict-patrol').hidden = !enabled || !route.length;
+    field('conflict-event').hidden = !enabled || !trigger;
     field('tracking-actions').hidden = tracking !== 'on' || kept;
   }
   async function readTracking(action) {

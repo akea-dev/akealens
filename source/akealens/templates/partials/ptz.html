@@ -14,6 +14,7 @@
     <div id="ptz-return-options" hidden>
       <label>{{ t('ptz_delay') }}<input id="ptz-delay" type="number" min="0" max="86400" class="form-control" required></label>
       <label class="settings-check"><input type="checkbox" id="ptz-reconnect">{{ t('ptz_restart') }}</label>
+      <p class="ptz-conflict" id="ptz-conflict-home" role="status" hidden>{{ t('ptz_tracking_home') }}</p>
     </div>
     <section class="ptz-tracking" aria-labelledby="ptz-tracking-title">
       <div class="ptz-line">
@@ -22,7 +23,6 @@
         <button type="button" class="btn btn-sm btn-neutral" id="ptz-refresh">{{ t('Aktualisieren') }}</button>
       </div>
       <time id="ptz-checked"></time>
-      <div id="ptz-conflicts" aria-live="polite"></div>
       <div id="ptz-tracking-actions" class="ptz-line" hidden>
         <button type="button" class="btn btn-sm btn-neutral" id="ptz-disable">{{ t('ptz_disable') }}</button>
         <button type="button" class="btn btn-sm btn-neutral" id="ptz-keep">{{ t('ptz_keep') }}</button>
@@ -33,6 +33,7 @@
       <legend>{{ t('ptz_patrol') }}</legend>
       <strong>{{ t('ptz_sequence') }}</strong>
       <ol id="ptz-sequence" aria-live="polite" aria-label="{{ t('ptz_sequence') }}"></ol>
+      <p class="ptz-conflict" id="ptz-conflict-patrol" role="status" hidden>{{ t('ptz_tracking_patrol') }}</p>
       <p id="ptz-route-hint">{{ t('ptz_route') }}</p>
       <div id="ptz-stops"></div>
       <div class="ptz-pair">
@@ -49,6 +50,7 @@
         <label>{{ t('ptz_preset') }}<select id="ptz-target" class="form-control"></select></label>
       </div>
     </details>
+    <p class="ptz-conflict" id="ptz-conflict-event" role="status" hidden>{{ t('ptz_tracking_event') }}</p>
     <details><summary>{{ t('ptz_probe') }}</summary>
       <div class="ptz-line">
         <button type="button" class="btn btn-neutral btn-sm" id="ptz-probe">{{ t('ptz_probe') }}</button>
