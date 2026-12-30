@@ -5,7 +5,15 @@ from pathlib import Path
 
 def check_controls(page, mobile):
     find = page.locator
-    assert not find('#ptz-editor,#nvr-position,#nvr-fine,#nvr-ptz-settings,#nvr-probe').count()
+    assert not find('#nvr-position,#nvr-fine,#nvr-probe').count()
+    assert find('#nvr-ptz-settings').is_visible()
+    find('#nvr-ptz-settings').click()
+    find('#ptz-options').wait_for()
+    assert find('#ptz-timezone').text_content() == 'Europe/Paris'
+    assert find('#ptz-refresh').is_hidden()
+    page.keyboard.press('Escape')
+    find('#ptz-editor').wait_for(state='hidden')
+    assert find('#nvr-ptz-pad').is_visible()
     assert find('#nvr-dial [data-direction]').count() == 8
     for fine in (False, True):
         for direction in ('left', 'up', 'down', 'right'):
@@ -105,6 +113,12 @@ def check_controls(page, mobile):
     find('#nvr-views button.ptz-view').first.wait_for()
     assert not find('#nvr-views .ptz-more').count()
     assert find('#nvr-set-preset').is_hidden()
+    page.evaluate('changeRights(currentRights)')
+    outer.wait_for()
+    find('#nvr-ptz-settings').click()
+    find('#ptz-options').wait_for()
+    page.evaluate("changeRights('live ptz ptz_patrol ptz_recall')")
+    assert find('#ptz-editor').is_hidden() and find('#nvr-ptz-settings').is_hidden()
     page.evaluate('changeRights(currentRights)')
     outer.wait_for()
 
