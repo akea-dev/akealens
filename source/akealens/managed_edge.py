@@ -189,6 +189,7 @@ def register_edge(app, fed):
             session['sid'] = payload['binding']
             g.managed_check = guard
             g.managed_id = cid
+            g.managed_language = payload.get('language')
             if not guard():
                 abort(403)
             response = app.make_response(app.view_functions[OPERATIONS[op]](**params))

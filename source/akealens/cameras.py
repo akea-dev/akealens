@@ -381,10 +381,10 @@ def register(app):
                 approved = False
             if not approved:
                 if request.headers.get('X-Review') == 'camera':
-                    warnings = [t('impact_camera')] if disruptive else []
-                    if detach:
-                        warnings.append(t('camera_detach', name=camera['name'], profile=tokens[-1]['name']))
-                    return dict(review=signer.sign(digest).decode(), warning='\n'.join(warnings))
+                    warning = camera_review.connection_warning(camera['name'], disruptive,
+                                                               tokens[-1]['name'] if detach else None,
+                                                               getattr(g, 'managed_language', None))
+                    return dict(review=signer.sign(digest).decode(), warning=warning)
                 return render_template("camera_view.html", camera=camera, result=None, error='impact_camera',
                                        configured=bool(old_tapo)), 409
         with state['camera_access_lock']:
@@ -412,10 +412,16 @@ def register(app):
                 db.save_connection(camera_id, data, connection_changed)
             if access_changed or talk_changed:
                 credential_ui.revoke(state, [camera_id])
-        if not connection_changed or credential_ui.reconnect(state, [camera_id], invalidate=access_changed):
-            flash("camera_settings_saved", "info")
-        elif getattr(g, 'managed_check', None):
-            return dict(saved=True, probe_ok=False)
+        probe_ok = None
+        if connection_changed:
+            checks = credential_ui.reconnect_results(state, [camera_id], invalidate=access_changed)
+            probe_ok, _ = checks[0]
+        if getattr(g, 'managed_check', None):
+            return dict(saved=True) if probe_ok is None else dict(saved=True, probe_ok=probe_ok)
+        if probe_ok is False:
+            target = url_for('camera_view', camera_id=camera_id, _anchor='overview')
+            return dict(saved=True, target=target) if request.headers.get('X-Review') == 'camera' else redirect(target)
+        flash("camera_settings_saved", "info")
         if request.headers.get('X-Review') == 'camera':
             return dict(saved=True)
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='connection'))
