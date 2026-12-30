@@ -36,6 +36,17 @@ The viewer can leave without stopping capture. The diagram omits access checks a
 5. The [timeline index](../source/timeline_index.py) and [recording metadata](../source/timeline_metadata.py) support the [browser timeline](../source/akealens/timeline.py). A playable file does not prove complete coverage. [Recording Integrity](../source/akealens/integrity.py) compares expected windows from received observations with saved timing evidence. See [clock uncertainty](TIMELINE-CLOCK.md).
 6. [Local retention](../source/akealens/retention.py) and optional [SMB work](../source/akealens/nas.py) affect availability over time. [Configuration backups](BACKUPS.md#coverage-and-limitations) carry the catalog and keys, excluding the actual video.
 
+### Browser timeline
+
+[timeline.js](../source/akealens/static/timeline.js) owns the viewport, playback, gestures,
+navigation and accessible seek control. [activity.js](../source/akealens/static/activity.js)
+filters detections. The caller passes the visible rows, recording intervals, markers, clock
+and viewport to [timeline-paint.js](../source/akealens/static/timeline-paint.js).
+It draws the canvas and converts pointer positions to times, including the hit area for
+short recordings. The drawing buffer uses the integer layout width and pixel density.
+Pointer coordinates retain fractional CSS pixels and the same eight-pixel margins.
+The [Chromium tests](../tests/test_timeline_paint.py) load this script directly.
+
 ## Ownership across sites
 
 ```mermaid

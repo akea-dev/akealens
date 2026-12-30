@@ -401,6 +401,7 @@ with sync_playwright() as p:
    const check=(v,msg)=>{if(!v)throw Error(msg)};
    const calls=testPlayCalls;
    preset(24);const day=Number(seek.max);
+   check(day===86399 && seek.getAttribute('aria-valuetext') && window.timelinePaint,'day scale');
    wheel(.25,-200);await next();
    check(Number(seek.max)<day && !document.querySelector('.nvr-zoom.active'),'intermediate zoom');
    for(let i=0;i<12;i++)wheel(.7,-500);
@@ -408,10 +409,14 @@ with sync_playwright() as p:
    preset(1);check(+seek.max===3599,'one hour');
    const capture=c.setPointerCapture;c.setPointerCapture=()=>{};
    const ptr=(type,id,f)=>c.dispatchEvent(new PointerEvent(type,{pointerType:'touch',pointerId:id,clientX:x(f)}));
-   ptr('pointerdown',2,.3);ptr('pointerdown',3,.7);ptr('pointermove',3,.9);
-   ptr('pointercancel',3,.9);ptr('pointerup',2,.3);c.click();await next();
+   for(const finish of ['pointerup','pointercancel']){
+     preset(1);
+     ptr('pointerdown',2,.3);ptr('pointerdown',3,.7);ptr('pointermove',3,.9);
+     ptr(finish,3,.9);ptr('pointerup',2,.3);c.click();await next();
+     check(Math.abs(+seek.max-2399)<35 && testPlayCalls===calls &&
+           document.querySelector('#timeline-app').dataset.mode==='live','pinch without seek');
+   }
    c.setPointerCapture=capture;
-   check(Math.abs(+seek.max-2399)<35 && testPlayCalls===calls,'pinch without seek');
    preset(.25);check(+seek.max===899,'quarter hour');preset(24);
    const v=document.querySelector('#nvr-video'),label=document.querySelector('#nvr-time');
    Object.defineProperties(v,{paused:{value:false,configurable:true},readyState:{value:4,configurable:true},
@@ -724,7 +729,19 @@ with sync_playwright() as p:
  page.wait_for_function("document.querySelector('#nvr-detections').hidden")
  # Choose a gap between the two test recordings and ensure the next clip is selected.
  page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-a.mp4?download=1'")
- page.locator('#nvr-seek').evaluate("e=>{e.value='5400';e.dispatchEvent(new Event('change'));}")
+ # The real range control must expose the same local time as the playhead.
+ page.locator('.nvr-zoom[data-hours="24"]').evaluate('e=>e.click()')
+ seek=page.locator('#nvr-seek')
+ seek.press('Home')
+ assert seek.input_value()=='3600'
+ seek.press('ArrowRight')
+ assert seek.input_value()=='3601'
+ assert seek.get_attribute('aria-valuetext')==page.locator('#nvr-time').text_content()
+ canvas=page.locator('#nvr-canvas')
+ width=canvas.bounding_box()['width']
+ position={'x':8+(width-16)*5400/86400,'y':45}
+ if mobile:canvas.tap(position=position)
+ else:canvas.click(position=position)
  page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-b.mp4?download=1'")
  assert page.locator('#nvr-video').get_attribute('src')=='/media/test-b.mp4'
  print('Archive gap selects next recording in the unified player')

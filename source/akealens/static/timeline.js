@@ -1038,101 +1038,12 @@ document.addEventListener('DOMContentLoaded', () => {
   $('recording-cancel').addEventListener('click',()=>actionDialog.close());
   function draw() {
     if (!data) return;
-    const width = canvas.clientWidth;
-    if (!width) return;
-    const dpr = Math.min(3, window.devicePixelRatio || 1), height = 92;
-    const W = Math.round(width * dpr), H = Math.round(height * dpr);
-    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-    const ctx = canvas.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,width,height);
-    const css = getComputedStyle(canvas), color = n => css.getPropertyValue(n).trim();
-    const pad = 8, track = width - 16, end = viewStart + span();
-    if (track <= 0) return;
-    const x = t => pad + (t - viewStart) / span() * track;
-    ctx.fillStyle = color('--nvr-track'); ctx.fillRect(pad,32,track,28);
-    const tickCount = Math.max(2,Math.min(10,Math.floor(track/(span()<900?95:75))));
-    ctx.font = '11px system-ui'; ctx.fillStyle = color('--nvr-tick'); ctx.strokeStyle = color('--nvr-tick'); ctx.lineWidth = .6;
-    for(let i=0;i<=tickCount;i++) {
-      const t = viewStart + span()*i/tickCount, px = x(t);
-      ctx.beginPath();ctx.moveTo(px,25);ctx.lineTo(px,65);ctx.stroke();
-      ctx.textAlign = i===0?'left':i===tickCount?'right':'center';
-      const label = customSpan===null && hours===24 && i===tickCount && data.end-data.start===86400 ? '24:00' : span()<900?time(t):time(t).slice(0,5);
-      ctx.fillText(label, px, 17);
-    }
-    // Batch only the paint geometry. A fractional shared edge painted twice
-    // blends the track into the recording, even when there is no time gap.
-    let run=null;
-    function paint({e,left,right}) {
-      const w=right-left;
-      ctx.fillStyle=color(e.deleted?'--nvr-deleted':e.continuous?'--nvr-continuous':'--nvr-record');ctx.globalAlpha=e.approx?.64:1;ctx.fillRect(left,32,w,28);ctx.globalAlpha=1;
-      if (e.approx && w>5) {ctx.save();ctx.beginPath();ctx.rect(left,32,w,28);ctx.clip();ctx.strokeStyle='#ffffff55';for(let j=left-28;j<left+w;j+=6){ctx.beginPath();ctx.moveTo(j,60);ctx.lineTo(j+28,32);ctx.stroke();}ctx.restore();}
-    }
-    for(const e of currentEvents()) {
-      if(e.end<=viewStart || e.start>=end)continue;
-      const left=x(Math.max(viewStart,e.start)), edge=x(Math.min(end,e.end));
-      const right=Math.min(x(Math.min(end,data.now)),track+pad,e.continuous?edge:Math.max(left+2,edge));
-      if(right<=left)continue;
-      const prev=run?.e;
-      const gap=run ? (left-run.edge)*dpr : Infinity;
-      if(prev && gap<=0 && prev.continuous===e.continuous && prev.sequence && prev.sequence===e.sequence && !prev.gapped && !e.gapped){
-        run.right=Math.max(run.right,right);
-        run.edge=edge;
-        run.e=e;
-      } else if(prev && prev.url && prev.url===e.url && prev.identity===e.identity &&
-         prev.recording_id===e.recording_id && prev.approx===e.approx &&
-         !prev.deleted && !e.deleted && !prev.interrupted && !e.interrupted &&
-         !prev.outage && !e.outage && !e.continuous && gap>=0 && gap<Math.min(dpr,2)) {
-        run.right=Math.max(run.right,right);
-        run.edge=edge;
-      } else {
-        if(run)paint(run);
-        run={e,left,right,edge};
-      }
-    }
-    if(run)paint(run);
-    // Group subpixel detections into separated ticks. Keep the middle of
-    // the recording bar clear, including at overlapping detections.
-    for(const kind of ['motion','person']){
-      ctx.fillStyle=color('--nvr-'+kind);
-      let lastTick=-Infinity;
-      for(const [a,b,k] of data.visibleDetections || []){
-        if(k!==kind || b<=viewStart || a>=end)continue;
-        const left=x(Math.max(a,viewStart));
-        const right=x(Math.min(b,data.now,end));
-        const y=kind==='person'?54:32;
-        if(right-left>=1)ctx.fillRect(left,y,right-left,6);
-        else if(right>left && left-lastTick>=4){
-          ctx.fillRect(Math.floor(left),y,1.5,6);
-          lastTick=left;
-        }
-      }
-    }
-    ctx.save();
-    ctx.strokeStyle = color('--accent');
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([4, 3]);
-    for (const e of provisionalEvents()) {
-      const left = x(Math.max(viewStart, e.start));
-      const right = x(Math.min(end, data.now, e.end));
-      if (right - left >= 2) ctx.strokeRect(left, 34, right - left, 24);
-      else if (right > left) {
-        ctx.beginPath();
-        ctx.moveTo(right, 34);
-        ctx.lineTo(right, 58);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
-    if(cursor >= viewStart && cursor <= end){const px=x(cursor);ctx.strokeStyle=color('--nvr-marker');ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(px,24);ctx.lineTo(px,72);ctx.stroke();ctx.fillStyle=color('--nvr-marker');ctx.beginPath();ctx.moveTo(px-5,72);ctx.lineTo(px+5,72);ctx.lineTo(px,79);ctx.fill();}
-    let lastMark = -30;
-    for (const at of data.camera?.ptz_marks || []) {
-      if (at < viewStart || at > end) continue;
-      const mark = Math.max(0, Math.min(width - 25, x(at)));
-      if (mark - lastMark < 28) continue;
-      ctx.fillStyle = '#168593';
-      ctx.fillText('PTZ', mark, 89);
-      lastMark = mark;
-    }
-    if(data.day===data.today && data.now>=viewStart && data.now<=end){ctx.fillStyle='#20a878';ctx.fillRect(x(data.now),26,2,5);}
+    const painted = window.timelinePaint.draw(canvas, {
+      start: viewStart, seconds: span(), fullDay: customSpan === null && hours === 24,
+      events: currentEvents(), provisional: provisionalEvents(), detections: data.visibleDetections || [],
+      ptzMarks: data.camera?.ptz_marks || [], cursor, now: data.now, today: data.day === data.today, time
+    });
+    if (!painted) return;
     seek.max=Math.max(1,Math.floor(span()-1));seek.value=Math.round(clip(cursor-viewStart,0,Number(seek.max)));
     seek.setAttribute('aria-valuetext',time(viewStart+Number(seek.value)));
     $('pan-left').disabled=viewStart<=data.start;$('pan-right').disabled=viewStart+span()>=data.end-.01;
@@ -1475,13 +1386,16 @@ document.addEventListener('DOMContentLoaded', () => {
   function setZoomButtons(){for(const b of document.querySelectorAll('.nvr-zoom')){const active=customSpan===null && Number(b.dataset.hours)===hours;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}}
   for(const b of document.querySelectorAll('.nvr-zoom'))b.addEventListener('click',()=>{customSpan=null;manualWindow=false;hours=Number(b.dataset.hours);setZoomButtons();setWindow(cursor-span()/2);draw();});
   $('pan-left').addEventListener('click',()=>{manualWindow=true;setWindow(viewStart-span()*.75);draw();});$('pan-right').addEventListener('click',()=>{manualWindow=true;setWindow(viewStart+span()*.75);draw();});
-  function pointerTime(e){const r=canvas.getBoundingClientRect();return viewStart+clip((e.clientX-r.left-8)/Math.max(1,r.width-16),0,1)*span();}
-  function snapTime(t){const r=canvas.getBoundingClientRect(), tolerance=span()*2/Math.max(1,r.width-16);const e=currentEvents().find(e=>e.start<=t&&e.end>t);if(e)return t;const painted=currentEvents().find(e=>e.end-e.start<tolerance&&t>=e.start&&t<=e.start+tolerance);return painted?painted.start:t;}
+  function pointerTime(e) {
+    return window.timelinePaint.timeAt(canvas, e.clientX, viewStart, span());
+  }
+  function snapTime(t) {
+    return window.timelinePaint.snapTime(canvas, t, span(), currentEvents());
+  }
   const pointers=new Map();
   let gesture=null, suppressClick=false;
-  function fraction(x){
-    const rect=canvas.getBoundingClientRect();
-    return clip((x-rect.left-8)/Math.max(1,rect.width-16),0,1);
+  function fraction(x) {
+    return window.timelinePaint.fraction(canvas, x);
   }
   function viewport(seconds,anchor,ratio){
     const dayLength=data.end-data.start;
@@ -1506,7 +1420,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const [a,b]=pointers.values();
     if(!a||!data){gesture=null;return;}
     const x=b?(a.x+b.x)/2:a.x;
-    gesture={x,y:a.y,anchor:viewStart+fraction(x)*span(),length:span(),
+    gesture={x,y:a.y,anchor:window.timelinePaint.timeAt(canvas, x, viewStart, span()),length:span(),
       distance:b?Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)):0};
   }
   function cancelGesture(){pointers.clear();gesture=null;suppressClick=false;}
