@@ -112,6 +112,8 @@ Earlier entries describe the behavior of the named build. For a matching guide, 
 
 ## Akealens 1.0.0 · Build 26Q4.1-beta.6
 
+Issue numbers in Beta 6 and earlier entries belong to the previous repository. The current project reuses some of those numbers for unrelated changes.
+
 - Include GPLv3 and third-party notices in the source release and web interface.
 - Use 192.168.1.10 as the example address for new cameras.
 - Refresh the screenshot gallery and document tested C200 and C210 models, first recording, file management and diagnostic defaults.

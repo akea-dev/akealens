@@ -142,7 +142,7 @@ Camera settings and talkback use separate local Tapo services. Availability depe
 
 Use the **?** next to a setting for its limits, examples and dependencies. The recording policy help follows the selected mode. In Advanced settings the rotation help updates the allowed range, step and number of segments as you edit the segment length. A conflicting value keeps its error and suggested correction in the form. Opening help does not submit the form. Use Escape or Close to return to the field.
 
-**Storage** opens the overview. Select its **Settings** tab for retention, disk limits and SMB. The help for early transfer or deletion follows the current SMB mode. Confirm the consequences before saving. The personal live and diagnostic preferences available to your account remain under **My profile**.
+On 1.0.0 Stable, open [Storage → Network storage · SMB](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/SMB.md#setup) to configure a share. In 1.1.0, **Storage** opens the overview. Select its **Settings** tab for retention, disk limits and SMB. The help for early transfer or deletion follows the current SMB mode. Confirm the consequences before saving. The personal live and diagnostic preferences available to your account remain under **My profile**.
 
 | Task | What matters |
 | --- | --- |
@@ -158,7 +158,7 @@ Use the **?** next to a setting for its limits, examples and dependencies. The r
 
 ### Recording and system settings
 
-Use **Settings → Effective settings** to find overrides and follow a link to the relevant editor. Select **Show where values come from** to distinguish installation defaults and saved changes. Camera exceptions appear separately. Addresses and credentials stay out of the summary. Recording policies describe the requested configuration. A current event can finish under the preceding policy. Global 24/7 temporarily takes precedence over a saved people-only rule. Changing it back reactivates that rule. **My profile** holds personal playback preferences.
+In 1.1.0, use **Settings → Effective settings** to find overrides and follow a link to the relevant editor. Select **Show where values come from** to distinguish installation defaults and saved changes. Camera exceptions appear separately. Addresses and credentials stay out of the summary. Recording policies describe the requested configuration. A current event can finish under the preceding policy. Global 24/7 temporarily takes precedence over a saved people-only rule. Changing it back reactivates that rule. **My profile** holds personal playback preferences.
 
 Leave recording engine settings at their existing values unless a measurement suggests a change. The default six-second segment and 120-second rotation target avoid frequent file boundaries. Rotation needs at least five whole segments and at most 1800 seconds. The suggested adjustment requires an explicit choice. Keyframes and interrupted streams can change the duration on disk. Saved and ENV targets remain in place. A segment change requires a recorder restart.
 
@@ -175,7 +175,7 @@ For UI-managed fields, saved overrides take precedence over explicit environment
 
 The recording baseline is all motion, 10 seconds before, 25 seconds after, 6-second segments and 120-second rotation. New installations keep 30 days, reserve 2 GiB and have no total quota. See [the complete list](../akealens.env.example) for all ENV-backed controls. TURN and TURN over TLS are off. The HLS ceiling allocates no streams until requested.
 
-Retention can permanently delete clips based on age, archive quota and free space. Setting the reserve to zero disables reserve-based eviction. Recording still needs more than 1 GiB free, or more than the configured reserve when that is higher.
+Retention can permanently delete clips based on age, archive quota and free space. For local-only storage, a zero reserve disables eviction based on free space. In SMB Backup and Archive modes, [early transfer or deletion under pressure](SMB.md#retention) can still remove confirmed local copies when enabled. That policy uses a minimum reserve of 1 GiB. Recording still needs more than 1 GiB free, or more than the configured reserve when that is higher.
 
 On 1.1.0 Managed Sites, check [which defaults come from the controller](FEDERATION.md#managed-recording-defaults). The storage quota, free-space reserve, network and time zone remain local.
 

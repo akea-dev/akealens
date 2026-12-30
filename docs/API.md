@@ -35,7 +35,7 @@ The following paths are relative to `/api/ha/v1`. Use the local numeric `{id}` r
 ### Recording mode compatibility
 
 - **1.0.0** accepts `{"mode":"continuous"}` and `{"mode":"motion"}`. Writing back `motion` can replace a people-only or inherited setting. Avoid writing a status value back as a command.
-- **1.1.0 development** adds `inherit`, `all_motion` and `person`. The legacy `motion` command keeps the current event policy or restores the prior one after continuous mode. The site-wide continuous policy takes precedence. Compare `rule` with `effective_rule` in the returned camera state.
+- **1.1.0 development** adds `inherit`, `all_motion` and `person`. The legacy `motion` command keeps the current event policy or restores the prior one after continuous mode. The site-wide continuous policy takes precedence. Read `rule` for the saved choice (`inherit`, `all_motion`, `person` or `continuous`) and `effective_rule` for the active policy (`IsMotion`, `IsPeople` or `Continuous`). The fields use different names even when the policies agree.
 
 ### Position example for 1.1.0
 

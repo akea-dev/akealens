@@ -91,9 +91,16 @@ In 1.1.0 development builds the first continuous part can be shorter when severa
 
 These settings control the format saved by Akealens. Sound in the player, microphone talkback and [the camera's own recording option](TAPO-DEVICE.md#sound-alarms-and-detectors) are separate.
 
-In camera setup and **Cameras → Recording**, **Recording quality** selects the stream for buffering and future recordings. Existing clips keep their original quality. Home Assistant uses the recording feed. The separate HD/SD selector belongs to the Akealens WebRTC player. Emergency HLS uses the other profile. When you change the stream on an active camera, confirm the pause for automatic verification. Recording resumes on success. If the check fails, review the connection settings and repeat the connection test. Recording stays paused until the test succeeds.
+**Recording quality** selects the stream for buffering and future recordings. Open the camera under **Cameras**.
 
-Save quality, format, mode and event timing together under **Recording**. The server validates them before committing the change. Review a disruptive change once, even if you change both quality and format. The previous event keeps its timing until the event boundary. Unchanged effective settings do not restart a recorder. Select **System default** on each value you want to inherit. An explicit zero or a value equal to today’s default stays independent. **Use default mode and timing** leaves quality and format alone. Hiding timing by selecting 24/7 keeps the previously saved timing. When global 24/7 is active, Recording shows the saved rule and the pre-roll and post-roll values that apply when event recording resumes.
+| Version | Where to save changes |
+| --- | --- |
+| [1.0.0 Stable](https://github.com/akea-dev/akealens/tree/v1.0.0) | Select the stream under **Connection**. Under **Recording**, save format separately from mode and event timing. |
+| 1.1.0 development | Choose quality during setup or change it later alongside format, mode and timing under **Recording**. |
+
+Existing clips keep their original quality. Home Assistant uses the recording feed. The separate HD/SD selector belongs to the Akealens WebRTC player. Emergency HLS uses the other profile. When you change the stream on an active camera, confirm the pause for automatic verification. Recording resumes on success. If the check fails, review the connection settings and repeat the connection test. Recording stays paused until the test succeeds.
+
+In **1.1.0**, the Recording page saves these choices together. The server validates them before committing the change. Review a disruptive change once, even if you change both quality and format. The previous event keeps its timing until the event boundary. Unchanged effective settings do not restart a recorder. Select **System default** on each value you want to inherit. An explicit zero or a value equal to today’s default stays independent. **Use default mode and timing** leaves quality and format alone. Hiding timing by selecting 24/7 keeps the previously saved timing. When global 24/7 is active, Recording shows the saved rule and the pre-roll and post-roll values that apply when event recording resumes.
 
 As an administrator, open **Settings → Advanced → Recording format**. The default is **Compatible** (MP4 with AAC). Choose **Prefer original audio** to prefer direct copy where supported. The optional deployment default is `NATIVE_AUDIO=0`. Review the change before applying it. Recorders whose effective preference changes drain and restart, which can briefly interrupt coverage. Check the first finalized recording after a change.
 
