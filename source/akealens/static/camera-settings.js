@@ -56,6 +56,12 @@
     });
     window.addEventListener('hashchange', show);
     show();
+    // Wrapped tabs and long site names can push the pause notice below
+    // the fold. Scroll only as far as needed to show it beside the retry.
+    if (location.hash === '#overview') {
+      const notice = page.querySelector('[data-camera-paused]');
+      if (notice) window.addEventListener('pageshow', () => notice.scrollIntoView({block: 'nearest'}), {once: true});
+    }
   }
 
   for (const select of page.querySelectorAll('[data-credential-target], [data-profile-edit] select[name=source]')) {

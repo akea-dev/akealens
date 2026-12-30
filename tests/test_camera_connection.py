@@ -394,15 +394,17 @@ class CameraConnection(unittest.TestCase):
         self.assertEqual(self.b.state['probe'].call_count, 2)
 
     def test_first_page_after_failure_offers_a_visible_working_retry(self):
-        self.fx.case.manage()
+        peer = self.fx.case.manage()
+        self.a.change('out', peer['site'], dict(peer, name='Workshop and maintenance north'))
         self.a.db.save_preferences(self.fx.fx.admin, language='en')
         self.b.db.save_preferences(self.fx.fx.owner, language='de')
         mobile, origin = self.enterContext(self.fx.camera_browser())
         desktop = mobile.context.browser.new_page(storage_state=mobile.context.storage_state())
         desktop.set_default_timeout(5000)
         catalog = CATALOGS['en']
-        for page, width, host in [(desktop, 1280, '192.168.5.9'), (mobile, 360, '192.168.5.10')]:
-            page.set_viewport_size(dict(width=width, height=800))
+        for page, width, height, host in [(desktop, 1280, 800, '192.168.5.9'), (mobile, 360, 800, '192.168.5.10'),
+                                          (mobile, 320, 680, '192.168.5.11'), (mobile, 844, 390, '192.168.5.12')]:
+            page.set_viewport_size(dict(width=width, height=height))
             press = page.tap if page is mobile else page.click
             for site, other, path in [(self.a, self.b, '/cameras/1'), (self.b, self.a, self.fx.root + '1')]:
                 with self.subTest(width=width, path=path):
@@ -430,9 +432,9 @@ class CameraConnection(unittest.TestCase):
                     warning = page.get_by_text(catalog['camera_recheck'], exact=True)
                     retry = page.locator('#summary button[type=submit]')
                     expect(warning).to_be_visible()
-                    expect(warning).to_be_in_viewport()
+                    expect(warning).to_be_in_viewport(ratio=.99)
                     expect(retry).to_have_text(catalog['camera_activate'])
-                    expect(retry).to_be_in_viewport()
+                    expect(retry).to_be_in_viewport(ratio=.99)
                     expect(retry).to_be_enabled()
                     expect(page.get_by_text(catalog['camera_settings_saved'], exact=True)).to_have_count(0)
                     # A rename while already paused must keep the retry action available.
@@ -442,8 +444,8 @@ class CameraConnection(unittest.TestCase):
                         press('[data-connection-review] button[type=submit]')
                     self.assertEqual(site.db.camera_by_id(1)['name'], f'Renamed {width}')
                     probe.assert_called_once()
-                    expect(warning).to_be_in_viewport()
-                    expect(retry).to_be_in_viewport()
+                    expect(warning).to_be_in_viewport(ratio=.99)
+                    expect(retry).to_be_in_viewport(ratio=.99)
                     # Only an explicit retry may start a second check.
                     probe.return_value = ProbeResult(True, True, True, '')
                     with page.expect_event('load'):
