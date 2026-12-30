@@ -110,6 +110,64 @@ class PTZControls(unittest.TestCase):
         self.send("save", client=self.viewer, preset=key, name="Replacement", status=404)
         self.assertEqual(home(self.config()), target)
 
+    def test_set_home_is_atomic_and_does_not_require_configuration_rights(self):
+        self.send("configure", mode="last", delay="60", reconnect="1")
+        self.send("set_home", mode="last", client=self.viewer, status=404)
+        self.delegate("ptz_home")
+        self.send("set_home", mode="camera", client=self.viewer, status=429)
+        self.device.stable.assert_not_called()
+        self.device.stable.return_value = [.1, -.1]
+        self.ch.deadline = self.now + 8
+        self.send("set_home", mode="last", client=self.viewer, delay="5", patrol="x")
+        cfg = self.config()
+        self.assertEqual((cfg["mode"], home(cfg), cfg["delay"], cfg["reconnect"], cfg["patrol"]),
+                         ("fixed", [.1, -.1], 60, True, []))
+        self.assertFalse(self.ch.deadline)
+        self.device.stable.side_effect = Unconfirmed()
+        self.send("set_home", mode="fixed", client=self.viewer, status=409)
+        self.assertEqual(self.config(), cfg)
+        self.send("configure", mode="camera", client=self.viewer, status=404)
+
+    def test_rename_changes_only_label_and_route_runs_in_selection_order(self):
+        keys = {name: self.save(name, [i / 10, 0]) for i, name in enumerate("ABC")}
+        a, b, c = keys.values()
+        self.send("configure", mode="preset", linked=a, patrol=','.join((c, a, b)),
+                  interval="10", target=a, event="person", trigger="2")
+        row = 'ptz_preview:1:' + a
+        self.db._run('INSERT INTO application_meta VALUES (?,?)', (row, 'jpeg'))
+        self.delegate("ptz_manage")
+        self.send("remove", client=self.viewer, status=403, preset=a)
+        self.send("remove", client=self.viewer, status=400, preset=b)
+        self.send("rename", client=self.viewer, status=400, preset=a, name='c')
+        self.send("rename", client=self.viewer, status=400, preset=a, name=' ')
+        before = self.config()
+        expected = self.config()
+        expected["revision"] += 1
+        expected["presets"][a]["name"] = "Alpha"
+        reply = self.send("rename", client=self.viewer, preset=a, name="Alpha")
+        self.assertEqual(reply["presets"][a]["uses"], ["home", "patrol", "trigger"])
+        self.assertEqual(reply["presets"][c]["uses"], ["patrol"])
+        self.assertNotIn("trigger", reply)
+        self.assertEqual(self.config(), expected)
+        self.assertEqual(self.send("state", previews="1")["presets"][a]["preview"], "jpeg")
+        self.send("rename", preset=a, name="A", revision=str(before["revision"]), status=429)
+        self.delegate("ptz_recall")
+        self.send("rename", client=self.viewer, preset=a, name="X", status=404)
+        self.assertNotIn("uses", self.send("state", client=self.viewer)["presets"][a])
+        self.db.set_camera_status(1, status="online")
+        for order in ((c, a, b), (c, b, a)):
+            self.send("configure", patrol=','.join(order))
+            self.send("configure", delay="12")
+            saved = self.send("state")
+            self.assertEqual(saved["patrol"], list(order))
+            self.assertEqual(list(self.config()["presets"]), [a, b, c])
+            self.send("patrol", start="1")
+            for key in (*order, c):
+                self.tick(11)
+                self.assertEqual(self.device.go.call_args.args[0], saved["presets"][key]["position"])
+            self.send("patrol", start="0")
+        self.assertEqual(self.device.go.call_count, 8)
+
     def test_authorized_position_restarts_delay_and_supersedes_old_return(self):
         garden, driveway = [.1, -.1], [.4, .3]
         self.send("configure", mode="last", delay="30")

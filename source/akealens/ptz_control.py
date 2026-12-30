@@ -17,7 +17,7 @@ log = logging.getLogger('akealens.ptz')
 ACTIONS = {'move': 'ptz', 'stop': 'ptz', 'probe': 'ptz', 'save': 'ptz_manage',
            'remove': 'ptz_manage', 'recall': 'ptz_recall', 'fixed': 'ptz_home',
            'home': 'ptz', 'configure': 'ptz_settings', 'patrol': 'ptz_patrol',
-           'state': 'live'}
+           'state': 'live', 'set_home': 'ptz_home', 'rename': 'ptz_manage'}
 MODES = ('camera', 'last', 'fixed', 'preset')
 
 
@@ -39,6 +39,27 @@ def home(cfg):
         return cfg['presets'].get(cfg['linked'], {}).get('position')
     if cfg['mode'] in ('fixed', 'last'):
         return cfg.get(cfg['mode'])
+
+
+def references(cfg, key):
+    uses = []
+    if cfg['mode'] == 'preset' and key == cfg['linked']:
+        uses.append('home')
+    if key in cfg['patrol']:
+        uses.append('patrol')
+    if key == cfg['target'] and cfg['trigger']:
+        uses.append('trigger')
+    return uses
+
+
+def preset_name(cfg, key, data):
+    name = data.get('name', '').strip()
+    if (not 1 <= len(name) <= 40 or not name.isprintable()
+            or (key and key not in cfg['presets']) or (not key and len(cfg['presets']) >= 12)
+            or any(k != key and v['name'].casefold() == name.casefold()
+                   for k, v in cfg['presets'].items())):
+        raise ValueError
+    return name
 
 
 @dataclass
@@ -163,6 +184,12 @@ class Controls:
         if any(allowed(k) for k in ('ptz_manage', 'ptz_recall', 'ptz_settings', 'ptz_home')):
             result['presets'] = {k: dict(name=v['name'], position=v['position'])
                                  for k, v in cfg['presets'].items()}
+        if allowed('ptz_manage'):
+            for key, item in result['presets'].items():
+                item['uses'] = references(cfg, key)
+                if (key == cfg['linked'] and 'home' not in item['uses']
+                        and not allowed('ptz_home')):
+                    item['uses'].append('home')
         if allowed('ptz_settings'):
             result.update({k: cfg[k] for k in initial() if k != 'presets'})
             if cfg['trigger'] and not allowed('source', cfg['trigger']):
@@ -231,7 +258,7 @@ class Controls:
             if (not manual and time.monotonic() < ch.manual_until
                     and action in ('move', 'recall', 'home', 'patrol')):
                 raise Busy
-            if action in ('configure', 'fixed', 'save', 'remove', 'patrol'):
+            if action in ('configure', 'fixed', 'set_home', 'save', 'rename', 'remove', 'patrol'):
                 if str(cfg['revision']) != data.get('revision'):
                     raise Busy
             if action == 'configure':
@@ -274,7 +301,7 @@ class Controls:
                     raise Denied
                 ch.feedback = position
                 ch.status = 'ptz_confirmed'
-            elif action in ('fixed', 'save', 'remove'):
+            elif action in ('fixed', 'set_home', 'save', 'rename', 'remove'):
                 self.edit(cam, cfg, ch, data, action, allowed, valid)
             else:
                 settle = .45 - (time.monotonic() - ch.last_move)
@@ -301,7 +328,7 @@ class Controls:
                         if action != 'home':
                             self.arm(ch, cfg)
                         self.schedule(cid, cfg, ch)
-            if action in ('configure', 'patrol', 'fixed', 'remove', 'save'):
+            if action in ('configure', 'patrol', 'fixed', 'set_home', 'rename', 'remove', 'save'):
                 self.schedule(cid, cfg, ch)
             return self.view(cfg, ch, allowed)
         except (Unconfirmed, OSError, RuntimeError):
@@ -319,31 +346,42 @@ class Controls:
 
     def edit(self, cam, cfg, ch, data, action, allowed, valid):
         key = data.get('preset', '')
+        if action == 'rename':
+            if not key:
+                raise ValueError
+            name = preset_name(cfg, key, data)
+            if not valid():
+                raise Denied
+            # Labels have no bearing on a protected view, its key or its JPEG.
+            cfg['presets'][key]['name'] = name
+            self.store(cam, cfg)
+            return
+        if action == 'set_home' and data.get('mode') != cfg['mode']:
+            raise Busy
         linked = key and cfg['linked'] == key
         if linked and not allowed('ptz_home'):
             raise Denied
         if action == 'remove':
-            if (not key or key not in cfg['presets'] or (linked and cfg['mode'] == 'preset')
-                    or key in cfg['patrol'] or key == cfg['target']):
+            if not key or key not in cfg['presets'] or references(cfg, key):
                 raise ValueError
             if linked:
                 cfg['linked'] = ''
             del cfg['presets'][key]
         else:
-            if self.tracking(cam['id']):
+            if action == 'save':
+                name = preset_name(cfg, key, data)
+            if self.tracking(cam['id']) or ch.next_stop:
                 raise Unconfirmed
             position = Positioning(self.context(cam)).stable()
             if self.tracking(cam['id']):
                 raise Unconfirmed
-            if action == 'fixed':
+            if action in ('fixed', 'set_home'):
                 cfg['fixed'] = position
+                if action == 'set_home':
+                    # Change target and mode atomically. Timers and routes
+                    # remain separately permissioned camera settings.
+                    cfg['mode'] = 'fixed'
             else:
-                name = data.get('name', '').strip()
-                if (not 1 <= len(name) <= 40 or not name.isprintable()
-                        or (key and key not in cfg['presets']) or (not key and len(cfg['presets']) >= 12)
-                        or any(k != key and v['name'].casefold() == name.casefold()
-                               for k, v in cfg['presets'].items())):
-                    raise ValueError
                 key = key or uuid.uuid4().hex
                 cfg['presets'][key] = dict(name=name, position=position)
             ch.feedback = position
@@ -364,7 +402,7 @@ class Controls:
                                  (preview_key, base64.b64encode(jpg).decode('ascii')))
             except Exception:
                 log.info('PTZ thumbnail unavailable for camera %s', cam['id'])
-        if action == 'fixed' or linked:
+        if action in ('fixed', 'set_home') or linked:
             ch.deadline = 0
         ch.status = 'ptz_confirmed'
 
