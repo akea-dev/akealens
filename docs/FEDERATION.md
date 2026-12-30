@@ -189,8 +189,11 @@ A asks for the result after a lost response. If the site stays offline, reopen
 **Cameras** in the same session and use **Refresh** on the pending result within
 30 minutes. Closing the notice only dismisses it. Check the actual state before
 submitting a new change. For **Apply to camera**, Refresh checks the recorded
-verification outcome without sending another device command. A result that
-could not be verified requires a fresh read. Other device requests can still
+verification outcome without sending another device command. If the first
+status check confirms the change, Site A shows the confirmation and asks you
+to **Read live values** to reopen the editor. Older sites may report completion
+without a verification result. In that case the change remains uncertain.
+An unverified result requires a fresh read. Other device requests can still
 have an uncertain outcome. Read back settings or check restart recovery before
 any further action.
 

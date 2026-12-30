@@ -731,6 +731,7 @@
   "camera_info_apply": "应用到摄像头",
   "camera_info_unavailable": "不支持或当前无法读取。",
   "camera_info_saved": "已在摄像头上验证设置。",
+  "camera_info_recovered": "已在摄像头上验证更改。请先读取实时值，再进行其他更改。",
   "camera_info_unverified": "无法验证更改，请先读取当前值再重试。",
   "camera_info_busy": "摄像头控制忙，请稍后重试。",
   "camera_info_failed": "摄像头操作失败。重试前请读取当前设置值。",

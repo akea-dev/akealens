@@ -731,6 +731,7 @@
   "camera_info_apply": "Aplicar a la cámara",
   "camera_info_unavailable": "No compatible o no legible actualmente.",
   "camera_info_saved": "Ajustes verificados en la cámara.",
+  "camera_info_recovered": "Se verificó el cambio en la cámara. Lee los valores actuales antes de realizar más cambios.",
   "camera_info_unverified": "No se pudo verificar el cambio. Lee los valores antes de volver a intentarlo.",
   "camera_info_busy": "Control de cámara ocupado. Inténtalo de nuevo en breve.",
   "camera_info_failed": "La operación de la cámara ha fallado. Lee los valores actuales antes de volver a intentarlo.",

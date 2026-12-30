@@ -731,6 +731,7 @@
   "camera_info_apply": "Apply to camera",
   "camera_info_unavailable": "Not supported or currently unreadable.",
   "camera_info_saved": "Settings verified on the camera.",
+  "camera_info_recovered": "Change verified on the camera. Read live values before making further changes.",
   "camera_info_unverified": "The change could not be verified. Read the current values before trying again.",
   "camera_info_busy": "Camera control is busy. Try again shortly.",
   "camera_info_failed": "Camera operation failed. Read the current values before trying again.",

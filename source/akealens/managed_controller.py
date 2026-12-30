@@ -197,6 +197,11 @@ def register(app, fed):
             except FederationError:
                 result = {}
             device_edit = operation == 'device' and request.form.get('action') == 'apply'
+            if (device_edit and result.get('operation') == 'device' and result.get('state') == 'completed'
+                    and result.get('verified') is True):
+                # B verified the write, but the lost response contained the
+                # new editor. A receipt alone cannot populate that form.
+                return dict(verified=True, read_required=True, message=t('camera_info_recovered'))
             if device_edit and result.get('state') == 'unverified':
                 return dict(error=t('camera_info_unverified'), verified=False), 409
             if result.get('state') != 'completed' or operation == 'device':

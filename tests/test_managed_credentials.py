@@ -396,6 +396,40 @@ class ManagedCredentials(unittest.TestCase):
                 self.assertEqual(result.json['error'], CATALOGS['en']['camera_info_unverified'])
         self.assertEqual(writes, [True, True])
 
+    def test_lost_apply_reply_requires_explicit_verification_in_the_receipt(self):
+        writes = []
+        def device(body, *, authorize=None):
+            if authorize:
+                self.assertTrue(authorize())
+                writes.append(True)
+                return dict(device_data(), led='off', message='camera_info_saved')
+            return dict(device_data(), led='on')
+
+        post = self.a.post
+        def lost(peer, cid, op, body, **kw):
+            result = post(peer, cid, op, body, **kw)
+            if body.get('op') == 'device':
+                raise FederationError()
+            if legacy and body.get('op') == 'status':
+                result.pop('verified')
+            return result
+
+        self.b.state['tapo_control'] = device
+        for legacy in (False, True):
+            url = self.fx.button(self.fx.page(), 'device')
+            read = self.fx.post(url, 'device', action='read', auth='camera').json
+            with patch.object(self.a, 'post', side_effect=lost):
+                result = self.fx.post(self.fx.button(read['html'], 'device'), 'device', action='apply',
+                                      checked=str(read['checked']), auth='camera', **{'set-led':'off'})
+            if legacy:
+                self.assertEqual(result.status_code, 503)
+                self.assertEqual(result.json, dict(error=CATALOGS['en']['site_uncertain']))
+            else:
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json, dict(verified=True, read_required=True,
+                                                   message=CATALOGS['en']['camera_info_recovered']))
+        self.assertEqual(writes, [True, True])
+
     def test_browser_copy_confirmation_and_full_tapo_form(self):
         from playwright.sync_api import expect, sync_playwright
         from werkzeug.serving import make_server
@@ -413,7 +447,7 @@ class ManagedCredentials(unittest.TestCase):
             if authorize:
                 if not authorize():
                     return dict(error='tapo_denied')
-                current.update(message='camera_info_saved', led='on')
+                current.update(message='camera_info_saved', led=body['changes'][0]['value'])
             return current
         self.b.state['tapo_control'] = device
         with sync_playwright() as p:
@@ -470,6 +504,26 @@ class ManagedCredentials(unittest.TestCase):
             page.locator('[data-tapo] [value=apply]').click()
             expect(page.locator('#camera-controls .alert-success')).to_be_visible()
             self.assertEqual(calls, [('admin', 'example-a-tapo', False), ('admin', 'example-a-tapo', True)])
+            post = self.a.post
+            def lost(peer, cid, op, body, **kw):
+                result = post(peer, cid, op, body, **kw)
+                if body.get('op') == 'device':
+                    raise FederationError()
+                return result
+            with patch.object(self.a, 'post', side_effect=lost):
+                page.locator('[name=set-led][value=off]').check()
+                page.locator('[data-tapo] [value=apply]').click()
+                expect(page.locator('#camera-controls [role=status].alert-success')).to_have_text(
+                    CATALOGS[lang]['camera_info_recovered'])
+            expect(page.locator('#camera-controls .tapo-stamp')).to_be_focused()
+            expect(page.locator('[data-tapo] [value=apply]')).to_be_disabled()
+            expect(page.locator('[name=set-led][value=on]')).to_be_disabled()
+            self.assertEqual([write for _, _, write in calls], [False, True, True])
+            page.locator('[data-tapo-read]').filter(has=page.locator('[name=auth][value=tapo]')).locator('button').click()
+            expect(page.locator('[name=set-led][value=off]')).to_be_enabled()
+            expect(page.locator('[name=set-led][value=off]')).to_be_checked()
+            expect(page.locator('[data-tapo] [value=apply]')).to_be_disabled()
+            self.assertEqual([write for _, _, write in calls], [False, True, True, False])
             self.assertNotIn('example-a-', page.content())
             self.assertEqual(errors, [])
             browser.close()

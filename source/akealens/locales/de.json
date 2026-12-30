@@ -731,6 +731,7 @@
   "camera_info_apply": "Auf Kamera anwenden",
   "camera_info_unavailable": "Nicht unterstützt oder aktuell nicht auslesbar.",
   "camera_info_saved": "Einstellungen auf der Kamera verifiziert.",
+  "camera_info_recovered": "Die Änderung wurde auf der Kamera bestätigt. Vor weiteren Änderungen die Werte erneut live auslesen.",
   "camera_info_unverified": "Änderung konnte nicht bestätigt werden. Vor einem neuen Versuch aktuelle Werte auslesen.",
   "camera_info_busy": "Kamerasteuerung beschäftigt. Bitte gleich erneut versuchen.",
   "camera_info_failed": "Die Kameraabfrage ist fehlgeschlagen. Lies vor einem erneuten Versuch die aktuellen Werte aus.",

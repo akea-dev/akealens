@@ -731,6 +731,7 @@
   "camera_info_apply": "Appliquer à la caméra",
   "camera_info_unavailable": "Non pris en charge ou actuellement illisible.",
   "camera_info_saved": "Paramètres vérifiés sur la caméra.",
+  "camera_info_recovered": "La modification a été vérifiée sur la caméra. Relisez les valeurs actuelles avant toute autre modification.",
   "camera_info_unverified": "Modification non vérifiée. Relisez les valeurs avant de réessayer.",
   "camera_info_busy": "Commande caméra occupée. Réessayez dans un instant.",
   "camera_info_failed": "L’opération sur la caméra a échoué. Relisez les valeurs actuelles avant de réessayer.",

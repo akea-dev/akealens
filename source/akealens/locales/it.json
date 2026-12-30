@@ -731,6 +731,7 @@
   "camera_info_apply": "Applica alla fotocamera",
   "camera_info_unavailable": "Non supportato o non leggibile al momento.",
   "camera_info_saved": "Impostazioni verificate sulla fotocamera.",
+  "camera_info_recovered": "Modifica verificata sulla fotocamera. Leggi i valori correnti prima di apportare altre modifiche.",
   "camera_info_unverified": "Modifica non verificata. Leggi i valori prima di riprovare.",
   "camera_info_busy": "Controllo fotocamera occupato. Riprova tra poco.",
   "camera_info_failed": "Operazione sulla videocamera non riuscita. Leggi i valori attuali prima di riprovare.",

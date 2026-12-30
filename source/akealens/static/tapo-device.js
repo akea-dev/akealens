@@ -119,7 +119,7 @@
 
   async function send(panel, form, data, sweep=false) {
     if (panel.inert || page.hasAttribute('aria-busy')) return;
-    const focused = document.activeElement;
+    let focused = document.activeElement;
     const action = data.get('action');
     const maintenance = action === 'restart' || action === 'recovery';
     panel.inert = true;
@@ -131,7 +131,9 @@
         return;
       }
       if (!sweep && message !== t('camera_info_busy') && panel.querySelector('[data-tapo]')) {
-        panel.querySelector('.tapo-stamp').textContent = t('setup_stale') + ' · ' + message;
+        const stamp = panel.querySelector('.tapo-stamp');
+        stamp.classList.remove('alert', 'alert-success');
+        stamp.textContent = t('setup_stale') + ' · ' + message;
         panel.querySelector('.tapo-groups').disabled = true;
         panel.querySelector('[value=apply]').disabled = true;
       }
@@ -145,6 +147,22 @@
       const result = await response.json();
       if (result.error) return failed(result.error);
       if (!response.ok) throw Error();
+      if (action === 'apply' && result.verified === true && result.read_required === true) {
+        // The receipt verifies the submitted draft, not the old form or its
+        // revision. Only an explicit read can supply a new editable snapshot.
+        form.reset();
+        form.hidden = true;
+        form.querySelector('.tapo-groups').disabled = true;
+        form.elements.checked.dispatchEvent(new Event('change', {bubbles:true}));
+        panel.querySelector('.tapo-head [role=status]')?.remove();
+        const stamp = panel.querySelector('.tapo-stamp');
+        stamp.classList.add('alert', 'alert-success');
+        stamp.setAttribute('role', 'status');
+        stamp.textContent = result.message;
+        stamp.tabIndex = -1;
+        focused = stamp;
+        return;
+      }
       if (result.next_edit) form.setAttribute('action', result.next_edit);
       if (maintenance) {
         panel.querySelector('[data-recovery-panel]').hidden = false;
