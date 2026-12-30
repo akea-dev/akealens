@@ -1073,7 +1073,7 @@
   "recording_user_deleted": "Enregistrement supprimé.",
   "recording_cancel": "Annuler",
   "recording_delete": "Masquer l’enregistrement",
-  "remote_delete_rights": "Pour chaque caméra distante, les deux sites doivent autoriser séparément le masquage et la suppression définitive, y compris pour les administrateurs. La sélection groupée ne confère jamais ces droits.",
+  "remote_delete_rights": "Les deux sites doivent autoriser chaque type de suppression à distance. Pour les rôles sans droits d’administration, les en-têtes Soft Delete et Hard Delete s’appliquent à toutes les caméras admissibles. Pour le rôle Administrateur et les partages individuels, accordez chaque droit par caméra.",
   "remote_hide": "Masquer sur le site source ? Les enregistrements restent sur le disque et un administrateur de ce site peut les restaurer jusqu’à leur suppression selon la politique de conservation.",
   "remote_all_files": "Toutes les caméras locales et distantes compatibles",
   "remote_files_help": "Les heures suivent le fuseau de ce site. Les enregistrements masqués et les fichiers récents sont accessibles uniquement sur le site source.",

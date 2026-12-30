@@ -1073,7 +1073,7 @@
   "recording_user_deleted": "Registrazione eliminata.",
   "recording_cancel": "Annulla",
   "recording_delete": "Nascondi registrazione",
-  "remote_delete_rights": "Per ogni telecamera remota entrambi i siti devono autorizzare separatamente il nascondimento e l’eliminazione definitiva, anche per gli amministratori. La selezione multipla non concede questi permessi.",
+  "remote_delete_rights": "Entrambi i siti devono consentire ciascun tipo di eliminazione remota. Per i ruoli senza privilegi amministrativi, le intestazioni Soft Delete e Hard Delete si applicano a tutte le telecamere abilitate. Per il ruolo Amministratore e le singole condivisioni, assegna ogni permesso per telecamera.",
   "remote_hide": "Nascondere nel sito di origine? Le registrazioni restano sul disco e un amministratore di quel sito può ripristinarle fino alla rimozione prevista dalla conservazione.",
   "remote_all_files": "Tutte le telecamere locali e remote compatibili",
   "remote_files_help": "Gli orari seguono il fuso orario di questo sito. Le registrazioni nascoste e i file recenti sono disponibili solo nel sito di origine.",
