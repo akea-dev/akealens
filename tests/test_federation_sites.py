@@ -416,17 +416,9 @@ class FederationTest(unittest.TestCase):
         self.assertEqual(self.issuer.post("/settings/federation", data=name).status_code, 302)
         name["name"] = "old value"
         self.assertEqual(self.issuer.post("/settings/federation", data=name).status_code, 409)
-        page = self.issuer.post(
-            "/settings/federation",
-            data={
-                "csrf_token": "test",
-                "operation": "issue",
-                "revision": stamp(self.issuer),
-                "camera-1": ["archive", "live", "delete", "purge"],
-            },
-        )
-        code = self.remote.pairing[0]
-        self.assertIn(code.encode(), page.data)
+        # Imported legacy grant. New pairing modes never issue removal rights.
+        code = self.remote.issue(self.remote.db.user_by_id(self.owner), "Thailand",
+                                 {"1": ["archive", "delete", "live", "purge"]})
         page = self.client.post(
             "/settings/federation",
             data=dict(self.addr, operation="prepare", name="Basel", code=code, csrf_token="test"),

@@ -1444,5 +1444,16 @@
   "rights_keep": "Conserver les droits",
   "rights_playback": "Lecture seule. Le téléchargement et l’export de clips sont indisponibles.",
   "rights_convert": "Étendre aux archives",
-  "rights_export_disabled": "Le site d’enregistrement a désactivé la création de clips. La lecture et le téléchargement restent disponibles."
+  "rights_export_disabled": "Le site d’enregistrement a désactivé la création de clips. La lecture et le téléchargement restent disponibles.",
+  "site_mode_live": "Direct uniquement",
+  "site_mode_recordings": "Direct et enregistrements",
+  "site_mode_managed": "Site géré",
+  "site_mode_legacy": "Partage personnalisé",
+  "site_handover": "Le site principal gérera les caméras actuelles et futures et les réglages d’enregistrement par défaut. Le partage existant avec ce site sera remplacé.",
+  "site_approval": "Actualisez cette page après ouverture de l’aperçu sur le site principal. Vérifiez son nom et son identifiant avant d’accepter.",
+  "site_review_wait": "Attendez l’autorisation sur le site des caméras avant la connexion.",
+  "site_authorise": "Autoriser ce gestionnaire",
+  "site_approved": "Autorisé. Terminez la connexion sur le site principal.",
+  "site_managed_by": "Géré par {name}",
+  "site_empty": "Aucune caméra"
 }

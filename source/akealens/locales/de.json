@@ -1444,5 +1444,16 @@
   "rights_keep": "Unverändert",
   "rights_playback": "Nur Wiedergabe. Downloads und Clip-Export sind nicht freigegeben.",
   "rights_convert": "Auf Archiv erweitern",
-  "rights_export_disabled": "Der Aufnahmestandort hat die Clip-Erstellung deaktiviert. Wiedergabe und Dateidownload bleiben verfügbar."
+  "rights_export_disabled": "Der Aufnahmestandort hat die Clip-Erstellung deaktiviert. Wiedergabe und Dateidownload bleiben verfügbar.",
+  "site_mode_live": "Nur Livebild",
+  "site_mode_recordings": "Livebild und Aufnahmen",
+  "site_mode_managed": "Verwalteter Standort",
+  "site_mode_legacy": "Individuelle Freigabe",
+  "site_handover": "Die Hauptinstanz verwaltet alle bestehenden und künftigen Kameras und gibt Aufnahmestandards vor. Dies ersetzt die bisherige Freigabe an diesen Standort.",
+  "site_approval": "Sobald die Hauptinstanz die Vorschau öffnet, diese Seite aktualisieren. Vor der Freigabe Name und ID prüfen.",
+  "site_review_wait": "Vor dem Verbinden die Bestätigung am Kamerastandort abwarten.",
+  "site_authorise": "Diese Hauptinstanz bestätigen",
+  "site_approved": "Bestätigt. Verbindung an der Hauptinstanz abschliessen.",
+  "site_managed_by": "Verwaltet von {name}",
+  "site_empty": "Noch keine Kameras"
 }

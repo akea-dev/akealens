@@ -135,7 +135,9 @@ def wait_for(check):
 
 def source(args, state, browser, paths, root):
     fed = state["federation"]
-    browser.form("/settings/federation", {"operation": "issue", "camera-1": ["archive", "delete", "purge"]})
+    # This lab exercises a pre-mode custom share with explicit removal rights.
+    owner = next(u for u in fed.db.list_users() if u["role"] == "admin")
+    fed.issue(fed.db.user_by_id(owner["id"]), fed.local_name, {"1": ["archive", "delete", "purge"]})
     cert, key = generate_adhoc_ssl_pair()
     leaf, private = root / "cert.pem", root / "key.pem"
     leaf.write_bytes(cert.public_bytes(Encoding.PEM))

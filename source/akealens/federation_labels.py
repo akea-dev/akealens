@@ -4,6 +4,9 @@ from .i18n import language
 
 _MESSAGES = {
     "de": {
+        "unconfirmed": "Bestätigung ausstehend. Die Gegenstelle kann bereits verbunden sein. Prüfe sie vor dem Verwerfen und widerrufe dort bei Bedarf den Zugriff.",
+        "resume": "Bestätigung wiederholen",
+        "forget": "Lokalen Entwurf verwerfen",
         "title": "Standorte",
         "name": "Name dieses Standorts",
         "live": "Livebild & Ton",
@@ -34,6 +37,9 @@ _MESSAGES = {
         "review": "Standort prüfen",
     },
     "en": {
+        "unconfirmed": "Confirmation pending. The other site may already be connected. Check it before discarding the draft and revoke access there if needed.",
+        "resume": "Retry confirmation",
+        "forget": "Discard local draft",
         "title": "Federation",
         "name": "This site's name",
         "live": "Live video & audio",
@@ -64,6 +70,9 @@ _MESSAGES = {
         "review": "Verify site",
     },
     "es": {
+        "unconfirmed": "Confirmación pendiente. El otro sitio ya podría estar conectado. Compruébalo antes de descartar el borrador y revoca allí el acceso si es necesario.",
+        "resume": "Reintentar la confirmación",
+        "forget": "Descartar el borrador local",
         "title": "Federación",
         "name": "Nombre de este sitio",
         "live": "Vídeo y audio en directo",
@@ -94,6 +103,9 @@ _MESSAGES = {
         "review": "Verificar sitio",
     },
     "fr": {
+        "unconfirmed": "Confirmation en attente. L’autre site est peut-être déjà connecté. Vérifiez-le avant de supprimer le brouillon et révoquez-y l’accès si nécessaire.",
+        "resume": "Réessayer la confirmation",
+        "forget": "Supprimer le brouillon local",
         "title": "Fédération",
         "name": "Nom de ce site",
         "live": "Vidéo et son en direct",
@@ -124,6 +136,9 @@ _MESSAGES = {
         "review": "Vérifier le site",
     },
     "it": {
+        "unconfirmed": "Conferma in sospeso. L’altro sito potrebbe essere già connesso. Verificalo prima di eliminare la bozza e, se necessario, revoca l’accesso su quel sito.",
+        "resume": "Riprova la conferma",
+        "forget": "Elimina la bozza locale",
         "title": "Federazione",
         "name": "Nome di questo sito",
         "live": "Video e audio in diretta",
@@ -154,6 +169,9 @@ _MESSAGES = {
         "review": "Verifica sito",
     },
     "ru": {
+        "unconfirmed": "Ожидается подтверждение. Другой узел уже может быть подключён. Перед удалением черновика проверьте его и при необходимости отзовите там доступ.",
+        "resume": "Повторить подтверждение",
+        "forget": "Удалить локальный черновик",
         "title": "Федерация",
         "name": "Имя этого объекта",
         "live": "Видео и звук",
@@ -184,6 +202,9 @@ _MESSAGES = {
         "review": "Проверить площадку",
     },
     "th": {
+        "unconfirmed": "รอการยืนยัน อีกไซต์อาจเชื่อมต่อแล้ว โปรดตรวจสอบอีกไซต์ก่อนลบฉบับร่างและเพิกถอนสิทธิ์ที่ไซต์นั้นหากจำเป็น",
+        "resume": "ลองยืนยันอีกครั้ง",
+        "forget": "ลบฉบับร่างในเครื่อง",
         "title": "การเชื่อมต่อระหว่างไซต์",
         "name": "ชื่อไซต์นี้",
         "live": "ภาพและเสียงสด",
@@ -214,6 +235,9 @@ _MESSAGES = {
         "review": "ตรวจสอบสถานที่",
     },
     "zh-CN": {
+        "unconfirmed": "等待确认。对方站点可能已连接。丢弃草稿前，请先检查对方站点，必要时在该站点撤销访问权限。",
+        "resume": "重新确认",
+        "forget": "丢弃本地草稿",
         "title": "站点联合",
         "name": "本站名称",
         "live": "实时音视频",

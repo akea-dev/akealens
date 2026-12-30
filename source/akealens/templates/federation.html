@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% from 'partials/observations.html' import peer_status, turn_status with context %}
 {% from 'setting_help.html' import info with context %}
+{% set mode_names = dict(live=t('site_mode_live'), recordings=t('site_mode_recordings'), managed=t('site_mode_managed'), legacy=t('site_mode_legacy')) %}
 {% block title %}{{ f.title }} · Akealens{% endblock %}
 {% block page_title %}{{ f.title }}{% endblock %}
 {% macro fields(site='') %}
@@ -12,16 +13,85 @@
 {% macro grants(cameras, selected, subject='') %}
 {{ matrix([dict(id='local',name=t('local_cameras'),cameras=cameras)],selected,share=true,subject=subject) }}
 {% endmacro %}
+{% macro scope_form(selected, mode='') %}
+<div data-mode-options>
+  {% if not mode %}
+  <div class="setting-help-row">
+    <strong>{{ t('camera_permissions') }}</strong>
+    {{ info('camera_permissions', t('camera_permissions'), t('integration_roles') ~ '\n\n' ~ t('rights_ptz_control') ~ ' · ' ~ t('rights_ptz_control_help') ~ '\n\n' ~ t('rights_ptz_management') ~ ' · ' ~ t('rights_ptz_management_help')) }}
+  </div>
+  <fieldset class="settings-grid">
+    {% for key in ['live','recordings','managed'] if key!='managed' or not manager %}
+    <label class="settings-check"><input type="radio" name="mode" value="{{ key }}" {% if key=='live' %}checked{% endif %}>{{ mode_names[key] }}</label>
+    {% endfor %}
+  </fieldset>
+  <fieldset data-handover hidden disabled>
+    <label class="settings-check"><input type="checkbox" name="handover" value="yes" required>{{ t('site_handover') }}</label>
+    <p class="settings-hint">{{ t('site_approval') }}</p>
+  </fieldset>
+  {% endif %}
+  <fieldset data-limited>
+    <label class="settings-check"><input type="checkbox" data-select-cameras>{{ t('integrity_all_cameras') }}</label>
+    {% for cam in options %}
+    {% set key=cam.id|string %}
+    {% set rights=selected.get(key,[]) %}
+    <div class="settings-grid">
+      <label class="settings-check"><input type="checkbox" name="selected" value="{{ key }}" {% if rights %}checked{% endif %}>{{ cam.name }}</label>
+      {% if cam.talk or 'talk' in rights %}<label class="settings-check"><input type="checkbox" name="talk-{{ key }}" value="1" {% if 'talk' in rights %}checked{% endif %}>{{ f.talk }}</label>{% endif %}
+      {% if cam.ptz or 'ptz' in rights %}
+      <label class="settings-check">PTZ
+        <select name="level-{{ key }}" class="form-control">
+          <option value="off">{{ t('cam_off') }}</option>
+          <option value="control" {% if 'ptz' in rights and 'ptz_settings' not in rights %}selected{% endif %}>{{ t('rights_ptz_control') }}</option>
+          <option value="management" {% if 'ptz_settings' in rights %}selected{% endif %}>{{ t('rights_ptz_management') }}</option>
+        </select>
+      </label>
+      {% endif %}
+    </div>
+    {% else %}<p>{{ t('site_empty') }}</p>{% endfor %}
+  </fieldset>
+</div>
+{% endmacro %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='rights.css') }}">
 <section class="nvr-page settings-page text-break">
   {% set integration_tab = 'federation_settings' %}
   {% include 'partials/integration_tabs.html' %}
   {% if error %}<p class="alert alert-danger" role="alert">{{ t(error) if error=='role_stale' else f[error] }}</p>{% endif %}
+  {% for site,peer in config.get('staged',{}).items() %}
+  <section class="card app-card">
+    <h2 class="h5">{{ peer.name }} · {{ mode_names[peer.mode] }}</h2>
+    <p>{{ site }}</p>
+    <p class="alert alert-warning">{{ f.unconfirmed }}</p>
+    <form method="post" class="nvr-button-group">{{ fields(site) }}
+      <button name="operation" value="resume_pair" class="btn btn-primary">{{ f.resume }}</button>
+      <button name="operation" value="forget_pair" class="btn btn-neutral">{{ f.forget }}</button>
+    </form>
+  </section>
+  {% endfor %}
+  {% if proposal %}
+  <div class="card app-card">
+    <h2 class="h5">{{ t('site_mode_managed') }} · {{ proposal.name }}</h2>
+    <p>{{ proposal.site }}</p>
+    {% if proposal.approved %}<p>{{ t('site_approved') }}</p>
+    {% else %}
+    <form method="post">{{ fields(proposal.site) }}
+      <p>{{ t('site_handover') }}</p>
+      <button class="btn btn-primary" name="operation" value="approve">{{ t('site_authorise') }}</button>
+    </form>{% endif %}
+  </div>
+  {% endif %}
   {% if review %}
   <div class="card app-card">
     <h2 class="h5">{{ f.review }}</h2>
     <p>{{ review.name }} · {{ review.site }}</p>
+    <strong>{{ mode_names[review.mode] }}</strong>
+    {% if review.mode == 'managed' %}<p>{{ t('site_handover') }} {{ t('site_review_wait') }}</p>{% endif %}
+    {% for cam in review.scope %}<p>{{ cam.name }} · {{ f.live }}
+      {% if 'archive' in cam.grants %} · {{ f.archive }}{% endif %}
+      {% if 'talk' in cam.grants %} · {{ f.talk }}{% endif %}
+      {% if 'ptz_settings' in cam.grants %} · PTZ Management{% elif 'ptz' in cam.grants %} · PTZ Control{% endif %}
+    </p>{% endfor %}
     <p>HTTPS · {{ review.host }} · {{ review.ip }} · TCP {{ review.port }} · API v1</p>
     {% if review.pin %}<p class="text-break">SHA-256 · {{ review.pin }}</p><p class="alert alert-warning">{{ f.verify }}</p>{% endif %}
     <form method="post">{{ fields() }}
@@ -34,6 +104,8 @@
   {% if code %}
   <div class="card app-card">
     <h2 class="h5">{{ f.code }}</h2><p>{{ fed.local_name }} · {{ fed.config.site }}</p><p>{{ f.valid }}</p>
+    {% if fed.pairing and fed.pairing[5]=='managed' %}<p>{{ t('site_approval') }}</p>
+    <a href="{{ url_for('federation_settings') }}">{{ t('Aktualisieren') }}</a>{% endif %}
     <input class="form-control" readonly value="{{ code }}" aria-label="{{ f.code }}" autocomplete="off">
     <form method="post">{{ fields() }}<button class="btn btn-neutral btn-sm" name="operation" value="cancel">{{ f.cancel }}</button></form>
   </div>
@@ -52,11 +124,11 @@
   {% set snap=snapshots.get(site,{}) %}
   <section class="card app-card">
     <div class="nvr-panel-heading">
-      <h2>{{ peer.name }}</h2>
+      <h2>{{ peer.name }} · {{ mode_names[peer.get('mode','legacy')] }}</h2>
       <form method="post" class="nvr-button-group">
         {{ fields(site) }}
         <button name="operation" value="refresh" class="btn btn-neutral btn-sm">{{ t('Aktualisieren') }}</button>
-        <button name="operation" value="disconnect" class="btn btn-danger btn-sm">{{ f.disconnect }}</button>
+      <button name="operation" value="disconnect" class="btn btn-danger btn-sm" {% if site in config.get('staged',{}) %}disabled{% endif %}>{{ f.disconnect }}</button>
       </form>
     </div>
     {{ peer_status(statuses[site], contacts['out', site]) }}
@@ -76,8 +148,11 @@
   {% for site,peer in config['in'].items() %}
   <section class="card app-card">
     <div class="nvr-panel-heading">
-      <h2>{{ f.sharing }} · {{ peer.name }}</h2>
-      <form method="post">{{ fields(site) }}<button name="operation" value="revoke" class="btn btn-danger btn-sm">{{ f.revoke }}</button></form>
+      <h2>{{ mode_names[peer.get('mode','legacy')] }} · {{ peer.name }}</h2>
+      <form method="post">{{ fields(site) }}
+        {% if peer.mode=='managed' %}<label>{{ t('admin_confirm_password') }}
+          <input class="form-control" type="password" name="admin_confirm_password" autocomplete="current-password" required></label>{% endif %}
+        <button name="operation" value="revoke" class="btn btn-danger btn-sm">{{ f.revoke }}</button></form>
     </div>
     {{ peer_status('integration_unverified', contacts['in', site]) }}
     {% if owners[site] %}<p>{{ t('integration_owner') }} · {{ owners[site].display_name }}</p>
@@ -86,10 +161,13 @@
     {% for name,missing in unavailable[site] %}
     <p class="settings-hint">{{ name }} · {{ t('role_unavailable') }} · {% for a in permission_summary(missing) %}{{ f.get(a, t(a)) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
     {% endfor %}
-    <form method="post" data-site-share>
-      {{ fields(site) }}{{ grants(rows,peer.grants,peer.name) }}
+    {% if peer.mode == 'managed' %}<p>{{ t('site_managed_by', name=peer.name) }}</p>
+    {% else %}<form method="post" data-site-share>
+      {{ fields(site) }}
+      {% if peer.mode in ['live','recordings'] %}{{ scope_form(peer.grants,peer.mode) }}
+      {% else %}{{ grants(rows,peer.grants,peer.name) }}{% endif %}
       <button name="operation" value="share" class="btn btn-primary">{{ t('Save') }}</button>
-    </form>
+    </form>{% endif %}
   </section>
   {% endfor %}
   <div class="card app-card">
@@ -126,11 +204,10 @@
     </form>
     </details>
   </div>
-  {% if rows %}
   <div class="card app-card">
     <details><summary class="h5">{{ f.sharing }}</summary>
     <form method="post">
-      {{ fields() }}{{ grants(rows,{}) }}
+      {{ fields() }}{{ scope_form({}) }}
       <button name="operation" value="issue" class="btn btn-primary">{{ f.generate }}</button>
     </form>
     </details>
@@ -138,8 +215,8 @@
     <form method="post">{{ fields() }}<button class="btn btn-neutral" name="operation" value="cancel">{{ f.cancel }}</button></form>
     {% endif %}
   </div>
-  {% endif %}
 </section>
+<script src="{{ url_for('static',filename='federation-modes.js') }}"></script>
 <script src="{{ url_for('static',filename='rights.js') }}"></script>
 <script src="{{ url_for('static',filename='integrations.js') }}"></script>
 {% endblock %}
