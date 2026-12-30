@@ -1415,14 +1415,15 @@ class AdminOverview(unittest.TestCase):
         page.select_option('#motion_events', '')
         page.tap('#tab-connection')
         page.fill('#host', '192.0.2.11')
-        dialogs = []
-        def cancel(dialog):
-            dialogs.append(dialog.message)
-            dialog.dismiss()
-        page.once('dialog', cancel)
-        page.tap('#connection button[type=submit]')
-        expect(page.locator('[data-connection-review]')).to_have_js_property('inert', False)
-        self.assertEqual(dialogs, [CATALOGS['en']['impact_camera']])
+        # The review arrives asynchronously. Forms never become inert, only
+        # their editable controls are disabled until the dialog is dismissed.
+        submit = page.locator('#connection button[type=submit]')
+        page.once('dialog', lambda dialog: dialog.dismiss())
+        with page.expect_event('dialog') as warning:
+            submit.tap()
+        self.assertEqual(warning.value.message, CATALOGS['en']['impact_camera'])
+        expect(submit).to_be_enabled()
+        expect(page.locator('#host')).to_be_editable()
         expect(page.locator('#tab-connection [data-panel-dirty]')).to_be_visible()
         expect(page.locator('#host')).to_have_value('192.0.2.11')
         self.assertEqual(self.db.camera_by_id(second)['host'], '192.0.2.10')
@@ -1463,17 +1464,14 @@ class AdminOverview(unittest.TestCase):
         volume = page.locator('#control-mic_volume')
         volume.fill('57')
         submit = page.locator('form:has(#control-mic_volume) button[name=action]')
-        messages = []
-        def dismiss(dialog):
-            messages.append(dialog.message)
-            dialog.dismiss()
-        page.once('dialog', dismiss)
+        page.once('dialog', lambda dialog: dialog.dismiss())
         with CONTROL_LOCK:
-            with page.expect_response(lambda r: r.url.endswith('/info')) as busy:
+            with page.expect_event('dialog') as warning, page.expect_response(lambda r: r.url.endswith('/info')) as busy:
                 submit.tap()
             self.assertEqual(busy.value.status, 409)
-            expect(page.locator('form:has(#control-mic_volume)')).to_have_js_property('inert', False)
-        self.assertEqual(messages, [CATALOGS['en']['camera_info_busy']])
+            self.assertEqual(warning.value.message, CATALOGS['en']['camera_info_busy'])
+            expect(submit).to_be_enabled()
+            expect(volume).to_be_editable()
         expect(volume).to_have_value('57')
         expect(page.locator('#tab-features [data-panel-dirty]')).to_be_visible()
         control = self.state['tapo_control']
