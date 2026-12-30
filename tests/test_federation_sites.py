@@ -696,6 +696,22 @@ class FederationTest(unittest.TestCase):
         self.assertEqual(len(moves), 1)
         self.assertEqual(float(moves[0].find('.//{*}PanTilt').get('x')), .12)
 
+    def test_first_federated_set_home_initializes_return_only_on_the_camera_site(self):
+        _, controls = self.setup_editor()
+        url = self.prefix + '/cameras/1/live/ptz'
+        camera = self.remote.db.camera_by_id(1)
+        local = self.fed.state['ptz']
+        before = local.load(self.fed.db.camera_by_id(1))
+        with patch('akealens.live.safe_context'), patch('akealens.ptz_control.Positioning') as device:
+            device.return_value.stable.return_value = [.25, -.2]
+            reply = self.viewer.post(url, data=dict(action='set_home', mode='camera', editor='1',
+                                                     revision=controls.load(camera)['revision'], csrf_token='test'))
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual((reply.json['delay'], reply.json['reconnect']), (60, True))
+        cfg = controls.load(camera)
+        self.assertEqual((cfg['fixed'], cfg['delay'], cfg['reconnect']), ([.25, -.2], 60, True))
+        self.assertEqual(local.load(self.fed.db.camera_by_id(1)), before)
+
     def test_control_only_fixed_return_runs_on_owner_after_disconnect(self):
         peer = self.pair(('live', 'ptz', 'ptz_recall', 'ptz_patrol'))
         url = self.prefix + '/cameras/1/live/ptz'

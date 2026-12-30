@@ -133,7 +133,12 @@
     if (!dialog.open || !cfg || !context.valid()) return;
     saveDialog(cfg, action, async body => {
       const updated = await post(body);
-      if (body.action === 'set_home') field('mode').value = updated.mode;
+      if (body.action === 'set_home') {
+        field('mode').value = updated.mode;
+        // Reflect the owner's first-Home defaults without losing unsaved edits.
+        if (field('delay').value === String(cfg.delay)) field('delay').value = updated.delay;
+        if (field('reconnect').checked === cfg.reconnect) field('reconnect').checked = updated.reconnect;
+      }
       for (const [key, item] of Object.entries(updated.presets)) {
         if (key !== body.preset || body.action !== 'save') item.preview = cfg.presets[key]?.preview;
       }
