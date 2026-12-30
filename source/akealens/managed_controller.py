@@ -219,7 +219,10 @@ def register(app, fed):
                 return dict(verified=True, read_required=True, message=t('camera_info_recovered'))
             if device_edit and result.get('state') == 'unverified':
                 return dict(error=t('camera_info_unverified'), verified=False), 409
-            if result.get('state') != 'completed' or operation == 'device':
+            # A recorded rejection is final. Only unresolved writes need a later status check.
+            rejected = (operation in ('create', 'recording') and result.get('operation') == operation
+                        and result.get('state') == 'rejected' and result.get('http') in (400, 403, 404, 409))
+            if not rejected and (result.get('state') != 'completed' or operation == 'device'):
                 pending_edit = device_edit and result.get('state') in (None, 'uncertain', 'unknown')
                 if (pending_edit or operation not in ('device','status')) and len(ticket) < 256:
                     # Keep only a signed receipt. No submitted fields, camera address or password.
@@ -228,7 +231,8 @@ def register(app, fed):
                     if not review:
                         return redirect(url_for('cameras_index'),303)
                 return dict(error=t('site_uncertain')), 503
-            result['saved'] = True
+            if not rejected:
+                result['saved'] = True
         status = result.pop('http', 502)
         if status >= 400:
             if operation in ('create', 'connection') and 'form_error' in result:

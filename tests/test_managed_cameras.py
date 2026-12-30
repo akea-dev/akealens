@@ -357,6 +357,36 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(check.location, self.root + '1#overview')
         self.b.state['probe'].assert_called_once()
 
+    def test_lost_rejections_and_skipped_check_are_final(self):
+        self.case.manage()
+        send = self.a.post
+        calls = []
+
+        def lose(peer, cid, action, body, **kw):
+            result = send(peer, cid, action, body, **kw)
+            if action == 'manage' and body['op'] in ('create', 'recording', 'status'):
+                calls.append(body['op'])
+                if body['op'] != 'status':
+                    raise FederationError()
+            return result
+
+        with patch.object(self.a, 'post', side_effect=lose):
+            create = self.button(self.page('new'), 'create')
+            missing = self.post(create, name='New', host='192.168.7.1', local_mode='profile:999')
+            self.assertEqual(missing.status_code, 400)
+            stale = self.button(self.page(), 'recording')
+            self.assertEqual(self.post(stale, recording_version='old', stream='stream2').status_code, 409)
+            url, fields = self.recording_form('stream1', motion_pre_seconds='15')
+            response = self.post(url, **fields)
+            self.assertEqual(response.json['target'], self.root + '1#recording')
+        self.assertEqual(calls, ['create', 'status', 'recording', 'status', 'recording', 'status'])
+        with self.client.session_transaction() as session:
+            self.assertNotIn('site_receipt', session)
+        self.assertEqual(self.b.db.camera_count(), 1)
+        self.assertEqual(self.b.db.recording_options(1), dict(motion_pre_seconds=15))
+        self.assertEqual(self.a.db.recording_options(1), {})
+        self.b.state['probe'].assert_not_called()
+
     def test_recording_success_unchanged_and_disabled(self):
         self.case.manage()
         self.a.db.save_preferences(self.fx.admin, language='de')
