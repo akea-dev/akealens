@@ -523,6 +523,8 @@ def register(app):
                 supervisor.wake.set()
         if connected:
             flash('camera_settings_saved', 'info')
+        if getattr(g, 'managed_check', None):
+            return dict(saved=True, probe_ok=connected if stream and resume else None)
         anchor = 'recording' if connected else 'overview'
         target = url_for('camera_view', camera_id=camera_id, _anchor=anchor)
         if ajax:

@@ -255,7 +255,8 @@ def register_edge(app, fed):
                     audit['verified'] = result['verified']
                     if not result['verified']:
                         audit['state'] = 'unverified'
-                if 'probe_ok' in result:
+                # Older receipt readers interpret a present null as failure.
+                if result.get('probe_ok') is not None:
                     audit.update(probe_ok=result['probe_ok'])
                 if result.get('created'):
                     audit.update(created=result['created'])

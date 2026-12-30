@@ -125,6 +125,16 @@ def register(app, fed):
     def managed_camera(site, camera_id):
         return render_template('camera_view.html', **context(manager(site), camera_id))
 
+    def recording_target(peer, cid, result):
+        # Older sites only acknowledge the save. The overview renders the
+        # current pause notice and retry button, even after a lost response.
+        if 'probe_ok' not in result or result['probe_ok'] is False:
+            anchor = 'overview'
+        else:
+            flash('camera_settings_saved', 'info')
+            anchor = 'recording'
+        return url_for('managed_camera', site=peer['site'], camera_id=cid, _anchor=anchor)
+
     @app.post('/federation/<site>/manage/receipt')
     @app.admin_required
     def managed_receipt(site):
@@ -147,6 +157,9 @@ def register(app, fed):
                 flash('camera_info_saved' if verified else 'camera_info_unverified',
                       'success' if verified else 'warning')
                 return redirect(url_for('managed_camera', site=site, camera_id=cid, _anchor='features'), 303)
+            if result['operation'] == 'recording' and result['state'] == 'completed':
+                fed.refresh(peer)
+                return redirect(recording_target(peer, cid, result), 303)
             ok = result['state'] == 'completed' and result.get('probe_ok',True)
             flash('files_done' if ok else 'files_failed', 'success' if ok else 'warning')
             fed.refresh(peer)
@@ -245,6 +258,11 @@ def register(app, fed):
             return result
         if operation == 'delete':
             return redirect(url_for('cameras_index'), 303)
+        if operation == 'recording':
+            target = recording_target(peer, cid, result)
+            if review == 'camera':
+                return dict(saved=True, target=target)
+            return redirect(target, 303)
         if operation == 'test':
             flash('Connection OK. Recording is enabled.' if result.get('probe_ok')
                   else 'The connection test failed.', 'success' if result.get('probe_ok') else 'warning')
@@ -252,7 +270,7 @@ def register(app, fed):
             flash('camera_recheck', 'warning')
         elif operation not in ('check','device'):
             flash('camera_settings_saved', 'info')
-        anchor = {'connection':'connection','recording':'recording','device':'camera-controls',
+        anchor = {'connection':'connection','device':'camera-controls',
                   'check':'features','orientation':'features'}.get(operation, 'overview')
         target = url_for('managed_camera', site=site, camera_id=cid, _anchor=anchor)
         if review == 'camera':
