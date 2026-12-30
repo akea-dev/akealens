@@ -24,6 +24,7 @@ class CameraFixture:
         self.names = {spec: key for key, spec in {**DETECTORS, **CONTROLS}.items()}
         self.writes = []
         self.close = Mock()
+        self.call = Mock(return_value={})
         self.night_modes = Mock(return_value=[])
         self.normalize = False
 
@@ -90,6 +91,54 @@ class WorkerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.run_control(kind='motion', enabled=True, sensitivity=raw)
         self.factory.assert_not_called()
+
+    def test_patrol_queries_are_passive_and_sweeps_need_exact_evidence(self):
+        from akealens.tapo_local.errors import SettingRejected, UnsupportedSetting
+        self.camera.settings['tracking'] = {'enabled': 'off'}
+        build = self.camera.basicInfo['device_info']['basic_info']
+        calls = self.camera.call
+        replies = dict(
+            getAppComponentList={'app_component': {'app_component_list': [{'name': 'patrol', 'version': 1}]}},
+            getPatrolAction={'patrol': {'patrol': {'action': 'idle'}}},
+            getPatrolSchedule={'patrol': {'patrol': {'enabled': 'off', 'patrol_schedule': 'private'}}},
+            cruiseMove={}, cruiseStop={})
+        calls.side_effect = lambda method, params: replies[method]
+        self.assertEqual(self.run_control()['patrol'], {'action':'idle', 'enabled':'off'})
+        self.assertEqual(self.run_control(sweep='horizontal')['message'], 'camera_info_unavailable')
+        build['sw_version'] = '1.5.7 Build 260918 Rel.63858n'
+        self.assertTrue(self.run_control()['patrol']['sweep'])
+        for tracking, schedule, action in [('on','off','idle'), ('off','on','idle'), ('off','off','patrol')]:
+            self.camera.settings['tracking']['enabled'] = tracking
+            replies['getPatrolSchedule']['patrol']['patrol']['enabled'] = schedule
+            replies['getPatrolAction']['patrol']['patrol']['action'] = action
+            self.assertEqual(self.run_control(sweep='vertical')['message'], 'tapo_conflict')
+        self.assertTrue(all(call.args[0].startswith('get') for call in calls.call_args_list))
+        replies['getPatrolAction']['patrol']['patrol']['action'] = 'idle'
+        for direction, axis in [('vertical','y'), ('horizontal','x')]:
+            result = self.run_control(sweep=direction)
+            self.assertEqual(result['message'], 'tapo_sweep_sent')
+            calls.assert_called_with('cruiseMove', {'motor': {'cruise': {'coord':axis}}})
+        self.run_control(sweep='stop')
+        calls.assert_called_with('cruiseStop', {'motor': {'cruise_stop': {}}})
+        self.assertFalse(self.camera.writes)
+        calls.side_effect = UnsupportedSetting()
+        self.assertEqual(self.run_control()['patrol'], {'unsupported':True})
+        calls.side_effect = SettingRejected()
+        self.assertEqual(self.run_control()['patrol'], {})
+        with self.assertRaises(ValueError):
+            self.run_control(sweep='setPatrolStatus')
+
+    def test_multi_field_preflight_and_verified_readback(self):
+        changes = [dict(kind='motion', enabled=False, sensitivity=None,
+                        before=dict(enabled=True, sensitivity=50)),
+                   dict(kind='person', enabled=True, sensitivity=60,
+                        before=dict(enabled=False, sensitivity=30))]
+        self.assertEqual(self.run_control(changes=changes)['message'], 'camera_edit_stale')
+        self.assertFalse(self.camera.writes)
+        changes[1]['before']['sensitivity'] = 20
+        self.assertEqual(self.run_control(changes=changes)['message'], 'camera_info_saved')
+        self.assertEqual(self.camera.writes, [('motion',dict(enabled='off')),
+                                              ('person',dict(enabled='on',sensitivity='60'))])
 
     def test_baby_presets_and_missing_sensitivity(self):
         self.camera.settings['baby'] = {'enabled':'off', 'sensitivity':'low'}
@@ -209,6 +258,60 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.post(action='tracking',value='on',confirm='yes').status_code,200)
         self.assertEqual(self.control.call_args.args[0]['kind'],'tracking')
         self.assertEqual(self.state['db'].recording_options(1),before)
+
+    def test_tracking_editor_status_and_verified_disable(self):
+        def call(action, client=self.client, **fields):
+            return client.post(self.url, headers={'X-Review':'tracking'},
+                               data=dict(action=action, csrf_token='test', **fields))
+        self.assertEqual(call('status').json, dict(status='unknown', checked=None))
+        self.assertEqual(call('refresh').status_code, 409)
+        self.control.assert_not_called()
+        self.control.return_value.update(tracking='on')
+        self.post(action='read')
+        self.control.reset_mock()
+        self.assertEqual(call('status').json['status'], 'on')
+        self.assertTrue(call('status').json['checked'].endswith('+00:00'))
+        self.assertEqual(call('disable').status_code,409)
+        self.assertEqual(call('disable', self.viewer, confirm='yes').status_code,403)
+        self.control.assert_not_called()
+        with patch('akealens.camera_info.CHECK_MAX_AGE', -1):
+            self.assertEqual(call('status').json['status'], 'stale')
+            self.assertEqual(call('disable', confirm='yes').status_code,409)
+        self.control.return_value.update(message='camera_info_unverified')
+        self.assertEqual(call('disable', confirm='yes').status_code,409)
+        self.control.return_value.update(tracking='off',message='camera_info_saved')
+        self.assertEqual(call('disable', confirm='yes').json['status'], 'off')
+        self.assertEqual(self.control.call_args.args[0]['value'], 'off')
+        self.control.return_value.update(tracking=None, tracking_unsupported=True)
+        self.assertEqual(call('refresh').json['status'], 'unsupported')
+        self.assertNotIn('kind', self.control.call_args.args[0])
+
+    def test_sweep_needs_permission_current_revision_and_idle_automation(self):
+        db = self.state['db']
+        db.set_camera_status(1,enabled=1)
+        self.control.return_value.update(patrol=dict(sweep=True,action='idle',enabled='off'), tracking='off')
+        self.post(action='read')
+        self.control.reset_mock()
+        before = db.camera_checks(db.camera_by_id(1), None)['camera']
+        fields = dict(action='sweep',checked=str(before['at']),direction='horizontal',confirm='yes')
+        self.assertEqual(self.viewer.post(self.url, data=dict(fields,csrf_token='test')).status_code,403)
+        self.assertEqual(self.post(**dict(fields,checked='stale')).status_code,409)
+        self.assertEqual(self.post(**dict(fields,confirm='no')).status_code,400)
+        with patch.object(db,'rights',return_value=['ptz']):
+            self.assertEqual(self.post(**fields).status_code,403)
+        with self.state['ptz'].channel(1).lock:
+            self.assertEqual(self.post(**fields).status_code,409)
+        self.state['ptz'].channel(1).next_stop = 1
+        self.assertEqual(self.post(**fields).status_code,409)
+        self.control.assert_not_called()
+        self.control.return_value.update(message='tapo_stop_sent')
+        self.assertEqual(self.post(**dict(fields,direction='stop')).status_code,200)
+        self.assertEqual(self.state['ptz'].channel(1).next_stop,1)
+        self.state['ptz'].channel(1).next_stop = 0
+        self.control.return_value.update(message='tapo_sweep_sent')
+        self.assertEqual(self.post(**fields).status_code,200)
+        self.assertEqual(self.control.call_args.args[0]['sweep'],'horizontal')
+        self.assertEqual(db.camera_checks(db.camera_by_id(1), None)['camera'],before)
 
     def test_controls_in_camera_settings(self):
         page = self.client.get(self.url.removesuffix('/info'))

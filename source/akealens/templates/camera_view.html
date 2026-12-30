@@ -256,9 +256,10 @@
 </div>
 </div>
 {% if not camera.manually_disabled %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='tapo-device.css') }}">
   <h2 class="h5">{{ t('camera_info_device') }} · {{ camera.name }}</h2>
-  <p class="alert alert-warning">{{ t('camera_physical') }}</p>
   {% include 'camera_info.html' %}
+  <script defer src="{{ url_for('static', filename='tapo-device.js') }}"></script>
 {% else %}<p>{{ t('camera_disabled') }}</p>{% endif %}
 </div>
 
