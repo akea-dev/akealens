@@ -141,6 +141,7 @@ try:
         server = os.environ['LAB_SMB_SERVER']
         assert server.startswith('akealens-smb-')
         paths = [path.with_name(path.name.replace('12-00', stamp)) for stamp in ('13-00','14-00')]
+        path.parent.mkdir(parents=True,exist_ok=True)
         for item in paths:
             item.write_bytes(data)
             assert store_duration(index,item,current_key(item),media,None,media_identity(item.stat()))
