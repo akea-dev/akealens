@@ -103,6 +103,28 @@ class BackupUI(unittest.TestCase):
         with self.jobs.exclusive():
             self.assertEqual(self.post('/download', confirm_clear='1').status_code, 302)
 
+    def test_backup_password_layout(self):
+        page, origin = fixture.AdminOverview.camera_browser(self)
+        page.goto(origin + '/settings')
+        page.locator(f'.settings-tabs a[href="{BASE}"]').click()
+        page.locator('#automatic summary').click()
+        for width in (1280, 320):
+            page.set_viewport_size({'width': width, 'height': 800})
+            for selector in ('[data-backup]:not([data-auto])', '[data-auto]'):
+                with self.subTest(width=width, form=selector):
+                    form = page.locator(selector)
+                    self.assertTrue(form.locator('[data-help-key=backup_password]').is_visible())
+                    password = form.locator('[name=backup_password]').bounding_box()
+                    confirm = form.locator('[name=confirmation]').bounding_box()
+                    for key in ('width', 'height'):
+                        self.assertAlmostEqual(password[key], confirm[key], delta=1)
+                    if width == 1280:
+                        self.assertAlmostEqual(password['y'], confirm['y'], delta=1)
+                        self.assertGreater(confirm['x'], password['x'] + password['width'])
+                    else:
+                        self.assertAlmostEqual(password['x'], confirm['x'], delta=1)
+                        self.assertGreater(confirm['y'], password['y'] + password['height'])
+
     def test_browser_warning_and_restore_detection(self):
         from threading import Thread
         from playwright.sync_api import sync_playwright, expect
