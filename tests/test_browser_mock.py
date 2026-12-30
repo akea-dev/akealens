@@ -444,7 +444,13 @@ with sync_playwright() as p:
  page.evaluate('window.scrollTo(0,0)')
  page.locator('#nvr-ptz-toggle').click();assert page.locator('#nvr-ptz-pad').is_visible()
  assert not page.locator('.nvr-integrated-timeline').is_visible()
- assert page.locator('[data-ptz-edge=up]').evaluate('e=>e.getBoundingClientRect().top>=0')
+ for w,h in [(844,390),(667,375),(740,360)]:
+  page.set_viewport_size({'width':w,'height':h})
+  page.wait_for_function('''() => {
+    const up=document.querySelector('[data-ptz-edge=up]').getBoundingClientRect();
+    const down=document.querySelector('[data-ptz-edge=down]').getBoundingClientRect();
+    return up.top>=0 && down.bottom<=innerHeight;
+  }''',timeout=2500)
  page.set_viewport_size(previous_viewport)
  page.locator('[data-ptz-edge=left]').click()
  page.wait_for_function("""window.ptzRequests.length===1 && window.ptzRequests[0]==="left" && !document.querySelector('[data-ptz-edge=left]').disabled""")

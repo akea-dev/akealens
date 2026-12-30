@@ -1009,6 +1009,8 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
  #nvr-views .ptz-view img {width:clamp(72px,8cqw,96px)}
 }
 @media (orientation:landscape) and (max-height:600px) {
+ /* Keep the entire picture and its touch targets below the camera header. */
+ .ptz-open .nvr-player-card:not(:fullscreen) .nvr-video-stage {width:100%;max-height:max(144px,100dvh - 112px)}
  .ptz-open .nvr-player-card:fullscreen {container-type:normal}
 }
 .ptz-open .nvr-button-group:has(#nvr-report):not(:has(#nvr-save-report:not([hidden]))) {display:none}
