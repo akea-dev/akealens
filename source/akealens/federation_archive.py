@@ -182,7 +182,7 @@ def register(app, fed):
 
         return state["control_ptz"](fed.db.camera_by_id(cid), data, allowed)
 
-    for action in ("ptz", "ptz_state", *PTZ_ACTIONS):
+    for action in ("ptz", "ptz_state", "ptz_gesture", *PTZ_ACTIONS):
         fed.handler(action)(edge_ptz)
 
     @fed.handler("hls")
@@ -422,11 +422,16 @@ def register(app, fed):
     @app.login_required
     def federation_ptz(site, camera_id):
         data = request.form.to_dict()
-        action = PTZ_COMMANDS.get(data.get("action", "move"))
+        command = data.get("action", "move")
+        action = PTZ_COMMANDS.get(command)
         if not action:
             abort(400)
         if action == "live":
             action = "ptz_state"
+        elif action == "ptz" and (command != "move" or data.get("fine") == "1" or data.get("hold") == "1"):
+            # A 1.0 edge turns every "ptz" payload into a direction-only
+            # coarse tap. Unknown handlers are rejected before any movement.
+            action = "ptz_gesture"
         uid, sid = app.current_user()["id"], session["sid"]
         peer, lease = access(site, camera_id, action)
 

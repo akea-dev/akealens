@@ -91,33 +91,7 @@
         <button type="button" class="btn btn-neutral btn-sm" id="nvr-save-report" hidden>{{ t("Download") }} JSON</button>
       </div>
       {% endif %}
-      <section id="nvr-ptz-pad" hidden aria-label="{{ t('Kamera schwenken und neigen') }}" tabindex="-1">
-        <div class="ptz-top"><strong>{{ t('KAMERASTEUERUNG') }}</strong>
-          <output id="nvr-position"></output>
-          <button type="button" id="nvr-ptz-close" class="nvr-icon" aria-label="{{ t('Close') }}"><span class="mi" aria-hidden="true">close</span></button>
-        </div>
-        <div id="nvr-ptz-state" role="status"></div>
-        <div class="ptz-controls">
-          <div class="ptz-options">
-            <div class="ptz-line"><label for="nvr-magnify">{{ t('ptz_zoom') }}</label>
-              <input type="range" min="1" max="5" step=".25" id="nvr-magnify" value="1">
-              <button type="button" id="nvr-magnify-reset" class="btn btn-neutral btn-sm">1×</button>
-            </div>
-            <div class="ptz-line" data-right-ptz="ptz">
-              <button type="button" class="nvr-icon" id="nvr-go-home" hidden title="{{ t('ptz_return') }}" aria-label="{{ t('ptz_return') }}"><span class="mi" aria-hidden="true">home</span></button>
-              <button type="button" class="nvr-icon" id="nvr-ptz-stop" hidden title="{{ t('ptz_stop') }}" aria-label="{{ t('ptz_stop') }}"><span class="mi" aria-hidden="true">stop</span></button>
-              <label class="settings-check"><input type="checkbox" id="nvr-fine">{{ t('ptz_fine') }}</label>
-              <label id="nvr-temporary-label" class="settings-check" hidden><input type="checkbox" id="nvr-temporary">{{ t('ptz_temporary') }}</label>
-              <button type="button" id="nvr-probe" class="btn btn-neutral btn-sm">{{ t('ptz_probe') }}</button>
-            </div>
-            <div class="ptz-line"><button type="button" id="nvr-tour" data-right-ptz="ptz_patrol" class="btn btn-neutral btn-sm">{{ t('ptz_patrol') }}</button>
-              <button type="button" id="nvr-ptz-settings" class="btn btn-neutral btn-sm">{{ t('ptz_settings') }}</button>
-            </div>
-          </div>
-        </div>
-        <div id="nvr-views" class="ptz-line" data-right-ptz="ptz_recall"></div>
-      </section>
-      {% include 'partials/ptz.html' %}
+      {% include 'partials/ptz_live.html' %}
       <section class="nvr-timeline-card nvr-integrated-timeline" data-archive-panel>
         <div class="nvr-panel-heading nvr-timeline-header">
           <div><h2 id="nvr-date-title">{{ t("Zeitachse") }}</h2></div>

@@ -1,260 +1,323 @@
 'use strict';
 (() => {
   const t = key => window.akealensT(key);
-  const field = id => document.getElementById('ptz-' + id);
-  const dialog = field('editor');
-  if (!dialog) return;
+  const el = id => document.getElementById('nvr-' + id);
   const report = error => t(error.auth ? 'ptz_denied' :
     error.status === 502 ? 'ONVIF-Steuerung fehlgeschlagen. Firmware bzw. PTZ-Unterstützung prüfen.' :
     error.name === 'AbortError' ? 'ONVIF antwortet nicht.' :
     /^ptz_\w+$/.test(error.message) ? error.message : error.status === 429 ? 'ptz_busy' : error.status === 400 ? 'ptz_invalid' : 'ptz_unconfirmed');
-  const choices = (input, items, selected = '', empty = '') => {
+  function choices(input, items, selected, empty) {
     input.replaceChildren();
     if (empty) input.add(new Option(empty, ''));
     for (const [key,item] of Object.entries(items || {})) input.add(new Option(item.name || item, key));
     if (selected) input.value = selected;
-  };
-  function dependencies() {
-    const mode = field('mode').value;
-    field('note').hidden = mode !== 'camera';
-    field('link-box').hidden = mode !== 'preset';
-    field('return-options').hidden = mode === 'camera';
-    field('trigger-options').hidden = !field('trigger').value;
   }
-  field('mode').onchange = field('trigger').onchange = dependencies;
-  dialog.querySelector('[data-ptz-close]').onclick = () => dialog.close();
-  async function edit(post, can, refresh) {
-    let cfg;
-    const buttons = [...dialog.querySelectorAll('[data-command]')];
-    const busy = value => buttons.forEach(b => b.disabled = value);
-    const status = field('result');
-    const remove = dialog.querySelector('[data-command="remove"]');
-    function display(data, preserve = false) {
-      const selected = id => field(id).value;
-      const stops = [...field('stops').querySelectorAll(':checked')].map(c => c.value);
-      cfg = data;
-      const presets = cfg.presets || {};
-      choices(field('edit-view'), presets, '', t('ptz_new'));
-      field('name').value = '';
-      remove.hidden = true;
-      field('edit-view').onchange = () => {
-        remove.hidden = !field('edit-view').value;
-        field('name').value = presets[field('edit-view').value]?.name || '';
-      };
-      if (!preserve) {
-        for (const id of ['mode','delay','interval','schedule','event']) field(id).value = cfg[id] ?? '';
-        field('reconnect').checked = !!cfg.reconnect;
-      }
-      field('mode').disabled = field('linked').disabled = !can('ptz_home');
-      choices(field('linked'), presets, preserve ? selected('linked') : cfg.linked);
-      field('stops').replaceChildren();
-      for (const [key,item] of Object.entries(presets)) {
-        const label = document.createElement('label'), check = document.createElement('input');
-        label.className = 'settings-check';
-        check.type = 'checkbox'; check.value = key; check.checked = (preserve ? stops : cfg.patrol)?.includes(key);
-        label.append(check, item.name); field('stops').append(label);
-      }
-      choices(field('trigger'), cfg.sources, preserve ? selected('trigger') : cfg.trigger, '–');
-      choices(field('target'), presets, preserve ? selected('target') : cfg.target);
-      field('patrol-settings').hidden = !can('ptz_patrol') || !can('ptz_recall');
-      field('events').hidden = !can('ptz_recall') || !Object.keys(cfg.sources || {}).length;
-      dependencies();
-      busy(false);
+  function ordered(data) {
+    if (data.presets && data.preset_order) {
+      const keys = new Set([...data.preset_order, ...Object.keys(data.presets)]);
+      data.presets = Object.fromEntries([...keys].filter(k => Object.hasOwn(data.presets, k))
+        .map(k => [k, data.presets[k]]));
     }
-    for (const part of dialog.querySelectorAll('[data-access]')) part.hidden = !can(part.dataset.access);
-    busy(true);
-    status.textContent = '…';
-    if (!dialog.open) dialog.showModal();
-    try {
-      display(await post({action:'state'}));
-      status.textContent = '';
-    } catch (err) { status.textContent = report(err); return; }
-    for (const button of buttons) button.onclick = async () => {
-      const action = button.dataset.command;
-      const body = {action, revision:cfg.revision};
-      if (action === 'save' || action === 'remove') {
-        body.preset = field('edit-view').value;
-        body.name = field('name').value.trim();
-        if (body.preset && !window.confirm(button.textContent + ' · ' + cfg.presets[body.preset].name + '?')) return;
-      } else if (action === 'configure') {
-        for (const id of ['mode','delay','interval','schedule','event']) body[id] = field(id).value;
-        if (body.mode === 'preset') body.linked = field('linked').value;
-        body.reconnect = Number(field('reconnect').checked);
-        body.patrol = [...field('stops').querySelectorAll(':checked')].map(c => c.value).join(',');
-        if (!field('events').hidden) {
-          body.trigger = field('trigger').value || '0';
-          body.target = field('target').value;
-        }
-      }
-      busy(true);
-      status.textContent = '…';
-      try {
-        const result = await post(body);
-        refresh?.(result);
-        if (action === 'configure') dialog.close();
-        else {
-          const updated = await post({action:'state',previews:'1'});
-          display(updated, true); refresh?.(updated);
-          status.textContent = t('ptz_confirmed');
-        }
-      } catch (err) { status.textContent = report(err); busy(false); }
-    };
+    return data;
   }
-  const editor = document.getElementById('edit-ptz');
-  if (editor) editor.onclick = () => edit(async body => {
-    const res = await fetch(editor.dataset.endpoint, {method:'POST',body:new URLSearchParams(body),
-      headers:{'X-CSRF-Token':editor.dataset.csrf},cache:'no-store'});
-    const result = await res.json();
-    if (!res.ok) throw Object.assign(Error(result.error), {status:res.status, auth:[403,404].includes(res.status)});
-    return result;
-  }, () => true);
+
+  // The camera editor and delegated Live View managers share the same
+  // confirmation dialog, revision check and reasons for protected presets.
+  const dialog = el('save-position');
+  function saveDialog(cfg, action, submit, preset = '', maySetHome = true) {
+    if (dialog.open) return;
+    const choice = el('preset-id'), name = el('preset-name'), title = el('save-title');
+    const note = el('save-note'), error = el('save-error'), confirm = el('save-confirm');
+    const menu = el('preset-menu'), fields = el('preset-fields');
+    const names = {save:'ptz_set_preset', set_home:'ptz_set_home', rename:'ptz_rename', remove:'ptz_remove'};
+    const mode = t('ptz_' + cfg.mode);
+    const presets = cfg.presets || {};
+    function display(command) {
+      action = command;
+      const item = presets[preset], menuOpen = action === 'menu';
+      title.textContent = menuOpen ? item.name : t(names[action]);
+      fields.hidden = name.disabled = !['save','rename'].includes(action);
+      choice.hidden = action !== 'save' || !Object.keys(presets).length;
+      name.value = item?.name || '';
+      menu.hidden = !menuOpen;
+      confirm.hidden = menuOpen;
+      confirm.disabled = false;
+      confirm.classList.toggle('btn-danger', action === 'remove');
+      confirm.classList.toggle('btn-primary', action !== 'remove');
+      confirm.textContent = t(action === 'save' ? 'ptz_save' : names[action] || 'Save');
+      note.textContent = error.textContent = '';
+      if (menuOpen && item.uses?.length) {
+        const usage = {home:'ptz_home_mode', patrol:'ptz_patrol', trigger:'ptz_event'};
+        note.textContent = t('ptz_in_use') + ' ' + item.uses.map(k => t(usage[k])).join(' · ');
+      }
+      el('remove').disabled = !!item?.uses?.length;
+      if (action === 'set_home') note.textContent = cfg.mode === 'fixed' ? t('ptz_change_home') :
+        mode + ' → ' + t('ptz_fixed') + '. ' + t('ptz_change_home');
+      if (action === 'remove') note.textContent = t('ptz_remove') + ' · ' + item.name + '?';
+      if (action === 'save' && item) {
+        const home = item.uses?.includes('home');
+        confirm.disabled = home && !maySetHome;
+        note.textContent = confirm.disabled ? t('ptz_denied') + ' · ' + t('ptz_home') :
+          t('ptz_replace') + ' · ' + item.name + (home ? ' · ' + t('ptz_home') : '');
+      }
+      if (action === 'rename') note.textContent = item.name;
+      if (!dialog.open) dialog.showModal();
+      if (menuOpen) el('rename').focus();
+      else if (!name.disabled) name.select();
+      else el('save-cancel').focus();
+    }
+    choices(choice, presets, preset, t('ptz_new'));
+    choice.onchange = () => {preset = choice.value; display('save');};
+    el('rename').onclick = () => display('rename');
+    el('remove').onclick = () => display('remove');
+    el('save-cancel').onclick = () => dialog.close();
+    el('save-form').onsubmit = async event => {
+      event.preventDefault();
+      if (confirm.disabled || confirm.hidden) return;
+      const data = {action, revision:cfg.revision};
+      if (preset) data.preset = preset;
+      if (action === 'set_home') data.mode = cfg.mode;
+      if (!name.disabled) {
+        data.name = name.value.trim();
+        if (!data.name) {name.focus(); return;}
+      }
+      confirm.disabled = true;
+      error.textContent = '…';
+      const current = event.currentTarget.onsubmit;
+      try {
+        await submit(data);
+        if (current === el('save-form').onsubmit) dialog.close();
+      } catch (err) {
+        if (current !== el('save-form').onsubmit) return;
+        error.textContent = report(err);
+        confirm.disabled = false;
+      }
+    };
+    display(action);
+  }
+  function menuButton(item, open) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ptz-more';
+    button.textContent = '⋮';
+    button.setAttribute('aria-label', t('ptz_manage') + ' · ' + item.name);
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.onclick = open;
+    return button;
+  }
+  window.ptzEditorTools = {choices, menuButton, saveDialog, report, ordered};
 
   window.setupPTZ = (root, livePost, allowed) => {
-    const el = id => document.getElementById('nvr-' + id);
-    const edges = el('ptz-edges');
+    const edges = el('ptz-edges'), dial = el('dial'), switcher = el('pad-toggle');
     const video = el('video'), pad = el('ptz-pad'), toggle = el('ptz-toggle'), lens = el('lens');
     const zoom = el('magnify'), state = el('ptz-state'), camera = el('camera');
-    const live = () => root.dataset.mode === 'live';
-    const can = key => live() && allowed(key) && camera.selectedOptions[0]?.dataset.enabled !== '0'
-      && camera.selectedOptions[0]?.dataset.fixed !== '1';
+    const can = key => root.dataset.mode === 'live' && allowed(key) &&
+      camera.selectedOptions[0]?.dataset.enabled !== '0' && camera.selectedOptions[0]?.dataset.fixed !== '1';
     const endpoint = () => camera.selectedOptions[0]?.dataset.ptz;
-    let epoch = 0, active, model = {}, countdown, origin = [50,50], pan;
-    const request = async (body, run = epoch) => {
-      if (run !== epoch) throw Error('ptz_denied');
-      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 20000);
+    let epoch = 0, sequence = 0, active, model = {}, countdown, origin = [50,50], pan;
+    let showPad = true, permissions;
+    const request = async (body, run = epoch, timeout = 20000) => {
+      if (run !== epoch || pad.hidden) throw Error('ptz_denied');
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeout);
       try {
         const reply = await livePost(endpoint(), body, ctrl.signal);
         if (run !== epoch) throw Error('ptz_denied');
-        return reply;
+        return ordered(reply);
       } finally { clearTimeout(timer); }
     };
-    function homeOrStop() {
-      el('ptz-stop').hidden = !active?.holding;
-      el('go-home').hidden = !!active?.holding || !model.ready;
+    function availability() {
+      const move = can('ptz');
+      dial.hidden = !move || !showPad;
+      switcher.hidden = !move;
+      switcher.setAttribute('aria-expanded', String(showPad));
+      el('go-home').setAttribute('aria-disabled', String(!model.ready));
+      el('go-home').setAttribute('tabindex', model.ready ? '0' : '-1');
+      el('set-home').hidden = !can('ptz_home');
+      el('set-preset').hidden = !can('ptz_manage');
+      el('set-home').disabled = el('set-preset').disabled = model.revision == null;
+      el('temporary-label').hidden = !move || model.mode !== 'last' || !can('ptz_home');
+      el('tour').textContent = t(model.touring ? 'ptz_stop' : 'ptz_patrol');
+      el('tour').hidden = !can('ptz_patrol') || !(model.touring || model.has_route);
     }
     function render(cfg) {
-      for (const [key,item] of Object.entries(cfg.presets || {})) {
-        const before = model.presets?.[key];
-        if (before && !item.preview && String(before.position) === String(item.position)) item.preview = before.preview;
-      }
+      const views = el('views'), manage = can('ptz_manage'), recall = can('ptz_recall');
+      const previous = model;
       model = cfg;
-      const position = el('position');
-      position.textContent = cfg.position ? cfg.position.map(x => Number(x).toFixed(3)).join(' / ') : '';
-      homeOrStop();
-      el('temporary-label').hidden = cfg.mode !== 'last' || !can('ptz_home');
-      el('tour').textContent = t(cfg.touring ? 'ptz_stop' : 'ptz_patrol');
-      el('tour').hidden = !can('ptz_patrol') || !(cfg.touring || cfg.has_route);
+      availability();
       clearTimeout(countdown);
-      if (cfg.status) state.textContent = t(cfg.status);
-      else if (cfg.ok) state.textContent = '';
+      state.textContent = cfg.status ? t(cfg.status) : '';
       if (cfg.remaining != null || cfg.touring) {
-        const run = epoch;
         if (cfg.remaining != null) state.textContent = t('ptz_return') + ' · ' + cfg.remaining + ' s';
-        countdown = setTimeout(async () => {
-          if (run !== epoch || document.hidden || pad.hidden || active) return;
-          try { render(await request({action:'state'},run)); }
-          catch (err) { if (run === epoch) state.textContent = report(err); }
-        }, Math.max(2000, Math.min(10000, (cfg.remaining || 5)*1000)));
+        refreshAfter(Math.max(2000, Math.min(10000, (cfg.remaining || 5)*1000)));
       }
-      const views = el('views');
+      if (!recall && !manage) { views.replaceChildren(); return; }
+      const focus = document.activeElement.closest('.ptz-view-card');
+      const more = focus && document.activeElement.classList.contains('ptz-more');
       views.replaceChildren();
-      if (can('ptz_recall')) for (const [preset, item] of Object.entries(cfg.presets || {})) {
-        const button = document.createElement('button');
-        button.type = 'button'; button.className = 'btn btn-neutral ptz-view';
-        button.textContent = item.name;
-        if (item.preview) {
-          const image = new Image();
-          image.src = 'data:image/jpeg;base64,' + item.preview;
-          image.alt = ''; button.prepend(image);
+      for (const [preset, item] of Object.entries(cfg.presets || {})) {
+        const before = previous.presets?.[preset];
+        if (before && !item.preview && String(before.position) === String(item.position)) item.preview = before.preview;
+        const card = document.createElement('div');
+        card.className = 'ptz-view-card';
+        card.dataset.preset = preset;
+        const view = document.createElement(recall ? 'button' : 'span');
+        view.className = 'ptz-view';
+        view.textContent = item.name;
+        view.title = item.name;
+        if (recall) {
+          view.type = 'button';
+          if (item.preview) {
+            const image = new Image();
+            image.src = 'data:image/jpeg;base64,' + item.preview;
+            image.alt = ''; view.prepend(image);
+          }
+          view.onclick = () => command({action:'recall',preset});
         }
-        button.onclick = () => command({action:'recall',preset});
-        views.append(button);
+        card.append(view);
+        if (manage) card.append(menuButton(item, () => save('menu', preset)));
+        views.append(card);
+        if (focus?.dataset.preset === preset) (more ? card.lastChild : view).focus({preventScroll:true});
       }
+    }
+    async function refresh(previews = false) {
+      const current = ++sequence, run = epoch;
+      try {
+        const result = await request({action:'state', previews:Number(previews)}, run);
+        if (current === sequence && !active) render(result);
+      } catch (err) {
+        if (run === epoch && current === sequence) state.textContent = report(err);
+      }
+    }
+    function refreshAfter(delay) {
+      clearTimeout(countdown);
+      const run = epoch;
+      countdown = setTimeout(() => {
+        if (run === epoch && !document.hidden && !pad.hidden && !active && !dialog.open) refresh();
+      }, delay);
+    }
+    function save(action, id) {
+      release(true);
+      const run = epoch;
+      saveDialog(model, action, async body => {
+        const current = ++sequence;
+        const result = await request(body, run);
+        if (current !== sequence) return;
+        render(result);
+        if (body.action === 'save' && can('ptz_recall')) await refresh(true);
+      }, id, can('ptz_home'));
     }
     async function command(body) {
-      const run = epoch;
-      state.textContent = t(body.action === 'probe' ? 'Bitte kurz warten.' : 'Kamera wird bewegt …');
+      if (active || dialog.open) return;
+      const run = epoch, current = ++sequence;
+      clearTimeout(countdown);
+      state.textContent = t('Kamera wird bewegt …');
       try {
-        const result = await request(body,run);
-        state.textContent = '';
+        const result = await request(body, run);
+        if (current !== sequence) return;
         render(result);
-        if (body.action === 'move' && !result.released && !result.status) state.textContent = t('Bewegung gesendet.');
-        return true;
+        if (body.action === 'move' && !result.status) state.textContent = t('Bewegung gesendet.');
       } catch (err) {
-        if (run === epoch) state.textContent = err.status === 429 ? t('Kamera wird bereits gesteuert.') :
+        if (run === epoch && current === sequence) state.textContent = err.status === 429 ? t('Kamera wird bereits gesteuert.') :
           err.status === 400 && body.action === 'move' ? t('Ungültige Richtung.') : report(err);
-        return false;
       }
     }
-    function release(stop = false) {
-      if (!active) return;
-      const job = active;
-      clearTimeout(job.timer);
-      active = null;
-      homeOrStop();
-      if (job.token && (stop || job.holding)) {
-        fetch(job.url, {method:'POST', keepalive:true, credentials:'same-origin',
-          headers:{'X-CSRF-Token':root.dataset.csrf},body:new URLSearchParams({action:'stop',token:job.token})}).catch(()=>{});
-      }
-    }
-    const token = () => [...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,'0')).join('');
-    function start(direction) {
-      if (active || pad.hidden || !can('ptz') || dialog.open) return;
-      const job = active = {direction,url:endpoint(),run:epoch};
-      job.timer = setTimeout(async function repeat() {
-        if (active !== job || job.run !== epoch || document.hidden || pad.hidden) return;
-        const started = performance.now();
-        job.holding = true; job.token = token();
-        homeOrStop();
-        const ok = await command({action:'move',direction,token:job.token,hold:'1',
-          temporary:Number(el('temporary').checked),fine:Number(el('fine').checked)});
-        if (active !== job) return;
-        if (!ok) { release(true); return; }
-        job.timer = setTimeout(repeat,Math.max(150, 510 - (performance.now()-started)));
-      },300);
-    }
-    function end() {
+    // A press owns one token. Keep renews an existing movement only. Stop
+    // can overtake Begin, including when the browser is closing the page.
+    function release(cancel) {
       const job = active;
       if (!job) return;
-      release();
-      if (!job.holding && job.run === epoch && can('ptz') && !pad.hidden) {
-        command({action:'move',direction:job.direction,token:token(),fine:Number(el('fine').checked),
-          temporary:Number(el('temporary').checked)});
+      active = null;
+      clearTimeout(job.timer);
+      job.button.classList.remove('is-pressed');
+      el('ptz-stop').hidden = true;
+      if (job.holding) {
+        const body = new URLSearchParams({action:'stop',token:job.token});
+        if (cancel) body.set('cancel', '1');
+        fetch(job.url, {method:'POST', keepalive:true, credentials:'same-origin',
+          headers:{'X-CSRF-Token':root.dataset.csrf},body}).catch(()=>{});
+        state.textContent = '';
+        if (job.run === epoch && !cancel) refreshAfter(1000);
+      } else if (!cancel && valid(job)) command({action:'move',...job.params});
+    }
+    const token = () => [...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,'0')).join('');
+    const valid = job => job.run === epoch && job.url === endpoint() && !document.hidden &&
+      !pad.hidden && !dialog.open && can('ptz');
+    async function hold(job) {
+      if (active !== job) return;
+      if (!valid(job)) { release(true); return; }
+      const started = performance.now();
+      const body = job.holding ? {action:'keep',token:job.token} : {action:'begin',...job.params};
+      job.holding = true;
+      el('ptz-stop').hidden = false;
+      state.textContent = t('Kamera wird bewegt …');
+      try {
+        const result = await request(body, job.run, 800);
+        if (active !== job) return;
+        if (!result.running || !valid(job)) throw Error('ptz_unconfirmed');
+        job.timer = setTimeout(() => hold(job), Math.max(0, 250 - (performance.now()-started)));
+      } catch (err) {
+        if (active !== job) return;
+        release(true);
+        state.textContent = report(err);
       }
     }
-    for (const button of edges.querySelectorAll('[data-ptz-edge]')) {
-      const direction = button.dataset.ptzEdge;
+    function start(button, input) {
+      if (active || !button || pad.hidden || !can('ptz') || dialog.open || document.hidden) return;
+      const direction = button.dataset.ptzEdge || button.dataset.direction;
+      const job = active = {button, token:token(), url:endpoint(), run:epoch, ...input};
+      job.params = {direction, token:job.token, fine:Number(button.hasAttribute('data-fine')),
+        temporary:Number(el('temporary').checked)};
+      ++sequence;
+      clearTimeout(countdown);
+      button.classList.add('is-pressed');
+      job.timer = setTimeout(() => hold(job), 300);
+    }
+    for (const button of root.querySelectorAll('[data-ptz-edge],.ptz-sector[data-direction]')) {
       button.onpointerdown = event => {
         if (event.button || !event.isPrimary || active) return;
         event.preventDefault();
         button.setPointerCapture(event.pointerId);
-        start(direction);
-        if (active) active.pointerId = event.pointerId;
+        start(button, {pointerId:event.pointerId});
       };
-      button.onpointerup = event => { if (active?.pointerId === event.pointerId) end(); };
+      button.onpointerup = event => { if (active?.pointerId === event.pointerId) release(false); };
       button.onpointercancel = button.onlostpointercapture = event => {
         if (active?.pointerId === event.pointerId) release(true);
       };
-      button.onclick = event => { if (!event.detail && !active) { start(direction); end(); } };
+      button.onclick = event => {
+        // Screen reader activation has no preceding pointer event.
+        if (!event.detail && !active) {start(button); release(false);}
+      };
       button.oncontextmenu = event => event.preventDefault();
     }
     const keys = {ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'};
     edges.onkeydown = pad.onkeydown = event => {
-      if (!keys[event.key] || event.target === zoom || !can('ptz')) return;
+      if (event.target === zoom || !can('ptz') || event.altKey || event.ctrlKey || event.metaKey) return;
+      const dir = keys[event.key];
+      let target;
+      if (dir) {
+        const size = event.shiftKey || event.target.hasAttribute('data-fine') ? '[data-fine]' : ':not([data-fine])';
+        target = dial.hidden ? edges.querySelector('[data-ptz-edge='+dir+']') :
+          dial.querySelector('[data-direction='+dir+']'+size);
+      } else if (event.key === ' ' || event.key === 'Enter') {
+        target = event.target.closest('[data-ptz-edge],.ptz-sector');
+      }
+      if (!target) return;
       event.preventDefault(); event.stopPropagation();
-      if (!event.repeat) start(keys[event.key]);
+      if (event.repeat) return;
+      if (target === el('go-home')) target.onclick();
+      else start(target, {key:event.key});
     };
-    document.addEventListener('keyup', event => { if (active && active.pointerId == null && keys[event.key] === active.direction) end(); });
-    el('ptz-stop').onpointerdown = event => { event.preventDefault(); release(true); };
+    document.addEventListener('keyup', event => {
+      if (active?.key === event.key) {event.preventDefault(); release(false);}
+    });
+    root.addEventListener('focusout', () => { if (active?.key) release(true); });
+    el('ptz-stop').onpointerdown = event => {event.preventDefault(); release(true);};
     el('ptz-stop').onclick = () => release(true);
-    el('probe').onclick = () => command({action:'probe'});
-    el('go-home').onclick = () => command({action:'home'});
+    el('go-home').onclick = () => { if (model.ready && can('ptz')) command({action:'home'}); };
     el('tour').onclick = () => command({action:'patrol',start:model.touring?'0':'1',revision:model.revision});
-    el('ptz-settings').onclick = () => {
-      const run = epoch;
-      release(true);
-      edit(body => request(body,run), can, render);
-    };
+    el('set-home').onclick = () => save('set_home');
+    el('set-preset').onclick = () => save('save');
+    switcher.onclick = () => { release(true); showPad = !showPad; availability(); };
     function scale(value) {
       zoom.value = value;
       if (+zoom.value === 1) origin = [50,50];
@@ -290,46 +353,55 @@
     const observer = new ResizeObserver(fitEdges);
     video.addEventListener('resize',fitEdges);
     function rights() {
-      const physical = ['ptz','ptz_recall','ptz_manage','ptz_patrol','ptz_settings','ptz_home'].some(can);
+      const granted = ['ptz','ptz_recall','ptz_manage','ptz_patrol','ptz_home'].filter(can).join(' ');
+      const changed = permissions !== granted;
+      permissions = granted;
+      if (!pad.hidden && changed) {
+        ++epoch; ++sequence;
+        release(true);
+        clearTimeout(countdown);
+        if (dialog.open) dialog.close();
+        el('views').replaceChildren();
+        model = {};
+        state.textContent = '';
+        if (granted) refresh(true);
+      }
       edges.hidden = pad.hidden || !can('ptz');
       if (edges.hidden) { observer.disconnect(); release(true); }
       else { observer.observe(video); fitEdges(); }
-      toggle.hidden = !physical;
-      lens.hidden = physical;
-      for (const part of pad.querySelectorAll('[data-right-ptz]')) part.hidden = !can(part.dataset.rightPtz);
-      el('ptz-settings').hidden = !['ptz_manage','ptz_settings','ptz_home'].some(can);
+      toggle.hidden = !granted;
+      lens.hidden = !!granted;
+      availability();
     }
     function exit() {
-      ++epoch;
+      ++epoch; ++sequence;
       release(true); clearTimeout(countdown);
       if (dialog.open) dialog.close();
       pad.hidden = true;
       root.classList.remove('ptz-open');
       for (const trigger of [toggle,lens]) trigger.setAttribute('aria-expanded','false');
-      el('views').replaceChildren(); el('position').textContent = state.textContent = '';
+      el('views').replaceChildren(); state.textContent = '';
       model = {}; scale(1); rights();
     }
-    async function open() {
+    function open() {
       if (!pad.hidden) {exit();return;}
-      const run = ++epoch;
+      ++epoch;
+      rights();
       pad.hidden = false;
       root.classList.add('ptz-open');
       rights();
       el('temporary').checked = false;
-      render({});
       (toggle.hidden ? lens : toggle).setAttribute('aria-expanded','true');
       pad.focus({preventScroll:true});
-      if (!toggle.hidden) {
-        try { render(await request({action:'state',previews:'1'},run)); }
-        catch(err) { if(run===epoch) state.textContent=report(err); }
-      }
+      if (!toggle.hidden) refresh(true);
     }
     toggle.onclick = lens.onclick = open;
     el('ptz-close').onclick = () => {exit(); (toggle.hidden ? lens : toggle).focus();};
-    root.addEventListener('ptz-rights',rights);
-    root.addEventListener('ptz-exit',exit);
+    root.addEventListener('ptz-rights', rights);
+    root.addEventListener('ptz-exit', exit);
+    camera.addEventListener('change', () => { if (!pad.hidden) exit(); });
     document.addEventListener('keydown', event => {
-      if (event.key==='Escape' && !dialog.open && !pad.hidden) el('ptz-close').click();
+      if (event.key === 'Escape' && !dialog.open && !pad.hidden) el('ptz-close').click();
     });
     for (const key of ['blur','pagehide']) window.addEventListener(key,()=>release(true));
     document.addEventListener('visibilitychange',()=>{if(document.hidden)release(true);});

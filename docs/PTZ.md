@@ -4,17 +4,24 @@ Open **Live View**, select a camera and press the four-arrow button. The control
 
 ## Moving and inspecting the view
 
-- Tap a translucent triangle near an edge of the picture. The touch targets extend beyond each triangle. The centre stays free for playback and dragging. With the controls focused, the arrow keys work too. Enable **Fine steps** for smaller adjustments.
-- Hold a direction to repeat bounded commands. Release to stop. The action beside **Fine steps** changes to **Stop** during a hold. Loss of focus, pointer capture, visibility or fullscreen cancels the hold. A camera handling continuous movement receives a one-second timeout and an explicit Stop. A device that ignores its own timeout cannot be stopped over a broken connection.
-- The house beside **Fine steps** appears when Akealens has a home target. It requests an immediate return.
-- **Check position** reads the ONVIF pan and tilt coordinates. The values use the normalised ONVIF position range. Akealens requires two stable samples and verifies the destination after absolute moves. Missing coordinates or an unstable result leave the saved target unchanged. Check connectivity and tracking before retrying.
+- Tap the inner ring for a fine step or the outer ring for a larger step. The single and double arrows also select the requested speed when held. Camera firmware may round speeds or treat them alike. The centre house returns to the saved Home position when one is available.
+- Use the circular controller button to hide or show the rings. The translucent triangles along the video edges remain available for larger steps and holds. The middle of the picture stays free for playback and dragging.
+- With a control focused, use the arrow keys. Shift plus an arrow selects a fine adjustment on the visible rings. Tab to a particular sector and use Space or Enter to operate it directly.
+- Hold a direction for 300 ms to start one continuous movement. Release to finish. **Stop** in the panel header cancels a hold. Losing focus, pointer capture, visibility or movement access also cancels it, as does changing fullscreen mode, exiting PTZ or switching cameras. Cancellation does not teach a new last position.
+- During a hold, the browser renews the same command about every 250 ms. Each renewal waits for the previous response. The server ends the hold after 850 ms without a renewal. Late renewals cannot start movement. ONVIF uses a one-second device timeout and a final Stop. A camera that ignores its own timeout cannot be stopped over a broken connection.
+- A tap uses relative translation when the camera advertises the generic relative space. Otherwise it uses a short timed velocity command. For tested C200 and C210 cameras the stored Tapo image rotation informs the velocity correction. Refresh device information after changing rotation. The separate mounting preference applies to both movement types.
+- For diagnostics, open **Camera features → PTZ settings → Check position**. The values use the normalised ONVIF pan and tilt range. Akealens requires two stable samples and verifies the destination after absolute moves. Missing coordinates or an unstable result leave the saved target unchanged. Check connectivity and tracking before retrying.
 - Digital zoom works in live video and recordings. Drag the magnified picture to reposition it. Press the multiplier to reset. On cameras without movement permissions, use the magnifier. Native video-only fullscreen on some mobile browsers cannot display HTML controls. Exit native fullscreen to use the panel.
 
 Only one command runs per camera at a time. A second operator can control another camera. If a command is busy, wait for the camera to settle. If someone else saved settings, reopen the editor before editing again. Invert the controls in the camera settings for a camera mounted upside down.
 
 ## Saved positions and home
 
-Open **PTZ settings** in the camera's features or from the control panel. Frame the view, enter a unique name and save it. Select an existing entry to replace or delete it. Each camera can store up to 12 positions. Missing preview images do not prevent recall. An explicit save can capture a small JPEG from the shared recorder feed. These local previews are excluded from configuration backups. Akealens leaves the device's own preset list alone.
+Frame the view in Live View. **Set home** shows the current mode and asks for confirmation before saving the verified position as a fixed Home. This switches the camera to **Fixed position** and leaves the named presets intact. **Set preset** saves a named view. Enter a unique name for a new preset or choose an existing entry to replace its position. Each camera can store up to 12 positions.
+
+Select a preset thumbnail to recall it. If the recorder feed is available, saving a preset can capture a small JPEG. These local previews are excluded from configuration backups. A view without a thumbnail can still be recalled. Akealens leaves the device's own preset list alone.
+
+Use **⋮** next to a preset in Live View or the camera's PTZ settings to rename or delete it. A rename preserves the position, thumbnail and all references. The menu identifies links that block deletion. First change the Home mode, remove the patrol stop or clear the event target as applicable and save those changes. Users with only the management grant can use the menus in Live View independently of permission to move the camera, recall views or operate a patrol.
 
 | Home mode | When the target changes |
 | --- | --- |
@@ -29,13 +36,17 @@ Manual movement cancels a running patrol, restarts the return timer and takes pr
 
 ## Tapo motion tracking
 
-In **Camera features**, open the Tapo settings and choose **Read live values** to refresh device settings after upgrading. If the camera returns a supported tracking state, select on or off under **Motion tracking** and apply it. Akealens verifies the returned value. An unavailable control or failed readback is not confirmation of a change. This operation affects the physical camera and its other clients. Recording triggers and detector sensitivities stay independent.
+In **Camera features → PTZ settings**, the tracking section shows the last device result and its check time. **Refresh** requests live values after changes in the Tapo app. An unknown, outdated or unsupported result is distinct from a confirmed **Off**. Opening the editor only reads the stored observation.
+
+If tracking is confirmed on, the editor explains possible delays to the selected patrol and Home return, or missed triggers while the camera follows a subject. **Keep enabled** leaves the camera unchanged. An administrator can choose **Disable motion tracking** and confirm the device write. Akealens checks the returned value. A failed readback leaves the result unconfirmed. This setting affects the physical camera and other clients. Recording triggers and detector sensitivities stay independent.
 
 Refresh after changes in the Tapo app. A recent verified tracking setting and the recorder's motion and person signals inform the safety check. With tracking on, active or recent events defer automated movement and position saves. If the setting is unknown, observed person activity is used. A stable position check adds protection before automatic moves. These signals cannot prove that vendor tracking has stopped. For a predictable fixed view disable native tracking and check it again on the device.
 
 ## Patrols, events and visibility
 
-Choose saved positions in the displayed order and a dwell interval of 10 to 3,600 seconds. Start or stop the route from the panel. A daily start time uses server local time. A local motion or person event from a different camera can recall a saved position. Set a home and delay if the camera should return afterwards. Cyclic trigger chains are rejected. Schedules and event rules are saved camera configuration. They can run without the editor's login session. Remove the rule to disable it.
+Under **Camera features → PTZ settings**, select positions in the order to visit them. **Patrol sequence** numbers each stop. Selecting C, A and B gives C → A → B → C. Remove A using its chip or checkbox and reselect it to obtain C → B → A → C. Save to persist the sequence. The underlying preset list and the Live View thumbnails keep their own order. The route is managed by Akealens independently of native Tapo Patrol.
+
+Choose a dwell interval of 10 to 3,600 seconds. Start or stop the route from Live View. A daily start time uses server local time. A local motion or person event from a different camera can recall a saved position. Set a home and delay if the camera should return afterwards. Cyclic trigger chains are rejected. Schedules and event rules are saved camera configuration. They can run without the editor's login session. Remove the rule to disable it.
 
 The timeline marks recent movements with **PTZ**. Nearby marks are grouped visually. The last 256 successful movement commands per camera are held in memory until application restart. Real detections remain eligible for recording, including those coincident with a camera movement.
 
@@ -48,11 +59,11 @@ The five additional local grants default to administrators. Assign them explicit
 | PTZ control | Move, stop a hold, check position or request a return |
 | Update home | Save a fixed target or allow a confirmed manual move to update last position |
 | Recall presets | View and recall saved entries |
-| Manage presets | Create, replace and remove entries, subject to home and route protection |
+| Manage presets | Create, rename, replace and remove entries, subject to home and route protection |
 | Patrol | Start and stop an existing route |
 | PTZ settings | Configure timing and automation. Changing the home mode or target also requires update home. Routes require patrol and recall. Event rules require recall and visibility of the source camera. |
 
-[Federation](FEDERATION.md) checks the controller and the camera site. Configure cross-camera events locally at the camera site. The camera site checks its current share and the supplied session expiry for an explicitly started remote patrol. Early controller logout is not pushed to an already running remote patrol. Stop it before logging out or revoke the share on the camera site. [Home Assistant](HOME-ASSISTANT.md) uses separate scopes, including a recall-only selector.
+[Federation](FEDERATION.md) checks the controller and the camera site. Upgrade both sites for the full controller. A site that only understands the 1.0 direction command can still accept a normal tap. It rejects a fine tap or a held gesture before movement, which avoids an unintended full step. Configure cross-camera events locally at the camera site. The camera site checks its current share and the supplied session expiry for an explicitly started remote patrol. Early controller logout is not pushed to an already running remote patrol. Stop it before logging out or revoke the share on the camera site. [Home Assistant](HOME-ASSISTANT.md) uses separate scopes, including a recall-only selector.
 
 ## Hardware limits and verification
 
@@ -61,3 +72,5 @@ See [#84](https://github.com/akea-dev/akealens/issues/84) for firmware-specific 
 Four directional zones avoid guessing an absolute location from a pixel. The current cameras do not provide a verified mapping from pixels to a destination across fields of view, zoom and mounting orientations. Panorama navigation, tap-to-centre and user-defined physical travel limits are therefore deferred. The application checks coordinate bounds and cannot enforce physical privacy boundaries. Keep physical privacy zones configured on the camera where supported.
 
 Regression tests cover the controller and ONVIF readback in `tests/test_ptz_controls.py`, the browser in `tests/test_browser_mock.py`, the Tapo worker in `tests/test_camera_info.py` and remote access in `tests/test_federation_sites.py` and `tests/test_home_assistant.py`. Automated fixtures do not verify physical tracking with a moving subject or optical alignment.
+
+For [#172](https://github.com/akea-dev/akealens/issues/172), `tests/ptz_ui.py` exercises the player with simulated media and PTZ responses, including touch cancellation, keyboard holds, delayed responses and role changes. `tests/test_ptz_editor.py` uses authenticated local HTTP and SQLite for preset edits and patrol persistence with simulated tracking responses. Set `PTZ_CAPTURE_DIR` to an existing private directory when running the browser and editor tests to capture synthetic light and dark examples. Timings on physical cameras depend on the device, network and firmware.

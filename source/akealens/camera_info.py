@@ -16,6 +16,8 @@ from flask import abort, flash, make_response, redirect, render_template, reques
 from .integrity_alerts import digest
 from .i18n import t
 from .camera_controls import CONTROLS, DETECTORS
+from .tapo_panel import edits, tracking_status
+from .tapo_patrol import DIRECTIONS
 from .security import checked_host, UnsafeHost
 from .tapo_local.errors import safe_retry_delay
 
@@ -240,8 +242,15 @@ def register(app):
         return {'checks': checks, 'stale': stale, 'mode': mode, 'configured': bool(secret),
                 'auth_block': guard.status(camera['host']), 'revision': tapo_revision(camera, secret)}
 
+    def automation(camera):
+        from .ptz_control import home
+        cfg = state['ptz'].load(camera)
+        channel = state['ptz'].channel(camera['id'])
+        return bool(home(cfg) and (cfg['delay'] or cfg['reconnect']) or cfg['schedule'] or cfg['trigger']
+                    or channel.next_stop or channel.deadline)
 
-    app.jinja_env.globals.update(camera_setup=setup_for, controls=CONTROLS)
+    app.jinja_env.globals.update(camera_setup=setup_for, controls=CONTROLS,
+                                 tapo_automation=automation, tapo_stale=lambda at: at < time.time() - CHECK_MAX_AGE)
 
     @app.template_global()
     def camera_observations(camera, policy):
@@ -466,7 +475,8 @@ def register(app):
                 if ok:
                     flash(t('candidate_verified', name=camera['name']), 'info')
                 return True
-            snapshot = {key: data[key] for key in ('info', 'night_modes', 'error', *CONTROLS, *DETECTORS)
+            snapshot = {key: data[key] for key in ('info', 'night_modes', 'error', 'tracking_unsupported',
+                                                   'patrol', *CONTROLS, *DETECTORS)
                         if key in data}
             saved = db.save_camera_check(camera, secret, mode, ok, snapshot,
                                          vault.encrypt(candidate) if adopt else None)
@@ -494,7 +504,25 @@ def register(app):
             from_checks = request.form.get('setup') == '1'
             mode = request.form.get('auth', mode)
             action = request.form.get('action')
-            if mode not in ('camera', 'tapo') or action not in ('read', *DETECTORS, *CONTROLS):
+            review = request.headers.get('X-Review')
+            check = setup['checks'].get(setup['mode'])
+            if review == 'tracking':
+                if from_checks or any(key not in ('action', 'csrf_token', 'confirm') for key in request.form):
+                    abort(400)
+                observed = tracking_status(setup, time.time() - CHECK_MAX_AGE)
+                if action == 'status':
+                    return observed
+                if not check:
+                    return dict(error=t('setup_untested')), 409
+                if action == 'disable':
+                    if observed['status'] != 'on' or request.form.get('confirm') != 'yes':
+                        return dict(error=t('camera_edit_stale')), 409
+                    action = 'tracking'
+                elif action == 'refresh':
+                    action = 'read'
+                else:
+                    abort(400)
+            if mode not in ('camera', 'tapo') or action not in ('read', 'apply', 'sweep', *DETECTORS, *CONTROLS):
                 abort(400)
             candidate = request.form.get('password', '')
             if from_checks and mode == 'tapo' and candidate == PASSWORD_MASK:
@@ -513,8 +541,21 @@ def register(app):
             if mode == 'tapo' and not (secret or candidate):
                 abort(400)
             change = {}
-            if action in CONTROLS:
-                value = request.form.get('value')
+            if action in ('apply', 'sweep'):
+                if (not check or request.form.get('checked') != str(check['at'])
+                        or check['at'] < time.time() - CHECK_MAX_AGE):
+                    return dict(error=t('camera_edit_stale')), 409
+                if action == 'apply':
+                    change = {'changes': edits(request.form, check['data'])}
+                else:
+                    direction = request.form.get('direction')
+                    if direction not in (*DIRECTIONS, 'stop') or request.form.get('confirm') != 'yes':
+                        abort(400)
+                    if not camera['enabled'] or not check['data'].get('patrol', {}).get('sweep'):
+                        abort(409)
+                    change = {'sweep': direction}
+            elif action in CONTROLS:
+                value = 'off' if review == 'tracking' else request.form.get('value')
                 if value not in CONTROLS[action].options or request.form.get('confirm') != 'yes':
                     abort(400)
                 change = {'kind': action, 'value': value}
@@ -529,7 +570,8 @@ def register(app):
                 change = {'kind': action, 'enabled': enabled == 'on', 'sensitivity': (raw if action == 'baby' else int(raw)) if raw else None}
             if action != 'read' and mode != setup['mode']:
                 abort(409)
-            tracking_lock = state['ptz'].channel(camera_id).lock if action == 'tracking' else None
+            moves = action in ('tracking', 'sweep') or any(c['kind']=='tracking' for c in change.get('changes', ()))
+            tracking_lock = state['ptz'].channel(camera_id).lock if moves else None
             if tracking_lock and not tracking_lock.acquire(blocking=False):
                 return dict(error=t('camera_info_busy')), 409
             if not CONTROL_LOCK.acquire(blocking=False):
@@ -538,6 +580,14 @@ def register(app):
                 data, status = {'error': 'camera_info_busy'}, 409
             else:
                 try:
+                    if moves:
+                        current = app.current_user(refresh=True)
+                        rights = db.rights(current['role'], camera_id) if current else ()
+                        required = {'ptz', 'ptz_patrol'} if action == 'sweep' else {'ptz_settings'}
+                        if not current or current['role'] != 'admin' or not required.issubset(rights):
+                            abort(403)
+                    if action == 'sweep' and direction != 'stop' and automation(camera):
+                        return dict(error=t('tapo_automation_conflict')), 409
                     attempted = False
                     try:
                         data, status, attempted = query_camera(camera, mode, secret, candidate, change, manual=action == 'read')
@@ -545,7 +595,7 @@ def register(app):
                         data, status = {'error':'camera_info_local_only'}, 400
                     except Exception:
                         data, status = {'error':'camera_info_failed'}, 502
-                    if attempted and not accept_result(camera, secret, mode, data, status == 200, candidate,
+                    if attempted and action != 'sweep' and not accept_result(camera, secret, mode, data, status == 200, candidate,
                                                        adopt, setup['revision']):
                         data, status = {'error':'setup_changed'}, 409
                 finally:
@@ -557,7 +607,26 @@ def register(app):
                     return check_page(data['error'], status, camera_id, data.get('retry_after'), auth_mode=mode,
                                       app_retry_after=data.get('app_retry_after'))
                 return redirect(url_for('setup_checks', _anchor=f'camera-{camera_id}'), code=303)
-            if request.headers.get('X-Review') == 'camera':
+            if review == 'tracking':
+                if status != 200:
+                    return dict(error=t(data['error'])), status
+                setup = setup_for(camera)
+                observed = tracking_status(setup, time.time() - CHECK_MAX_AGE)
+                if action == 'tracking' and (data.get('message') != 'camera_info_saved' or observed['status'] != 'off'):
+                    return dict(error=t('camera_info_unverified')), 409
+                observed['html'] = render_template('camera_info.html', camera=camera, data=data, setup=setup)
+                return observed
+            if action == 'sweep':
+                if status != 200 or data.get('message') not in ('tapo_sweep_sent', 'tapo_stop_sent'):
+                    return dict(error=t(data.get('error') or data.get('message') or 'camera_info_failed')), 409
+                return dict(message=t(data['message']))
+            if review == 'device':
+                if status != 200:
+                    return dict(error=t(data['error'])), status
+                return dict(html=render_template('camera_info.html', camera=camera, data=data,
+                                                  setup=setup_for(camera)),
+                            verified=action=='apply' and data.get('message')=='camera_info_saved')
+            if review == 'camera':
                 if status != 200:
                     return dict(error=t(data.get('error', 'camera_info_failed'))), status
                 if data.get('message'):

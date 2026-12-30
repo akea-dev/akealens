@@ -15,7 +15,7 @@ import unittest
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 from akealens.app import create_app
@@ -630,6 +630,21 @@ class FederationTest(unittest.TestCase):
             self.assertTrue(self.fed.allowed(self.admin, peer["site"], 1, "ptz"))
             self.assertEqual(self.viewer.post(url, data=form).status_code, 403)
             move.assert_called_once()
+
+    def test_direction_only_edge_cannot_turn_a_hold_or_fine_tap_into_a_coarse_step(self):
+        self.pair()
+        url = self.prefix + "/cameras/1/live/ptz"
+        # 1.0 only understands the old direction-only PTZ endpoint.
+        self.remote.handlers.pop("ptz_gesture")
+        legacy = self.remote.handlers["ptz"] = Mock(return_value={"ok": True})
+        for command in (dict(action="begin"), dict(action="move", fine="1"),
+                        dict(action="move", hold="1"), dict(action="keep"), dict(action="stop")):
+            form = dict(command, token="a"*32, direction="left", csrf_token="test")
+            self.assertEqual(self.viewer.post(url, data=form).status_code, 403)
+        legacy.assert_not_called()
+        response = self.viewer.post(url, data=dict(direction="left", csrf_token="test"))
+        self.assertEqual(response.status_code, 200)
+        legacy.assert_called_once()
 
     def test_federated_hold_requires_both_grants_for_every_renewal(self):
         peer = self.pair()

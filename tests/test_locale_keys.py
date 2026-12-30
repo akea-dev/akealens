@@ -32,6 +32,8 @@ class LocaleKeys(unittest.TestCase):
         generated |= {'cam_'+value for value in BABY_LEVELS}
         # Capacity diagnostics are keyed by worker results and metric names.
         suffixes = {
+            # The device panel translates the three data-sweep actions by name.
+            'tapo_': {'horizontal', 'vertical', 'stop'},
             'capacity_': {'running','completed','capacity_reached','cancelled','failed'},
             'capacity_reason_': {
                 'cpu','container_limits','storage_io','storage_space','memory','temperature','web','recording',

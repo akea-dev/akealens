@@ -5,6 +5,7 @@ import logging
 import sys
 
 from .camera_controls import BABY_LEVELS, CONTROLS, DETECTORS
+from .tapo_patrol import DIRECTIONS, patrol, sweep
 from .tapo_local.errors import CameraError, Lockout, SettingRejected, UnsupportedSetting
 
 
@@ -37,7 +38,7 @@ def detector(raw, kind):
     return {'enabled': raw['enabled'] == 'on', 'sensitivity': value}
 
 
-def read_setting(camera, kind):
+def read_setting(camera, kind, evidence=None):
     spec = (DETECTORS if kind in DETECTORS else CONTROLS)[kind]
     try:
         raw = camera.read(spec)
@@ -46,6 +47,9 @@ def read_setting(camera, kind):
         value = str(raw[spec.field])
         if value in spec.options:
             return value
+    except UnsupportedSetting:
+        if kind == 'tracking' and evidence is not None:
+            evidence['tracking_unsupported'] = True
     except (SettingRejected, KeyError, TypeError):
         # Firmware may reject an individual feature while the session remains valid.
         return None
@@ -87,7 +91,7 @@ def apply(camera, kind, payload, night_modes):
     return 'camera_info_saved' if read_setting(camera, kind) == expected else 'camera_info_unverified'
 
 
-def run(payload, factory):
+def validate(payload):
     kind = payload.get('kind')
     if kind is not None:
         if kind in DETECTORS:
@@ -103,17 +107,54 @@ def run(payload, factory):
                 raise ValueError('invalid enabled state')
         elif kind not in CONTROLS or payload.get('value') not in CONTROLS[kind].options:
             raise ValueError('unsupported setting')
+
+
+def run(payload, factory):
+    validate(payload)
+    changes = payload.get('changes', [payload] if 'kind' in payload else [])
+    if len(changes) > len(DETECTORS) + len(CONTROLS) or 'sweep' in payload and (
+            changes or payload['sweep'] not in (*DIRECTIONS, 'stop')):
+        raise ValueError('invalid operation')
+    for change in changes:
+        validate(change)
     camera = factory(payload['host'], payload['user'], payload['password'], payload.get('cloud_password', ''))
     try:
         result = {'info': basic_info(camera.basicInfo)}
+        result['patrol'] = patrol(camera, result['info'])
+        if 'sweep' in payload:
+            result['message'] = sweep(camera, payload['sweep'], result['patrol'], read_setting(camera, 'tracking'))
+            return result
         modes = camera.night_modes() if read_setting(camera, 'night_vision') is not None else []
         result['night_modes'] = [mode for mode in CONTROLS['night_vision'].options if mode in modes]
-        if kind is not None:
-            result['message'] = apply(camera, kind, payload, result['night_modes'])
+        # Check all selected fields before the first write. Never retry partial
+        # changes automatically or overwrite a concurrent edit in the Tapo app.
+        if any('before' in edit and read_setting(camera, edit['kind']) != edit['before'] for edit in changes):
+            result['message'] = 'camera_edit_stale'
+        else:
+            for change in changes:
+                key = change['kind']
+                result['message'] = apply(camera, key, change, result['night_modes'])
+                if result['message'] != 'camera_info_saved':
+                    result['failed'] = key
+                    break
         for key in (*DETECTORS, *CONTROLS):
-            result[key] = read_setting(camera, key)
+            result[key] = read_setting(camera, key, result)
         if result['night_vision'] not in result['night_modes']:
             result['night_vision'] = None
+        if result.get('message') == 'camera_info_saved':
+            # A later write can change a related field on some firmware.
+            for change in changes:
+                key = change['kind']
+                if key in DETECTORS:
+                    reported = result[key] or {}
+                    verified = (reported.get('enabled') == change['enabled'] and
+                                (change.get('sensitivity') is None or
+                                 reported.get('sensitivity') == change['sensitivity']))
+                else:
+                    verified = result[key] == change['value']
+                if not verified:
+                    result.update(message='camera_info_unverified', failed=key)
+                    break
         return result
     finally:
         camera.close()

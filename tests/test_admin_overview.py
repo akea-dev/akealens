@@ -1444,9 +1444,9 @@ class AdminOverview(unittest.TestCase):
         for key in ('mic_mute', 'day_night'):
             expect(page.locator('#control-' + key)).to_be_visible()
         expect(page.locator('#motion-sensitivity')).to_be_hidden()
-        page.select_option('#motion-enabled', 'on')
+        page.locator('#motion-enabled [value=on]').check()
         expect(page.locator('#motion-sensitivity')).to_have_value('60')
-        page.select_option('#motion-enabled', 'off')
+        page.locator('#motion-enabled [value=off]').check()
         expect(page.locator('#motion-sensitivity')).to_be_disabled()
         expect(page.locator('#tab-features [data-panel-dirty]')).to_be_hidden()
         self.state['probe'].assert_not_called()
@@ -1458,8 +1458,8 @@ class AdminOverview(unittest.TestCase):
             expect(page.locator('#control-' + key)).to_be_visible()
         self.assertEqual(page.input_value('#control-mic_volume'), '40')
 
-        # A busy controller keeps the draft. A successful POST shows the
-        # firmware's actual value even when it rounded the requested volume.
+        # A busy controller keeps the draft. An unverified POST keeps the
+        # requested value visible and updates the reported baseline separately.
         from akealens.camera_info import CONTROL_LOCK
         volume = page.locator('#control-mic_volume')
         volume.fill('57')
@@ -1477,13 +1477,75 @@ class AdminOverview(unittest.TestCase):
         control = self.state['tapo_control']
         control.assert_not_called()
         control.return_value = dict(evidence, mic_volume='60', message='camera_info_unverified')
-        with page.expect_navigation():
+        with page.expect_response(lambda r: r.url.endswith('/info')):
             submit.tap()
-        expect(volume).to_have_value('60')
-        expect(page.locator('#tab-features [data-panel-dirty]')).to_be_hidden()
+        expect(volume).to_have_attribute('value', '60')
+        expect(volume).to_have_value('57')
+        expect(page.locator('[data-tapo-current]')).to_contain_text('60')
+        expect(page.locator('#tab-features [data-panel-dirty]')).to_be_visible()
         expect(page.locator('body')).to_contain_text(CATALOGS['en']['camera_info_unverified'])
-        self.assertEqual(control.call_args.args[0]['value'], '57')
+        self.assertEqual(control.call_args.args[0]['changes'], [dict(kind='mic_volume', before='40', value='57')])
         self.assertEqual(control.call_count, 1)
+
+    def test_tapo_drafts_confirmation_and_sweep_are_independent(self):
+        from playwright.sync_api import expect
+        page, origin = self.camera_browser()
+        self.db.set_camera_status(self.cid, enabled=1)
+        camera = self.db.camera_by_id(self.cid)
+        evidence = dict(info=dict(model='Fixture'), tracking='off', led='on',
+                        patrol=dict(sweep=True, action='idle', enabled='off'),
+                        motion=dict(enabled=True, sensitivity=60), person=dict(enabled=False, sensitivity=50))
+        self.db.save_camera_check(camera, None, 'camera', True, evidence)
+        control = self.state['tapo_control']
+        control.return_value = evidence
+        page.set_viewport_size(dict(width=360, height=780))
+        page.goto(f'{origin}/cameras/{self.cid}#camera-controls')
+        submit = page.locator('[data-tapo] [value=apply]')
+        read = page.locator('[data-tapo-read] button')
+        off = page.locator('#motion-enabled [value=off]')
+        box = page.locator('[data-tapo-confirm] input')
+        sweep = page.locator('[data-sweep=vertical]')
+        expect(submit).to_be_disabled()
+        expect(sweep).to_be_enabled()
+        page.once('dialog', lambda dialog: dialog.dismiss())
+        sweep.tap()
+        page.select_option('#motion-sensitivity','80')
+        off.check()
+        expect(page.locator('#motion-sensitivity')).to_be_disabled()
+        expect(box).to_be_visible()
+        submit.tap()
+        expect(box).to_be_focused()
+        control.assert_not_called()
+        page.locator('#motion-enabled [value=on]').check()
+        expect(box).to_be_hidden()
+        expect(page.locator('#motion-sensitivity')).to_have_value('80')
+        off.check()
+        page.locator('#control-led [value=off]').check()
+        with page.expect_response(lambda r: r.url.endswith('/info')):
+            read.tap()
+        expect(off).to_be_checked()
+        self.assertNotIn('changes', control.call_args.args[0])
+        self.assertNotIn('sweep', control.call_args.args[0])
+        control.return_value = dict(evidence, message='tapo_sweep_sent')
+        page.once('dialog', lambda dialog: dialog.accept())
+        sweep.press('Enter')
+        expect(page.locator('[data-sweep-feedback]')).to_have_text(CATALOGS['en']['tapo_sweep_sent'])
+        self.assertEqual(control.call_args.args[0]['sweep'],'vertical')
+        self.assertNotIn('changes', control.call_args.args[0])
+        expect(off).to_be_checked()
+        expect(box).not_to_be_checked()
+        box.check()
+        control.return_value = dict(evidence, message='camera_info_saved', led='off',
+                                    motion=dict(enabled=False, sensitivity=60))
+        submit.tap()
+        expect(page.locator('#camera-controls [role=status].alert')).to_have_text(CATALOGS['en']['camera_info_saved'])
+        self.assertEqual(control.call_args.args[0]['changes'], [
+            dict(kind='led', value='off', before='on'),
+            dict(kind='motion', enabled=False, sensitivity=None, before=evidence['motion'])])
+        self.assertEqual(control.call_count, 3)
+        expect(page.locator('#tab-features [data-panel-dirty]')).to_be_hidden()
+        expect(submit).to_be_disabled()
+        self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
 
     def test_camera_credential_inheritance_and_manual_deactivation(self):
         from playwright.sync_api import expect

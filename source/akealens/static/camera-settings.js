@@ -68,17 +68,6 @@
     update();
   }
 
-  for (const group of page.querySelectorAll('[data-detector]')) {
-    const enabled = group.querySelector('[name=enabled]');
-    const sensitivity = group.querySelector('[name=sensitivity]');
-    if (!sensitivity) continue;
-    function update() {
-      sensitivity.parentElement.hidden = sensitivity.disabled = enabled.value === 'off';
-    }
-    enabled.addEventListener('change', update);
-    update();
-  }
-
   const audio = page.querySelector('#native_audio');
   if (audio) {
     const effective = () => audio.value === 'inherit' ? audio.dataset.default : audio.value;
@@ -127,13 +116,14 @@
     if (!form) return;
     const edited = Array.from(form.elements).some(input => {
       if (input.matches(':disabled')) return false;
-      if (input.type === 'checkbox') return input.checked !== input.defaultChecked;
+      if (input.type === 'checkbox' || input.type === 'radio') return input.checked !== input.defaultChecked;
       if (input.tagName === 'SELECT') {
         const initial = Array.from(input.options).findIndex(option => option.defaultSelected);
         return input.selectedIndex !== Math.max(0, initial);
       }
       return input.tagName === 'INPUT' && input.value !== input.defaultValue;
     });
+    for (const old of dirty) if (!old.isConnected) dirty.delete(old);
     if (edited) dirty.add(form);
     else dirty.delete(form);
     if (form.closest('[data-camera-panel]') || form.hasAttribute('data-camera-create')) {
@@ -142,7 +132,7 @@
         notice = document.createElement('span');
         notice.dataset.formDirty = '';
         notice.setAttribute('role', 'status');
-        form.append(notice);
+        (form.querySelector('.tapo-save') || form).append(notice);
       }
       notice.textContent = edited ? window.akealensT('camera_unsaved') : '';
       notice.hidden = !edited;
@@ -168,6 +158,7 @@
   // navigation commits or the request can be retried.
   let saving = false;
   document.addEventListener('submit', async event => {
+    if (event.defaultPrevented) return;
     if (saving) {
       event.preventDefault();
       return;

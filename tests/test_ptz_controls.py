@@ -28,6 +28,7 @@ class PTZControls(unittest.TestCase):
         clock.monotonic.side_effect = clock.time.side_effect = lambda: self.now
         self.enterContext(patch("akealens.live.safe_context", side_effect=lambda cam, *a, **kw: cam["id"]))
         self.move = self.enterContext(patch("akealens.live.move_camera"))
+        self.move.side_effect = self.dispatched
         self.device = self.enterContext(patch("akealens.ptz_control.Positioning")).return_value
 
         def go(target, current):
@@ -36,6 +37,10 @@ class PTZControls(unittest.TestCase):
             return target
 
         self.device.go.side_effect = go
+
+    @staticmethod
+    def dispatched(*args, **kw):
+        kw["on_dispatch"]()
 
     def config(self):
         return self.controls.load(self.camera)
@@ -249,7 +254,7 @@ class PTZControls(unittest.TestCase):
         self.assertTrue(self.send("move", direction="left", hold="1")["released"])
         self.assertFalse(self.ch.deadline)
         self.assertFalse(self.ch.history)
-        self.move.side_effect = None
+        self.move.side_effect = self.dispatched
         self.send("move", direction="left")
         self.send("move", direction="right", status=429)
         self.send("home")
@@ -418,6 +423,53 @@ class PTZControls(unittest.TestCase):
         self.send("move", direction="left")
         self.assertIsNone(self.move.call_args.kwargs["reverse_velocity"])
 
+    def test_rejected_discovery_preserves_patrol_and_cannot_arm_home(self):
+        key = self.save("Gate", [.2, -.1])
+        self.send("configure", mode="preset", linked=key, delay="5", patrol=key)
+        self.send("patrol", start="1")
+        original = self.ch.next_stop
+        self.assertTrue(original)
+        wire = Mock()
+        self.move.side_effect = lambda *a, **kw: move_camera(*a, call=wire, **kw)
+
+        def revoke(ctx, call):
+            self.delegate()
+            return "service", "profile", "/TranslationGenericSpace"
+
+        for index, discovery in enumerate([revoke, TimeoutError]):
+            self.delegate("ptz")
+            with patch("akealens.ptz.discover", side_effect=discovery) as discover:
+                self.send("begin", client=self.viewer, token=str(index)*32, direction="left")
+                self.finish_hold()
+                discover.assert_called_once()
+            self.assertEqual(self.ch.next_stop, original)
+            self.assertEqual((self.ch.deadline, self.ch.manual_until), (0, 0))
+            wire.assert_not_called()
+        # Once sent, a lost response cannot prove the camera stayed still.
+        self.delegate("ptz")
+        wire.side_effect = [TimeoutError, "ok"]
+        with patch("akealens.ptz.discover", return_value=("service", "profile", "")):
+            self.send("begin", client=self.viewer, token="a"*32, direction="left")
+            self.finish_hold()
+        self.assertEqual(wire.call_count, 2)
+        self.assertFalse(self.ch.next_stop)
+        self.assertTrue(self.ch.deadline)
+
+    def test_cancelled_legacy_hold_cannot_teach_last_home(self):
+        self.send("configure", mode="last")
+        self.device.stable.side_effect = [[.2, .3], [.4, .5]]
+        token = "b"*32
+
+        def legacy(*args, **kw):
+            kw["on_dispatch"]()
+            self.ch.cancel(token)
+            self.assertTrue(kw["cancelled"].is_set())
+
+        self.move.side_effect = legacy
+        self.send("move", hold="1", direction="up", token=token)
+        self.assertIsNone(home(self.config()))
+        self.device.stable.assert_called_once()
+
     def test_hold_has_one_owner_and_release_is_final(self):
         token = "1" * 32
         other = "2" * 32
@@ -429,6 +481,7 @@ class PTZControls(unittest.TestCase):
         self.move.assert_not_called()
 
         def hold(*args, **kw):
+            kw["on_dispatch"]()
             entered.set()
             kw["cancelled"].wait(3)
 
