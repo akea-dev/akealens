@@ -149,6 +149,12 @@ Matching names or numbers never connect profiles. Changing or removing the
 source profile on A does not change a copy. Repeat the explicit assignment
 to rotate it. Neither site's profile list or defaults change.
 
+Copying a login identical to the one already in use on B preserves the
+camera's existing connection checks and PTZ configuration. If the local
+camera login changes, review Home and presets after the connection test.
+Changing only the Tapo password invalidates the previous Tapo account check
+and leaves the video login and PTZ configuration intact.
+
 Each copied login requires a separate checkbox. **Save** authorizes sending
 the selected account over the signed HTTPS link. B first checks the active
 management grant, camera, editor revision and private target address. The

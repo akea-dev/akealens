@@ -452,6 +452,17 @@ class Profiles(unittest.TestCase):
         self.assertEqual([row['id'] for row in reopened.all_enabled_cameras()], [a, c, d])
         self.probe.assert_called_once()
 
+    def test_blank_individual_fields_cannot_detach_inherited_credentials(self):
+        cid = self.add(1, camera_user='user', camera_password='test-only', tapo_password='speaker',
+                       save_local_default=1, save_tapo_default=1)
+        original = self.status(cid)
+        for edit in (dict(local_mode='individual', camera_user='user', camera_password=''),
+                     dict(tapo_mode='individual', tapo_password='')):
+            response = self.post(f'/cameras/{cid}', name=original['name'], host=original['host'], **edit)
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(self.status(cid), original)
+        self.probe.assert_not_called()
+
     def test_reactivation_requires_fresh_success_and_rejects_stale_probe(self):
         cid = self.add(1, camera_user='user', camera_password='original')
         path = f'/cameras/{cid}'

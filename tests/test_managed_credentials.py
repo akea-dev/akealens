@@ -148,6 +148,50 @@ class ManagedCredentials(unittest.TestCase):
         self.assertEqual(self.b.vault.decrypt(self.b.db.talk_secret(1)), 'example-a-alt')
         self.b.state['probe'].assert_not_called()
 
+    def test_copy_of_equivalent_logins_preserves_home_and_checks_until_rotation(self):
+        self.add_defaults(self.b, 'example-a')
+        db, ptz = self.b.db, self.b.state['ptz']
+        url, fields = self.form(kinds=())
+        profile = db.credential_default('tapo')['id']
+        self.assertTrue(self.fx.post(url, **fields, local_mode='default', tapo_mode=f'profile:{profile}').json['saved'])
+        cid = db.all_cameras()[-1]['id']
+        self.assertEqual(self.fx.post(self.fx.button(self.fx.page(cid), 'test'), '').status_code, 303)
+        camera = db.camera_by_id(cid)
+        ptz.store(camera, dict(ptz.load(camera), mode='fixed', fixed=[.2, .4], delay=60, reconnect=True,
+                               presets={'gate': dict(name='Gate', position=[.1, .2])}))
+        config = ptz.load(camera)
+        for mode in ('camera', 'tapo'):
+            self.assertTrue(db.save_camera_check(camera, db.talk_secret(cid), mode, True, device_data()))
+        checks = db.camera_checks(camera, db.talk_secret(cid))
+        self.assertEqual(set(checks), {'stream', 'camera', 'tapo'})
+        grants = db.rights('user', cid)
+
+        def copy():
+            url, fields = self.form(cid)
+            review = self.fx.post(url, **fields).json['review']
+            result = self.fx.client.post(url, data=dict(fields, csrf_token='test', review=review),
+                                         headers={'X-Review': 'camera'})
+            self.assertTrue(result.json['saved'])
+            return db.camera_by_id(cid)
+
+        detached = copy()
+        self.assertFalse(detached['inherit_local'])
+        self.assertIsNone(detached['tapo_profile'])
+        self.assertEqual(ptz.load(detached), config)
+        self.assertEqual(db.camera_checks(detached, db.talk_secret(cid)), checks)
+        self.assertEqual(db.rights('user', cid), grants)
+        self.b.state['probe'].assert_called_once()
+
+        for kind in ('local', 'tapo'):
+            self.a.db.change_credential_default(kind, None, self.a.vault.encrypt('changed-' + kind),
+                                                None, set(), vault=self.a.vault)
+        self.assertEqual(db.camera_checks(db.camera_by_id(cid), db.talk_secret(cid)), checks)
+        changed = copy()
+        self.assertEqual(ptz.load(changed)['revision'], 0)
+        self.assertEqual(set(db.camera_checks(changed, db.talk_secret(cid))), {'stream'})
+        self.assertEqual(self.b.state['probe'].call_count, 2)
+        self.assertEqual(db.rights('user', cid), grants)
+
     def test_no_transfer_without_matching_consent_session_grant_or_current_profiles(self):
         url, fields = self.form()
         before = self.b.db.camera_count()

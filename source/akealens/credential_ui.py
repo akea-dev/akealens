@@ -62,6 +62,9 @@ def assignments(db, vault, form, camera=None):
         elif mode == 'none':
             secret = None
         else:
+            # Blank fields can keep only an individual login. For an explicit
+            # match, reuse this site's effective tokens even when detaching
+            # from a profile. PTZ targets and checks are bound to those tokens.
             keep = camera and old_mode == 'individual'
             if kind == 'local':
                 if keep and 'camera_user' not in form:
@@ -71,14 +74,14 @@ def assignments(db, vault, form, camera=None):
                         raise ValueError('credential_defaults_missing') from None
                 if not user or len(user) > 512 or '\x00' in user or (not keep and not password):
                     raise ValueError("Enter the camera account username and password (created in the Tapo app).")
-                old = camera['username_enc'] if keep else None
+                old = camera['username_enc'] if camera else None
                 username = vault.encrypt(user)
                 if same_secret(vault, old, username):
                     username = old
-                old = camera['password_enc'] if keep else None
+                old = camera['password_enc'] if camera else None
             else:
-                old = db.talk_secret(camera['id']) if keep else None
-                if not old and not password and (camera or 'tapo_mode' in form):
+                old = db.talk_secret(camera['id']) if camera else None
+                if not password and (camera or 'tapo_mode' in form) and not (keep and old):
                     raise ValueError('credential_defaults_missing')
             secret = vault.encrypt(password) if password else old
             if same_secret(vault, old, secret):
