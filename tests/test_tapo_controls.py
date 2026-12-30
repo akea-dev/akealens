@@ -351,6 +351,57 @@ class EditorTests(unittest.TestCase):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_whole_cards_follow_capabilities_and_tab_order(self):
+        import test_admin_overview as overview
+        from playwright.sync_api import expect
+
+        fx = overview.AdminOverview()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        fx.db.set_camera_status(fx.cid, enabled=1)
+        camera = fx.db.camera_by_id(fx.cid)
+        page, origin = fx.camera_browser()
+        full = dict(device_data(), day_night='auto', flip='off', led='on', speaker_volume='49',
+                    tracking='on', motion=dict(enabled=True, sensitivity=30))
+        minimal = dict(info={'model': 'Fixture'})
+        for count, data in ((5, full), (2, dict(minimal, led='on')), (1, minimal)):
+            fx.db.save_camera_check(camera, None, 'camera', True, data)
+            page.goto(f'{origin}/cameras/{fx.cid}?cards={count}#features')
+            page.locator('#tab-features').click()
+            panel = page.locator('.tapo-groups')
+            cards = panel.locator('section.card')
+            expect(cards).to_have_count(count)
+            for width in (390, 1440):
+                page.set_viewport_size(dict(width=width, height=840))
+                box = panel.bounding_box()
+                items = [card.bounding_box() for card in cards.all()]
+                left = [r for r in items if r['x'] < box['x'] + 1]
+                right = items[len(left):]
+                self.assertEqual(bool(right), width > 980 and count > 1)
+                for column in (left, right):
+                    for prev, current in zip(column, column[1:]):
+                        self.assertGreaterEqual(current['y'], prev['y'] + prev['height'] - 1)
+                if right:
+                    self.assertLessEqual(abs(left[0]['y'] - right[0]['y']), 1)
+                    # Either column can be taller, but no more than one whole card.
+                    bottoms = [column[-1]['y'] + column[-1]['height'] for column in (left, right)]
+                    self.assertLessEqual(abs(bottoms[0] - bottoms[1]), max(r['height'] for r in items) + 1)
+                    self.assertGreater(page.locator('.tapo-save').bounding_box()['y'], max(bottoms))
+                else:
+                    self.assertAlmostEqual(items[0]['width'], box['width'], delta=1)
+            if count == 5:
+                help_button = cards.nth(len(left)).locator('.setting-help-trigger').first
+                help_button.focus()
+                page.keyboard.press('Shift+Tab')
+                self.assertTrue(cards.nth(len(left)-1).evaluate('el=>el.contains(document.activeElement)'))
+                page.keyboard.press('Tab')
+                expect(help_button).to_be_focused()
+                page.keyboard.press('Enter')
+                expect(page.locator('#setting-help-dialog')).to_be_visible()
+                page.keyboard.press('Escape')
+                expect(help_button).to_be_focused()
+        fx.state['tapo_control'].assert_not_called()
+
     def test_effective_summary_cancel_and_keyboard_or_touch_draft(self):
         import test_admin_overview as overview
         from playwright.sync_api import expect

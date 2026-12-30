@@ -143,7 +143,6 @@
         {% endif %}
         {% endfor %}
       </section>
-      <div>
       {% for group, kinds in [('cam_audio',['mic_mute','mic_volume','mic_noise','speaker_volume','record_audio']), ('cam_image',['day_night','night_vision','flip','white_light','led'])] %}
         {% set available = namespace(keys=[]) %}
         {% for kind in kinds if data.get(kind) is not none %}
@@ -185,7 +184,6 @@
         {% endif %}
       {% endfor %}
       {% include 'partials/tapo_options.html' %}
-      </div>
     </fieldset>
     <div class="tapo-save card app-card">
       <label class="settings-check" data-tapo-confirm hidden>
