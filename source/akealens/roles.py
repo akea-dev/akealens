@@ -8,6 +8,8 @@ import uuid
 # Explicit remote mutations belong to a particular pairing, never to a backup.
 ACTIONS = ("live", "talk", "ptz", "archive", "export")
 LOCAL_DEFAULT = ACTIONS + ("delete",)
+NEW_CONTROL = ("ptz_recall", "ptz_patrol")
+DEFAULT_PREFIX = "user_camera_default:"
 PTZ_ACTIONS = ("ptz_home", "ptz_recall", "ptz_manage", "ptz_patrol", "ptz_settings")
 LOCAL_ACTIONS = LOCAL_DEFAULT + ("purge",) + PTZ_ACTIONS
 BUILTINS = ("user", "admin")
@@ -61,11 +63,18 @@ def validate_roles(conn, version):
         "SELECT 1 FROM users WHERE role NOT IN (SELECT role FROM camera_roles)").fetchone()
 
 
-def grant(policy, role, site, cid):
+def grant(policy, role, site, cid, *, control=False):
     if role == "admin":
         return LOCAL_ACTIONS if site == "local" else ACTIONS + PTZ_ACTIONS
     default = LOCAL_DEFAULT if site == "local" else ACTIONS
+    if control:
+        default += NEW_CONTROL
     return policy.get(f"{site}.{cid}", default if role == "user" else ())
+
+
+def _camera_defaults(conn):
+    return {key[len(DEFAULT_PREFIX):]: value == "control" for key, value in conn.execute(
+        "SELECT key,value FROM application_meta WHERE key GLOB 'user_camera_default:*'")}
 
 
 def migrate_deletion_rights(conn):
@@ -133,6 +142,7 @@ def protect_restored_roles(out, old, *, legacy=False):
 
     restored = policies(out)
     current = policies(old)
+    saved_defaults, active_defaults = _camera_defaults(out), _camera_defaults(old)
     existing = {(origin, name): role for origin, name, role in old.execute(
         "SELECT origin,username,role FROM users")}
     local = {f"local.{r[0]}" for r in out.execute("SELECT id FROM cameras")}
@@ -146,10 +156,10 @@ def protect_restored_roles(out, old, *, legacy=False):
         # to any remote site when a pre-24 backup is paired after restoration.
         changed = legacy or (role == "user" and previous not in BUILTINS)
         merged = {}
-        for key in local | saved.keys() | active.keys():
+        for key in local | saved.keys() | active.keys() | saved_defaults.keys() | active_defaults.keys():
             site, _, cid = key.partition(".")
-            before = set(grant(saved, role, site, cid))
-            allowed = before.intersection(grant(active, previous, site, cid))
+            before = set(grant(saved, role, site, cid, control=saved_defaults.get(key)))
+            allowed = before.intersection(grant(active, previous, site, cid, control=active_defaults.get(key)))
             if legacy and site != "local":
                 allowed.clear()
             if before != allowed:
@@ -177,8 +187,28 @@ class RoleStore:
                 self._policies[role] = parse_policy(row["policy"])
             return self._policies[role]
 
-    def rights(self, role, cid, site="local"):
-        return grant(self.role_policy(role), role, site, cid)
+    def camera_defaults(self):
+        with self._lock:
+            if self._camera_defaults is None:
+                self._camera_defaults = _camera_defaults(self._conn)
+            return self._camera_defaults
+
+    def remember_camera_defaults(self, site, cameras):
+        """Pin first discovery. Refreshing or re-pairing never expands an earlier default."""
+        with self._lock:
+            known = self.camera_defaults()
+            additions = {f"{site}.{cid}": control for cid, control in cameras.items()
+                         if f"{site}.{cid}" not in known}
+            if additions:
+                with self._conn:
+                    self._conn.executemany("INSERT INTO application_meta VALUES (?,?)",
+                        [(DEFAULT_PREFIX + key, "control" if enabled else "legacy")
+                         for key, enabled in additions.items()])
+                self._camera_defaults = {**known, **additions}
+
+    def rights(self, role, cid, site="local", *, default=False):
+        control = role == "user" and self.camera_defaults().get(f"{site}.{cid}")
+        return grant({} if default else self.role_policy(role), role, site, cid, control=control)
 
     def save_role(self, role, name, policy, *, delete=False, paired_write=None):
         """Create (role=None), replace or remove a role and invalidate affected streams."""
@@ -194,7 +224,9 @@ class RoleStore:
             losses = {}
             for key in before.keys() | replacement.keys():
                 site, _, cid = key.partition(".")
-                removed = set(grant(before, role, site, cid)) - set(grant(replacement, role, site, cid))
+                control = role == "user" and self.camera_defaults().get(key)
+                removed = set(grant(before, role, site, cid, control=control)) - set(
+                    grant(replacement, role, site, cid, control=control))
                 if removed:
                     losses[site, int(cid)] = removed
             with self._conn:

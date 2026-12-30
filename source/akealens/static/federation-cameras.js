@@ -42,6 +42,12 @@
       previous.delete(key);
       const grants = camera.grants.join(' ');
       const files = camera.files ? '1' : '0';
+      const exportEnabled = camera.exportEnabled === false ? '0' : '1';
+      const exportHours = String(camera.exportHours || '');
+      if (current === option && (option.dataset.exportEnabled !== exportEnabled ||
+          option.dataset.exportHours !== exportHours)) changed = true;
+      option.dataset.exportEnabled = exportEnabled;
+      option.dataset.exportHours = exportHours;
       if (current === option && (grants !== option.dataset.grants || option.dataset.files !== files)) {
         const playback = value => value.split(' ').filter(k => k !== 'delete' && k !== 'purge').sort().join(' ');
         if (playback(grants) !== playback(option.dataset.grants)) changed = true;

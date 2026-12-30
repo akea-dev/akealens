@@ -10,12 +10,16 @@
 {% if site %}<input type="hidden" name="site" value="{{ site }}">{% endif %}
 {% endmacro %}
 {% from 'security/matrix.html' import matrix with context %}
-{% macro grants(cameras, selected) %}
-{{ matrix([dict(id='local',name=t('local_cameras'),cameras=cameras)],selected,share=true) }}
+{% macro grants(cameras, selected, subject='') %}
+{{ matrix([dict(id='local',name=t('local_cameras'),cameras=cameras)],selected,share=true,subject=subject) }}
 {% endmacro %}
 {% macro scope_form(selected, mode='') %}
 <div data-mode-options>
   {% if not mode %}
+  <div class="setting-help-row">
+    <strong>{{ t('camera_permissions') }}</strong>
+    {{ info('camera_permissions', t('camera_permissions'), t('integration_roles') ~ '\n\n' ~ t('rights_ptz_control') ~ ' · ' ~ t('rights_ptz_control_help') ~ '\n\n' ~ t('rights_ptz_management') ~ ' · ' ~ t('rights_ptz_management_help')) }}
+  </div>
   <fieldset class="settings-grid">
     {% for key in ['live','recordings','managed'] if key!='managed' or not manager %}
     <label class="settings-check"><input type="radio" name="mode" value="{{ key }}" {% if key=='live' %}checked{% endif %}>{{ mode_names[key] }}</label>
@@ -38,8 +42,8 @@
       <label class="settings-check">PTZ
         <select name="level-{{ key }}" class="form-control">
           <option value="off">{{ t('cam_off') }}</option>
-          <option value="control" {% if 'ptz' in rights and 'ptz_settings' not in rights %}selected{% endif %}>PTZ Control</option>
-          <option value="management" {% if 'ptz_settings' in rights %}selected{% endif %}>PTZ Management</option>
+          <option value="control" {% if 'ptz' in rights and 'ptz_settings' not in rights %}selected{% endif %}>{{ t('rights_ptz_control') }}</option>
+          <option value="management" {% if 'ptz_settings' in rights %}selected{% endif %}>{{ t('rights_ptz_management') }}</option>
         </select>
       </label>
       {% endif %}
@@ -54,6 +58,17 @@
   {% set integration_tab = 'federation_settings' %}
   {% include 'partials/integration_tabs.html' %}
   {% if error %}<p class="alert alert-danger" role="alert">{{ t(error) if error=='role_stale' else f[error] }}</p>{% endif %}
+  {% for site,peer in config.get('staged',{}).items() %}
+  <section class="card app-card">
+    <h2 class="h5">{{ peer.name }} · {{ mode_names[peer.mode] }}</h2>
+    <p>{{ site }}</p>
+    <p class="alert alert-warning">{{ f.unconfirmed }}</p>
+    <form method="post" class="nvr-button-group">{{ fields(site) }}
+      <button name="operation" value="resume_pair" class="btn btn-primary">{{ f.resume }}</button>
+      <button name="operation" value="forget_pair" class="btn btn-neutral">{{ f.forget }}</button>
+    </form>
+  </section>
+  {% endfor %}
   {% if proposal %}
   <div class="card app-card">
     <h2 class="h5">{{ t('site_mode_managed') }} · {{ proposal.name }}</h2>
@@ -113,7 +128,7 @@
       <form method="post" class="nvr-button-group">
         {{ fields(site) }}
         <button name="operation" value="refresh" class="btn btn-neutral btn-sm">{{ t('Aktualisieren') }}</button>
-        <button name="operation" value="disconnect" class="btn btn-danger btn-sm">{{ f.disconnect }}</button>
+      <button name="operation" value="disconnect" class="btn btn-danger btn-sm" {% if site in config.get('staged',{}) %}disabled{% endif %}>{{ f.disconnect }}</button>
       </form>
     </div>
     {{ peer_status(statuses[site], contacts['out', site]) }}
@@ -124,7 +139,9 @@
     <p>Akealens {{ snap.version }} · {{ snap.timezone }} · {{ snap.latency }} ms · {{ f.free }} {{ '%.1f'|format(snap.free / 1073741824) }} GiB</p>
     {% endif %}</details>
     {% if statuses[site]=='Online' %}
-    <ul>{% for cam in snap.cameras.values() %}<li>{{ cam.name }} · {{ t(cam.status) }} · {{ t('health_segment') }} · {{ t('health_state_'~cam.segment) }} · {% for a in cam.grants %}{{ f[a] }}{% if not loop.last %}, {% endif %}{% endfor %}</li>{% endfor %}</ul>
+    <ul>{% for cam in snap.cameras.values() %}<li>{{ cam.name }} · {{ t(cam.status) }} · {{ t('health_segment') }} · {{ t('health_state_'~cam.segment) }} · {% for a in permission_summary(cam.grants) %}{{ f.get(a, t(a)) }}{% if not loop.last %}, {% endif %}{% endfor %}
+      {% if 'export' in cam.grants and cam.export_enabled is false %} · {{ t('rights_export_disabled') }}{% endif %}
+    </li>{% endfor %}</ul>
     <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a>
     {% elif snap.error %}<p class="text-muted">{{ f.failure }} ({{ snap.error }})</p>{% endif %}
   </section>
@@ -143,13 +160,13 @@
     {% else %}<p class="alert alert-warning">{{ t('integration_owner_missing') }}</p>{% endif %}
     <details><summary>{{ t('settings_advanced') }}</summary><p class="settings-hint">{{ site }}</p></details>
     {% for name,missing in unavailable[site] %}
-    <p class="settings-hint">{{ name }} · {{ t('role_unavailable') }} · {% for a in missing %}{{ f[a] }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    <p class="settings-hint">{{ name }} · {{ t('role_unavailable') }} · {% for a in permission_summary(missing) %}{{ f.get(a, t(a)) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
     {% endfor %}
     {% if peer.mode == 'managed' %}<p>{{ t('site_managed_by', name=peer.name) }}</p>
     {% else %}<form method="post" data-site-share>
       {{ fields(site) }}
       {% if peer.mode in ['live','recordings'] %}{{ scope_form(peer.grants,peer.mode) }}
-      {% else %}{{ grants(rows,peer.grants) }}{% endif %}
+      {% else %}{{ grants(rows,peer.grants,peer.name) }}{% endif %}
       <button name="operation" value="share" class="btn btn-primary">{{ t('Save') }}</button>
     </form>{% endif %}
   </section>
