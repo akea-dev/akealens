@@ -219,6 +219,7 @@
       } catch (err) {
         if (run === epoch && current === sequence) state.textContent = err.status === 429 ? t('Kamera wird bereits gesteuert.') :
           err.status === 400 && body.action === 'move' ? t('Ungültige Richtung.') : report(err);
+        if (run === epoch && current === sequence && body.action === 'move' && err.status === 409) refreshAfter(600);
       }
     }
     // A press owns one token. Keep renews an existing movement only. Stop
@@ -259,6 +260,7 @@
         if (active !== job) return;
         release(true);
         state.textContent = report(err);
+        if (err.status === 429) refreshAfter(600);
       }
     }
     function start(button, input) {

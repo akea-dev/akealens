@@ -2,16 +2,23 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from xml.etree import ElementTree as ET
 
 import test_home_assistant as fixture
 from session_fixture import authenticate_fixture
-from akealens.ptz import move_camera, oriented_direction, velocity_axis
+from akealens.ptz import move_camera, oriented_direction, velocity_axis, VelocityIdentity, UnknownDirection
 from akealens.ptz_control import Controls, home
 from akealens.ptz_position import Positioning, Unconfirmed, point
 from akealens.roles import PTZ_ACTIONS
+
+
+def identity_xml(model, maker="tp-link"):
+    return ('<Envelope><GetDeviceInformationResponse>'
+            f'<Manufacturer>{maker}</Manufacturer><Model>{model}</Model>'
+            '</GetDeviceInformationResponse></Envelope>')
 
 
 class PTZControls(unittest.TestCase):
@@ -26,7 +33,7 @@ class PTZControls(unittest.TestCase):
         self.now = 1_000
         clock = self.enterContext(patch("akealens.ptz_control.time"))
         clock.monotonic.side_effect = clock.time.side_effect = lambda: self.now
-        self.enterContext(patch("akealens.live.safe_context", side_effect=lambda cam, *a, **kw: cam["id"]))
+        self.context = self.enterContext(patch("akealens.live.safe_context", side_effect=lambda cam, *a, **kw: cam["id"]))
         self.move = self.enterContext(patch("akealens.live.move_camera"))
         self.move.side_effect = self.dispatched
         self.device = self.enterContext(patch("akealens.ptz_control.Positioning")).return_value
@@ -418,10 +425,69 @@ class PTZControls(unittest.TestCase):
             self.db.save_camera_check(self.camera, None, "camera", True, dict(info=dict(model=model), flip=flip))
             self.send("move", direction="left")
             self.assertEqual(self.move.call_args.kwargs["reverse_velocity"], expected)
+            self.assertEqual(bool(self.move.call_args.kwargs["resolve_velocity"]), expected is None)
             self.now += 1
         self.db.save_camera_check(self.camera, None, "camera", False, dict(info=dict(model='C200'), flip='off'))
         self.send("move", direction="left")
         self.assertIsNone(self.move.call_args.kwargs["reverse_velocity"])
+
+    def test_stream_only_owner_uses_mount_after_invalidated_or_stale_rotation(self):
+        self.context.side_effect = None
+        self.context.return_value = SimpleNamespace(onvif_netloc='camera.test:2020')
+        self.assertEqual(self.send('state')['status'], 'ptz_mount_hint')
+        self.move.side_effect = lambda *a, **kw: move_camera(*a, call=wire, **kw)
+        moves, probes = [], []
+
+        def wire(ctx, service, body, timeout):
+            if 'GetDeviceInformation' in body:
+                probes.append(service)
+                return identity_xml('Tapo C210')
+            moves.append(ET.fromstring(body))
+            self.ch.active[1].set()
+
+        with patch("akealens.ptz.discover", return_value=("service", "profile", "")):
+            def right(sign):
+                self.now += 1
+                self.send('move', direction='right')
+                self.assertEqual(float(moves[-2].find('.//{*}PanTilt').get('x')), sign * .5)
+                self.assertTrue(moves[-1].tag.endswith('Stop'))
+
+            right(1)
+            # A fresh native flip wins even if mounting differs.
+            self.db.save_camera_check(self.camera, None, 'camera', True, dict(info=dict(model='C210'), flip='center'))
+            right(-1)
+            self.db._run('UPDATE camera_checks SET tested_at=-3000000')
+            right(1)
+            self.db.save_camera_check(self.camera, None, 'camera', False, dict(info=dict(model='C210'), flip='center'))
+            right(1)
+            self.assertEqual(probes, ['http://camera.test:2020/onvif/device_service'])
+            self.db.set_camera_status(1, onvif_port=2030)
+            right(1)
+            self.assertEqual(len(probes), 2)
+
+    def test_no_unidentified_velocity_and_no_movement_after_probe_revocation(self):
+        self.context.side_effect = None
+        self.context.return_value = SimpleNamespace(onvif_netloc='camera.test:2020')
+        wire = Mock(side_effect=TimeoutError)
+        self.move.side_effect = lambda *a, **kw: move_camera(*a, call=wire, **kw)
+        with patch("akealens.ptz.discover", return_value=("service", "profile", "")):
+            for _ in range(2):
+                result = self.send('move', direction='up', status=409)
+                self.assertIn('ONVIF', result['error'])
+            self.assertEqual(self.send('state')['status'], 'ptz_identity_failed')
+            wire.assert_called_once()
+            self.assertIn('GetDeviceInformation', wire.call_args.args[2])
+            self.ch.identity.expires = 0
+
+            def revoke(*args, **kw):
+                self.delegate()
+                return identity_xml('Tapo C200')
+
+            wire.side_effect = revoke
+            self.delegate('ptz')
+            self.send('move', client=self.viewer, direction='up', status=409)
+            self.assertEqual(wire.call_count, 2)
+            self.assertFalse(self.ch.history)
 
     def test_rejected_discovery_preserves_patrol_and_cannot_arm_home(self):
         key = self.save("Gate", [.2, -.1])
@@ -447,6 +513,7 @@ class PTZControls(unittest.TestCase):
             wire.assert_not_called()
         # Once sent, a lost response cannot prove the camera stayed still.
         self.delegate("ptz")
+        self.db.save_camera_check(self.camera, None, 'camera', True, dict(info=dict(model='C210'), flip='off'))
         wire.side_effect = [TimeoutError, "ok"]
         with patch("akealens.ptz.discover", return_value=("service", "profile", "")):
             self.send("begin", client=self.viewer, token="a"*32, direction="left")
@@ -615,7 +682,10 @@ class ONVIFPosition(unittest.TestCase):
         # direction after applying the firmware's interpretation of the wire.
         for model, rotation, inverted, response in (
                 ("C200", "center", True, (1, -1)), ("C210", "off", False, (-1, 1))):
-            correction = velocity_axis(dict(info=dict(model=model), flip=rotation))
+            identity = VelocityIdentity()
+            info = Mock(return_value=identity_xml('Tapo ' + model))
+            correction = identity.axis(SimpleNamespace(onvif_netloc='owner.test'), info, 'fp', inverted)
+            self.assertEqual(correction, velocity_axis(dict(info=dict(model=model), flip=rotation)))
             for arrow, expected in [('left', (1, 0)), ('right', (-1, 0)), ('up', (0, 1)), ('down', (0, -1))]:
                 direction = oriented_direction(arrow, inverted)
                 for fine in (True, False):
@@ -648,6 +718,24 @@ class ONVIFPosition(unittest.TestCase):
                                 self.assertEqual(max(map(abs, xy)), .3 if fine else .5)
         for info in ({}, {"info": {"model": "C200"}}, {"info": {"model": "Other"}, "flip": "off"}):
             self.assertIsNone(velocity_axis(info))
+
+    def test_identity_scope_retry_and_unknown_models(self):
+        ctx = SimpleNamespace(onvif_netloc='owner.test')
+        for response in ('<Envelope/>', 'invalid', identity_xml(''), identity_xml('C210', '')):
+            with self.assertRaises(UnknownDirection):
+                VelocityIdentity().axis(ctx, Mock(return_value=response), 'a', True)
+        for response in (identity_xml('C210', 'Other'), identity_xml('Tapo C220')):
+            self.assertIsNone(VelocityIdentity().axis(ctx, Mock(return_value=response), 'a', False))
+        cache = VelocityIdentity()
+        query = Mock(side_effect=[TimeoutError, identity_xml('C200'), identity_xml('Other')])
+        with patch('akealens.ptz.time.monotonic', side_effect=[10, 20, 41, 45, 1000]):
+            for _ in range(2):
+                with self.assertRaises(UnknownDirection):
+                    cache.axis(ctx, query, 'a', False)
+            self.assertEqual(cache.axis(ctx, query, 'a', False), 'x')
+            self.assertEqual(cache.axis(ctx, query, 'a', True), 'y')
+            self.assertIsNone(cache.axis(ctx, query, 'a', True))
+        self.assertEqual(query.call_count, 3)
 
     def test_one_stop_for_a_sustained_ride_and_no_late_restarts(self):
         self.enterContext(patch("akealens.ptz.discover", return_value=("ptz", "t", "")))

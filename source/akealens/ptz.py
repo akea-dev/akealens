@@ -19,6 +19,10 @@ class Released(InterruptedError):
     """The operator released a hold before any move reached the camera."""
 
 
+class UnknownDirection(Exception):
+    """A velocity command would rely on an unidentified camera."""
+
+
 def oriented_direction(direction, inverted=False):
     if direction not in DIRECTIONS:
         raise ValueError('Invalid PTZ direction')
@@ -32,10 +36,49 @@ def velocity_axis(data):
     OFF. The Tapo image setting is independent of Akealens' user preference.
     Do not apply a camera-specific correction to arbitrary ONVIF cameras.
     """
-    model = str((data.get('info') or {}).get('model', '')).upper().removeprefix('TAPO ')
-    if model in ('C200', 'C210'):
-        return {'center': 'y', 'off': 'x'}.get(data.get('flip'))
+    if isinstance(data, dict) and isinstance(data.get('info'), dict) and tapo_ptz(data['info'].get('model')):
+        return {'center': 'y', 'off': 'x'}.get(str(data.get('flip')))
     return None
+
+
+def tapo_ptz(model):
+    return str(model).strip().upper().removeprefix('TAPO ') in ('C200', 'C210')
+
+
+class VelocityIdentity:
+    """An owner-side, per-camera cache. The channel serializes lookups."""
+
+    fingerprint = None
+    expires = 0
+    tapo = None
+
+    def axis(self, ctx, call, fingerprint, inverted):
+        now = time.monotonic()
+        if self.fingerprint != fingerprint or now >= self.expires:
+            # This is an ordinary authenticated ONVIF request. Never start a
+            # vendor session or use viewer-supplied identity or orientation.
+            try:
+                reply = xml_reply(call(ctx, f'http://{ctx.onvif_netloc}/onvif/device_service',
+                                       f'<GetDeviceInformation xmlns="{DEVICE}"/>', timeout=2))
+                node = reply.find('.//{*}GetDeviceInformationResponse')
+                if node is None:
+                    raise ValueError
+                maker = node.findtext('{*}Manufacturer', '').strip().lower()
+                model = node.findtext('{*}Model', '').strip()
+                if not maker or not model:
+                    raise ValueError
+                self.tapo = maker in ('tp-link', 'tp-link technologies co., ltd.', 'tapo') and tapo_ptz(model)
+            except (OSError, RuntimeError, ValueError, ET.ParseError):
+                self.tapo = None
+            self.fingerprint = fingerprint
+            self.expires = now + (30 if self.tapo is None else 900)
+        if self.tapo is None:
+            raise UnknownDirection
+        # Only for the two measured models, assume image rotation matches
+        # the owner's mounting preference when no current flip is available.
+        if self.tapo:
+            return 'y' if inverted else 'x'
+        return None
 
 
 def xml_reply(text):
@@ -71,7 +114,7 @@ def discover(ctx, call):
 
 def move_camera(ctx, direction, call=soap, sleep=time.sleep, *, fine=False, hold=False,
                 cancelled=None, allowed=lambda: True, sustain=None, reverse_velocity=None,
-                on_dispatch=lambda: None):
+                on_dispatch=lambda: None, resolve_velocity=None):
     x, y = DIRECTIONS[direction]
     service, token, relative = discover(ctx, call)
     profile = f'<ProfileToken>{token}</ProfileToken>'
@@ -90,6 +133,12 @@ def move_camera(ctx, direction, call=soap, sleep=time.sleep, *, fine=False, hold
         return
     # Applies to a held direction AND the short fallback on a profile
     # without relative translation. Never alter the relative step above.
+    if resolve_velocity:
+        reverse_velocity = resolve_velocity(ctx, call)
+        if not allowed():
+            raise InterruptedError
+        if cancelled and cancelled.is_set():
+            raise Released
     if reverse_velocity == 'x':
         x = -x
     elif reverse_velocity == 'y':
