@@ -46,7 +46,7 @@
     let custom = input.value;
     function update() {
       const continuous = policy.value === 'Continuous';
-      input.disabled = continuous || !!inherit?.checked;
+      input.disabled = policy.disabled || continuous || !!inherit?.checked;
       if (inherit) inherit.disabled = continuous;
     }
     inherit?.addEventListener('change', () => {
@@ -83,7 +83,7 @@
     count.hidden=valid;
     help.dataset.helpExtra=[count.dataset.note, range, valid ? window.akealensT('clip_count',{count:c/s}) : error]
       .filter(Boolean).join('\n');
-    suggest.hidden=valid || !segment.validity.valid;
+    suggest.hidden=clip.disabled || valid || !segment.validity.valid;
     clip.form.querySelector('[value="save"]').disabled=!valid;
   }
   suggest.addEventListener('click',()=>{clip.value=suggest.value;validate();});

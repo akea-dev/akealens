@@ -1492,5 +1492,11 @@
   "tapo_disconnected": "Camera disconnected. Waiting for reconnection.",
   "tapo_reconnected": "Reconnected. Event or recording evidence is still missing.",
   "tapo_recovered": "Connection, event service and fresh recording confirmed. Review gaps in Diagnostics.",
-  "tapo_unresolved": "Recovery remains unconfirmed. Review the recorder and integrity diagnostics."
+  "tapo_unresolved": "Recovery remains unconfirmed. Review the recorder and integrity diagnostics.",
+  "managed_confirmed": "Last confirmed",
+  "managed_rejected": "Some values rejected",
+  "managed_warming": "Pre-roll buffer filling · about {seconds} s remaining",
+  "managed_defaults_note": "Last confirmed values appear first. An arrow shows a requested change. A longer pre-roll takes time to fill the buffer.",
+  "managed_review": "Review shorter retention",
+  "managed_nas_note": "This estimate covers local files. The NAS can delay transfers or release of space."
 }

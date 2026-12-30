@@ -153,6 +153,7 @@ def main(argv=None, environ=None, *, recovery=None):
     history.restore(app.extensions['akealens']['settings'])
     app.extensions["akealens"]["nas"].start()
     supervisor.start()
+    app.extensions["akealens"]["federation"].defaults.start(supervisor._stop)
     app.extensions["akealens"]["ptz"].start()
     app.extensions["akealens"]["start_timeline_recovery"]()
     from .gateway import Gateway

@@ -1492,5 +1492,11 @@
   "tapo_disconnected": "Kamera getrennt. Warte auf Verbindung.",
   "tapo_reconnected": "Wieder verbunden. Nachweis für Ereignisse oder Aufnahmen fehlt noch.",
   "tapo_recovered": "Verbindung, Ereignisdienst und neue Aufnahme bestätigt. Lücken in der Diagnose prüfen.",
-  "tapo_unresolved": "Wiederanlauf ungeklärt. Recorder und Integritätsdiagnose prüfen."
+  "tapo_unresolved": "Wiederanlauf ungeklärt. Recorder und Integritätsdiagnose prüfen.",
+  "managed_confirmed": "Zuletzt bestätigt",
+  "managed_rejected": "Einzelne Werte abgelehnt",
+  "managed_warming": "Vorlauf im Aufbau · noch etwa {seconds} s",
+  "managed_defaults_note": "Links stehen die zuletzt bestätigten Werte. Der Pfeil zeigt die gewünschte Änderung. Für einen längeren Vorlauf muss sich der Puffer erst füllen.",
+  "managed_review": "Kürzere Aufbewahrung prüfen",
+  "managed_nas_note": "Die Schätzung betrifft lokale Dateien. Das NAS kann die Übertragung oder Freigabe von Speicherplatz verzögern."
 }

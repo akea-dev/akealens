@@ -1492,5 +1492,11 @@
   "tapo_disconnected": "Caméra déconnectée. Reconnexion attendue.",
   "tapo_reconnected": "Reconnectée. Les événements ou enregistrements restent à confirmer.",
   "tapo_recovered": "Connexion, service d’événements et nouvel enregistrement confirmés. Vérifiez les interruptions dans le diagnostic.",
-  "tapo_unresolved": "Reprise non confirmée. Vérifiez l’enregistreur et le diagnostic d’intégrité."
+  "tapo_unresolved": "Reprise non confirmée. Vérifiez l’enregistreur et le diagnostic d’intégrité.",
+  "managed_confirmed": "Dernière confirmation",
+  "managed_rejected": "Certaines valeurs refusées",
+  "managed_warming": "Remplissage du tampon · environ {seconds} s restantes",
+  "managed_defaults_note": "Les dernières valeurs confirmées apparaissent en premier. La flèche indique la modification demandée. Le tampon doit se remplir pour une prélecture plus longue.",
+  "managed_review": "Vérifier la réduction de la conservation",
+  "managed_nas_note": "L’estimation concerne les fichiers locaux. Le NAS peut retarder le transfert ou la libération d’espace."
 }

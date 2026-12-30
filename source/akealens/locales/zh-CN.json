@@ -1492,5 +1492,11 @@
   "tapo_disconnected": "连接已断开。正在等待重新连接。",
   "tapo_reconnected": "已重新连接。仍需确认事件或录像。",
   "tapo_recovered": "已确认连接、事件服务和新录像。请在诊断中查看录像缺口。",
-  "tapo_unresolved": "恢复情况尚未确认。请检查录像与完整性诊断。"
+  "tapo_unresolved": "恢复情况尚未确认。请检查录像与完整性诊断。",
+  "managed_confirmed": "上次确认",
+  "managed_rejected": "部分值已被拒绝",
+  "managed_warming": "正在填充预录缓冲区 · 约剩 {seconds} 秒",
+  "managed_defaults_note": "先显示上次确认的值。箭头表示请求的更改。延长预录需要等待缓冲区填满。",
+  "managed_review": "检查缩短保存期限的影响",
+  "managed_nas_note": "此估算仅涵盖本地文件。NAS 可能会延迟传输或空间释放。"
 }

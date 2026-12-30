@@ -5,6 +5,7 @@ import sqlite3
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from .application_log import camera_label, history
 from .impact import STORAGE, effects, estimate
+from .managed_defaults import editable, SHARED
 import time
 from flask import jsonify, abort, flash, redirect, render_template, request, url_for
 
@@ -91,7 +92,8 @@ def register(app):
                 combined = action in ('save', 'reset')
                 fields = [f for f in FIELDS if (f.group == 'tools' if combined else f.key in keys)]
                 reset = action == 'reset' or (not combined and bool(request.form.get('reset')))
-                with settings.lock:
+                with state['federation'].lock, settings.lock:
+                    fields = editable(state['federation'], fields)
                     if settings.load_error:
                         raise OSError('settings locked')
                     current = settings.snapshot()
@@ -120,6 +122,7 @@ def register(app):
                         return redirect(url_for('setup_checks', tab='tools'), 303)
                     if current['rec_enabled'] != settings.rec_enabled:
                         state['incidents'].configure(settings.rec_enabled)
+                        state['federation'].defaults.wake.set()
                     if any(current[k] != settings.snapshot()[k] for k in ('log_mode','log_keep','log_capacity')):
                         history.configure(settings)
                 flash('settings_saved', 'success')
@@ -223,7 +226,7 @@ def register(app):
     def settings_save():
         group = request.form.get('tab')
         if group not in ('normal', 'advanced', 'remote', 'storage'): abort(400)
-        fields = fields_for(group)
+        fields = editable(state['federation'], fields_for(group))
         target = url_for('storage_page', tab='settings') if group == 'storage' else url_for('settings_page', tab=group)
         diagnostics = app.extensions['akealens']['turn_checks']
         action = request.form.get('action')
@@ -276,7 +279,9 @@ def register(app):
                     storage=STORAGE, target=target, stale=bool(token), review=signer.dumps(plan),
                     group=group, action=action, payload=payload, revision=original)
             # Coordinate local retention with a concurrent SMB policy edit.
-            with state['archive_lifecycle_lock'], diagnostics.settings_change(), settings.lock:
+            with state['archive_lifecycle_lock'], diagnostics.settings_change(), state['federation'].lock, settings.lock:
+                if fields != editable(state['federation'], fields_for(group)):
+                    abort(409)
                 if settings.snapshot() is not current or state['nas'].config is not policy:
                     flash('impact_stale', 'danger')
                     return redirect(target)
@@ -290,6 +295,8 @@ def register(app):
             flash('settings_write_error','danger')
         else:
             if changes:
+                if set(changes).intersection(SHARED):
+                    state['federation'].defaults.wake.set()
                 history.add('configuration', ', '.join(sorted(changes)))
                 if supervisor := state.get('supervisor'):
                     supervisor.wake.set()

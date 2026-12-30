@@ -1492,5 +1492,11 @@
   "tapo_disconnected": "Cámara desconectada. Esperando reconexión.",
   "tapo_reconnected": "Reconectada. Falta comprobar eventos o grabaciones.",
   "tapo_recovered": "Conexión, servicio de eventos y grabación nueva confirmados. Revisa los cortes en Diagnóstico.",
-  "tapo_unresolved": "Recuperación sin confirmar. Revisa la grabación y la integridad."
+  "tapo_unresolved": "Recuperación sin confirmar. Revisa la grabación y la integridad.",
+  "managed_confirmed": "Última confirmación",
+  "managed_rejected": "Algunos valores rechazados",
+  "managed_warming": "Llenando el búfer previo · quedan unos {seconds} s",
+  "managed_defaults_note": "Primero se muestran los últimos valores confirmados. La flecha indica el cambio solicitado. Un búfer previo más largo tarda en llenarse.",
+  "managed_review": "Revisar la reducción de retención",
+  "managed_nas_note": "La estimación cubre archivos locales. El NAS puede retrasar las transferencias o la liberación de espacio."
 }

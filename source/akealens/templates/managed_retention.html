@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block title %}{{ t('managed_review') }} · Akealens{% endblock %}
+{% block page_title %}{{ t('managed_review') }}{% endblock %}
+{% block content %}
+<section class="nvr-page settings-page text-break">
+  {% set preview=report.preview %}
+  <article class="card app-card">
+    <h2 class="h5">{{ peer.name }} · {{ t('setting_local_keep_days') }}</h2>
+    <p>{{ report.previous }} → <strong>{{ report.days }}</strong></p>
+    <p>{{ t('capacity_memory_free_storage') }} {{ (preview.free / 1073741824)|round(2) }} GiB · {{ t('impact_used') }} {{ (preview.used / 1073741824)|round(2) }} GiB</p>
+    <p>{{ t('impact_due') }} ≈ {{ (preview.due.total / 1048576)|round(1) }} → {{ (preview.risk.total / 1048576)|round(1) }} MiB</p>
+    {% if preview.risk.count %}<p>{{ preview.risk.count }} × {{ t("Aufzeichnung") }} · {{ preview.risk.oldest }} – {{ preview.risk.newest }}</p>{% endif %}
+    {% if preview.network %}<p>{{ t('nas_title') }} · {{ t('managed_nas_note') }}</p>{% endif %}
+    {% if preview.pause %}<p class="alert alert-warning">{{ t('impact_space') }}</p>{% endif %}
+    <form method="post" action="{{ url_for('managed_retention',site=peer.site) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="ticket" value="{{ ticket }}">
+      <label class="settings-check"><input type="checkbox" name="accept" value="yes" required>{{ t('impact_delete') }}</label>
+      <div class="settings-actions">
+        <a class="btn btn-neutral" href="{{ url_for('federation_settings') }}">{{ t('recording_cancel') }}</a>
+        <button name="operation" value="confirm" class="btn btn-danger">{{ t('impact_accept') }}</button>
+      </div>
+    </form>
+  </article>
+</section>
+{% endblock %}
