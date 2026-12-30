@@ -26,7 +26,7 @@
   "ha_request": "Letzte erfolgreiche Statusabfrage",
   "ha_check": "Keine aktuelle Abfrage seit Start oder Tokenwechsel. Prüfe Server-URL und Token in Home Assistant.",
   "ha_scopes": "Medien umfassen Live-Ton und Aufnahmen. Live-Video benötigt Recorderstream und Gateway. PTZ erlaubt Bewegungen separat.",
-  "ha_motion_warning": "Ein Modusbefehl von Home Assistant kann eine geerbte Regel oder „nur Personen“ durch „jede Bewegung“ ersetzen.",
+  "ha_motion_warning": "Der globale Dauerbetrieb hat Vorrang. Die Rückkehr zur Ereignisaufnahme erhält die vorherige Regel.",
   "ha_transfer": "Mit der Bestätigung übernimmt {name} die Freigabe. Das bisherige Token wird ungültig. Verbinde Home Assistant mit dem neuen Token erneut.",
   "ha_disable_effect": "Das Token wird ungültig. Home Assistant verliert alle Rechte. Die Aufnahmen bleiben in Akealens.",
   "ha_unshare": "Beim Speichern verliert Home Assistant alle Rechte für diese Kamera.",

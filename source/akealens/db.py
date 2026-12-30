@@ -537,6 +537,15 @@ class Database(RoleStore, CredentialStore):
                 if stream is not None:
                     self._conn.execute('UPDATE cameras SET stream=? WHERE id=?', (stream, camera_id))
                     self.require_check(camera_id)
+                if options.get('motion_events') != previous.get('motion_events'):
+                    # Keep inheritance distinct from an explicit person-only
+                    # override, even across restarts in continuous mode.
+                    key = f'event_rule:{camera_id}'
+                    if options.get('motion_events') == 'Continuous':
+                        self._conn.execute('INSERT OR REPLACE INTO application_meta VALUES (?,?)',
+                                           (key, previous.get('motion_events', 'inherit')))
+                    else:
+                        self._conn.execute('DELETE FROM application_meta WHERE key=?', (key,))
                 if options != previous:
                     self._conn.execute("""INSERT OR REPLACE INTO camera_recording
                         (camera_id, motion_pre_seconds, motion_post_seconds, motion_events, native_audio)
@@ -803,6 +812,7 @@ class Database(RoleStore, CredentialStore):
                 return False
             if not self._run("DELETE FROM cameras WHERE id = ?", (camera_id,)).rowcount:
                 return False
+            self._run('DELETE FROM application_meta WHERE key=?', (f'event_rule:{camera_id}',))
             self._recording.pop(camera_id, None)
             self._cancel_media_access(camera_id=camera_id)
             return True

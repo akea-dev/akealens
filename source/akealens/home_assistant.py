@@ -339,7 +339,7 @@ def register(app):
                     ok = trigger(state, cid, label)
                 else:
                     mode = data.get("mode")
-                    if mode not in ("motion", "continuous"):
+                    if not isinstance(mode, str):
                         abort(400)
                     ok = set_mode(state, cid, mode)
             except ValueError:

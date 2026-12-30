@@ -396,13 +396,62 @@ class NetworkArchive:
             if marker.is_symlink() or (marker.exists() and tuple(receipt(path)['identity']) != identity):
                 raise OSError('nas_invalid')
 
+    def _restored_copy(self, cfg, job, path):
+        """Rebind only a restored backup after matching both complete byte streams."""
+        import stat
+        from timeline_metadata import receipt, receipt_path
+
+        key = 'restore_copy:' + job['object']
+        if (job['status'] != 'copy' or not re.fullmatch('[0-9a-f]{64}', job['checksum'] or '')
+                or not self.db._one('SELECT 1 FROM application_meta WHERE key=? AND value=?',
+                                    (key, job['identity']))
+                or any(p.is_symlink() for p in (path, *path.parents[:4]))):
+            raise OSError('nas_invalid')
+        previous = json.loads(job['identity'])
+        before = path.stat()
+        identity = media_identity(before)
+        marker = receipt(path)
+        if (not stat.S_ISREG(before.st_mode) or identity[2:] != tuple(previous[2:])
+                or marker['identity'] not in (previous, list(identity))):
+            raise OSError('nas_invalid')
+        with open(path, 'rb', opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW)) as src:
+            if (media_identity(os.fstat(src.fileno())) != identity
+                    or hashlib.file_digest(src, 'sha256').hexdigest() != job['checksum']):
+                raise OSError('nas_invalid')
+        # Upload reconciles an existing immutable final object by reading it
+        # completely. If absent, it verifies the temporary copy before rename.
+        checksum = operation(self.credentials(cfg), 'upload', source=str(path), key=job['object'],
+                             size=job['size'], checksum=job['checksum'])
+        with self.lock:
+            current = path.stat()
+            if (checksum != job['checksum'] or self.deleting or cfg is not self.config
+                    or self.row(path) != job or media_identity(current) != identity
+                    or current.st_ctime_ns != before.st_ctime_ns or receipt(path) != marker
+                    or any(p.is_symlink() for p in (path, *path.parents[:4]))):
+                raise OSError('nas_invalid')
+            write_json(receipt_path(path), dict(marker, identity=identity))
+            self.db._run("UPDATE nas_jobs SET identity=? WHERE object=? AND status='copy'",
+                         (json.dumps(identity), job['object']))
+            self.db._run('DELETE FROM application_meta WHERE key=?', (key,))
+            self.state['invalidate_timeline_recording'](path)
+            return self.row(path)
+
+    def _verified_job(self, cfg, job, path):
+        try:
+            self.verify(job, path)
+            return job
+        except OSError as exc:
+            if str(exc) != 'nas_invalid' or job['status'] != 'copy':
+                raise
+            return self._restored_copy(cfg, job, path)
+
     def upload(self, cfg, job):
         from timeline_metadata import receipt_path
 
         if self.deleting:
             return
         path = Path(job['path'])
-        self.verify(job, path)
+        job = self._verified_job(cfg, job, path)
         if job['status'] == 'copy' and not path.is_file():
             if self._needs_original(cfg, job):
                 # Pressure alone cannot prove an earlier intentional handoff.
@@ -598,8 +647,8 @@ class NetworkArchive:
         job = self.row(path)
         if not job or job['status'] not in ('remote', 'copy'):
             raise OSError('nas_invalid')
-        self.verify(job, path)
-        return self.credentials(self.config), job
+        cfg = self.config
+        return self.credentials(cfg), self._verified_job(cfg, job, path)
 
     def stage(self, path, target, reserve, *, check=None):
         cfg, job = self.reader(path)

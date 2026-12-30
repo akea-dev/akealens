@@ -186,6 +186,32 @@ class IntegrityTest(unittest.TestCase):
         mark_removal(self.db, cid, day, video.name, meta, at+410)
         self.assertEqual(verify(), ('unknown', 'removed'))
 
+    def test_max_clip_awaiting_index_across_midnight(self):
+        cid = self.cameras[0]
+        camera, ctx = self.db.camera_by_id(cid), self.ctx(cid)
+        index = ctx.data_dir/'timeline-index.sqlite3'
+        for hour in (12, 23):
+            start = datetime(2026, 1, 8, hour, 50)
+            at = int(start.timestamp())
+            folder = ctx.storage._folder(start.date().isoformat())
+            folder.mkdir(parents=True, exist_ok=True)
+            video = folder/f'Tapo {start:%Y-%m-%d} event {start:%H-%M-%S}.mov'
+            video.write_bytes(b'test')
+            meta = dict(version=1, start=at, motion=at, requested_end=at+1800,
+                        segments=[[at+n, 10] for n in range(0, 1800, 10)], clock='receive')
+            write_metadata(video, meta)
+            for indexed in (False, True):
+                if indexed:
+                    self.assertTrue(store_duration(index, video, file_key(video), Media(1800, ()),
+                                                   meta, media_identity(video.stat())))
+                for offset in (899, 900, 901, 1500, 1900):
+                    with self.subTest(hour=hour, offset=offset, indexed=indexed):
+                        window = dict(start=at+offset, end=at+offset+2, status='pending',
+                                      camera=cid, end_reason='closed', segment=2)
+                        expected = (('missing', 'no_video') if offset == 1900 else
+                                    ('covered', 'verified_result') if indexed else ('unknown', 'index'))
+                        self.assertEqual(self.monitor.verify(window, camera, at+2400, {})[:2], expected)
+
     def test_mov_awaiting_publication_and_unindexed_changes(self):
         cid = self.cameras[0]
         ctx = self.ctx(cid)

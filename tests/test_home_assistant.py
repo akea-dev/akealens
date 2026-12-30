@@ -340,6 +340,44 @@ class HomeAssistantTest(unittest.TestCase):
         self.configure(operation="disable")
         self.assertEqual(self.get().status_code, 401)
 
+    def _qualified_clips(self, offset):
+        from dataclasses import replace
+        from queue import Queue
+        from test_recording_integrity import run_controller, Receipt
+        from akealens.cameras import context_for, recording_snapshot
+        state=self.state
+        cfg=state['settings']
+        ctx=context_for(self.db.camera_by_id(1),state['vault'],cfg)
+        snap=recording_snapshot(cfg,lambda:self.db.recording_options(1))
+        ctx=replace(ctx,rotation_settings=snap,policy_slot=[ctx])
+        ctx.ensure_dirs()
+        events,clips=Queue(),[]
+        for seconds,name,active in ((0,'ismotion',True),(1,'ismotion',False),(20,'ismotion',True),(21,'ispeople',True),
+                                    (22,'ispeople',False),(23,'ismotion',False)):
+            events.put((Receipt(offset+seconds,offset+seconds),name,active,'','changed'))
+        run_controller(ctx,events,Receipt(offset+60,offset+60),lambda *args:None,archive=lambda c,e:clips.append(e.start-offset))
+        return clips
+
+    def test_person_rule_and_inheritance_survive_legacy_commands(self):
+        self.configure("monitor-1", "control-1")
+        for offset, rule in enumerate(("inherit", "person")):
+            settings = self.state["settings"]
+            settings.save(dict(motion_events='IsPeople', motion_post_seconds=4, motion_pre_seconds=0))
+            def apply(mode):
+                self.configure("monitor-1", "control-1")
+                self.assertEqual(self.command("mode", mode=mode).status_code, 200)
+            apply(rule)
+            apply(self.get().json["cameras"][0]["mode"])
+            self.assertEqual(self.get().json["cameras"][0]["rule"], rule)
+            apply("continuous")
+            apply("motion")
+            self.assertEqual(self.get().json["cameras"][0]["rule"], rule)
+            self.assertEqual(self._qualified_clips(1000 + offset*10000), [20])
+            settings.save(dict(motion_events='IsMotion'))
+            self.assertEqual(self._qualified_clips(2000 + offset*10000), [0, 20] if not offset else [20])
+            apply("all_motion")
+            self.assertEqual(self._qualified_clips(3000 + offset*10000), [0, 20])
+
     def test_mode_and_global_override(self):
         self.configure("monitor-1", "control-1")
         self.db.save_recording_options(1, {"motion_pre_seconds": 13})

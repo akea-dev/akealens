@@ -26,7 +26,7 @@
   "ha_request": "Last successful status request",
   "ha_check": "No recent request since startup or token change. Check the server URL and token in Home Assistant.",
   "ha_scopes": "Media includes live audio and recordings. Live video requires the recorder feed and gateway. PTZ is a separate movement permission.",
-  "ha_motion_warning": "A mode command from Home Assistant can replace an inherited or people-only rule with all motion.",
+  "ha_motion_warning": "Global continuous recording takes priority. Resuming event recording preserves the previous rule.",
   "ha_transfer": "Applying this change makes {name} the sharing administrator and invalidates the previous token. Reconnect Home Assistant with the new token.",
   "ha_disable_effect": "This invalidates the token and removes all Home Assistant access. Recordings stay in Akealens.",
   "ha_unshare": "Saving removes all Home Assistant permissions for this camera.",

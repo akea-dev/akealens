@@ -48,3 +48,9 @@ Overflow uses the local free-space reserve (minimum 1 GiB) or shared quota measu
 Run python -m unittest discover -s tests with project dependencies. On Linux, run bash tests/image/nas_matrix.sh for all five dialects, highest common negotiation and SMB1 rejection, or bash tests/image/nas_smoke.sh for the mixed server with Docker, FFmpeg and the application Python environment. It creates a temporary internal Docker network without host ports or data mounts. It exercises actual signed or encrypted Samba I/O, duplicate publication, playback, staging and deletion.
 
 Before unattended use, test the target appliance with a non-production share. Check a recording during disconnect and recovery, full disk and wrong credentials, reboot midway through transfer, simultaneous playback and export, and oldest-first pressure relief. Measure recorder continuity, queue drain, CPU, RAM and write load over a full day on the intended Pi. Container CI and synthetic recordings do not measure these properties.
+
+## Recovery checks in 1.1
+
+A connection refusal pauses transfers for 30 seconds. Each failed upload also has a bounded exponential retry. Authentication and configuration errors remain separate. Pending remote deletions belong to the original installation. Resume SMB there to finish cleanup.
+
+Configuration backups exclude videos. Restore the original media, modification times and sidecars separately. For an imported backup copy with a new inode, Akealens checks the complete local SHA-256 digest against the journal and reconciles the full SMB object before rebinding the receipt. Leave local media in place on failure. Allow the normal index scan to validate it before switching to Primary.

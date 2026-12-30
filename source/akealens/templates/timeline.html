@@ -39,7 +39,7 @@
         </div>
         <div class="nvr-video-stage">
           <video id="nvr-video" controls playsinline{% if preferences().play_audio == 0 %} muted{% endif %} preload="none" aria-label="{{ t('Kamera Livebild oder Archivaufnahme') }}"></video>
-          <button type="button" hidden id="nvr-unmute" class="btn btn-primary" style="position:absolute;top:1rem;left:1rem;z-index:5">{{ t('enable_sound') }}</button>
+          <button type="button" hidden id="nvr-unmute" class="btn btn-primary">{{ t('enable_sound') }}</button>
           <div id="nvr-empty" class="nvr-empty"><span class="mi" aria-hidden="true">play_circle_outline</span><strong id="nvr-empty-title">{{ t("Livebild wird geladen …") }}</strong><span id="nvr-empty-note">{{ t("Verbindung zur Kamera") }}</span></div>
           <div class="nvr-floating">
             <div class="nvr-floating-right">

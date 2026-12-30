@@ -26,7 +26,7 @@
   "ha_request": "上次成功请求状态",
   "ha_check": "自启动或更换令牌以来，近期未收到请求。请检查 Home Assistant 中的服务器地址和令牌。",
   "ha_scopes": "媒体包括实时音频和录像。实时视频需要录像机视频流和网关。PTZ 移动权限需单独授予。",
-  "ha_motion_warning": "Home Assistant 的模式指令可能会将继承的规则或“仅人员”改为“任何移动”。",
+  "ha_motion_warning": "全局连续录像优先。恢复事件录像时保留之前的规则。",
   "ha_transfer": "确认后，{name} 将成为授权管理员，旧令牌将失效。请使用新令牌重新连接 Home Assistant。",
   "ha_disable_effect": "令牌将失效，Home Assistant 的所有权限将被撤销。录像仍保留在 Akealens 中。",
   "ha_unshare": "保存后，Home Assistant 将失去此摄像头的所有权限。",

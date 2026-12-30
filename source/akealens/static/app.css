@@ -490,6 +490,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .nvr-camera-statuses{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-inline-start:auto;min-width:0}
 .nvr-compact .nvr-status{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .nvr-camera-statuses .nvr-status:empty{display:none}
+#nvr-unmute{position:absolute;top:8px;left:8px;z-index:5;min-height:44px;max-width:calc(100% - 158px);white-space:normal;overflow-wrap:anywhere}
 .nvr-compact .nvr-video-stage{max-height:min(65vh,850px);border-radius:7px}
 @media(max-width:600px){
   .nvr-camera-navigation .shell-brand>span{display:none}

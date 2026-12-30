@@ -26,7 +26,7 @@
   "ha_request": "Dernière demande d’état réussie",
   "ha_check": "Aucune demande récente depuis le démarrage ou le changement de jeton. Vérifiez l’URL et le jeton dans Home Assistant.",
   "ha_scopes": "Les médias incluent le son en direct et les enregistrements. La vidéo en direct nécessite le flux de l’enregistreur et la passerelle. PTZ autorise les mouvements séparément.",
-  "ha_motion_warning": "Une commande de mode de Home Assistant peut remplacer une règle héritée ou limitée aux personnes par tout mouvement.",
+  "ha_motion_warning": "L’enregistrement continu global est prioritaire. Le retour aux événements conserve la règle précédente.",
   "ha_transfer": "Après confirmation, {name} gère le partage et l’ancien jeton devient invalide. Reconnectez Home Assistant avec le nouveau jeton.",
   "ha_disable_effect": "Le jeton sera invalidé et tous les accès de Home Assistant seront supprimés. Les enregistrements restent dans Akealens.",
   "ha_unshare": "L’enregistrement supprimera tous les droits de Home Assistant pour cette caméra.",
