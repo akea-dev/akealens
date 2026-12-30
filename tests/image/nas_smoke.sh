@@ -9,7 +9,7 @@ cleanup(){
     docker network rm "$net" >/dev/null
 }
 trap cleanup EXIT
-docker run --rm -d --name "$net" --network "$net" -e MIN_DIALECT -e MAX_DIALECT --entrypoint sh \
+docker run -d --name "$net" --network "$net" -e MIN_DIALECT -e MAX_DIALECT --entrypoint sh \
  ghcr.io/servercontainers/samba@sha256:38ca14f34f34cb27f6fa8d8d58bedeb709eb50bad8a443dc2cde0537f9f87ffe -ec '
 mkdir -p /test
 chown nobody /test
@@ -19,6 +19,7 @@ exec smbd -F --no-process-group
 ' >/dev/null
 sleep 2
 export PYTHONPATH="source:tests:${PYTHONPATH:-}"
+export LAB_SMB_SERVER="$net"
 python - "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$net")" <<'PY'
 import os, sys, tempfile, hashlib
 from pathlib import Path
@@ -111,7 +112,7 @@ try:
             assert not is_encrypted(io.BytesIO(saved.read(8)))
         smbclient.reset_connection_cache()
         print('Automatic encrypted and clear backups and retention OK')
-    nas.configure(dict(cfg,mode='primary',days=90), True)
+    nas.configure(dict(cfg,mode='primary',days=90,require_encryption='1' if details['encrypted'] else '0'), True)
     day = (date.today()-timedelta(days=1)).isoformat()
     path = (Path(nas.settings.local_root)/str(case.admin_id)/f'camera-{case.cid}'/
             f'Tapo {day}'/f'Tapo {day} event 12-00-00.mp4')
@@ -136,6 +137,30 @@ try:
         json=dict(confirm=True,identity=recording_identity(path),action='purge'),headers={'X-CSRF-Token':'test'})
     assert result.status_code == 200 and nas.step() and not nas.row(path), result.data
     print('MP4 verified, moved, browsed, streamed, export staged and purged')
+    if expect == '3.1.1':
+        server = os.environ['LAB_SMB_SERVER']
+        assert server.startswith('akealens-smb-')
+        paths = [path.with_name(path.name.replace('12-00', stamp)) for stamp in ('13-00','14-00')]
+        for item in paths:
+            item.write_bytes(data)
+            assert store_duration(index,item,current_key(item),media,None,media_identity(item.stat()))
+            nas.enqueue(item)
+        subprocess.run(['docker','stop','-t','2',server],check=True)
+        started = time.time()
+        assert not nas.step() and nas.last_error == 'nas_offline', nas.last_error
+        assert nas.backoff >= started + 30
+        assert nas.row(paths[0])['retry'] >= started + 15
+        assert nas.row(paths[1])['attempts'] == 0
+        assert all(item.read_bytes() == data and nas.row(item)['status']=='waiting' for item in paths)
+        subprocess.run(['docker','start',server],check=True)
+        time.sleep(max(3, nas.backoff - time.time() + .1))
+        for item in paths:
+            assert nas.step(), nas.last_error
+            assert nas.row(item)['status']=='remote'
+            target=case.root/item.name
+            nas.stage(item,target,lambda:0)
+            assert target.read_bytes()==data
+        print('Stopped Samba, shared pause, two complete byte-identical recoveries')
 finally:
     case.doCleanups()
 PY

@@ -157,6 +157,11 @@ def _protect_archive(settings, staged, rollback):
             # Never replay an older remote-delete request or send stale local
             # files to the NAS. The normal indexer rediscovers pending uploads.
             out.execute("DELETE FROM nas_jobs WHERE status IN ('delete','waiting')")
+            if not has_nas_jobs:
+                # Only an imported, verified backup copy may acquire a new
+                # filesystem identity. Never relax normal expiry checks.
+                out.execute("INSERT OR REPLACE INTO application_meta "
+                            "SELECT 'restore_copy:' || object, identity FROM nas_jobs WHERE status='copy'")
             if has_nas_jobs:
                 # For an existing NAS the current catalog owns all newer
                 # receipts and deletions. Do not revive a missing remote job.

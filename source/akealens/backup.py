@@ -283,9 +283,11 @@ def _check_db(path, vault, *, imported=False):
         with c:
             c.execute("DELETE FROM login_sessions")
             c.execute("DELETE FROM application_meta WHERE key IN ('federation_v1','home_assistant_v1')")
+            # This is the private snapshot, never the running installation.
+            c.execute("DELETE FROM nas_jobs WHERE status='delete'")
+            c.execute("DELETE FROM application_meta WHERE key GLOB 'restore_copy:*'")
             if imported:
                 c.execute("UPDATE users SET auth_version=lower(hex(randomblob(16)))")
-                c.execute("DELETE FROM nas_jobs WHERE status='delete'")
         if not imported:
             c.execute("VACUUM")
         return dict(schema=version[0], users=c.execute("SELECT count(*) FROM users").fetchone()[0],
