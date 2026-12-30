@@ -25,6 +25,8 @@
               <option value="{{ site }}.{{ camera.id }}" data-site="{{ site }}" data-grants="{{ camera.grants|join(' ') }}"
                 {% if camera.managed and current_user().role == 'admin' %}data-managed="1"{% endif %}
                 data-files="{{ 1 if camera.files else 0 }}"
+                data-export-enabled="{{ 0 if camera.export_enabled is false else 1 }}"
+                data-export-hours="{{ camera.export_hours or '' }}"
                 data-timeline="{{ prefix }}/api/timeline/{{ camera.id }}" data-export="{{ prefix }}/api/export/{{ camera.id }}"
                 data-start="{{ live_base }}/live/start" data-webrtc="{{ live_base }}/webrtc" data-ptz="{{ live_base }}/live/ptz"
                 data-offline="0" data-enabled="{{ 1 if camera.enabled else 0 }}">{{ group[0].site_name }} · {{ camera.name }}</option>
@@ -112,6 +114,7 @@
             <span id="nvr-standard-legend"><i class="legend-recording"></i>{{ t("Aufzeichnung") }}</span><span><i class="legend-provisional"></i>{{ t("timeline_provisional") }}</span><span><i class="legend-empty"></i>{{ t("Keine Aufnahme") }}</span><span><i class="legend-approx"></i>{{ t("Zeit geschätzt") }}</span>{% if current_user().role=="admin" %}<span><i class="legend-deleted"></i>{{ t("recording_deleted") }}</span>{% endif %}</div>
           <div class="nvr-button-group"><button type="button" class="btn btn-neutral btn-sm" id="nvr-pan-left" aria-label="{{ t('Zeitfenster nach links') }}">←</button><button type="button" class="btn btn-neutral btn-sm" id="nvr-pan-right" aria-label="{{ t('Zeitfenster nach rechts') }}">→</button></div>
         </div>
+        <p class="nvr-hint" role="status" id="nvr-export-hint" hidden></p>
         {% if settings.daily_export_enabled or federation_active %}<div class="nvr-export" data-hours="{{ settings.max_export_hours }}" data-local="{{ 1 if settings.daily_export_enabled else 0 }}"{% if not settings.daily_export_enabled %} hidden{% endif %}>
           <details class="export-range">
             <summary>{{ t('capacity_process_export') }} · <span id="export-summary"></span></summary>
@@ -119,7 +122,7 @@
               <label>{{ t('range_start') }}<input class="form-control" type="datetime-local" step="1" id="export-start" required></label>
               <label>{{ t('range_end') }}<input class="form-control" type="datetime-local" step="1" id="export-end" required></label>
             </div>
-            <p class="nvr-hint">{{ t('export_limit',hours=settings.max_export_hours) }}</p>
+            <p id="export-limit" class="nvr-hint">{{ t('export_limit',hours=settings.max_export_hours) }}</p>
           </details>
           <button class="btn btn-neutral btn-sm" type="button" id="nvr-export" title="{{ t('capacity_process_export') }}" aria-label="{{ t('capacity_process_export') }}"><span class="mi" aria-hidden="true">movie</span><span class="sr-only">{{ t("capacity_process_export") }}</span></button>
           <p id="nvr-export-status" class="nvr-hint" role="status">{{ t("range_hint") }}</p>

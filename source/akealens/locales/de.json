@@ -1431,5 +1431,18 @@
   "settings_category_monitoring": "Überwachung",
   "settings_category_logging": "Anwendungsprotokoll",
   "setting_integrity_enabled": "Aufnahmeintegrität überwachen",
-  "help_integrity_enabled": "Das Ausschalten spart Prüfaufwand und Datenbankzugriffe. Fehlende Aufnahmen werden in dieser Zeit nicht automatisch erkannt. Deine Kameras zeichnen weiter auf. Die Prüfung auf fehlende Videos ist pausiert."
+  "help_integrity_enabled": "Das Ausschalten spart Prüfaufwand und Datenbankzugriffe. Fehlende Aufnahmen werden in dieser Zeit nicht automatisch erkannt. Deine Kameras zeichnen weiter auf. Die Prüfung auf fehlende Videos ist pausiert.",
+  "rights_ptz_off": "Aus",
+  "rights_ptz_control": "PTZ-Steuerung",
+  "rights_ptz_management": "PTZ-Verwaltung",
+  "rights_ptz_control_help": "Kamera bewegen, gespeicherte Positionen anfahren und bestehende Patrouillen starten oder stoppen.",
+  "rights_ptz_management_help": "Zusätzlich Home, Positionen, Patrouillen und Automatisierungen einrichten.",
+  "rights_archive_help": "Aufnahmen ansehen, herunterladen und ausgewählte Zeiträume exportieren.",
+  "rights_dependencies": "Gegensprechen und PTZ benötigen Livebild. Die Sammelauswahl vergibt keine PTZ-Stufe und erweitert keine älteren Wiedergaberechte.",
+  "rights_ptz_previous": "Bisherige PTZ-Rechte bleiben bis zur Auswahl erhalten",
+  "rights_ptz_move": "Bewegen und zu Home zurückkehren",
+  "rights_keep": "Unverändert",
+  "rights_playback": "Nur Wiedergabe. Downloads und Clip-Export sind nicht freigegeben.",
+  "rights_convert": "Auf Archiv erweitern",
+  "rights_export_disabled": "Der Aufnahmestandort hat die Clip-Erstellung deaktiviert. Wiedergabe und Dateidownload bleiben verfügbar."
 }

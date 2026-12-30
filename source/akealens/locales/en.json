@@ -1431,5 +1431,18 @@
   "settings_category_monitoring": "Monitoring",
   "settings_category_logging": "Application Logging",
   "setting_integrity_enabled": "Recording integrity monitoring",
-  "help_integrity_enabled": "Turning monitoring off saves verification work and database writes. Automatic detection of missing footage pauses. Your cameras continue recording. Akealens has paused checking for missing video."
+  "help_integrity_enabled": "Turning monitoring off saves verification work and database writes. Automatic detection of missing footage pauses. Your cameras continue recording. Akealens has paused checking for missing video.",
+  "rights_ptz_off": "Off",
+  "rights_ptz_control": "PTZ Control",
+  "rights_ptz_management": "PTZ Management",
+  "rights_ptz_control_help": "Move the camera, recall saved positions and start or stop existing patrols.",
+  "rights_ptz_management_help": "Also configure Home, positions, patrols and automation.",
+  "rights_archive_help": "View recordings, download files and export selected time ranges.",
+  "rights_dependencies": "Talkback and PTZ require Live. Bulk selection never assigns a PTZ level or upgrades older playback grants.",
+  "rights_ptz_previous": "Previous PTZ rights apply until you choose a level",
+  "rights_ptz_move": "Move and return Home",
+  "rights_keep": "Keep current rights",
+  "rights_playback": "Playback only. File downloads and clip export are unavailable.",
+  "rights_convert": "Upgrade to Archive",
+  "rights_export_disabled": "The recording site has disabled clip creation. You can still play recordings and download files."
 }

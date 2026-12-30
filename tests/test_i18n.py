@@ -19,6 +19,8 @@ def environment(lang):
     user = dict(id=1,display_name='Original Camera Owner',username='owner',role='admin',origin='local',active=True)
     from akealens.runtime_settings import BY_KEY, FACTORY
     from akealens.cameras import RECORDING_KEYS
+    from akealens.permission_groups import row_state, summary
+    env.globals.update(permission_row=row_state, permission_summary=summary)
     env.globals['recording_form'] = lambda camera: ([BY_KEY[k] for k in RECORDING_KEYS], FACTORY, False, FACTORY['motion_events'])
     env.globals.update(release_version=__version__,release_build=__build__,url_for=lambda name,**kw:'/'+name+('/'+str(kw['camera_id']) if 'camera_id' in kw else ''),
         csrf_token=lambda:'test',current_user=lambda:user,preferences=lambda:{},get_flashed_messages=lambda **kw:[],

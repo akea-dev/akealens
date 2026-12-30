@@ -1431,5 +1431,18 @@
   "settings_category_monitoring": "Surveillance",
   "settings_category_logging": "Journal de l’application",
   "setting_integrity_enabled": "Surveillance de l’intégrité des enregistrements",
-  "help_integrity_enabled": "Désactiver la surveillance réduit les vérifications et les écritures en base de données. La détection automatique de vidéos manquantes est suspendue. Vos caméras continuent d’enregistrer. La recherche de vidéos manquantes est en pause."
+  "help_integrity_enabled": "Désactiver la surveillance réduit les vérifications et les écritures en base de données. La détection automatique de vidéos manquantes est suspendue. Vos caméras continuent d’enregistrer. La recherche de vidéos manquantes est en pause.",
+  "rights_ptz_off": "Désactivé",
+  "rights_ptz_control": "Contrôle PTZ",
+  "rights_ptz_management": "Gestion PTZ",
+  "rights_ptz_control_help": "Déplacer la caméra, rappeler des positions et démarrer ou arrêter des patrouilles existantes.",
+  "rights_ptz_management_help": "Configurer aussi la position d’accueil, les positions, les patrouilles et les automatisations.",
+  "rights_archive_help": "Voir les enregistrements, télécharger les fichiers et exporter les plages choisies.",
+  "rights_dependencies": "L’interphone et PTZ nécessitent le direct. La sélection groupée ne définit aucun niveau PTZ et ne modifie pas les anciens droits de lecture.",
+  "rights_ptz_previous": "Les droits PTZ actuels sont conservés jusqu’au choix d’un niveau",
+  "rights_ptz_move": "Déplacer et revenir à l’accueil",
+  "rights_keep": "Conserver les droits",
+  "rights_playback": "Lecture seule. Le téléchargement et l’export de clips sont indisponibles.",
+  "rights_convert": "Étendre aux archives",
+  "rights_export_disabled": "Le site d’enregistrement a désactivé la création de clips. La lecture et le téléchargement restent disponibles."
 }

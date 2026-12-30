@@ -1431,5 +1431,18 @@
   "settings_category_monitoring": "Monitoraggio",
   "settings_category_logging": "Registro dell’applicazione",
   "setting_integrity_enabled": "Monitoraggio dell’integrità delle registrazioni",
-  "help_integrity_enabled": "Disattivare il monitoraggio riduce le verifiche e le scritture nel database. Il rilevamento automatico dei video mancanti viene sospeso. Le telecamere continuano a registrare. Il controllo dei video mancanti è in pausa."
+  "help_integrity_enabled": "Disattivare il monitoraggio riduce le verifiche e le scritture nel database. Il rilevamento automatico dei video mancanti viene sospeso. Le telecamere continuano a registrare. Il controllo dei video mancanti è in pausa.",
+  "rights_ptz_off": "Disattivato",
+  "rights_ptz_control": "Controllo PTZ",
+  "rights_ptz_management": "Gestione PTZ",
+  "rights_ptz_control_help": "Muovi la telecamera, richiama le posizioni salvate e avvia o ferma le ronde esistenti.",
+  "rights_ptz_management_help": "Configura anche la posizione iniziale, le posizioni salvate, le ronde e le automazioni.",
+  "rights_archive_help": "Guarda le registrazioni, scarica i file ed esporta gli intervalli selezionati.",
+  "rights_dependencies": "Interfono e PTZ richiedono la diretta. La selezione multipla non assegna livelli PTZ e non amplia i permessi di riproduzione precedenti.",
+  "rights_ptz_previous": "I permessi PTZ precedenti restano fino alla scelta di un livello",
+  "rights_ptz_move": "Sposta e torna alla posizione iniziale",
+  "rights_keep": "Mantieni permessi",
+  "rights_playback": "Solo riproduzione. Il download dei file e l’esportazione di clip non sono disponibili.",
+  "rights_convert": "Estendi ad Archivio",
+  "rights_export_disabled": "Il sito di registrazione ha disattivato la creazione di clip. Puoi ancora guardare le registrazioni e scaricare i file."
 }

@@ -42,6 +42,12 @@
       previous.delete(key);
       const grants = camera.grants.join(' ');
       const files = camera.files ? '1' : '0';
+      const exportEnabled = camera.exportEnabled === false ? '0' : '1';
+      const exportHours = String(camera.exportHours || '');
+      if (current === option && (option.dataset.exportEnabled !== exportEnabled ||
+          option.dataset.exportHours !== exportHours)) changed = true;
+      option.dataset.exportEnabled = exportEnabled;
+      option.dataset.exportHours = exportHours;
       const managed = camera.managed ? '1' : '0';
       const enabled = camera.enabled ? '1' : '0';
       if (current === option && (enabled !== option.dataset.enabled || managed !== (option.dataset.managed || '0'))) {
