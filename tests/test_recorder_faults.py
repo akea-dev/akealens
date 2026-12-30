@@ -32,7 +32,9 @@ class RecorderFaults(unittest.TestCase):
         self.report = Mock()
         self.popen = subprocess.Popen
         self.launch = self.enterContext(patch("subprocess.Popen"))
-        self.disk = self.enterContext(patch("shutil.disk_usage", return_value=SimpleNamespace(free=2**40)))
+        # Background workers must not consume the recorder's scripted free-space readings.
+        self.disk = self.enterContext(patch("recorder.monitor.shutil")).disk_usage
+        self.disk.return_value = SimpleNamespace(free=2**40)
         self.enterContext(patch.dict(os.environ, RECORDER_SOURCE_CLOCK=self.ctx.name))
         self.waits = []
 
