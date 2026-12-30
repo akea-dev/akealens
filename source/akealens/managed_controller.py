@@ -5,6 +5,7 @@ import time
 from flask import abort, flash, jsonify, redirect, render_template, request, session, url_for
 
 from .camera_recording import RECORDING_KEYS
+from .federation_labels import labels
 from .federation_transport import FederationError
 from .i18n import t
 from .managed_edge import OPERATIONS
@@ -15,11 +16,16 @@ def register(app, fed):
     @app.context_processor
     def management_index():
         sites = []
-        if (app.current_user() or {}).get('role') == 'admin':
-            for peer in fed.config['out'].values():
-                if peer.get('mode') == 'managed':
-                    sites.append(dict(id=peer['site'], name=peer['name'],
-                                      cameras=list(fed._snapshot(peer).values())))
+        camera_page = request.endpoint in ('cameras_index', 'camera_new', 'managed_new', 'managed_camera',
+                                           'camera_view', 'camera_create', 'camera_update', 'camera_recording',
+                                           'camera_test', 'camera_delete', 'camera_info')
+        if camera_page and (app.current_user() or {}).get('role') == 'admin':
+            with fed.lock:
+                for peer in fed.config['out'].values():
+                    if peer.get('mode') == 'managed':
+                        cameras = list(fed._snapshot(peer).values())
+                        sites.append(dict(id=peer['site'], name=peer['name'], cameras=cameras,
+                                          status=fed.connection_status(peer['site'])))
         return dict(managed_sites=sites, local_site_name=fed.local_name)
 
     def manager(site):
@@ -60,8 +66,9 @@ def register(app, fed):
         def destination(endpoint, **args):
             if endpoint in OPERATIONS.values():
                 operation = next(k for k, v in OPERATIONS.items() if v == endpoint)
+                purpose = 'tracking' if operation == 'device' and not args.get('_anchor') else operation
                 return url_for('managed_edit', site=site, camera_id=cid, operation=operation,
-                               edit=item['tickets'][operation], _anchor=args.get('_anchor'))
+                               edit=item['tickets'][purpose], _anchor=args.get('_anchor'))
             if endpoint == 'camera_view':
                 return url_for('managed_camera', site=site, camera_id=cid, _anchor=args.get('_anchor'))
             if endpoint == 'live_ptz':
@@ -76,6 +83,13 @@ def register(app, fed):
                    credential_mode=lambda cam,k:item['modes'][k],
                    connection_version=lambda camera=None:item['connection'])
         if cid:
+            # These counts describe accounts on the recording site. Use the
+            # viewer's language here, independent of the site's own locale.
+            names = dict(labels(), delete=t('recording_delete'), purge=t('recording_purge'))
+            rights = item['observations']['rights']
+            rights['actions'] = [(key, names.get(key) or t(key), count)
+                                 for key, _, count in rights['actions']]
+            item['observations']['api'] = item['setup']['checks'].get(item['setup']['mode'])
             ctx.update(camera=item['camera'], setup=item['setup'], configured=item['setup']['configured'],
                        recording_version=lambda *_:item['recording'],
                        recording_form=lambda cam:([BY_KEY[k] for k in RECORDING_KEYS], item['defaults'],

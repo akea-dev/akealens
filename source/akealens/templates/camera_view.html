@@ -44,7 +44,7 @@
     <div>
       <h2>{{ managed_site.name ~ " · " if managed_site else "" }}{{ camera.name }}</h2>
       <div class="camera-state">
-        <span class="nvr-status{{ ' online' if selected_card and selected_card.online else '' }}">{{ status(selected_card or camera) }}</span>
+        <span class="nvr-status{{ ' online' if (selected_card and selected_card.online) or (managed_site and camera.status == 'online') else '' }}">{{ status(selected_card or camera) }}</span>
         <span class="badge {{ 'badge-ok' if camera.enabled else 'badge-idle' }}">{{ t('recording enabled' if camera.enabled else 'not recording') }}</span>
       </div>
     </div>
@@ -104,7 +104,7 @@
 <div class="card app-card" id="permissions">
   {% if observations is defined %}
     <details>
-      <summary>{{ t('camera_access_count', count=observations.rights.total) }}</summary>
+      <summary>{{ managed_site.name ~ ' · ' if managed_site else '' }}{{ t('camera_access_count', count=observations.rights.total) }}</summary>
       <dl class="compact-facts">
         {% for key, label, count in observations.rights.actions %}
         <div data-camera-right="{{ key }}"><dt>{{ label }}</dt><dd>{{ count }}</dd></div>
@@ -113,7 +113,8 @@
     </details>
   {% endif %}
   {% if not camera.enabled %}<p>{{ t('camera_sharing') }}</p>{% endif %}
-  <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a>
+  {% if managed_site %}<p>{{ t('site_roles_scope', local=local_site_name, remote=managed_site.name) }}</p>{% endif %}
+  <a href="{{ url_for('admin_roles') }}">{{ local_site_name ~ ' · ' if managed_site else '' }}{{ t('security') }} · {{ t('roles') }}</a>
 </div>
 </div>
 
@@ -125,8 +126,8 @@
     <div class="control-grid">
     <div class="form-group"><div class="setting-help-row"><label for="name">{{ t("Name") }}</label>{{ info('camera_name', t("Name")) }}</div><input class="form-control" id="name" name="name" maxlength="60" required value="{{ camera.name }}"></div>
     <div class="form-group" id="network">
-      <div class="setting-help-row"><label for="host">{{ t("Address") }}</label>
-        {{ info('camera_host', t('Address'), [t('help_camera_host'),
+      <div class="setting-help-row"><label for="host">{{ t("Address") }}{{ ' · IPv4' if managed_site else '' }}</label>
+        {{ info('camera_host', t('Address'), [t('site_lan' if managed_site else 'help_camera_host'),
                 t('network_ports', rtsp=camera.port, onvif=camera.onvif_port),
                 t('Bei getrennten VLANs die benötigten lokalen Firewallregeln einrichten. Keine Freigabe ins Internet notwendig.'),
                 t('Den Verbindungstest starten.')]|join('\n\n')) }}
@@ -216,7 +217,7 @@
       {% endif %}
     </div>
   </form>
-  <a href="{{ url_for('settings_page', _anchor='settings_category_recording') }}">{{ t('Einstellungen') }} · {{ t('settings_category_recording') }}</a>
+  {% if not managed_site %}<a href="{{ url_for('settings_page', _anchor='settings_category_recording') }}">{{ t('Einstellungen') }} · {{ t('settings_category_recording') }}</a>{% endif %}
 </section>
 
 <div data-camera-panel id="features" tabindex="0" aria-labelledby="tab-features">

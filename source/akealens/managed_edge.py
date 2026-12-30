@@ -69,6 +69,17 @@ def describe(app, fed, peer, cam):
         mode = cam['recording'].get('motion_events', mode)
     setup, observed = h['camera_observations'](cam, mode)
     # Projection only. Never serialize a camera row, profile row or settings snapshot.
+    # The editor needs a single current API observation. The other account's
+    # snapshot, credential revision and duplicate API record stay on this site.
+    active = setup['checks'].get(setup['mode'])
+    stream = setup['checks'].get('stream')
+    setup = {k: setup[k] for k in ('mode','configured','rows','auth_block','restart_ticket','recovery')}
+    setup['checks'] = {setup['mode']: active} if active else {}
+    if stream:
+        setup['checks']['stream'] = dict(data=dict(video=stream['data'].get('video')), at=stream['at'])
+    observed.pop('api', None)
+    rights = observed['rights']
+    rights['actions'] = [(key, None, count) for key, _, count in rights['actions']]
     observed['runtime'] = {key: {field: item.get(field) for field in ('state','at')}
                            for key,item in observed['runtime'].items()
                            if key in ('segment','notification','archive','frame','subscription')}

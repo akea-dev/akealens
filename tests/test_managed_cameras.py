@@ -192,3 +192,54 @@ class ManagementTest(unittest.TestCase):
         response = self.post(self.button(self.page(),'test'),'',reactivate='yes')
         self.assertEqual(response.status_code,403)
         self.assertFalse(self.b.db.camera_by_id(1)['enabled'])
+
+    def test_managed_browser(self):
+        import threading
+        import os
+        from playwright.sync_api import sync_playwright, expect
+        from werkzeug.serving import make_server
+        from test_federation_sites import Quiet
+        from test_tapo_controls import device_data
+        self.case.manage()
+        app = self.fx.base
+        server = make_server('127.0.0.1', 0, app, threaded=True, request_handler=Quiet)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        origin = f'http://127.0.0.1:{server.server_port}'
+        cookie = app.config['SESSION_COOKIE_NAME']
+        self.b.state['tapo_control'] = lambda payload: device_data()
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'), args=['--no-sandbox'])
+            page = browser.new_page(has_touch=True,is_mobile=True)
+            page.set_default_timeout(5000)
+            page.context.add_cookies([dict(name=cookie,value=self.client.get_cookie(cookie).value,url=origin)])
+            errors = []
+            page.on('pageerror',lambda error: errors.append(str(error)))
+            for width, lang, theme in ((320,'de','dark'),(1280,'en','light')):
+                self.a.db.save_preferences(self.fx.admin,language=lang,theme=theme)
+                page.set_viewport_size(dict(width=width,height=800))
+                page.goto(origin+'/cameras')
+                self.assertIn(self.root+'1',page.locator('.camera-picker').first.inner_html())
+                page.locator('.camera-picker summary').tap()
+                link = page.locator('.camera-picker a').filter(has_text='edge camera')
+                self.assertTrue(link.count(), (page.url,page.locator('.camera-picker').first.inner_html()[-530:]))
+                self.assertTrue(link.get_attribute('href').split('#')[0].endswith(self.root+'1'), link.get_attribute('href'))
+                link.tap()
+                expect(page.locator('#summary h2')).to_contain_text('edge camera')
+                page.locator('#tab-features').tap()
+                page.locator('[data-tapo-read] button').first.tap()
+                expect(page.locator('[data-tapo]')).to_be_visible()
+                self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
+                self.assertFalse(page.locator('main form[action^="/cameras/"]').count())
+                page.locator('#tab-connection').tap()
+                expect(page.locator('#camera_user')).to_have_value('')
+                self.assertFalse(page.locator('#camera_user').evaluate('el=>el.required'))
+                page.locator('#tab-recording').tap()
+                expect(page.locator('#stream')).to_be_visible()
+                page.locator('a.camera-add').tap()
+                expect(page.locator('form[data-camera-create]')).to_have_attribute(
+                    'action', re.compile(self.root+'0/create'))
+                self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
+            browser.close()
+            self.assertFalse(errors)
