@@ -70,7 +70,8 @@ def discover(ctx, call):
 
 
 def move_camera(ctx, direction, call=soap, sleep=time.sleep, *, fine=False, hold=False,
-                cancelled=None, allowed=lambda: True, sustain=None, reverse_velocity=None):
+                cancelled=None, allowed=lambda: True, sustain=None, reverse_velocity=None,
+                on_dispatch=lambda: None):
     x, y = DIRECTIONS[direction]
     service, token, relative = discover(ctx, call)
     profile = f'<ProfileToken>{token}</ProfileToken>'
@@ -84,6 +85,7 @@ def move_camera(ctx, direction, call=soap, sleep=time.sleep, *, fine=False, hold
         body = (f'<RelativeMove {ns}>{profile}<Translation>'
                 f'<tt:PanTilt x="{x * scale}" y="{y * scale}"/>'
                 '</Translation></RelativeMove>')
+        on_dispatch()
         call(ctx, service, body, timeout=4)
         return
     # Applies to a held direction AND the short fallback on a profile
@@ -101,6 +103,7 @@ def move_camera(ctx, direction, call=soap, sleep=time.sleep, *, fine=False, hold
             '<Timeout>PT1S</Timeout></ContinuousMove>')
     if sustain and not sustain():
         raise Released
+    on_dispatch()
     try:
         if sustain is None:
             call(ctx, service, body, timeout=4)

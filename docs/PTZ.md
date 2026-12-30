@@ -63,7 +63,7 @@ The five additional local grants default to administrators. Assign them explicit
 | Patrol | Start and stop an existing route |
 | PTZ settings | Configure timing and automation. Changing the home mode or target also requires update home. Routes require patrol and recall. Event rules require recall and visibility of the source camera. |
 
-[Federation](FEDERATION.md) checks the controller and the camera site. Configure cross-camera events locally at the camera site. The camera site checks its current share and the supplied session expiry for an explicitly started remote patrol. Early controller logout is not pushed to an already running remote patrol. Stop it before logging out or revoke the share on the camera site. [Home Assistant](HOME-ASSISTANT.md) uses separate scopes, including a recall-only selector.
+[Federation](FEDERATION.md) checks the controller and the camera site. Upgrade both sites for the full controller. A site that only understands the 1.0 direction command can still accept a normal tap. It rejects a fine tap or a held gesture before movement, which avoids an unintended full step. Configure cross-camera events locally at the camera site. The camera site checks its current share and the supplied session expiry for an explicitly started remote patrol. Early controller logout is not pushed to an already running remote patrol. Stop it before logging out or revoke the share on the camera site. [Home Assistant](HOME-ASSISTANT.md) uses separate scopes, including a recall-only selector.
 
 ## Hardware limits and verification
 

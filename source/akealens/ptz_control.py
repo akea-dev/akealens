@@ -534,15 +534,21 @@ class Controls:
             observed = self.device_check(cam)
             axis = velocity_axis(observed['data']) if observed else None
             ch.feedback = None
-            ch.last_move = time.monotonic()
+            # A rejected or failed discovery must leave the patrol and
+            # Home timers intact. A lost reply after dispatch counts as motion.
+            started = time.monotonic()
+
+            def dispatched():
+                ch.last_move = started
+
             self.move(ctx, direction, fine=data.get('fine') == '1', hold=data.get('hold') == '1',
                       cancelled=cancel, allowed=valid, reverse_velocity=axis,
-                      sustain=ch.hold.remaining if ch.hold else None)
+                      sustain=ch.hold.remaining if ch.hold else None, on_dispatch=dispatched)
             ch.history.append(time.time())
             ch.status = 'ptz_sent'
             # A lost lease, cancelled gesture or revoked home grant cannot
             # teach a new target. Only a normal release can commit a hold.
-            if update and (not ch.hold or ch.hold.released):
+            if update and (ch.hold.released if ch.hold else not cancel.is_set()):
                 time.sleep(.4)
                 position = device.stable()
                 if close(before, position) or self.tracking(cid):

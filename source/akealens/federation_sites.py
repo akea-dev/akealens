@@ -42,7 +42,8 @@ def _name(value):
 
 
 def _scope(action):
-    return {"ptz_state": "live", "hls": "live", "media": "archive", "recordings": "archive"}.get(action, action)
+    return {"ptz_state": "live", "ptz_gesture": "ptz", "hls": "live",
+            "media": "archive", "recordings": "archive"}.get(action, action)
 
 
 def _actor(user):
