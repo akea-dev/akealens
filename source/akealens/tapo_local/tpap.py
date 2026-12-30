@@ -290,6 +290,7 @@ class Tpap:
 
     # -- encrypted channel ----------------------------------------------------
     def _sendSync(self, request):
+        from .errors import read_request
         # The /ds channel only takes multipleRequest; wrap single calls and hand
         # back the single response so callers see the same shape as before.
         single = request.get("method") != "multipleRequest"
@@ -299,7 +300,7 @@ class Tpap:
             else request
         )
         payload = json.dumps(inner, separators=(",", ":")).encode()
-        for attempt in (0, 1):
+        for attempt in ((0, 1) if read_request(inner) else (1,)):
             try:
                 if not self._loggedIn():
                     self._login()

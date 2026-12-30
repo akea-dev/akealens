@@ -1463,6 +1463,7 @@ class AdminOverview(unittest.TestCase):
         from akealens.camera_info import CONTROL_LOCK
         volume = page.locator('#control-mic_volume')
         volume.fill('57')
+        page.locator('[data-tapo-confirm] input').check()
         submit = page.locator('form:has(#control-mic_volume) button[name=action]')
         page.once('dialog', lambda dialog: dialog.dismiss())
         with CONTROL_LOCK:

@@ -31,6 +31,11 @@
 .tapo-groups [data-sweeps] { padding:.5rem 0; }
 .tapo-groups button.btn { min-height:44px; max-width:100%; white-space:normal; }
 #camera-controls[aria-busy] { opacity:.72; cursor:progress; }
+.tapo-groups [data-plan] { padding-block:.45rem; border-top:1px solid var(--line); }
+.tapo-groups [data-fixed] { color:var(--muted); font-variant-numeric:tabular-nums; }
+.tapo-save [data-consent-text], .tapo-groups [data-restart-result] { white-space:pre-line; }
+.tapo-groups [data-restart-result]:not(:empty) { margin:.8rem 0; }
+.tapo-groups [data-recovery-panel] a { display:inline-block; margin:.35rem .5rem; }
 @media (max-width:980px) {
   .tapo-groups { grid-template-columns:minmax(0,1fr); }
   .tapo-row .form-control { min-height:44px; }

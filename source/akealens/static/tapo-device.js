@@ -4,6 +4,7 @@
   const page = document.querySelector('[data-edit-guard]');
   if (!page) return;
   const t = window.akealensT;
+  const pending = new Map();
   const controls = form => Array.from(form.querySelectorAll('[name^=set-], [name^=level-]'));
   const original = input => input.tagName === 'SELECT' ?
     Array.from(input.options).find(option => option.defaultSelected)?.value : input.defaultValue;
@@ -19,11 +20,6 @@
       const level = row.querySelector('.tapo-level');
       if (level) level.hidden = level.querySelector('select').disabled = off.checked;
     }
-    const warning = form.querySelector('[data-tapo-confirm]');
-    const box = warning.querySelector('input');
-    warning.hidden = box.disabled = !confirm;
-    box.required = confirm;
-    if (!confirm) box.checked = false;
     for (const row of form.querySelectorAll('[data-dependent]')) {
       row.hidden = row.dataset.dependent === 'mic' ?
         form.elements['set-mic_mute']?.value === 'on' : form.elements['set-day_night']?.value === 'off';
@@ -46,7 +42,27 @@
         hint.textContent = [t('settings_current'), ...previous].join(' · ');
       } else hint?.remove();
     }
-    form.querySelector('[value=apply]').disabled = !controls(form).some(el => !el.matches(':disabled') && changed(el));
+    const active = controls(form).filter(el => !el.matches(':disabled') && changed(el));
+    const sensitive = active.filter(el => el.closest('[data-sensitive]'));
+    const messages = confirm ? [t('camera_info_confirm')] : [];
+    if (sensitive.length) {
+      messages.push(t('tapo_consent') + ' · ' + form.dataset.cameraLabel);
+      for (const row of form.querySelectorAll('[data-sensitive]')) {
+        if (!sensitive.some(el => row.contains(el) || (row.closest('[data-plan]')?.contains(el)))) continue;
+        const chosen = row.querySelector('input:checked');
+        const value = chosen?.labels[0].textContent.trim() || row.querySelector('option:checked')?.textContent ||
+          row.querySelector('[data-fixed]')?.textContent || row.querySelector('input')?.value;
+        messages.push(row.querySelector('.settings-label').textContent + ' · ' + value);
+      }
+    }
+    const warning = form.querySelector('[data-tapo-confirm]');
+    const box = warning.querySelector('input');
+    const summary = warning.querySelector('[data-consent-text]');
+    if (summary.textContent !== messages.join('\n')) box.checked = false;
+    summary.textContent = messages.join('\n');
+    warning.hidden = box.disabled = !messages.length;
+    box.required = !!messages.length;
+    form.querySelector('[value=apply]').disabled = !active.length;
   }
 
   function bind(panel) {
@@ -67,12 +83,24 @@
     const next = new DOMParser().parseFromString(html, 'text/html').querySelector('#camera-controls');
     const fresh = next.querySelector('[data-tapo]');
     if (!fresh) throw Error();
-    if (!verified) {
-      for (const [name, value] of draft) {
+    for (const [name, value] of draft) {
+      if (!verified) pending.set(name, value);
+      else pending.delete(name);
+    }
+    if (pending.size) {
+      for (const [name, value] of pending) {
         const field = fresh.elements.namedItem(name);
         if (field && (!field.options || Array.from(field.options).some(option => option.value === value))) {
           field.value = value;
+          if (field.value === value) pending.delete(name);
         }
+      }
+      if (pending.size) {
+        const warning = document.createElement('p');
+        warning.className = 'alert alert-warning';
+        warning.setAttribute('role', 'status');
+        warning.textContent = t('tapo_pending');
+        fresh.prepend(warning);
       }
     }
     panel.replaceWith(next);
@@ -92,10 +120,17 @@
   async function send(panel, form, data, sweep=false) {
     if (panel.inert || page.hasAttribute('aria-busy')) return;
     const focused = document.activeElement;
+    const action = data.get('action');
+    const maintenance = action === 'restart' || action === 'recovery';
     panel.inert = true;
     panel.setAttribute('aria-busy', 'true');
     const failed = message => {
-      if (!sweep && !form.matches('[data-tapo]')) {
+      if (maintenance) {
+        panel.querySelector('[data-recovery-panel]').hidden = false;
+        panel.querySelector('[data-restart-result]').textContent = message;
+        return;
+      }
+      if (!sweep && message !== t('camera_info_busy')) {
         panel.querySelector('.tapo-stamp').textContent = t('setup_stale') + ' · ' + message;
         panel.querySelector('.tapo-groups').disabled = true;
         panel.querySelector('[value=apply]').disabled = true;
@@ -110,6 +145,11 @@
       const result = await response.json();
       if (result.error) return failed(result.error);
       if (!response.ok) throw Error();
+      if (maintenance) {
+        panel.querySelector('[data-recovery-panel]').hidden = false;
+        panel.querySelector('[data-restart-result]').textContent = result.message;
+        return;
+      }
       if (sweep) {
         if (result.next_edit) form.setAttribute('action', result.next_edit);
         panel.querySelector('[data-sweep-feedback]').textContent = result.message;
@@ -117,7 +157,7 @@
       }
       replace(panel, result.html, result.verified, true);
     } catch {
-      failed(t('camera_info_failed'));
+      failed(t(action === 'restart' ? 'tapo_uncertain' : action === 'apply' ? 'tapo_pending' : 'camera_info_failed'));
     } finally {
       panel.inert = false;
       panel.removeAttribute('aria-busy');
@@ -133,6 +173,22 @@
     send(form.closest('#camera-controls'), form, new FormData(form, event.submitter));
   });
   page.addEventListener('click', event => {
+    const maintenance = event.target.closest('[data-restart], [data-recovery]');
+    if (maintenance && !maintenance.disabled) {
+      const form = maintenance.form;
+      const data = new FormData();
+      data.set('csrf_token', form.elements.csrf_token.value);
+      if (maintenance.hasAttribute('data-restart')) {
+        if (!confirm([form.dataset.cameraLabel, t('tapo_restart'), t('tapo_maintenance_help')].join('\n'))) return;
+        maintenance.disabled = true;
+        data.set('ticket', maintenance.dataset.restart);
+        data.set('checked', form.elements.checked.value);
+        data.set('confirm', 'yes');
+        data.set('action', 'restart');
+      } else data.set('action', 'recovery');
+      send(form.closest('#camera-controls'), form, data);
+      return;
+    }
     const button = event.target.closest('[data-sweep]');
     if (!button || button.disabled) return;
     const form = button.form;
