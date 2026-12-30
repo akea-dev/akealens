@@ -1072,7 +1072,7 @@
   "recording_user_deleted": "Aufnahme gelöscht.",
   "recording_cancel": "Abbrechen",
   "recording_delete": "Aufnahme ausblenden",
-  "remote_delete_rights": "Für entfernte Kameras müssen beide Standorte Ausblenden und endgültiges Löschen einzeln je Kamera erlauben. Das gilt auch für Administratoren. Die Sammelauswahl vergibt diese Rechte nie.",
+  "remote_delete_rights": "Beide Standorte müssen jede Löschart erlauben. Bei Rollen ohne Adminrechte gelten die Spaltenköpfe Soft Delete und Hard Delete für alle Kameras, bei denen das Recht verfügbar ist. Bei der Rolle Administrator und bei Einzelfreigaben vergibst du jedes Recht pro Kamera.",
   "remote_hide": "Am Quellstandort ausblenden? Die Aufnahmen bleiben gespeichert. Ein Administrator vor Ort kann sie bis zum Ablauf der Aufbewahrung wiederherstellen.",
   "remote_all_files": "Alle lokalen und kompatiblen entfernten Kameras",
   "remote_files_help": "Zeiten gelten in der Zeitzone dieses Standorts. Ausgeblendete Aufnahmen und die Liste der letzten Dateien sind nur am Quellstandort verfügbar.",

@@ -1072,7 +1072,7 @@
   "recording_user_deleted": "Grabación eliminada.",
   "recording_cancel": "Cancelar",
   "recording_delete": "Ocultar grabación",
-  "remote_delete_rights": "En cámaras remotas, ambos sitios deben autorizar por separado ocultar y eliminar de forma permanente para cada cámara, incluso para administradores. La selección múltiple nunca concede estos permisos.",
+  "remote_delete_rights": "Ambos sitios deben permitir cada tipo de eliminación remota. En los roles sin privilegios de administración, las cabeceras Soft Delete y Hard Delete se aplican a todas las cámaras que admiten el permiso. Para el rol Administrador y los recursos compartidos individuales, concede cada permiso por cámara.",
   "remote_hide": "¿Ocultar en el sitio de origen? Las grabaciones permanecen guardadas y un administrador de ese sitio puede restaurarlas hasta que se eliminen por la política de conservación.",
   "remote_all_files": "Todas las cámaras locales y remotas compatibles",
   "remote_files_help": "Las horas usan la zona horaria de este sitio. Las grabaciones ocultas y los archivos recientes solo están disponibles en el sitio de origen.",
