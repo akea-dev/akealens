@@ -14,7 +14,7 @@ def tracking_status(setup, cutoff):
     if check:
         at = check['at']
         data = check['data']
-        if at < cutoff:
+        if at < cutoff or superseded(setup['checks'], check):
             status = 'stale'
         elif data.get('tracking') in ('on', 'off'):
             status = data['tracking']
@@ -25,6 +25,11 @@ def tracking_status(setup, cutoff):
         if at:
             status = 'stale'
     return dict(status=status, checked=datetime.fromtimestamp(at, timezone.utc).isoformat() if at else None)
+
+
+def superseded(checks, observation):
+    """Another device check can invalidate rotation and tracking, even on failure."""
+    return any(checks[mode]['at'] > observation['at'] for mode in ('camera', 'tapo') if mode in checks)
 
 
 def edits(form, values):
