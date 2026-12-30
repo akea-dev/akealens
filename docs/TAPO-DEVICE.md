@@ -1,6 +1,18 @@
 # Local Tapo camera settings in 1.1.0
 
-As an administrator, open **Camera features → Device information** for the selected camera. Use **Read live values** after changing settings in the Tapo app. If the local camera API has never been verified, use the connection check in Diagnostics first. Opening a camera or switching tabs only reads stored observations. Refreshing makes local queries without moving the camera or changing settings.
+[All guides](README.md) · [Device examples](TOUR.md#manage-cameras-at-the-right-site) · [Camera compatibility](../COMPATIBILITY.md#development-checks) · [Home and presets](PTZ.md)
+
+**Choose where to make the change.** Only the controls reported by the camera and supported by this development build are available. Model, hardware revision, firmware and the account used for the check can all matter.
+
+| Goal | Where to start |
+| --- | --- |
+| Keep only clips involving a person | [Recording rules](RECORDING.md). Verify the camera sends motion and person events before relying on the filter. |
+| Change what the camera detects or how loud the speaker is | **Cameras → Camera features → Device information**. Changes affect the device and can affect the Tapo app and other recorders. |
+| Visit saved views in a particular order | [Akealens patrol](PTZ.md#patrols-events-and-visibility). A [Tapo sweep](#two-different-patrol-functions) moves along one axis. |
+
+Sign in as administrator and select the camera. For the first local check, open **Diagnostics → System Health → Cameras**, choose the camera, expand **Diagnostics & tests** and use **Test API authentication**. This is separate from the video connection test. For a [managed camera](FEDERATION.md#choosing-the-login-for-a-managed-camera), first save the intended credentials at the camera site.
+
+Under **Camera features → Device information**, use **Read live values** after changing settings in the Tapo app. Opening a camera or switching tabs only reads stored observations. Refreshing queries the device without moving it or changing settings.
 
 ## Editing settings
 
@@ -40,7 +52,7 @@ Single sweeps require a supported build and the patrol component, a verified idl
 
 ## Physical verification
 
-Private Raspberry Pi 4 lab with two cameras on 30 December 2026. The local camera adapter from this change ran inside the camera environment. The browser and HTTP permission tests used isolated fixtures. No firmware or camera app was modified.
+Private Raspberry Pi 4 lab with two cameras on 30 December 2026. The local camera adapter ran on the private camera network. The browser and HTTP permission tests used isolated fixtures. No firmware or camera app was modified.
 
 | Device | Firmware | Native patrol | Horizontal | Vertical | Stop during horizontal sweep |
 |---|---|---|---:|---:|---|

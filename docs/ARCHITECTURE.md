@@ -29,6 +29,8 @@ The viewer can leave without stopping capture. The diagram omits access checks a
 
 ## Trace one event
 
+If a clip is missing, first [follow the event in the interface](TROUBLESHOOTING.md#follow-a-missing-event). Use the steps below to match each observation to its owner in the source. For pre-roll, trace the media and the notification separately. A healthy stream can coexist with a missing notification.
+
 1. [Startup](../source/akealens/__main__.py) builds the [Flask application](../source/akealens/app.py), starts background services and serves the UI with Waitress. The [supervisor](../source/akealens/supervisor.py) owns the lifetime of each enabled [camera worker](../source/camera_worker.py). A disabled camera keeps its archive and grants.
 2. [FFmpeg capture](../source/akealens_recorder.py) receives the configured RTSP profile and writes short segments. The [buffer](../source/recording_buffer.py) retains recent media for pre-roll. [Memory admission](../source/recorder/memory.py) accounts for the recorder and optional capacity simulation. Disk pressure can still stop capture.
 3. The [receipt clock](../source/event_receipt.py) places notifications on the local timeline. The [motion policy](../source/motion_policy.py) qualifies an episode. [Recording transitions](../source/recorder/transitions.py) apply its policy and split parts at closed boundaries. In continuous mode video does not depend on a motion notification.
@@ -47,11 +49,11 @@ flowchart LR
     b --> storage["Archive at B"]
 ```
 
-A uses the site identity **and** camera ID. A checks the viewer's session and role. B authenticates the pairing, checks its scope and runs permitted operations locally. A limited share exposes selected capabilities. A confirmed Managed Site also accepts administration and [selected defaults](FEDERATION.md#managed-recording-defaults). If the link fails, B continues with the last accepted settings. A has no direct camera route requirement. Remote viewing and playback consume network capacity while in use.
+A uses the site identity **and** camera ID. A checks the viewer's session and role. B authenticates the pairing, checks its scope and runs permitted operations locally. A limited share exposes selected capabilities. A confirmed Managed Site also accepts administration and [selected defaults](FEDERATION.md#managed-recording-defaults). If the link fails, B continues with the last accepted settings. A can view footage without a direct route to the camera. Remote viewing and playback consume network capacity while in use.
 
 ## Where to start in the code
 
-Paths are relative to the repository root. Start with the named boundary, then follow the relevant test. The tests illustrate scope, not proof that the current checkout passed.
+Paths are relative to the repository root. Start with the named boundary, then follow the relevant test. Check the results for the exact revision under review.
 
 | Area | Implementation | Focused check |
 | --- | --- | --- |

@@ -1,16 +1,27 @@
 # Find, export and remove recordings
 
-[All guides](README.md) · [Recording policies](RECORDING.md) · [Storage and retention](SMB.md) · [Permissions](INSTALLATION.md#camera-permissions-and-default-credentials)
+[1.1.0 development guides](README.md) · [Recording policies](RECORDING.md) · [Storage and retention](SMB.md) · [Permissions](INSTALLATION.md#camera-permissions-and-default-credentials)
+
+**Looking for a delivery?** Start with the camera facing the door and the approximate time. You can review the video, keep a copy of an event or export a shorter interval.
 
 1. Open **Live & Archive**, select the site and camera, and choose the day. Check the time zone displayed for the archive.
 2. Drag the timeline to pan. Use the wheel or pinch to zoom. Select a recording or a detection to begin playback.
 3. For an existing clip, use **Download**. For a specific interval, expand **Export**. For a list of matching files, open [File View](#file-view).
 
-**Before you share a file**, review the actual footage and the included source interval. An export may start earlier or end later than your selection.
+**Before you share a file**, play the downloaded copy from start to finish. Check both ends for extra footage and listen for private conversations. An export may start earlier or end later than your selection.
 
-This page covers the 1.1.0 development interface. In [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#recording-duration-and-export), the event list, permissions and export settings differ. Remote changes to recordings require compatible sites.
+| What you want | Which control to use |
+| --- | --- |
+| Save a finished recording | [Download](#playing-a-sequence). A sequence may include several files. |
+| Request the time around a delivery | [Export](#recording-duration-and-export). Compare **Requested** with **Included** before sharing. |
+| Find a single file or manage several recordings | [File View](#file-view). Review the selected cameras and dates. |
+| Stop new recordings but keep older ones available | [Deactivate the camera](#what-changes-when-you-remove-footage). Retention still applies. |
+
+See [Activity, timeline and export on screen](screenshots/guide/archive-light.webp) with simulated recordings. In [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#recording-duration-and-export), the event list, permissions and export settings differ. Remote changes to recordings require compatible sites.
 
 ## Recordings and detections in Activity
+
+If **Detections** looks empty, switch to **All** and check the recordings. A **People only** clip already represents a qualifying event, so there is no separate person marker.
 
 Activity uses each clip's historical recording mode. A day can include several modes, even on one camera. Changing the current rule leaves all previous recordings as they were.
 
@@ -44,9 +55,9 @@ The timeline shows finalized footage separately from recording or processing ran
 
 ## Recording duration and export
 
-Expand **Export** below the timeline. Set both local dates and times in the indicated archive timezone, then use the movie button. The end is excluded. Choose past times and avoid repeated or nonexistent times at daylight-saving changes. Only indexed, finalized recordings are eligible. Retry after processing finishes if the newest recording is absent. Empty intervals are omitted. The default elapsed limit (`MAX_EXPORT_HOURS`) is 24 hours even if little motion occurred. Administrators can set 1–24 hours under **Settings → General → Export & Downloads**, alongside the export switch and retention time. Switching export off keeps both limits for later. This also limits event MP4 generation. For a longer episode, export a shorter interval.
+Expand **Export** below the timeline. Set both local dates and times in the indicated archive time zone, then use the movie button. The end is excluded. Choose past times and avoid repeated or nonexistent times at daylight-saving changes. Only indexed, finalized recordings are eligible. Retry after processing finishes if the newest recording is absent. Empty intervals are omitted. The default elapsed limit (`MAX_EXPORT_HOURS`) is 24 hours even if little motion occurred. Administrators can set 1–24 hours under **Settings → General → Export & Downloads**, alongside the export switch and retention time. Switching export off keeps both limits for later. This also limits event MP4 generation. For a longer episode, export a shorter interval.
 
-**Check the included times before sharing.** The result shows the camera, archive timezone, **Requested** interval, **Included** source interval and video duration. Each time includes its UTC offset so you can distinguish the two occurrences of a repeated hour. When the recorded timestamps cover only part of the video, the result warns you and shows only the known interval. Review the warning and tick the confirmation box to reveal the download link if the interval is incomplete or extends outside your selection.
+**Check the included times before sharing.** The result shows the camera, archive time zone, **Requested** interval, **Included** source interval and video duration. Each time includes its UTC offset so you can distinguish the two occurrences of a repeated hour. When the recorded timestamps cover only part of the video, the result warns you and shows only the known interval. Review the warning and tick the confirmation box to reveal the download link if the interval is incomplete or extends outside your selection.
 
 This applies to local and federated exports. Editing either time, selecting another camera or changing the archive day clears the result and confirmation. The old job can still finish on the server. If the server is busy, wait for it to finish and submit your new selection again.
 
@@ -75,4 +86,4 @@ File View offers only methods allowed for **every** camera in the selection. For
 
 Hiding a clip invalidates previous export links for its camera. An administrator at the recording site can restore a hidden recording while the files still exist. Retention and space limits continue to apply. On network storage, [queued deletion can take time](SMB.md#recovery-and-limitations).
 
-To pause a camera while keeping the archive, **deactivate** it from its Overview. **Deleting the camera** is a separate operation that removes its archive and working directories. Verify the site, camera and consequences before confirming.
+To pause a camera, open **Cameras → select a camera → Overview → Deactivate camera**. This also stops live viewing and controls. To resume, choose **Test and reactivate**. **Deleting the camera** is a separate operation that can permanently remove its archive and working directories. Verify the site, camera and consequences before confirming.

@@ -13,6 +13,8 @@ Run checks from the repository root on an isolated Linux system. Use disposable 
 | Are deployment and access safe? | [Pi and camera checks](#physical-raspberry-pi-and-camera-acceptance) · [Permissions](#camera-permissions-and-credentials) · [Two sites](#two-site-acceptance) · [Remote access](#remote-acceptance-when-enabled) |
 | Which evidence can I cite? | [Measurement index](#reading-the-evidence) · [Field record](#field-validation-record) |
 
+For the user-facing comparison of real feeds, simulated load and the first failing stage, see [what has been measured](CHOOSING.md#what-has-been-measured). Review the [version differences](CHOOSING.md#which-version-am-i-using) before testing a screen against a published image.
+
 ## Reading the evidence
 
 Keep lab results, emulated browsers and physical observations separate. Synthetic load on a real Pi measures the host under those inputs. It cannot establish how many physical cameras will be reliable on a different installation.

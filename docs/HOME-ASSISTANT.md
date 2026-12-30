@@ -1,8 +1,12 @@
 # Home Assistant
 
-Akealens shares selected local cameras with Home Assistant. Recording runs independently. Home Assistant polls one endpoint per installation every five seconds and requests images and recordings on demand. It needs access to the Akealens web address. For live WebRTC the viewing device also needs access to the Akealens LAN address on UDP 8555. No camera credentials, direct connections to individual cameras, MQTT broker or cloud account are required.
-
 [All guides](README.md) · [API routes](API.md#home-assistant-requests) · [Pi measurements and validation limits](HA-VALIDATION.md)
+
+**Have a door sensor start a recording, or get an alert if the recorder goes offline.** Home Assistant can do either without opening a video stream. Akealens keeps recording if Home Assistant is unavailable. A trigger sent during an outage cannot be replayed later.
+
+Start with **Monitor status and events** for one local camera. Confirm that its status appears in Home Assistant before adding access to recordings, movement or recording controls. [Choose permissions](#what-each-permission-provides) · [Try the door sensor example](#example-automation) · [Set up live video](#live-video-and-audio)
+
+Home Assistant checks the Akealens web address every five seconds and requests images and recordings on demand. No direct camera connection, camera password, MQTT broker or cloud account is required for this integration. Live WebRTC also needs a path from the **viewing device** to the recorder on UDP 8555.
 
 Use the component from **the same version** as the server. [1.0.0 Stable](https://github.com/akea-dev/akealens/tree/v1.0.0/custom_components/akealens) supports monitoring, media, recording controls and directional movement. The expanded selector and preset grants below are part of 1.1.0 development. Review the [legacy recording mode behavior](API.md#recording-mode-compatibility) before automating a mode change.
 
@@ -12,10 +16,13 @@ A manually disabled camera is unavailable for live sessions, controls and record
 
 Open **?** next to **Camera permissions** to check the requirements for live video and the effects of sharing media. The form shows changes to existing grants before you apply them. If no recent request is available, the **?** next to the last successful status request suggests what to check.
 
-1. Sign in to Akealens as an administrator. Open **Settings → Home Assistant** in 1.0.0 or **Settings → Integrations → Home Assistant** in 1.1.0. Existing links to `/settings/home-assistant` still work. Select **Monitor** to share a local camera and reveal the optional **Control**, **Media** and **PTZ** permissions for that camera. Create the token and copy it now. It is displayed only once.
+1. Sign in to Akealens as an administrator. Open **Settings → Home Assistant** in 1.0.0 or **Settings → Integrations → Home Assistant** in 1.1.0. Existing links to `/settings/home-assistant` still work. Select **Monitor status and events** to share a local camera and reveal its [optional permissions](#what-each-permission-provides). Select **Create token** and copy the token when it appears. It is displayed only once.
 2. Copy the entire `custom_components/akealens` directory from [1.0.0 Stable](https://github.com/akea-dev/akealens/tree/v1.0.0/custom_components/akealens) or [this development checkout](../custom_components/akealens) into your Home Assistant configuration directory. Match the running server version. The resulting file should be `/config/custom_components/akealens/manifest.json` on a standard container installation. Restart Home Assistant after installing or updating these files.
 3. In Home Assistant go to **Settings → Devices & services → Add integration → Akealens**. Enter the server's base URL, such as `https://nvr.example.net`, and the dedicated token. Use the actual destination URL. Requests do not follow redirects.
 4. Home Assistant creates the recorder device and discovers all authorized cameras. Changes to camera grants appear on later polls. Repeat with another base URL and token for each independent Akealens site. Federation cameras are not re-exported.
+5. Check the recorder connection sensor. Trigger motion in view of the camera and check for a detection. If you added **View live images and recordings**, play an existing recording before troubleshooting a live card. These use different network paths.
+
+### Protect or replace the token
 
 Use HTTPS with a certificate trusted by the Home Assistant host. Plain HTTP sends the token and media in clear text and is appropriate only within a trusted, isolated network or protected tunnel. A reverse proxy must forward the Authorization header and support Range requests. Do not publish camera, gateway or recorder ports.
 
@@ -31,26 +38,26 @@ The integrations page shows the last successful status request since restart or 
 
 | Grant | Home Assistant entities and actions |
 | --- | --- |
-| Monitor | Server connectivity, storage issues, recording loss for selected cameras, camera connection, recorder connection, recording state, motion and person sensors where available. |
-| Control | Recording trigger button, `akealens.trigger_recording` with an optional label and a recording mode selector for motion or continuous recording. The site-wide continuous policy takes precedence. |
-| Media | Camera entity, snapshots, live video with audio, recording events, `akealens.find_recording` and **Media → Akealens → camera → day → recording**. |
-| PTZ | Pan left, pan right, tilt up and tilt down buttons for cameras with supported movement controls. Each press requests one bounded movement. Continuous movement includes an explicit Stop. |
+| Monitor status and events | Server connectivity, storage issues, recording loss for selected cameras, camera connection, recorder connection, recording state, motion and person sensors where available. |
+| Change recording mode and trigger recordings (Control) | Recording trigger button, `akealens.trigger_recording` with an optional label and a recording mode selector. Choose an inherited, all-motion, person-only or continuous rule. Site-wide 24/7 takes priority. |
+| View live images and recordings (Media) | Camera entity, snapshots, live video with audio, recording events, `akealens.find_recording` and **Media → Akealens → camera → day → recording**. |
+| Pan and tilt (PTZ) | Pan left, pan right, tilt up and tilt down buttons for cameras with supported movement controls. Each press requests one bounded movement. Continuous movement includes an explicit Stop. |
 | Recall presets | Adds a selector for the camera's named views. Choosing one recalls it. The selector has no persistent current value because the camera can move independently. |
 | Manage presets, Update home, Patrol, PTZ settings | Separate API grants for position management. Enable only those needed by the client. |
 
 In 1.1.0 the updated integration discovers presets without requiring recording control or directional movement. An automation never teaches a new last position. The API accepts JSON string values at `POST /api/ha/v1/cameras/{id}/position`. Request `{"action":"state"}` to obtain the current revision and permitted preset keys. Use `{"action":"recall","preset":"<key>"}` to recall a view. Previews require media permission as well as recall. Management requests must include the current revision as a string. See [camera controls](PTZ.md) for grant combinations and device limitations.
 
-**Recording rules** ([#96](https://github.com/akea-dev/akealens/issues/96)). In 1.0.0 and RC1, writing back `motion` could replace person-only or inherited settings. Check existing overrides after upgrading. In 1.1.0 the legacy command preserves the current event rule or resumes the previous one after continuous recording. Without a saved rule it resumes inheritance. The updated selector offers explicit all-motion, person-only, inherited and continuous choices. A global continuous override still takes priority.
+**Recording rules** ([#96](https://github.com/akea-dev/akealens/issues/96)). In 1.0.0 and RC1, writing back `motion` could replace person-only or inherited settings. Check existing overrides after upgrading. In 1.1.0 the legacy command preserves the current event rule or resumes the previous one after continuous recording. Without a saved rule it resumes inheritance. For new automations, choose an explicit selector value (`all_motion`, `person`, `inherit` or `continuous`). Use `akealens.trigger_recording` for a single event without changing the rule.
 
 Use `button.press` to move the camera from a dashboard or automation. For example, target `button.gate_pan_left`. Grant PTZ only for supported cameras. The camera and the account configured in Akealens must support movement. Recording control alone does not allow movement. Home Assistant read-only users cannot press the buttons.
 
-Use the server connection sensor for an outage alert. Other entities can become unavailable when the server is offline. Recording loss uses the recorder's confirmed loss evidence. Motion and person detection can occur even when a recording is not saved. A camera that does not provide person detections cannot generate them through the integration.
+Use the server connection sensor for an outage alert. Other entities can become unavailable when the server is offline. The recording loss sensor uses confirmed findings from [Recording Integrity](TROUBLESHOOTING.md#recording-integrity). When monitoring is off, a clear sensor cannot establish that the footage is complete. Motion and person detection can occur even when a recording is not saved. A camera that does not provide person detections cannot generate them through the integration.
 
 ## Live video and audio
 
 Open the camera entity in Home Assistant or use a picture entity card with `camera_view: live`. Use the player's speaker button to mute and unmute. Some browsers require a user gesture before playing sound.
 
-1. The browser sends an offer through Home Assistant. The integration authenticates to Akealens using the media grant. Only receive-only audio and video are accepted.
+1. The browser sends an offer through Home Assistant. The integration authenticates to Akealens using the media grant. The browser can receive video and sound but cannot transmit microphone audio through this integration.
 2. Akealens uses its [existing recorder feed](LIVE-STREAMING.md) and returns a WebRTC answer containing the configured LAN address. It strips client-supplied addresses. The browser initiates ICE connectivity checks to that address on UDP 8555.
 3. Encrypted media flows from Akealens directly to the browser. The Home Assistant component handles signalling and never opens a camera connection. Video uses the configured recording profile at its original resolution and frame rate without re-encoding. The WebRTC player synchronizes audio and video. Playback depends on the camera sending compatible codecs, the browser decoder and network conditions. Each viewer adds network traffic.
 
@@ -58,11 +65,11 @@ Enable the Akealens video gateway and configure its LAN IPv4 address. On a separ
 
 When native streaming is unavailable, Home Assistant can request still images and a low-rate JPEG preview, about one frame per second while viewed. These also require the recorder feed and gateway. If the browser cannot reach the advertised address, a live card may fail to connect. Check the route and firewall or use the snapshot view. Recordings use the authenticated Home Assistant web connection with byte ranges for seeking. Browser playback requests MP4. Native MOV can require [audio conversion](RECORDING.md#verify-the-actual-format). Each request requires media access.
 
-**Talkback feasibility.** Home Assistant Core 2026.12.3 uses a single bidirectional WebRTC audio track for its experimental two-way feature. Akealens uses a separate microphone connection with a dedicated camera backchannel and separate authorization. Bridging the two would require a combined media session and explicit microphone permission, including revocation and camera ownership checks. The integration keeps upstream audio disabled. Use the Akealens web interface for talkback.
+**Need to speak through the camera?** The integration receives audio only. Use [talkback in Akealens](LIVE-STREAMING.md#speak-through-the-camera), which opens a separate microphone connection and checks the user's permission.
 
 ## Example automation
 
-Change the entity IDs to the ones created by your installation. In this example a contact asks Akealens to record even when camera motion has not fired.
+Change the entity IDs to the ones created by your installation. The contact asks Akealens to record when the door opens, even if the camera has yet to report motion. This needs **Control**. Omit the second action if you only want a recording. The image notification also needs **Media** and a configured mobile app.
 
 ```yaml
 alias: Record the gate when the front door opens
@@ -84,7 +91,7 @@ actions:
         image: /api/camera_proxy/camera.gate
 ```
 
-The image is fetched through the authenticated Home Assistant camera proxy and reflects the time of the request. The notification example needs the companion app and media access. If an exact snapshot at trigger time is required, use the Home Assistant `camera.snapshot` action with a protected destination approved for writes. Consider where the image and notification will be stored.
+The image is fetched through the authenticated Home Assistant camera proxy and reflects the time of the request. If an exact snapshot at trigger time is required, use the Home Assistant `camera.snapshot` action with a protected destination approved for writes. Consider where the image and notification will be stored.
 
 The recorder applies its existing pre-roll and post-roll when available. The label is saved with the recording. Use a nonblank, printable label of up to 64 characters. Overlapping triggers can share a single recording. Commands require an active recorder, are rate-limited and are never queued for replay after a network outage. A successful trigger is an acknowledgement of the request. Wait for publication before trying to play the recording.
 

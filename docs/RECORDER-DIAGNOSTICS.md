@@ -1,8 +1,19 @@
 # Recorder diagnostics
 
-[All guides](README.md) · [Troubleshooting by symptom](TROUBLESHOOTING.md) · [Ping history](TROUBLESHOOTING.md#camera-ping-history) · [Recording Integrity](TROUBLESHOOTING.md#recording-integrity)
+[1.1.0 development guides](README.md) · [Troubleshooting by symptom](TROUBLESHOOTING.md) · [Ping history](TROUBLESHOOTING.md#camera-ping-history) · [Recording Integrity](TROUBLESHOOTING.md#recording-integrity)
 
 For a single missing clip, [follow the event from trigger to playback](TROUBLESHOOTING.md#follow-a-missing-event). Use the incident tools below when a fault repeats or you need to compare healthy and affected cameras. For a problem confined to the live player, collect a [browser report](LIVE-STREAMING.md#diagnostics).
+
+## Which check do I need?
+
+| Question | Start here | Limit |
+| --- | --- | --- |
+| Is the camera reachable? | **System Health → Cameras → Ping** | A reply confirms network reachability only. |
+| Did the event reach the archive? | **Recording Integrity** | Enable the monitor in advance. Movement the recorder never hears about can go unnoticed. |
+| Why does the recorder keep restarting? | **Recorder diagnostics** and [incident capture](#observe-for-48-hours) | Compare timestamps and a second camera. A coincidence alone cannot identify the cause. |
+| Why did my phone stop showing live video? | [Live playback diagnostics](LIVE-STREAMING.md#diagnostics) | Check saved video separately. |
+
+Start with the smallest check that answers your question. Keep reports private and record the site time zone when comparing incidents.
 
 ## Recorder lifecycle
 
@@ -14,13 +25,13 @@ For a single missing clip, [follow the event from trigger to playback](TROUBLESH
 
 ## Independent monitoring
 
-Diagnostics → Diagnostic settings controls ping, Recording Integrity, recorder incidents and application logs. Ping defaults to enabled. Integrity and recorder diagnostics default to disabled. Basic health checks remain active. Integrity retains its existing database preference. Other saved overrides in application-settings.json take precedence over startup environment values. Save applies both categories together. Reset restores all Diagnostic settings to ENV defaults and turns Integrity off (its database default). Reducing log capacity immediately removes the oldest entries. Advanced reset leaves these choices alone.
+**Diagnostics → Diagnostic settings** controls ping, Recording Integrity, recorder incidents and application logs. Ping defaults to enabled. Integrity and recorder diagnostics default to disabled. Basic health checks remain active. Integrity retains its existing database preference. Other saved overrides in `application-settings.json` take precedence over startup environment values. Save applies both categories together. Reset restores all Diagnostic settings to ENV defaults and turns Integrity off (its database default). Reducing log capacity immediately removes the oldest entries. Advanced reset leaves these choices alone.
 
-RECORDER_DIAGNOSTICS=0 hides reports, rejects new captures, drops queued and rolling evidence, and cancels Extended. Existing checkpoints remain subject to expiry. Unfinished reports stay partial. Re-enable to start a fresh Standard history. Disabling does not undo options already passed to FFmpeg. Recording, recovery, watchdog and separately enabled Integrity checks continue. A suspended incident worker wakes for hourly retention. Operational warnings remain available in application logs.
+Turning off **Recorder diagnostics** (`RECORDER_DIAGNOSTICS=0` if there is no saved override) hides reports, rejects new captures, drops queued and rolling evidence, and cancels Extended. Existing checkpoints remain subject to expiry. Unfinished reports stay partial. Re-enable to start a fresh Standard history. Disabling does not undo options already passed to FFmpeg. Recording, recovery, watchdog and separately enabled Integrity checks continue. A suspended incident worker wakes for hourly retention. Operational warnings remain available in application logs.
 
 ## Observe for 48 hours
 
-1. Check **Diagnostics → Diagnostic settings → Camera ping monitoring**. A saved change takes precedence over PING_HISTORY. Remove an inherited PING_HISTORY=0 at the next deployment or enable it here. The reset button below both categories also resets the other Diagnostic settings. Resetting Advanced does not affect monitoring. Turning off Recording Integrity leaves an unmonitored interval and preserves history. A reply only shows network reachability.
+1. Check **Diagnostics → Diagnostic settings → Camera ping monitoring**. A saved change takes precedence over `PING_HISTORY`. Remove an inherited `PING_HISTORY=0` at the next deployment or enable it here. The reset button below both categories also resets the other Diagnostic settings. Resetting Advanced does not affect monitoring. Turning off Recording Integrity leaves an unmonitored interval and preserves history. A reply only shows network reachability.
 2. Enable **Recorder diagnostics** and, for coverage checks, **Recording integrity monitoring** in [Diagnostic settings](screenshots/diagnostic-tools.png). Save the settings. Under [Recorder diagnostics](screenshots/diagnostic-recorder.png), select the affected camera and a healthy comparison camera. Leave all boxes clear to include every camera. Choose 48 h and start. This does not interrupt recording, live view, or ONVIF. The extra measurements expire automatically or when the application restarts. Warning verbosity changes at the next natural FFmpeg launch. Stop the mode at any time.
 3. Keep Recording Integrity enabled for segment timing and assembly checks. For a visible glitch, use **Capture diagnostic report** immediately. The panel follows collection automatically. It may include up to 120 seconds of history plus 60 seconds after the latest trigger or recovery. Completion requires a saved checkpoint. The Integrity link opens the same report panel. The panel shows the most recent 30 reports, including partial reports marked Partial.
 4. Export the JSON locally before deleting reports. No images, audio, IPs, credentials, stream URLs or raw stderr are collected. The report still contains activity times and numeric camera identifiers. Treat it as private.
@@ -64,7 +75,7 @@ Original RTP arrival, sequence and pre-replacement PTS/DTS remain unavailable in
 
 ## Clock selection and validation
 
-By default the recorder uses reception time for compatibility with cameras with unreliable timestamps. For a camera with verified stable RTP timing, set RECORDER_SOURCE_CLOCK=camera-2 (comma-separated internal camera identifiers) at a planned deployment. Remove the entry to restore reception time. Input video remains stream-copied. A source clock can limit the freeze and catch-up effect when TCP delivers a burst. Missing input cannot be reconstructed. Segment filenames still describe wall-clock boundaries, so compare media timing as well as Integrity estimates.
+By default the recorder uses reception time for compatibility with cameras with unreliable timestamps. For a camera with verified stable RTP timing, set `RECORDER_SOURCE_CLOCK=camera-2` (comma-separated internal camera identifiers) at a planned deployment. Remove the entry to restore reception time. Input video remains stream-copied. A source clock can limit the freeze and catch-up effect when TCP delivers a burst. Missing input cannot be reconstructed. Segment filenames still describe wall-clock boundaries, so compare media timing as well as Integrity estimates.
 
 If FFmpeg reports timestamp errors or invalid startup data (a missing initial timestamp alone does not count once video is established), the worker falls back to reception time at its next natural retry. This is not a general detector of silent clock drift. Check synchronization, motion pre-roll and rotation before enabling it broadly.
 
@@ -84,22 +95,22 @@ On a spare Pi compare normal runs with and without extended mode at equal load. 
 
 ## Live application logs
 
-Open [Diagnostics → Live application logs](screenshots/diagnostic-logs.png). LOG_MODE selects Minimum (0, default, warnings and higher plus restart markers), Normal (1, also informational messages) or Debug (2, also supported technical events). Only fixed application labels and validated identifiers enter history. Docker output, URLs, exception text and subprocess arguments are excluded. Debug does not activate Extended.
+Open [Diagnostics → Live application logs](screenshots/diagnostic-logs.png). `LOG_MODE` selects Minimum (0, default, warnings and higher plus restart markers), Normal (1, also informational messages) or Debug (2, also supported technical events). Only fixed application labels and validated identifiers enter history. Docker output, URLs, exception text and subprocess arguments are excluded. Debug does not activate Extended.
 
-LOG_CAPACITY accepts 1000, 2500, 5000 (default), 10000, 25000 or 50000. Shrinking removes oldest entries. While visible and running, the console requests updates every three seconds. Search filters the entire ring. Copy and Clear view affect the latest 1,000 displayed matches. TXT downloads include all retained or all matching entries at request time. Delete history removes all messages and the pending transfer, independently of recorder reports.
+`LOG_CAPACITY` accepts 1000, 2500, 5000 (default), 10000, 25000 or 50000. Shrinking removes oldest entries. While visible and running, the console requests updates every three seconds. Search filters the entire ring. Copy and Clear view affect the latest 1,000 displayed matches. TXT downloads include all retained or all matching entries at request time. Delete history removes all messages and the pending transfer, independently of recorder reports.
 
-LOG_KEEP defaults to 1. After safe recorder shutdown the application attempts one atomic application-v1.json replacement in the persistent data directory within the remaining shutdown budget. Startup validates the file, removes it on import and applies current capacity. Set LOG_KEEP=0 or disable preservation to remove stale data and skip transfer. Keep the volume private. An interrupted write can leave a private temporary file. Power loss, SIGKILL, crashes, permission errors, full storage or timeout can lose history. There is no periodic application log file or additional log database.
+`LOG_KEEP` defaults to 1. After safe recorder shutdown the application attempts one atomic `application-v1.json` replacement in the persistent data directory within the remaining shutdown budget. Startup validates the file, removes it on import and applies current capacity. Set `LOG_KEEP=0` or disable preservation to remove stale data and skip transfer. Keep the volume private. An interrupted write can leave a private temporary file. Power loss, SIGKILL, crashes, permission errors, full storage or timeout can lose history. There is no periodic application log file or additional log database.
 
 ## Configuration during recording
 
-Reserve changes apply at the next free-space check with a minimum of 1 GiB for recording. Exports keep their additional margin. Increasing the reserve beyond available space may pause recording. Pre-roll, post-roll, the person filter and timeout switch when the controller is idle between events. A longer pre-roll takes time to accumulate. ONVIF synchronization requests follow the new setting without replacing the subscription. Rotation applies at the next file. Only segment duration requires replacing the recorder for a global recording setting because FFmpeg fixes it at launch. Camera connection and storage changes can also stop the affected workers. WebRTC startup changes require a manual application restart.
+Reserve changes apply at the next free-space check with a minimum of 1 GiB for recording. Exports keep their additional margin. Increasing the reserve beyond available space may pause recording. Pre-roll, post-roll, the person filter and timeout switch when the controller is idle between events. A longer pre-roll takes time to accumulate. ONVIF synchronization requests follow the new setting without replacing the subscription. Rotation applies at the next file. Changing segment duration restarts the recorders because FFmpeg fixes it at launch. Changing the effective [recording format](RECORDING.md#recording-audio) also restarts affected recorders. Camera connection changes can interrupt coverage. Check the [restart and recovery guide](RECORDING.md#controlled-stops-and-recorder-changes) before planning a change. WebRTC startup changes require a manual application restart.
 
 ## Recording Integrity alerts
 
 An open clip can outlast the first integrity check, especially during continuous recording. Overlapping clips in the recorder journal or staging directory keep the check pending until publication. Only validated archive media establishes coverage. If checks stop refreshing or publication stalls for an hour, the result becomes unverified. Home Assistant uses the same loss verdicts as the recording overview.
 
-The default overview highlights missing recordings, continuous coverage gaps of at least one second, and genuine verification failures. Separate smaller gaps never add up to a loss alert. A late frame, restart or uncertain join alone does not establish loss. Stream warnings stay in diagnostics. The archive can only establish coverage from recorded evidence, not prove which frames a camera originally generated.
+The default overview highlights missing recordings, continuous coverage gaps of at least one second, and genuine verification failures. Separate smaller gaps never add up to a loss alert. A late frame, restart or uncertain join alone does not establish loss. Stream warnings stay in diagnostics. The archive establishes coverage from recorded evidence. It cannot prove which frames a camera originally generated.
 
 Use **Acknowledge** for a single incident or **Acknowledge all in filter** for all pages in the selected time and camera scope. This shared admin action keeps recordings, verifier results and history. **All notifications** shows acknowledged events and their timestamps. A different loss interval, new event or changed verdict can raise an alert again. The server checks the reviewed set before accepting a bulk acknowledgement. Pending checks and live monitor faults cannot be dismissed as recording alerts. Acknowledgements expire with the 30-day history cleanup.
 
-A change in frame spacing alone cannot identify a day/night switch. In the Dec 20 review (#190), the 1.140568 s gap had no authoritative mode event in the surrounding two minutes on either side. Keep the loss visible pending independent transition evidence. FFmpeg progress describes output and cannot recover original RTP sequence numbers.
+A change in frame spacing alone cannot identify a day/night switch. For example, a gap just over one second at dusk still warrants investigation. Compare it with an independently recorded transition on the camera. FFmpeg progress describes output and cannot recover original RTP sequence numbers.

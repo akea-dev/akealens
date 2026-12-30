@@ -1,71 +1,79 @@
-# Akealens
+# <img src="source/akealens/static/apple-touch-icon.png" alt="Akealens logo" width="38" height="38" align="middle" hspace="6">Akealens
 
-**A self-hosted video recorder for TP-Link Tapo cameras.** Record on a Raspberry Pi or another Linux machine, open a live view on your phone and go back to the moment something happened. You choose which cameras record, where the footage lives and who can see it.
+**A self-hosted network video recorder (NVR) for TP-Link Tapo cameras.**
 
-[![Image and regression tests on main](https://github.com/akea-dev/akealens/actions/workflows/image-smoke.yml/badge.svg?branch=main)](https://github.com/akea-dev/akealens/actions/workflows/image-smoke.yml?query=branch%3Amain)
-[![RTSP variable frame rate lab on main](https://github.com/akea-dev/akealens/actions/workflows/vfr-lab.yml/badge.svg?branch=main)](https://github.com/akea-dev/akealens/actions/workflows/vfr-lab.yml?query=branch%3Amain)
+Your camera detects motion. Akealens records what happened before, during and after it. Watch live video or find a clip in your browser. Run it on a Raspberry Pi or home server with your own storage. Local recording works without a subscription or a dedicated GPU.
 
-[**Install 1.0.0 and make your first recording**](docs/QUICKSTART.md) · [Check your camera](COMPATIBILITY.md) · [Browse the guides](docs/README.md) · [Upgrade safely](UPDATE.md)
+**1.1.0 development preview** · [What changed](docs/CHOOSING.md#which-version-am-i-using) · [Install 1.0.0 Stable](docs/QUICKSTART.md) · [Check your camera](COMPATIBILITY.md) · [All guides](docs/README.md)
 
-<a name="interface"></a>[![Live camera view with directional controls in the dark theme](docs/screenshots/guide/live-dark.webp)](docs/TOUR.md)
+<a name="interface"></a>
+[![Akealens showing the garden, a pan and tilt controller and three saved views](docs/screenshots/guide/live-dark.webp)](docs/TOUR.md)
 
-*Development preview of 1.1.0 with synthetic footage. [See the desktop and mobile tour](docs/TOUR.md).*
+*1.1.0 with simulated footage. [Explore the desktop and mobile views](docs/TOUR.md). The published Docker image still runs 1.0.0.*
 
-## What you can do with 1.0.0
+## What you can do in the preview
 
-- <a name="recording-by-camera"></a>**Catch the start of an event.** Keep video from before motion through the quiet period afterwards. Record all motion, save only events the camera classifies as involving a person, or record continuously. Mix policies across cameras.
-- **Watch from a browser.** Switch between HD and SD, pan and tilt a supported camera or use two-way audio over HTTPS and WebRTC. HLS provides a receive-only fallback. The interface supports eight languages and light and dark themes.
-- **Find and save footage.** Pick a day on the timeline, review a multi-part event or export a time range. Video cuts can include extra footage around keyframes. Check the included times before sharing.
-- **Keep control of storage.** Normal recording copies H.264 video without re-encoding. Choose compatible MP4 with AAC or preserve supported camera audio in MOV. Keep files locally or use an SMB share for storage, backup or archiving.
-- **Share selectively.** Assign camera permissions to roles, view another recorder over a private network with Federation or connect Home Assistant for monitoring, recording triggers and playback.
-- **Check your recordings.** Enable Recording Integrity to compare received events with the video actually saved. A working live stream alone cannot confirm that an event reached the archive.
+- **Look at the gate, then return to the garden.** On a supported camera, save named views, tap a thumbnail to move and set a Home position. [Choose when to return](docs/PTZ.md#saved-positions-and-home) or [plan a patrol](docs/PTZ.md#patrols-events-and-visibility).
+- **Find a visitor in an afternoon of video.** Open [Activity](docs/ARCHIVE.md#recordings-and-detections-in-activity) and jump from a detection to the recording. The list adapts to each clip's recording mode.
+- **Change a camera setting from the same browser.** Read supported [Tapo settings](docs/TAPO-DEVICE.md), adjust a detector or the speaker and check what the camera accepted. Available controls depend on model and firmware.
+- **Help manage another location.** With a confirmed [Managed Site](docs/FEDERATION.md#managing-cameras-on-another-site), an administrator can change cameras at a second recorder. The recording site keeps the original archive. Limited sharing is available too.
 
-## Will it work with my setup?
+[Try this branch in isolation](docs/INSTALLATION.md#try-110-in-isolation) · [Review the changes](CHANGELOG.md) · [See the 1.0.0 interface](https://github.com/akea-dev/akealens/blob/v1.0.0/README.md#interface)
 
-| You need | What to check |
+<a name="what-you-can-do-with-100"></a>
+
+## Recording features in both versions
+
+By default, Akealens aims to save **10 seconds before motion** and **25 seconds after it stops**. See how a visitor arrived, then [save the relevant interval](docs/ARCHIVE.md#recording-duration-and-export).
+
+- <a name="recording-by-camera"></a>**Choose what to keep.** Record the driveway continuously and the garden only on motion. [People only](docs/RECORDING.md) works when the camera reports both motion and people.
+- **Watch and respond.** Switch between HD and SD on your phone or computer. Pan and tilt supported cameras. [Talkback](docs/LIVE-STREAMING.md#speak-through-the-camera) also needs HTTPS, WebRTC and a Tapo login.
+- **Decide who sees what.** Give someone a live view of the entrance without access to the archive. [Check roles](docs/EVERYDAY.md#share-one-live-view) before sharing.
+- **Choose where recordings live.** Set how long to keep clips locally or on a [NAS over SMB](docs/SMB.md).
+- **See two locations in one browser.** [Link another recorder](docs/FEDERATION.md) over a private network. Each site keeps recording if the link drops.
+- **Connect Home Assistant.** [Monitor a camera or trigger a recording](docs/HOME-ASSISTANT.md) from an automation, for example when a door opens.
+- **Check what was saved.** Enable [Recording Integrity](docs/TROUBLESHOOTING.md#recording-integrity) to compare events the recorder received with the footage in the archive. It cannot detect an event the camera never reported.
+
+<a name="tested-hardware"></a>
+
+<a name="will-it-work-with-my-setup"></a>
+
+## Will it run on my hardware?
+
+Akealens uses the camera's own detections and normally saves its H.264 video without re-encoding. Motion mode still reads the stream continuously to keep the seconds before an event. [How this differs from server-side detection](docs/CHOOSING.md#where-does-detection-happen).
+
+| What you need | What to check |
 | --- | --- |
-| <a name="tested-hardware"></a>A compatible camera | Start with a local camera account, H.264 over RTSP and ONVIF notifications for event recording. The Tapo app may be needed for setup. [Physical tests](COMPATIBILITY.md#project-tests) include the C200 v5 and C210 v3. Features vary by firmware. |
-| An always-on host | Docker Engine and Compose v2 on 64-bit Linux, ARM64 or AMD64. The project uses Raspberry Pi 4 for field tests. [Estimate capacity on your own host](docs/CAPACITY.md). |
-| Persistent storage | Allow space for recordings, temporary work and backups. At 3 Mbit/s, one continuous stream produces about **32.4 GB per day** before audio and overhead. Actual rates vary. |
+| A compatible Tapo camera | Local Camera Account, H.264 over RTSP and ONVIF notifications for motion recording. The Tapo app may be needed for setup. [Tested models](COMPATIBILITY.md) include C200 v5 and C210 v3. |
+| An always-on computer | Docker Engine and Compose v2 on 64-bit Linux (ARM64 or AMD64). Tested on Raspberry Pi 4. |
+| Space for video | One continuous 3 Mbit/s stream uses about **32.4 GB per day** before audio and overhead. [Estimate disk space](docs/CHOOSING.md#how-much-disk-space-should-i-allow). |
 
-## Quick start
+The [Camera capacity test](docs/CAPACITY.md) estimates how many cameras you can add. In one [Pi 4 development trial](docs/CHOOSING.md#what-has-been-measured), two real feeds plus ten simulated streams passed. With two real feeds and eleven simulated streams, the test exceeded CPU and archive delay limits. That short test cannot predict how many physical cameras your network and recorder can sustain.
 
-For a **new installation** on a trusted LAN, the following file pins the published [1.0.0 image](https://github.com/akea-dev/akealens/releases/tag/v1.0.0). HTTP carries credentials and video in clear text. Keep these ports private. For HTTPS use [Traefik](docs/TRAEFIK.md) or [your own proxy](docs/IMAGES.md#new-installation-without-git).
+<a name="quick-start"></a><a name="which-version-am-i-reading"></a>
 
-```sh
-umask 077
-mkdir akealens && cd akealens &&
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0/compose.lan.yaml -o compose.yaml
-```
+## Make your first recording with 1.0.0 Stable
 
-1. In `compose.yaml`, set `x-lan-ip` to the Docker host's private IPv4 address and replace `CHANGE_ME` in `ADMIN_PASSWORD` with a long, unique password. Check that `/srv/akealens` is available for data.
-2. In that directory run `docker compose config --quiet && docker compose up -d`. When `docker compose ps` shows **healthy**, sign in as `admin` at `http://<host-ip>:8080`.
-3. Remove both `ADMIN_` lines and run `docker compose up -d` again. Your account stays in the database.
-4. Enable motion detection in the Tapo app. Under **Cameras → Add camera**, enter the camera address and its local Camera Account. Save, review **Security → Roles**, then choose **Overview → Test connection and enable recording**.
-5. Walk through the scene, leave it quiet for about a minute and play the event in **Live & Archive**. [Trouble seeing it?](docs/QUICKSTART.md#if-something-goes-wrong)
+For a new installation on a **trusted home network**, follow the [step-by-step setup](docs/QUICKSTART.md). The LAN template uses unencrypted HTTP. Keep the ports private. For HTTPS, see [Traefik](docs/TRAEFIK.md) or [other setups](docs/IMAGES.md).
 
-<a name="recording-and-monitoring-defaults"></a>New installations keep 10 seconds before motion and 25 seconds after it. Review the 30-day retention setting and 2 GiB reserve. Space pressure can remove video sooner. [Back up the full stopped installation](UPDATE.md#updating-a-published-image), including `installation.key`. A configuration backup excludes video.
+1. Save the [release template](https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0/compose.lan.yaml) as `compose.yaml` in a new private directory. Set `x-lan-ip` to the computer's private IPv4 address and replace the value of `ADMIN_PASSWORD` with a unique password. Check space under `/srv/akealens`.
+2. Run `docker compose config --quiet && docker compose up -d` there. When `docker compose ps` shows **healthy**, visit `http://<host-ip>:8080` and sign in as `admin`. Remove both `ADMIN_` entries and run `docker compose up -d` again.
+3. Enable motion detection in the Tapo app. In **Cameras → Add camera**, enter a name, the camera's address and its local Camera Account. Save, review **Security → Roles**, then choose **Overview → Test connection and enable recording**.
+4. Let the buffer fill, walk past the camera, leave the scene quiet for a minute and play the clip in **Live & Archive**. [No recording?](docs/QUICKSTART.md#if-something-goes-wrong)
 
-## Which version am I reading?
+<a name="documentation"></a><a name="explore-further"></a>
 
-**[1.0.0 Stable](https://github.com/akea-dev/akealens/tree/v1.0.0)** is the published release, build `26Q4.1`. Use its [versioned guides](https://github.com/akea-dev/akealens/tree/v1.0.0/docs) for the exact screen labels and options in that image.
+## Guides and support
 
-**1.1.0 is in development.** This branch documents the upcoming [PTZ controls, presets and patrols](docs/PTZ.md), [Tapo device settings](docs/TAPO-DEVICE.md), [Managed Sites](docs/FEDERATION.md) and [updated roles](docs/INSTALLATION.md#camera-permissions-and-default-credentials). The quick start installs Stable. See the [changelog](CHANGELOG.md) for the differences.
+[Everyday tasks](docs/EVERYDAY.md) · [Playback and export](docs/ARCHIVE.md) · [Backup](docs/BACKUPS.md) · [Update and rollback](UPDATE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
-<a name="documentation"></a>
+<a name="camera-ping-history"></a><a name="recording-and-monitoring-defaults"></a>
+[Recording defaults](docs/RECORDING.md) · [Camera diagnostics](docs/TROUBLESHOOTING.md#camera-ping-history) · [Remote access](TURN-SETUP.md) · [Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Release notes](CHANGELOG.md)
 
-## Explore further
+<a name="feedback-and-security"></a>
+[Tried another camera? Share your result](https://github.com/akea-dev/akealens/issues/new?template=camera_compatibility.yml) · [Issues and feature requests](https://github.com/akea-dev/akealens/issues) · [Contribute](CONTRIBUTING.md)
 
-| Goal | Guides |
-| --- | --- |
-| Run a recorder | [Recording policies and audio](docs/RECORDING.md) · [Playback and export](docs/ARCHIVE.md) · [SMB](docs/SMB.md) · [Backup and restore](docs/BACKUPS.md) |
-| Connect other systems | [Home Assistant](docs/HOME-ASSISTANT.md) · [Federation](docs/FEDERATION.md) · [Remote access and TURN](TURN-SETUP.md) |
-| <a name="camera-ping-history"></a>Investigate an issue | [Troubleshooting](docs/TROUBLESHOOTING.md) · [Live streaming](docs/LIVE-STREAMING.md) · [Recorder diagnostics](docs/RECORDER-DIAGNOSTICS.md) |
-| Understand or change the code | [Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Validation](docs/VALIDATION.md) · [Contributing](CONTRIBUTING.md) |
-
-<a name="feedback-and-security"></a>[Search issues](https://github.com/akea-dev/akealens/issues) · [Report a bug](https://github.com/akea-dev/akealens/issues/new?template=bug_report.yml) · [Suggest a feature](https://github.com/akea-dev/akealens/issues/new?template=feature_request.yml) · [Share a camera result](https://github.com/akea-dev/akealens/issues/new?template=camera_compatibility.yml)
-
-Use synthetic examples in public reports. Keep credentials, addresses, recordings and raw logs private. [Report security issues privately](SECURITY.md).
+Keep recordings, credentials, network details and raw logs private. [Report security issues privately](SECURITY.md).
 
 ## Credits and licensing
 

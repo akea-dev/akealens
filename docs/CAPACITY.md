@@ -1,8 +1,8 @@
 # Estimate camera capacity
 
-[All guides](README.md) · [Recording policies](RECORDING.md) · [Pi 4 benchmark procedure](PI4-CAPACITY.md) · [Validation](RECORDING-LABS.md#adaptive-camera-capacity)
+[1.1.0 development guides](README.md) · [Recording policies](RECORDING.md) · [Pi 4 benchmark procedure](PI4-CAPACITY.md) · [Validation](RECORDING-LABS.md#adaptive-camera-capacity)
 
-The built-in benchmark adds synthetic cameras to the current recording workload. It estimates headroom on **this machine**. Network quality, storage speed, scene complexity and concurrent viewing can change the result. No single camera count applies to every Pi 4.
+The built-in benchmark simulates additional cameras while your existing cameras keep recording. It estimates headroom on **this machine**. Network quality, storage speed, scene complexity and concurrent viewing can change the result. No single camera count applies to every Pi 4.
 
 ## Estimate how many cameras you can add
 
@@ -13,15 +13,29 @@ The built-in benchmark adds synthetic cameras to the current recording workload.
 
 ## Reading the result
 
-The recommendation takes 90% of the highest fully passed total and rounds down. Subtract enabled cameras to get the estimated additional count, with zero as the minimum. For example, if two cameras are enabled and the last fully passing stage totals six, the recommended total is five, leaving room for an estimated three more under those conditions.
+Suppose two cameras are already recording and four simulated cameras join them in the last passing stage. The following numbers illustrate how the estimate works.
+
+| Result | Why |
+| --- | --- |
+| 6 tested in total | Two real cameras plus four simulated streams |
+| 5 recommended in total | Akealens multiplies six by 90% and rounds down |
+| 3 additional cameras | Five recommended minus two already enabled |
+
+If there is no recommendation, check the stop reason. A cancelled test, an unsafe condition or incomplete measurements can leave only preliminary evidence. For a valid result, subtract the enabled cameras from the recommended total, with zero as the minimum.
+
+After adding a real camera, check [a saved recording](ARCHIVE.md) while other cameras are busy. Verify playback and archive delay again with simultaneous motion and your usual number of viewers.
 
 A stage includes real and simulated cameras. A higher failing stage does not imply trouble with the current cameras. A test that reaches its ceiling establishes a lower bound for that workload. A partial run leaves uncertainty. A storage safety stop gives no recommendation. A margin in camera count does not guarantee spare CPU, RAM or disk.
 
 The last result for each resolution is saved separately. A change in workload, a method change or an age over 30 days can make the estimate stale. Verify camera Wi-Fi, WAN, browser decoding, network storage and long-term reliability separately. See [measured examples](measurements/1.1.0-milestone-evidence.md#raspberry-pi-4-arm64-measurements) for the difference between physical feeds and added loopback streams.
 
+## Diagnostics and system capacity
+
+Check **Diagnostics → System Health** before running the test. Compare the [recording buffer](RECORDING.md#recording-buffer-and-recovery), recent recording activity and storage status before and after. If the recorder already shows gaps or a growing queue, [investigate that first](TROUBLESHOOTING.md#follow-a-missing-event).
+
 ## What the benchmark does
 
-These details describe 1.1.0 development builds. For the released workload use the [1.0.0 guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#diagnostics-and-system-capacity).
+The 1.1.0 development build uses the recorder’s automatic memory policy. There is no separate RAM sizing checkbox. A stage can pass after switching to temporary disk storage, so check the amount written and the archive delay. For the released workload use the [1.0.0 guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#diagnostics-and-system-capacity).
 
 Choose 1080p or 1440p (2K) in **Diagnostics → Camera capacity**. **Quick Test** gives a preliminary estimate using fewer stages. **Full Benchmark** tests more stages, adds a brief burst of overlapping motion and live viewing, and can check skipped camera counts after a capacity limit if production and system load recover. Either test can be cancelled. Short recording windows usually allow the Quick Test to finish in a few minutes. Longer pre-roll, post-roll or segment settings extend the test, up to 15 minutes for Quick and 35 minutes for Full.
 

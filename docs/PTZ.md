@@ -1,6 +1,14 @@
 # Camera controls in 1.1.0
 
-Open **Live View**, select a camera and press the four-arrow button. The controls replace the timeline. Close the panel or press Escape to return. The player keeps its current media, camera, sound and quality. Opening the panel requests the stored state and any permitted previews. It sends no command to the camera.
+[All guides](README.md) · [Desktop and mobile examples](TOUR.md) · [Supported models](../COMPATIBILITY.md#development-checks) · [Tapo device settings](TAPO-DEVICE.md)
+
+**Want to check the gate and then watch the garden again?** On a supported pan/tilt camera, make the garden your fixed Home and save the gate as a preset. Anyone with **PTZ Control** can then recall that view. Saving the positions requires **PTZ Management**. The published 1.0.0 player offers [directional controls](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/LIVE-STREAMING.md) only.
+
+1. Open **Live & Archive**, select the camera and press the four-arrow button. Aim at the garden and select **Set home**. Check the camera's view before confirming.
+2. Open **PTZ settings** and check **Return after inactivity in seconds**. Choose a delay of at least five seconds for automatic return and save. The default for a new camera with supported absolute positioning is 60 seconds.
+3. Point the camera at the gate. Choose **Set preset** and save it as *Gate*. Use the house button to return, then recall *Gate* and allow the timer to run. Check the picture against a fixed landmark. [Native tracking](#tapo-motion-tracking) can delay the return.
+
+The controls replace the timeline. Close the panel or press Escape to return. The player keeps its current media, camera, sound and quality. Opening the panel requests the stored state and any permitted previews. It sends no command to the camera.
 
 ## Moving and inspecting the view
 
@@ -10,7 +18,7 @@ Open **Live View**, select a camera and press the four-arrow button. The control
 - Hold a direction for 300 ms to start one continuous movement. Release to finish. **Stop** in the panel header cancels a hold. Losing focus, pointer capture, visibility or movement access also cancels it, as does changing fullscreen mode, exiting PTZ or switching cameras. Cancellation does not teach a new last position.
 - During a hold, the browser renews the same command about every 250 ms. Each renewal waits for the previous response. The server ends the hold after 850 ms without a renewal. Late renewals cannot start movement. ONVIF uses a one-second device timeout and a final Stop. A camera that ignores its own timeout cannot be stopped over a broken connection.
 - A tap uses relative translation when the camera advertises the generic relative space. Otherwise it uses a short timed velocity command. Holds use velocity. Both movement types apply the mounting preference once, at the site that owns the camera. Federation sends the direction of the arrow.
-- For Tapo C200 and C210, verify that the **Invert controls** setting matches the mounting and the camera's own 180° image rotation before holding a direction. A current device check takes precedence for velocity correction. Refresh device information after changing native rotation if it differs from the mounting.
+- For Tapo C200 and C210, verify that the **Invert PTZ controls (180°)** setting matches the mounting and the camera's own 180° image rotation before holding a direction. A current device check takes precedence for velocity correction. Refresh device information after changing native rotation if it differs from the mounting.
 - Without current rotation data, the first velocity command identifies the camera through ONVIF. No Tapo login is needed. For the two tested models, Akealens assumes rotation follows mounting. Other models keep their generic velocity mapping. The owner caches the model match for 15 minutes, separately for each ONVIF endpoint and credentials. If identification fails, velocity is blocked for 30 seconds before another attempt. Check ONVIF access at the camera site. Generic relative taps remain available.
 - For diagnostics, open **Camera features → PTZ settings → Check position**. The values use the normalised ONVIF pan and tilt range. Akealens requires two stable samples and verifies the destination after absolute moves. Missing coordinates or an unstable result leave the saved target unchanged. Check connectivity and tracking before retrying.
 - Digital zoom works in live video and recordings. Drag the magnified picture to reposition it. Press the multiplier to reset. On cameras without movement permissions, use the magnifier. Native video-only fullscreen on some mobile browsers cannot display HTML controls. Exit native fullscreen to use the panel.
@@ -46,6 +54,8 @@ Manual movement cancels a running patrol, restarts the return timer and takes pr
 
 ## Tapo motion tracking
 
+**Akealens Home and the camera’s own return point can differ.** On the [tested C210 v3.0](https://github.com/akea-dev/akealens/issues/84#issuecomment-8229213531), native tracking returned to the most recently selected view after a manual pan through ONVIF or the Tapo app. That test had Akealens automatic movement turned off. The same comparison is still open on the C200 v5.0. Moving the camera in another app does not start the Akealens inactivity timer.
+
 In **Camera features → PTZ settings**, the tracking section shows the last device result and its check time. **Refresh** requests live values after changes in the Tapo app. An unknown, outdated or unsupported result is distinct from a confirmed **Off**. Opening the editor only reads the stored observation.
 
 If tracking is confirmed on, the editor explains possible delays to the selected patrol and Home return, or missed triggers while the camera follows a subject. **Keep enabled** leaves the camera unchanged. An administrator can choose **Disable motion tracking** and confirm the device write. Akealens checks the returned value. A failed readback leaves the result unconfirmed. This setting affects the physical camera and other clients. Recording triggers and detector sensitivities stay independent.
@@ -80,7 +90,7 @@ In the rights matrix, use the PTZ column checkboxes to apply each permission acr
 
 ## Editing a local or shared camera
 
-With Live access and full PTZ Management, open **Live View → Camera controls → PTZ settings**. This opens the same editor as **Camera features** without requiring a camera administrator. Check the selected camera and site in the heading. Use **Set preset** to save the current position or replace a selected view. The three-dot menu renames or deletes an entry. These operations and **Set home** take effect immediately after confirmation. Save the form to apply the Home mode, return timing, route, schedule and event changes. If another operator saves first, reopen the editor before trying again.
+With Live access and full PTZ Management, open **Live & Archive → Camera controls → PTZ settings**. This opens the same editor as **Camera features** without requiring a camera administrator. Check the selected camera and site in the heading. Use **Set preset** to save the current position or replace a selected view. The three-dot menu renames or deletes an entry. These operations and **Set home** take effect immediately after confirmation. Save the form to apply the Home mode, return timing, route, schedule and event changes. If another operator saves first, reopen the editor before trying again.
 
 Starting a route at a set time uses the time zone displayed beside the schedule. It belongs to the camera site. Only cameras at that site with Live access on both sides can provide an event. The camera site rejects circular dependencies. If a source is hidden, unrelated edits preserve its rule and its target position is protected. The camera site runs scheduled patrols, event rules and returns independently during a Federation outage.
 
@@ -89,6 +99,8 @@ An Akealens patrol visits selected presets. A camera's own sweep, image rotation
 [Federation](FEDERATION.md) checks the controller and camera site. Upgrade both for the full editor. A 1.0 edge can still accept a normal tap and rejects fine taps and holds before movement. On updated peers the controller renews an explicitly started remote patrol every five seconds while the viewer session and role allow it. Without a renewal the camera site ends that patrol after eight seconds. An expired session or withdrawn camera-site grant can stop it sooner. Older peers may rely on the original session expiry. Stop a manual patrol before logging out when using mixed versions. [Home Assistant](HOME-ASSISTANT.md) uses separate scopes, including a recall-only selector.
 
 ## Hardware limits and verification
+
+In [physical Home checks on 1.1.0 development build 73ee64a](https://github.com/akea-dev/akealens/issues/200#issuecomment-8229064095), both cameras confirmed their saved coordinates about 62 seconds after the last step with a 60-second delay. At 192 × 108, the C200 landmark had moved six pixels horizontally while the C210 landmark matched. A separate reconnect test used a simulated offline-to-online notification and real movement. Leave room around the edges when framing an important area.
 
 See [#84](https://github.com/akea-dev/akealens/issues/84) for firmware-specific trials. The C200 and C210 in the lab reported UNKNOWN move status at rest. Repeated coordinates and target comparison were more useful than this flag alone. A fractional timeout was rejected. A one-second timeout and explicit stop were tested separately from connection loss.
 

@@ -43,6 +43,10 @@ With an appropriate PTZ grant, send `{"action":"state"}` to the position endpoin
 
 The web role matrix and Home Assistant grants are independent. In particular, granting recording Control does not grant PTZ. The component exposes a subset of the protocol as entities. See the [server routes](../source/akealens/home_assistant.py), [recording policy adapter](../source/akealens/ha_monitor.py), [PTZ actions](../source/akealens/ptz_control.py) and [integration tests](../tests/test_home_assistant.py).
 
+## Verify an automation
+
+For a door sensor, first confirm that the camera appears in `GET /state`. Use a camera with an active recorder. With Control granted, the [Home Assistant trigger action](HOME-ASSISTANT.md) can send `{"label":"Front door opened"}` to the trigger route. A successful response confirms acceptance only. Allow for post-roll, file completion and indexing. With Media granted, check the recording list for the correct local day and play the resulting clip. If it is missing, [trace that event](TROUBLESHOOTING.md#follow-a-missing-event) before changing permissions or repeating the trigger.
+
 ## Federation requests
 
 Use the [pairing workflow](FEDERATION.md#pair-two-installations). This is a recorder-to-recorder protocol. A browser session or Home Assistant token cannot stand in for a pairing.
