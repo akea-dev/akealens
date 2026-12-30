@@ -1,11 +1,13 @@
 """Management is site-bound, also when the two sites use identical numeric IDs."""
 import re
-from unittest.mock import patch
+from contextlib import contextmanager
+from unittest.mock import Mock, patch
 import unittest
 
 import test_federation_modes as modes
 from akealens.cameras import ProbeResult
 from akealens.federation_transport import FederationError
+from akealens.i18n import CATALOGS
 
 
 class ManagementTest(unittest.TestCase):
@@ -16,6 +18,8 @@ class ManagementTest(unittest.TestCase):
         self.case = case
         self.fx = case.fx
         self.a, self.b = case.a, case.b
+        for site in (self.a, self.b):
+            site.state['probe'] = Mock(return_value=ProbeResult(True, True, True, ''))
         self.client = case.fx.client
         self.root = self.fx.prefix + '/manage/cameras/'
 
@@ -137,6 +141,122 @@ class ManagementTest(unittest.TestCase):
         self.assertTrue(saved.json['saved'])
         self.assertEqual(self.b.db.camera_by_id(1)['recording']['motion_pre_seconds'],15)
         self.assertEqual(self.a.db.camera_by_id(1)['stream'],'stream1')
+        self.b.state['probe'].assert_called_once()
+        self.a.state['probe'].assert_not_called()
+
+    def recording_failure(self, *, managed, lose=False, legacy=False):
+        from playwright.sync_api import expect
+
+        self.case.manage()
+        self.a.db.save_preferences(self.fx.admin, language='de')
+        site, other = (self.b, self.a) if managed else (self.a, self.b)
+        original = other.db.camera_by_id(1)
+        probe = site.state['probe']
+        probe.return_value = ProbeResult(True, False, False, 'The connection test failed.')
+        path = self.root + '1' if managed else '/cameras/1'
+        page, origin = self.enterContext(self.camera_browser())
+        page.set_viewport_size(dict(width=360 if lose else 1280, height=800))
+        page.goto(origin + path + '#recording')
+        page.select_option('#stream', 'stream2')
+        calls = []
+        send = self.a.post
+
+        def transport(peer, cid, action, body, **kw):
+            result = send(peer, cid, action, body, **kw)
+            if action == 'manage' and body['op'] in ('recording', 'status'):
+                calls.append(body['op'])
+                if lose and body['op'] == 'recording' and 'review' in dict(body['values']):
+                    raise FederationError()
+                if legacy:
+                    result.pop('probe_ok', None)
+            return result
+
+        submit = page.locator('[data-recording-review] button[type=submit]')
+        with patch.object(self.a, 'post', side_effect=transport), \
+                patch.object(site.db, 'save_recording_options', wraps=site.db.save_recording_options) as write:
+            page.once('dialog', lambda dialog: dialog.dismiss())
+            submit.tap()
+            expect(submit).to_be_enabled()
+            write.assert_not_called()
+            probe.assert_not_called()
+            self.assertEqual(site.db.camera_by_id(1)['stream'], 'stream1')
+            page.once('dialog', lambda dialog: dialog.accept())
+            with page.expect_event('load'):
+                submit.tap()
+            write.assert_called_once()
+        expected = ['recording'] * 3 if managed else []  # cancelled preview, preview, confirmation
+        self.assertEqual(calls, expected + (['status'] if lose else []))
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args.args[0].stream, 'stream2')
+        other.state['probe'].assert_not_called()
+        self.assertEqual(other.db.camera_by_id(1), original)
+        row = site.db.camera_by_id(1)
+        self.assertEqual((row['stream'], row['enabled'], row['resume_after_check']), ('stream2', 0, 1))
+        # The overview text is present in the DOM even when the recording tab hides it.
+        warning = page.get_by_text(CATALOGS['de']['camera_recheck'], exact=True)
+        expect(warning).to_be_visible()
+        expect(warning).to_be_in_viewport()
+        expect(page.get_by_text(CATALOGS['de']['camera_settings_saved'], exact=True)).to_have_count(0)
+        self.assertEqual(page.url, origin + path + '#overview')
+
+    def test_local_recording_failure(self):
+        self.recording_failure(managed=False)
+
+    def test_managed_recording_failure(self):
+        self.recording_failure(managed=True)
+
+    def test_managed_recording_failure_lost_reply(self):
+        self.recording_failure(managed=True, lose=True)
+
+    def test_managed_recording_failure_legacy_receipt(self):
+        self.recording_failure(managed=True, lose=True, legacy=True)
+
+    def test_recording_receipt_after_outage(self):
+        self.case.manage()
+        self.b.state['probe'].return_value = ProbeResult(True, False, False, 'The connection test failed.')
+        page = self.page()
+        url = self.button(page, 'recording')
+        revision = re.search(r'name="recording_version" value="([^"]+)"', page)[1]
+        fields = dict(stream='stream2', recording_version=revision)
+        fields['review'] = self.post(url, **fields).json['review']
+        send = self.a.post
+
+        def outage(peer, cid, action, body, **kw):
+            send(peer, cid, action, body, **kw)
+            raise FederationError()
+
+        with patch.object(self.a, 'post', side_effect=outage):
+            response = self.client.post(url, data=dict(csrf_token='test', **fields), headers={'X-Review':'camera'})
+        self.assertEqual(response.status_code, 503)
+        receipt = self.post(url.replace('/recording?', '/status?')).json
+        self.assertEqual(receipt['state'], 'completed')
+        self.assertIs(receipt.get('probe_ok'), False)
+        check = self.post(self.fx.prefix + '/manage/receipt')
+        self.assertEqual(check.location, self.root + '1#overview')
+        self.b.state['probe'].assert_called_once()
+
+    def test_recording_success_unchanged_and_disabled(self):
+        self.case.manage()
+        for stream, disabled, checks in [('stream2', False, 1), ('stream2', False, 0), ('stream1', True, 0)]:
+            with self.subTest(stream=stream, disabled=disabled, checks=checks):
+                if disabled:
+                    self.assertTrue(self.b.db.deactivate(1))
+                self.b.state['probe'].reset_mock()
+                page = self.page()
+                url = self.button(page, 'recording')
+                revision = re.search(r'name="recording_version" value="([^"]+)"', page)[1]
+                fields = dict(stream=stream, recording_version=revision)
+                result = self.post(url, **fields)
+                if checks:
+                    result = self.client.post(url, data=dict(fields, csrf_token='test', review=result.json['review']),
+                                              headers={'X-Review':'camera'})
+                self.assertEqual(result.json['target'], self.root + '1#recording')
+                self.assertNotIn(CATALOGS['de']['camera_recheck'], self.page())
+                self.assertEqual(self.b.state['probe'].call_count, checks)
+                self.assertEqual(self.b.db.camera_by_id(1)['stream'], stream)
+                self.assertEqual(self.b.db.camera_by_id(1)['enabled'], not disabled)
+                self.assertEqual(self.b.db.camera_by_id(1)['resume_after_check'], 0)
+        self.a.state['probe'].assert_not_called()
 
     def test_managed_delete(self):
         peer = self.case.manage()
@@ -193,14 +313,13 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(response.status_code,403)
         self.assertFalse(self.b.db.camera_by_id(1)['enabled'])
 
-    def test_managed_browser(self):
+    @contextmanager
+    def camera_browser(self):
         import threading
         import os
-        from playwright.sync_api import sync_playwright, expect
+        from playwright.sync_api import sync_playwright
         from werkzeug.serving import make_server
         from test_federation_sites import Quiet
-        from test_tapo_controls import device_data
-        self.case.manage()
         app = self.fx.base
         server = make_server('127.0.0.1', 0, app, threaded=True, request_handler=Quiet)
         threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -208,12 +327,20 @@ class ManagementTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         origin = f'http://127.0.0.1:{server.server_port}'
         cookie = app.config['SESSION_COOKIE_NAME']
-        self.b.state['tapo_control'] = lambda payload: device_data()
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'), args=['--no-sandbox'])
             page = browser.new_page(has_touch=True,is_mobile=True)
             page.set_default_timeout(5000)
             page.context.add_cookies([dict(name=cookie,value=self.client.get_cookie(cookie).value,url=origin)])
+            yield page, origin
+            browser.close()
+
+    def test_managed_browser(self):
+        from playwright.sync_api import expect
+        from test_tapo_controls import device_data
+        self.case.manage()
+        self.b.state['tapo_control'] = lambda payload: device_data()
+        with self.camera_browser() as (page, origin):
             errors = []
             page.on('pageerror',lambda error: errors.append(str(error)))
             for width, lang, theme in ((320,'de','dark'),(1280,'en','light')):
@@ -241,7 +368,6 @@ class ManagementTest(unittest.TestCase):
                 expect(page.locator('form[data-camera-create]')).to_have_attribute(
                     'action', re.compile(self.root+'0/create'))
                 self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
-            browser.close()
             self.assertFalse(errors)
 
     def test_check_after_full_outage_without_replaying_create(self):
