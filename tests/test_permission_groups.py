@@ -73,9 +73,9 @@ class LocalRoles(unittest.TestCase):
         key = f"local.{self.cid}"
         url = "/settings/roles"
         original = self.admin.get(url).text
-        self.assertIn('value="keep" selected', original)
+        self.assertIn('value="control" selected', original)
         self.assertNotIn('value="export"', original)
-        self.submit(**{"camera-" + key: list(LOCAL_DEFAULT), "ptz-" + key: "keep"})
+        self.submit(**{"camera-" + key: list(LOCAL_DEFAULT), "ptz-" + key: "control"})
         self.assertFalse(self.db.role_policy("user"))
         offline = "a" * 32 + ".1"
         legacy = ["live", "ptz_manage", "archive"]
@@ -109,6 +109,28 @@ class PairedRoles(unittest.TestCase):
     browser = sites.FederationTest.browser
     node = sites.FederationTest.node
     pair = sites.FederationTest.pair
+
+    def test_new_remote_default_and_old_peer_keep_first_grant(self):
+        controls = PTZ_LEVELS["control"]
+        peer = self.pair(("live", *controls))
+        site = peer["site"]
+        self.assertEqual(set(self.fed.inventory(self.regular)[0]["grants"]), {"live", *controls})
+        self.assertFalse(PTZ_LEVELS["management"].issubset(self.fed.db.rights("user", 1, site)))
+        self.fed.db.save_role("user", "user", {site + ".1": ["live", "ptz"]})
+        self.fed.refresh(peer)
+        self.assertEqual(self.fed.inventory(self.regular)[0]["grants"], ["live", "ptz"])
+        self.assertTrue(controls.issubset(self.fed.db.rights("user", 1)))
+        self.assertFalse(controls.issubset(self.fed.db.rights("user", 1, site)))
+        legacy = dict(peer, site="d" * 32)
+        self.fed.change("out", legacy["site"], legacy)
+        data = self.remote.describe(self.remote.config["in"][self.fed.config["site"]])
+        data["site"] = legacy["site"]
+        data["cameras"][0].pop("control_default")
+        with patch.object(self.fed, "post", return_value=data):
+            self.fed.refresh(legacy)
+            data["cameras"][0]["control_default"] = True
+            self.fed.refresh(legacy)
+        self.assertEqual(set(self.fed.db.rights("user", 1, legacy["site"])).intersection(controls), {"ptz"})
 
     def change_share(self, choices, ptz="off", **kwargs):
         path = "/settings/federation"

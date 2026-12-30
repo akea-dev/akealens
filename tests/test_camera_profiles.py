@@ -149,8 +149,8 @@ class Profiles(unittest.TestCase):
         counts = access_counts(self.db, cid)
         self.assertEqual(counts['total'], 3)
         self.assertEqual({key:n for key, _, n in counts['actions']},
-                         dict(live=3, archive=2, rights_ptz_move=1, talk=2, delete=2, purge=1,
-                              rights_ptz_management=1, rights_ptz_control=0))
+                         dict(live=3, archive=2, talk=2, delete=2, purge=1,
+                              rights_ptz_management=1, rights_ptz_control=1))
         self.db.save_role(role, 'Gate', {})
         self.assertEqual(access_counts(self.db, cid)['total'], 2)
         self.state['settings'].save(dict(motion_events='IsPeople'))

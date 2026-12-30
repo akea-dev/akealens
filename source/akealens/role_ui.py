@@ -45,7 +45,7 @@ def _review(state, role, names):
             if role == "new":
                 selected[key] = []
             else:
-                selected[key] = list(grant(policy, role, site["id"], camera["id"]))
+                selected[key] = list(db.rights(role, camera["id"], site["id"]))
                 if peer:
                     selected[key].extend(sorted(federation.deletion_rights(peer, role, camera["id"])))
     revision = hashlib.sha256(json.dumps([role, names.get(role), members, policy, catalog],
@@ -115,7 +115,8 @@ def register_roles(app, role_names):
                                            and (key.startswith("local.") or right != "delete")]
         return render_template("security/roles.html", names=names, duplicate=duplicate,
                                f=dict(labels(), delete=t("recording_delete"), purge=t("recording_purge")),
-                               actions=LOCAL_ACTIONS, future=grant({}, "new" if duplicate else role, "local", 0),
+                               actions=LOCAL_ACTIONS, future=grant({}, "new" if duplicate else role,
+                                                                  "local", 0, control=True),
                                **review)
 
     @app.post("/settings/roles")
@@ -171,7 +172,7 @@ def register_roles(app, role_names):
                         if role == "admin":
                             continue
                         chosen = actions(values, local=local)
-                        if set(chosen) == set(grant({}, role, site["id"], camera["id"])):
+                        if set(chosen) == set(db.rights(role, camera["id"], site["id"], default=True)):
                             policy.pop(key, None)
                         else:
                             policy[key] = chosen

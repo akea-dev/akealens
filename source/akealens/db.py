@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .credential_profiles import CredentialStore, PROFILE_VERSION, migrate as _camera_profiles
-from .roles import RoleStore, migrate as _camera_roles, migrate_deletion_rights
+from .roles import DEFAULT_PREFIX, RoleStore, migrate as _camera_roles, migrate_deletion_rights
 
 BASE_VERSION = 20
 # Each key is the target version. Steps use execute(), never commit or executescript.
@@ -257,6 +257,7 @@ class Database(RoleStore, CredentialStore):
         self._media_grants = {}
         self._viewer_sessions = {}
         self._policies = {}
+        self._camera_defaults = None
         self._recording = {}
 
     def close(self):
@@ -500,6 +501,11 @@ class Database(RoleStore, CredentialStore):
                                    (local_profile, tapo_profile, cursor.lastrowid))
             if tapo_secret and not tapo:
                 self._conn.execute('INSERT INTO camera_talk VALUES (?,?)', (cursor.lastrowid, tapo_secret))
+            # Only cameras created here receive the new default. Existing rows,
+            # including older backups with no explicit User policy, stay unchanged.
+            self._conn.execute("INSERT INTO application_meta VALUES (?, 'control')",
+                               (f"{DEFAULT_PREFIX}local.{cursor.lastrowid}",))
+            self._camera_defaults = None
             return cursor.lastrowid
 
     def tapo_auth_state(self, host):

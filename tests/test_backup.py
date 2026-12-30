@@ -310,6 +310,14 @@ class BackupTests(TestCase):
             role = db.user_by_id(self.uid)["role"]
             self.assertEqual(set(db.rights(role, self.cid)), {"archive", "delete"})
 
+    def test_control_default_survives_backup_without_expanding_existing_movement_only(self):
+        from akealens.roles import LOCAL_DEFAULT, NEW_CONTROL
+        self.make_backup()
+        self.validate()
+        self.restore()
+        with closing(Database(self.dst.data_dir / bk.DB)) as db:
+            self.assertEqual(set(db.rights("user", self.cid)), set(LOCAL_DEFAULT + NEW_CONTROL))
+
     def test_partial_ptz_and_playback_only_survive_restore(self):
         self.dst = self.src
         site = "a" * 32

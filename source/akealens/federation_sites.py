@@ -307,6 +307,7 @@ class Federation:
                     "enabled": bool(cam["enabled"]),
                     "status": cam["status"],
                     "grants": grants,
+                    "control_default": self.db.camera_defaults().get(f"local.{cid}", False),
                     "export_enabled": self.state["settings"].daily_export_enabled,
                     "export_hours": self.state["settings"].max_export_hours,
                     "segment": segment,
@@ -361,10 +362,13 @@ class Federation:
             ZoneInfo(_name(data["timezone"]))
             recordings = type(data.get("recordings")) is int and data["recordings"] == 1
             cameras = {}
+            defaults = {}
             for cam in data["cameras"][:256]:
                 cid = cam["id"]
                 if type(cid) is not int or not 0 < cid < 2**63 or cid in cameras:
                     raise ValueError("invalid camera")
+                defaults[cid] = (cam.get("control_default") is True
+                                 or peer.get("mode") in ("live", "recordings", "managed"))
                 cameras[cid] = {
                     "id": cid,
                     "name": _name(cam["name"]),
@@ -410,6 +414,8 @@ class Federation:
             }
         with self.lock:
             if self.config["out"].get(site, {}).get("auth") == peer["auth"]:
+                if snap["ok"]:
+                    self.db.remember_camera_defaults(site, defaults)
                 self.snapshots[site] = snap
             self.checking.discard(site)
 
