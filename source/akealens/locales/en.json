@@ -1072,7 +1072,7 @@
   "recording_user_deleted": "Recording deleted.",
   "recording_cancel": "Cancel",
   "recording_delete": "Hide recording",
-  "remote_delete_rights": "For remote cameras, grant hiding and permanent deletion separately per camera at both sites. This also applies to administrators. Bulk selection never grants these rights.",
+  "remote_delete_rights": "Both sites must allow each remote deletion method. In non-admin roles, the Soft Delete and Hard Delete column headers apply to all eligible cameras. For the Administrator role and individual shares, grant each method per camera.",
   "remote_hide": "Hide at the source site? The recordings remain on disk and can be restored by an administrator there until retention removes them.",
   "remote_all_files": "All local and compatible remote cameras",
   "remote_files_help": "Times use this site's time zone. Hidden recordings and recent files are available only at the source site.",

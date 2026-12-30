@@ -676,6 +676,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .storage-camera-share strong{color:var(--ink);font-variant-numeric:tabular-nums}
 .storage-cameras li{padding:10px 0;border-top:1px solid var(--line)}
 .storage-details-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.backup-password-field{display:grid;grid-template-rows:1fr auto;align-items:center;margin-bottom:.5rem}
 @media(max-width:650px){
   .storage-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
   .storage-details-grid{grid-template-columns:minmax(0,1fr);gap:0}

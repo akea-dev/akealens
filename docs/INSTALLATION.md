@@ -199,7 +199,7 @@ Under **Security → Roles**, select or clear all cameras, a site, a camera or o
 
 For each local camera, **Soft Delete** (hide recordings) and **Hard Delete** (permanently delete recordings) are independent. Both require archive access. Clearing **Archive** clears both permissions. Selecting a camera, site or all cameras leaves permanent deletion unchecked unless you have already granted it. Enable that right explicitly in its own column. A copied role also starts with permanent deletion unchecked. An upgrade from Beta 15 preserves the ability to hide recordings for existing local archive viewers and leaves permanent deletion with administrators.
 
-[Federated recording changes](FEDERATION.md#changing-recordings-at-the-source) require explicit permission at both sites for each method, even for administrators. Only the source site can restore hidden recordings.
+For User and custom roles, each deletion column header also applies to [eligible remote cameras](FEDERATION.md#changing-recordings-at-the-source). The site, camera and **All cameras** checkboxes never grant remote deletion. The Administrator role requires a separate choice per remote camera. The source site limits the available actions and is the only site that can restore hidden recordings.
 
 | Hide | Delete permanently | Regular user experience |
 | --- | --- | --- |

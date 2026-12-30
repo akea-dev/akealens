@@ -1072,7 +1072,7 @@
   "recording_user_deleted": "录像已删除。",
   "recording_cancel": "取消",
   "recording_delete": "隐藏录像",
-  "remote_delete_rights": "对于远程摄像机，两个站点都须逐台分别授予隐藏和永久删除权限，管理员也不例外。批量选择不会授予这些权限。",
+  "remote_delete_rights": "远程录像的每种删除方式都需要双方站点授权。对于非管理员角色，勾选 Soft Delete 或 Hard Delete 列标题中的复选框会应用于所有支持该权限的摄像机。对于管理员角色和单独共享的摄像机，请逐台授予各项权限。",
   "remote_hide": "在源站点隐藏吗？录像仍保留在磁盘上，源站点管理员可在保留策略删除录像前恢复。",
   "remote_all_files": "所有本地摄像机及兼容的远程摄像机",
   "remote_files_help": "时间采用本站点时区。隐藏的录像和最近文件列表仅在源站点可用。",
