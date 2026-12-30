@@ -1428,5 +1428,16 @@
   "settings_category_monitoring": "Supervisión",
   "settings_category_logging": "Registro de la aplicación",
   "setting_integrity_enabled": "Supervisión de la integridad de las grabaciones",
-  "help_integrity_enabled": "Al desactivar la supervisión, se reducen las verificaciones y las escrituras en la base de datos. Se pausa la detección automática de vídeo faltante. Tus cámaras siguen grabando. La comprobación de vídeos que faltan está en pausa."
+  "help_integrity_enabled": "Al desactivar la supervisión, se reducen las verificaciones y las escrituras en la base de datos. Se pausa la detección automática de vídeo faltante. Tus cámaras siguen grabando. La comprobación de vídeos que faltan está en pausa.",
+  "site_mode_live": "Solo en directo",
+  "site_mode_recordings": "Directo y grabaciones",
+  "site_mode_managed": "Sitio gestionado",
+  "site_mode_legacy": "Uso compartido personalizado",
+  "site_handover": "El sitio principal gestionará todas las cámaras actuales y futuras y los ajustes de grabación predeterminados. Se sustituirá el acceso anterior de ese sitio.",
+  "site_approval": "Actualiza aquí cuando el sitio principal abra la vista previa. Verifica el nombre y el ID antes de aprobar.",
+  "site_review_wait": "Espera la aprobación del sitio de cámaras antes de conectar.",
+  "site_authorise": "Autorizar este gestor",
+  "site_approved": "Aprobado. Finaliza la conexión en el sitio principal.",
+  "site_managed_by": "Gestionado por {name}",
+  "site_empty": "Aún no hay cámaras"
 }

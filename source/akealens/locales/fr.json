@@ -1428,5 +1428,16 @@
   "settings_category_monitoring": "Surveillance",
   "settings_category_logging": "Journal de l’application",
   "setting_integrity_enabled": "Surveillance de l’intégrité des enregistrements",
-  "help_integrity_enabled": "Désactiver la surveillance réduit les vérifications et les écritures en base de données. La détection automatique de vidéos manquantes est suspendue. Vos caméras continuent d’enregistrer. La recherche de vidéos manquantes est en pause."
+  "help_integrity_enabled": "Désactiver la surveillance réduit les vérifications et les écritures en base de données. La détection automatique de vidéos manquantes est suspendue. Vos caméras continuent d’enregistrer. La recherche de vidéos manquantes est en pause.",
+  "site_mode_live": "Direct uniquement",
+  "site_mode_recordings": "Direct et enregistrements",
+  "site_mode_managed": "Site géré",
+  "site_mode_legacy": "Partage personnalisé",
+  "site_handover": "Le site principal gérera les caméras actuelles et futures et les réglages d’enregistrement par défaut. Le partage existant avec ce site sera remplacé.",
+  "site_approval": "Actualisez cette page après ouverture de l’aperçu sur le site principal. Vérifiez son nom et son identifiant avant d’accepter.",
+  "site_review_wait": "Attendez l’autorisation sur le site des caméras avant la connexion.",
+  "site_authorise": "Autoriser ce gestionnaire",
+  "site_approved": "Autorisé. Terminez la connexion sur le site principal.",
+  "site_managed_by": "Géré par {name}",
+  "site_empty": "Aucune caméra"
 }

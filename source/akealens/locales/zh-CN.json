@@ -1428,5 +1428,16 @@
   "settings_category_monitoring": "监控",
   "settings_category_logging": "应用日志",
   "setting_integrity_enabled": "录像完整性监控",
-  "help_integrity_enabled": "关闭监测可减少验证工作和数据库写入，同时暂停自动检测缺失录像。 摄像头将继续录像。Akealens 已暂停检查是否有录像缺失。"
+  "help_integrity_enabled": "关闭监测可减少验证工作和数据库写入，同时暂停自动检测缺失录像。 摄像头将继续录像。Akealens 已暂停检查是否有录像缺失。",
+  "site_mode_live": "仅实时画面",
+  "site_mode_recordings": "实时画面和录像",
+  "site_mode_managed": "受管站点",
+  "site_mode_legacy": "自定义共享",
+  "site_handover": "主站点将管理所有现有和新增摄像机并提供默认录像设置。该站点以前的共享将被替换。",
+  "site_approval": "主站点打开预览后，请刷新此页。批准前请核对名称和 ID。",
+  "site_review_wait": "请等待摄像机站点批准后再连接。",
+  "site_authorise": "批准此管理方",
+  "site_approved": "已批准。请在主站点完成连接。",
+  "site_managed_by": "由 {name} 管理",
+  "site_empty": "暂无摄像机"
 }

@@ -1428,5 +1428,16 @@
   "settings_category_monitoring": "Monitoring",
   "settings_category_logging": "Application Logging",
   "setting_integrity_enabled": "Recording integrity monitoring",
-  "help_integrity_enabled": "Turning monitoring off saves verification work and database writes. Automatic detection of missing footage pauses. Your cameras continue recording. Akealens has paused checking for missing video."
+  "help_integrity_enabled": "Turning monitoring off saves verification work and database writes. Automatic detection of missing footage pauses. Your cameras continue recording. Akealens has paused checking for missing video.",
+  "site_mode_live": "Live View Only",
+  "site_mode_recordings": "Live View & Recordings",
+  "site_mode_managed": "Managed Site",
+  "site_mode_legacy": "Custom sharing",
+  "site_handover": "The main site will manage all existing and future cameras and supply recording defaults. This replaces any previous share with that site.",
+  "site_approval": "After the main site opens the review, refresh this page. Check its name and ID before approving.",
+  "site_review_wait": "Wait for approval on the camera site before connecting.",
+  "site_authorise": "Approve this manager",
+  "site_approved": "Approved. Complete the connection on the main site.",
+  "site_managed_by": "Managed by {name}",
+  "site_empty": "No cameras yet"
 }

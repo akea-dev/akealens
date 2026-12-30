@@ -1428,5 +1428,16 @@
   "settings_category_monitoring": "Monitoraggio",
   "settings_category_logging": "Registro dell’applicazione",
   "setting_integrity_enabled": "Monitoraggio dell’integrità delle registrazioni",
-  "help_integrity_enabled": "Disattivare il monitoraggio riduce le verifiche e le scritture nel database. Il rilevamento automatico dei video mancanti viene sospeso. Le telecamere continuano a registrare. Il controllo dei video mancanti è in pausa."
+  "help_integrity_enabled": "Disattivare il monitoraggio riduce le verifiche e le scritture nel database. Il rilevamento automatico dei video mancanti viene sospeso. Le telecamere continuano a registrare. Il controllo dei video mancanti è in pausa.",
+  "site_mode_live": "Solo diretta",
+  "site_mode_recordings": "Diretta e registrazioni",
+  "site_mode_managed": "Sede gestita",
+  "site_mode_legacy": "Condivisione personalizzata",
+  "site_handover": "La sede principale gestirà le telecamere presenti e future e i valori di registrazione predefiniti. La condivisione precedente verrà sostituita.",
+  "site_approval": "Aggiorna questa pagina quando la sede principale apre l’anteprima. Verifica nome e ID prima di autorizzare.",
+  "site_review_wait": "Attendi l’autorizzazione della sede delle telecamere prima di collegarti.",
+  "site_authorise": "Autorizza questa sede",
+  "site_approved": "Autorizzato. Completa la connessione dalla sede principale.",
+  "site_managed_by": "Gestito da {name}",
+  "site_empty": "Nessuna telecamera"
 }

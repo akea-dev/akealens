@@ -16,6 +16,7 @@ from itsdangerous import Signer
 
 from . import __build__, __version__
 from .crypto import VaultError
+from . import federation_modes as modes
 from .integration_status import contact
 from .federation_transport import (
     MAX_REQUEST,
@@ -118,13 +119,15 @@ class Federation:
 
         return register
 
-    def issue(self, owner, name, share):
-        if not share or not owner["active"] or owner["role"] != "admin":
+    def issue(self, owner, name, share, mode="legacy"):
+        if (not share and mode != "managed") or not owner["active"] or owner["role"] != "admin":
             raise ValueError("no grants")
         code = secrets.token_urlsafe(32)
         with self.lock:
+            if mode not in (*modes.MODES, "legacy") or (mode == "managed" and modes.manager(self)):
+                raise ValueError("invalid scope")
             self.save(name=_name(name))
-            self.pairing = (code, time.monotonic() + 300, owner["id"], _actor(owner), share)
+            self.pairing = (code, time.monotonic() + 300, owner["id"], _actor(owner), share, mode, {})
         return code
 
     def accept(self, data):
@@ -139,13 +142,29 @@ class Federation:
                 or not isinstance(site, str)
                 or not re.fullmatch("[0-9a-f]{32}", site)
                 or site == self.config["site"]
-                or site in self.config["in"]
             ):
                 abort(403)
-            _, _, owner, actor, grants = self.pairing
+            _, _, owner, actor, grants, mode, proposal = self.pairing
+            managed = mode == "managed"
+            if site in self.config["in"] and not managed:
+                abort(403)
+            if managed and (modes.manager(self) or self.config["out"].get(site, {}).get("mode") == "managed"):
+                abort(409)
             if data["action"] == "identify":
-                return {"api": 1, "site": self.config["site"], "name": self.local_name}
+                if managed:
+                    name = _name(data.get("name"))
+                    if proposal and (site, name) != (proposal["site"], proposal["name"]):
+                        abort(403)
+                    if not proposal:
+                        proposal.update(site=site, name=name, approved=False)
+                names = [dict(name=c["name"], grants=grants[str(c["id"])])
+                         for c in self.db.permission_cameras() if str(c["id"]) in grants]
+                return {"api": 1, "site": self.config["site"], "name": self.local_name,
+                        "mode": mode, "scope": names}
             if data.get("expected", self.config["site"]) != self.config["site"]:
+                abort(403)
+            if managed and (not proposal.get("approved") or data.get("mode") != mode
+                            or (site, data.get("name")) != (proposal["site"], proposal["name"])):
                 abort(403)
             secret = secrets.token_urlsafe(32)
             peer = {
@@ -154,37 +173,41 @@ class Federation:
                 "owner": owner,
                 "actor": actor,
                 "grants": grants,
+                "mode": mode,
                 "auth": self.vault.encrypt(secret),
             }
             if not self._owner(peer):
                 abort(403)
             self.change("in", site, peer)
             self.pairing = None
-            return {"api": 1, "site": self.config["site"], "name": self.local_name, "secret": secret}
+            return {"api": 1, "site": self.config["site"], "name": self.local_name, "secret": secret, "mode": mode}
 
     def prepare(self, endpoint, code):
         """Keep the pairing code out of the confirmation page and session cookie."""
         if not re.fullmatch(r"[a-zA-Z0-9_-]{43}", code):
             raise ValueError("invalid code")
         result = read_json(
-            send(endpoint, {"site": self.config["site"], "code": code, "action": "identify"})
+            send(endpoint, {"site": self.config["site"], "code": code, "action": "identify", "name": self.local_name})
         )
         site = result.get("site")
+        mode = result.get("mode", "legacy")
         if (
             result.get("api") != 1
             or not isinstance(site, str)
             or not re.fullmatch("[a-f0-9]{32}", site)
             or site == self.config["site"]
-            or site in self.config["out"]
+            or mode not in (*modes.MODES, "legacy")
+            or (site in self.config["out"] and mode != "managed")
+            or (mode == "managed" and (modes.manager(self) or {}).get("site") == site)
         ):
             raise FederationError()
-        review = dict(ticket=secrets.token_urlsafe(32), name=_name(result["name"]), site=site, **endpoint)
+        review = dict(ticket=secrets.token_urlsafe(32), name=_name(result["name"]), site=site, mode=mode, scope=result.get("scope", []), **endpoint)
         with self.lock:
             self.pending = (
                 session["sid"],
                 time.monotonic() + 300,
                 review["ticket"],
-                (None, endpoint, code, site),
+                (None, endpoint, code, site, mode, self.config["out"].get(site, {}).get("auth")),
             )
         return review
 
@@ -203,26 +226,31 @@ class Federation:
         if not cancel:
             self.connect(*args)
 
-    def connect(self, name, endpoint, code, expected=None):
+    def connect(self, name, endpoint, code, expected=None, reviewed="legacy", previous=None):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{43}", code):
             raise ValueError("invalid code")
         with self.lock:
-            if len(self.config["out"]) >= LIMIT:
+            if (expected and self.config["out"].get(expected, {}).get("auth") != previous
+                    or reviewed == "managed" and (modes.manager(self) or {}).get("site") == expected):
+                raise FederationError(409)
+            if not previous and len(self.config["out"]) >= LIMIT:
                 raise ValueError("site limit")
             if name is not None:
                 self.save(name=_name(name))
             local, local_name = self.config["site"], self.local_name
         request_data = {"site": local, "name": local_name, "code": code, "action": "pair"}
         if expected:
-            request_data["expected"] = expected
+            request_data.update(expected=expected, mode=reviewed)
         result = read_json(send(endpoint, request_data))
         site = result.get("site")
+        mode = result.get("mode", "legacy")
         if (
             result.get("api") != 1
             or not isinstance(site, str)
             or not re.fullmatch("[a-f0-9]{32}", site)
             or site == local
             or (expected and site != expected)
+            or mode != reviewed
             or not isinstance(result.get("secret"), str)
             or not re.fullmatch("[a-zA-Z0-9_-]{43}", result["secret"])
         ):
@@ -232,12 +260,13 @@ class Federation:
             site=site,
             name=_name(result.get("name")),
             auth=self.vault.encrypt(result["secret"]),
-            grants={},
+            grants={}, mode=mode,
         )
         with self.lock:
-            if site in self.config["out"]:
+            if self.config["out"].get(site, {}).get("auth") != previous:
                 raise ValueError("site already paired")
             self.change("out", site, peer)
+            self.snapshots.pop(site, None)
         self.refresh(peer)
 
     def authenticate(self, raw, data, authorization):
@@ -281,7 +310,7 @@ class Federation:
             current
             and current["auth"] == peer["auth"]
             and self._owner(current)
-            and _scope(action) in _actions(current["grants"].get(str(cid), ()), local=True)
+            and _scope(action) in _actions(modes.scope(current, cid), local=True)
             and cam
             and not self.db.camera_deletion(cid)
             and (cam["enabled"] or _scope(action) in ("archive", "export", "delete", "purge"))
@@ -292,7 +321,7 @@ class Federation:
         health = self.state["health"].current["cameras"]
         for cam in self.db.all_cameras():
             cid = cam["id"]
-            grants = list(peer["grants"].get(str(cid), ()))
+            grants = list(modes.scope(peer, cid))
             if not grants or self.db.camera_deletion(cid):
                 continue
             if not self.db.talk_secret(cid) and "talk" in grants:
@@ -321,6 +350,7 @@ class Federation:
             "api": 1,
             "cameras": cameras,
             "recordings": 1,
+            "mode": peer.get("mode", "legacy"),
             "timezone": archive_zone(),
             "version": f"{__version__} {__build__}",
             "free": free,
@@ -354,6 +384,7 @@ class Federation:
             if (
                 data.get("api") != 1
                 or data.get("site") != site
+                or data.get("mode", "legacy") != peer.get("mode", "legacy")
                 or not isinstance(data.get("cameras"), list)
             ):
                 raise FederationError(409)
@@ -467,7 +498,8 @@ class Federation:
                 for cam in self._snapshot(peer).values():
                     grants = self._grants(user, peer, cam)
                     if grants:
-                        rows.append(dict(cam, site=site, site_name=peer["name"], grants=grants))
+                        rows.append(dict(cam, site=site, site_name=peer["name"], grants=grants,
+                                         managed=peer.get("mode") == "managed" and user["role"] == "admin"))
             return rows, bool(sites), not self.checking.isdisjoint(sites)
 
     def inventory(self, uid):
@@ -516,6 +548,7 @@ def register(app):
                     "enabled": row["enabled"],
                     "grants": row["grants"],
                     "files": row.get("files", False),
+                    "managed": row.get("managed", False),
                 }
                 for row in rows
             ],
@@ -586,9 +619,10 @@ def register(app):
         review = None
         error = None
         cameras = fed.db.permission_cameras()
+        options = modes.choices(fed.db, cameras)
 
         def revision():
-            state = [session["sid"], fed.config, fed.pairing, cameras]
+            state = [session["sid"], fed.config, fed.pairing, options]
             return access_signer.get_signature(json.dumps(state, sort_keys=True).encode()).decode()
 
         def grants(before):
@@ -631,17 +665,32 @@ def register(app):
                             fed.save(name=_name(form["name"]))
                             fed.pending = None
                         elif op == "issue":
-                            code = fed.issue(actor, fed.local_name, grants({}))
+                            mode = form.get("mode")
+                            code = fed.issue(actor, fed.local_name, modes.selection(form, mode, options), mode)
+                        elif op == "approve":
+                            if (not fed.pairing or fed.pairing[5] != "managed" or not fed.pairing[6]
+                                    or fed.pairing[3] != _actor(actor) or fed.pairing[1] <= time.monotonic()
+                                    or fed.pairing[6]["site"] != site):
+                                abort(403)
+                            fed.pairing[6]["approved"] = True
                         elif op == "cancel":
                             fed.pairing = None
                         elif op in ("disconnect", "revoke"):
                             kind = "out" if op == "disconnect" else "in"
+                            if fed.config[kind][site].get("mode") == "managed" and kind == "in":
+                                modes.reauthenticate(state, actor, form.get("admin_confirm_password", ""))
                             fed.change(kind, site, None)
+                            if kind == "in":
+                                fed.pairing = None
                             if kind == "out":
                                 fed.snapshots.pop(site, None)
                         elif op == "share":
                             peer = fed.config["in"][site]
-                            fed.change("in", site, dict(peer, grants=grants(peer["grants"])))
+                            mode = peer.get("mode", "legacy")
+                            if mode == "managed":
+                                abort(403)
+                            rights = grants(peer["grants"]) if mode == "legacy" else modes.selection(form, mode, options, peer["grants"])
+                            fed.change("in", site, dict(peer, grants=rights))
                         else:
                             abort(400)
                 if not code and not review and not error:
@@ -682,10 +731,12 @@ def register(app):
             statuses=statuses,
             owners=owners,
             unavailable=unavailable,
-            rows=cameras,
+            rows=cameras, options=options, manager=modes.manager(fed),
             actions=LOCAL_ACTIONS,
             code=code,
             review=review,
+            proposal=(fed.pairing[6] if fed.pairing and fed.pairing[5] == "managed"
+                      and fed.pairing[1] > time.monotonic() else None),
             f=dict(labels(), delete=t("recording_delete"), purge=t("recording_purge")),
             error=error,
         ), 409 if error == "role_stale" else 400 if error else 200
