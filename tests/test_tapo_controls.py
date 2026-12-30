@@ -1,12 +1,10 @@
 """Per-device Tapo controls. No camera, credentials or external service needed."""
 import asyncio
 import copy
-import json
 import os
 import re
 import subprocess
 import sys
-import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -14,7 +12,7 @@ from unittest.mock import Mock, patch
 import test_camera_info as controls
 from akealens import tapo_restart
 from akealens.camera_controls import CONTROLS, DETECTORS
-from akealens.tapo_camera_worker import read_setting, run
+from akealens.tapo_camera_worker import apply, read_setting, run
 from akealens.tapo_dispatch import guarded_worker
 from akealens.tapo_local import client
 from akealens.tapo_local.errors import (AuthenticationFailure, Lockout, ProtocolError,
@@ -87,6 +85,11 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(raw['enabled'], 'off')
         self.assertEqual(changed_group(camera, change, lambda: None), 'camera_edit_stale')
         camera.send.assert_called_once()
+        for target in ('on', 'off'):
+            args = dict(host='', user='', password='', kind='alarm', value=target, before=raw['enabled'])
+            old = copy.deepcopy(raw)
+            self.assertEqual(apply(camera, 'alarm', args, [], lambda: None), 'camera_info_saved')
+            self.assertEqual(raw, dict(old, enabled=target))
         camera.cache.clear()
         camera.call = Mock(side_effect=[SettingRejected(), UnsupportedSetting(),
             {'msg_alarm': {'chn1_msg_alarm_info': raw}}])
@@ -161,6 +164,19 @@ class FeatureTests(unittest.TestCase):
         advertised = schedule('reboot', dict(PLAN, day_options=['1','7'], random_range_options=[15,30],
                                              time_options=['03:00:00','04:00:00']))
         self.assertEqual(set(advertised['choices']), {'enabled', 'day', 'random_range', 'time'})
+        window = dict(PLAN, day_options=['1','7'], random_range_options=[15,30],
+                      time_options=['03:00:00','04:00:00'], other='kept')
+        def mutate(method, params):
+            if method == 'setReboot':
+                self.assertEqual(params['timing_reboot']['reboot'],
+                                 dict(enabled='off', time='04:00:00', day='1', random_range='15'))
+                window.update(params['timing_reboot']['reboot'])
+            return {'timing_reboot': {'reboot': copy.deepcopy(window)}}
+        camera.call = mutate
+        change = dict(kind='reboot', before=advertised['values'],
+                      fields={'time':'04:00:00', 'day':'1', 'random_range':'15'})
+        self.assertEqual(changed_group(camera, change, lambda: None), 'camera_info_saved')
+        self.assertEqual(window['other'], 'kept')
         self.assertFalse(schedule('upgrade', dict(PLAN, random_range='fixed'))['choices'])
         with self.assertRaises(ValueError):
             schedule('reboot', dict(PLAN, time='25:80'))
@@ -247,7 +263,7 @@ class FeatureTests(unittest.TestCase):
             rpc.assert_called_once()
 
 
-def test_data():
+def device_data():
     return dict(info={'model':'Fixture'}, mic_mute='off',mic_volume='63',record_audio='off',push='off',
                 push_rich='on',alarm='off',firmware_state='normal',camera_clock='2026-01-01 12:30:00',
                 groups={'reboot':schedule('reboot', PLAN), 'upgrade':schedule('upgrade', dict(PLAN,time='03:00')),
@@ -263,7 +279,7 @@ class EditorTests(unittest.TestCase):
         self.db = fx.state['db']
         self.db.set_camera_status(1,enabled=1)
         self.camera = self.db.camera_by_id(1)
-        self.fx.control.return_value = test_data()
+        self.fx.control.return_value = device_data()
         page = fx.post(action='read')
         self.assertEqual(page.status_code, 200)
         self.checked = re.search(r'name="checked" value="([^"]+)"',page.text)[1]
@@ -323,9 +339,64 @@ class EditorTests(unittest.TestCase):
         self.camera['last_upload'] = 9
         self.assertEqual(tapo_restart.recovery(state,self.camera,50),'tapo_reconnected')
         self.camera['last_upload'] = 45
+        self.db.add_event(1, 'uploaded', 'fixture 1970-01-01 event 00-00-03_3000000', ts=41)
+        self.assertEqual(tapo_restart.recovery(state,self.camera,50),'tapo_reconnected')
+        self.db.add_event(1, 'uploaded', 'fixture 1970-01-01 event 00-00-42_42000000', ts=45)
         self.assertEqual(tapo_restart.recovery(state,self.camera,50),'tapo_recovered')
         worker.ctx.policy_slot[0].motion_events = {'ispeople'}
         self.assertEqual(tapo_restart.recovery(state,self.camera,50),'tapo_reconnected')
         checks['notification'] = dict(state='healthy',at=45)
         self.assertEqual(tapo_restart.recovery(state,self.camera,50),'tapo_recovered')
         self.assertEqual(tapo_restart.recovery(state,self.camera,800),'tapo_unresolved')
+
+
+class BrowserTests(unittest.TestCase):
+    def test_effective_summary_cancel_and_keyboard_or_touch_draft(self):
+        import test_admin_overview as overview
+        from playwright.sync_api import expect
+
+        fx = overview.AdminOverview()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        fx.db.set_camera_status(fx.cid, enabled=1)
+        camera = fx.db.camera_by_id(fx.cid)
+        fx.db.save_camera_check(camera, None, 'camera', True, device_data())
+        control = fx.state['tapo_control']
+        control.return_value = dict(device_data(), message='camera_info_unverified')
+        page, origin = fx.camera_browser()
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        for lang in overview.LANGUAGES:
+            fx.db.save_preferences(fx.admin_id, language=lang)
+            for width, theme in ((320, 'dark'), (320, 'light'), (1280, 'light'), (1280, 'dark')):
+                page.set_viewport_size({'width': width, 'height': 740})
+                page.goto(f'{origin}/cameras/{fx.cid}?case={lang}-{width}-{theme}#features')
+                page.evaluate('(theme)=>document.documentElement.dataset.theme=theme', theme)
+                page.locator('#tab-features').click()
+                restart = page.locator('[data-restart]')
+                expect(restart).to_be_enabled()
+                page.once('dialog', lambda dialog: dialog.dismiss())
+                restart.tap() if width == 320 else restart.press('Enter')
+                expect(restart).to_be_enabled()
+                control.assert_not_called()
+                consent = page.locator('[data-tapo-confirm] input')
+                self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
+                toggle = page.locator('[name=set-reboot-enabled][value=on]')
+                toggle.tap() if width == 320 else toggle.press('Space')
+                expect(consent).to_be_visible()
+                summary = page.locator('[data-consent-text]')
+                for word in (camera['name'], '03:00:00', '30'):
+                    expect(summary).to_contain_text(word)
+                consent.check()
+                page.locator('[name=set-record_audio][value=on]').check()
+                expect(consent).not_to_be_checked()
+                self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
+                if lang == 'de':
+                    consent.check()
+                    page.locator('[data-tapo] [value=apply]').click()
+                    expect(page.locator('#camera-controls [role=status].alert')).to_be_visible()
+                    expect(consent).not_to_be_checked()
+                    expect(toggle).to_be_checked()
+                    control.assert_called_once()
+                    control.reset_mock()
+        self.assertEqual(errors, [])

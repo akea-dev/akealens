@@ -43,6 +43,23 @@
     {% set auth_feedback = data if data.error else setup.auth_block %}
     {% if auth_feedback and auth_feedback.error %}<p class="alert alert-danger" role="alert">{{ t(auth_feedback.error) }}{% if auth_feedback.retry_after %} {{ t('camera_info_retry_after', seconds=auth_feedback.retry_after) }}{% elif auth_feedback.app_retry_after %} {{ t('camera_info_app_retry_after', seconds=auth_feedback.app_retry_after) }}{% endif %}</p>{% endif %}
     {% if data.message %}<p class="alert alert-{{ 'success' if data.message=='camera_info_saved' else 'warning' }}" role="status">{{ t(data.message) }}</p>{% endif %}
+    {% if data.groups %}
+      {% set missing = namespace(unknown=[], unsupported=[]) %}
+      {% for key in ('mic_mute','mic_volume','mic_noise','speaker_volume','record_audio','alarm','push','push_rich','pet','vehicle') if data.get(key) is none %}
+        {% if key in data.get('unsupported',[]) %}
+          {% set missing.unsupported = missing.unsupported + [t('cam_' ~ key)] %}
+        {% else %}
+          {% set missing.unknown = missing.unknown + [t('cam_' ~ key)] %}
+        {% endif %}
+      {% endfor %}
+      {% if missing.unknown or missing.unsupported %}
+        <details>
+          <summary>{{ t('camera_info_unavailable') }}</summary>
+          {% if missing.unsupported %}<p>{{ t('ptz_unsupported') }} · {{ missing.unsupported|join(', ') }}</p>{% endif %}
+          {% if missing.unknown %}<p>{{ t('integrity_unknown') }} · {{ missing.unknown|join(', ') }}</p>{% endif %}
+        </details>
+      {% endif %}
+    {% endif %}
   </div>
   {% if 'info' in data %}
   <form method="post" action="{{ endpoint }}" data-camera-write data-tapo data-camera-label="{{ camera.name }}">

@@ -30,7 +30,8 @@ def detector(raw, kind):
     value = raw.get('digital_sensitivity' if kind == 'motion' else 'sensitivity')
     if kind == 'baby':
         return {'enabled': raw['enabled'] == 'on', 'sensitivity': value if value in BABY_LEVELS else None}
-    if not isinstance(value, (int, str)) or isinstance(value, bool) or not str(value).isdigit():
+    if (not isinstance(value, (int, str)) or isinstance(value, bool) or
+            not str(value).isascii() or not str(value).isdigit() or len(str(value)) > 3):
         value = None
     else:
         value = int(value)

@@ -144,7 +144,7 @@ def changed_group(camera, change, authorize):
         fresh, actual = read_group(camera, kind)
         if fresh['values'] != {**snapshot['values'], **changes}:
             return 'camera_info_unverified'
-        if kind in ('sources', 'alert') and expected != actual:
+        if expected != actual:
             return 'camera_info_unverified'
         return 'camera_info_saved'
     except (SettingRejected, KeyError, TypeError, ValueError, AttributeError):

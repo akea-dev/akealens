@@ -541,7 +541,14 @@ def register(app):
                 else:
                     abort(400)
             if review == 'device' and action == 'recovery':
-                return dict(message=t(setup.get('recovery')))
+                with db._lock:
+                    last = tapo_restart.previous(db, camera_id)
+                    if not last:
+                        abort(409)
+                    result = tapo_restart.recovery(state, camera)
+                    if result == 'tapo_recovered' and last['status'] != 'recovered':
+                        tapo_restart.remember(db, camera_id, dict(last, status='recovered'))
+                return dict(message=t(result))
             if mode not in ('camera', 'tapo') or action not in ('read', 'apply', 'sweep', 'restart', *DETECTORS, *CONTROLS):
                 abort(400)
             candidate = request.form.get('password', '')

@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import re
 import time
 
 
@@ -32,6 +33,19 @@ def remember(db, cid, record):
             (f'tapo_restart:{cid}', json.dumps(record)))
 
 
+def fresh_clip(db, cid, offline, now):
+    # A delayed upload can belong to the pre-restart backlog. Current recorder
+    # titles carry journal.event_id (start in microseconds plus a sub-second slot).
+    # Treat titles without that evidence conservatively.
+    rows = db._all("SELECT detail,ts FROM events WHERE camera_id=? AND kind='uploaded' "
+                   "AND ts>? AND ts<=? ORDER BY ts DESC LIMIT 12", (cid, offline, now))
+    for row in rows:
+        stamp = re.search(r' event \d\d-\d\d-\d\d_([0-9]{1,18})$', row['detail'])
+        if stamp and offline + 1 < int(stamp[1]) / 1_000_000 <= row['ts'] + 1:
+            return True
+    return False
+
+
 def recovery(state, camera, now=None):
     """Do not wake the camera. A login or a still-valid old lease is no proof."""
     now = time.time() if now is None else now
@@ -40,8 +54,8 @@ def recovery(state, camera, now=None):
     if not last:
         return None
     sent = last['sent']
-    if last['status'] == 'rejected':
-        return 'tapo_rejected'
+    if last['status'] in ('rejected', 'recovered'):
+        return 'tapo_' + last['status']
     offline = db._one("SELECT max(ts) AS at FROM events WHERE camera_id=? AND kind='offline' AND ts>=?",
                       (cid, sent))['at']
     expired = now - sent > RECOVERY_LIMIT
@@ -61,6 +75,7 @@ def recovery(state, camera, now=None):
     if (offline < (health.get('at') or 0) <= now and now - health['at'] < 90
             and active and (camera.get('last_upload') or 0) > offline
             and all(checks.get(k, {}).get('state') == 'healthy' and
-                    offline < (checks[k].get('at') or 0) <= now for k in required)):
+                    offline < (checks[k].get('at') or 0) <= now for k in required)
+            and fresh_clip(db, cid, offline, now)):
         return 'tapo_recovered'
     return 'tapo_unresolved' if expired else 'tapo_reconnected'

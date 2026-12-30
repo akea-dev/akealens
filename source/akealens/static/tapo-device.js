@@ -130,7 +130,7 @@
         panel.querySelector('[data-restart-result]').textContent = message;
         return;
       }
-      if (!sweep) {
+      if (!sweep && message !== t('camera_info_busy')) {
         panel.querySelector('.tapo-stamp').textContent = t('setup_stale') + ' · ' + message;
         panel.querySelector('.tapo-groups').disabled = true;
         panel.querySelector('[value=apply]').disabled = true;
