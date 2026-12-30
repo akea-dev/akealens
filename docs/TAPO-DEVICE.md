@@ -5,7 +5,8 @@ As an administrator, open **Camera features → Device information** for the sel
 ## Editing settings
 
 - Check the account type and verification time. Expand the model and firmware line for connection details. A check older than 30 days needs a refresh. A failed or unreadable check cannot establish that a feature is off.
-- Change the desired controls, then select **Apply to camera** once. The camera and other clients see these changes. Turning a detector off can prevent event recordings, so the form requests confirmation. A hidden sensitivity is omitted and its original camera value is retained. The recording rule in Akealens does not change.
+- For a [managed camera](FEDERATION.md#choosing-the-login-for-a-managed-camera), assign credentials under **Connection** and read the desired account on the camera site. A write uses the active account and the exact check shown in the editor. If a different account was checked in the meantime, read again before saving. An authentication rejection identifies the attempted account type. Respect any retry delay before testing it again.
+- Change the desired controls, then select **Apply to camera** once. The camera and other clients see these changes. Turning a detector off can prevent event recordings, so the form requests confirmation. A hidden selector cannot change sensitivity. For baby crying detection, Akealens sends the known device level with a toggle to preserve it. The recording rule in Akealens does not change.
 - The editor rechecks changed fields against their previous device values before writing. A concurrent change stops the batch. The camera may accept one setting and reject another. Akealens verifies readback and stops at the first failure. Check the values shown alongside your draft before retrying. Refreshing preserves unsaved fields that the camera still offers.
 - Muting the microphone hides input volume and noise reduction. Day mode hides night vision choices. The **?** controls explain dependencies and the camera's sensitivity scale.
 
@@ -16,6 +17,8 @@ As an administrator, open **Camera features → Device information** for the sel
 Alarm modes, individual alarm sources, notifications and rich notifications have separate controls when the camera reports them. Turning the master alarm off retains its mode. Saving can enable real alarms for subsequent events and can affect other users. Akealens never requests a test alarm. The notification switches cannot confirm phone delivery or eligibility for Tapo services.
 
 A dedicated detector response for the camera and its primary channel is required for each pet or vehicle switch. A tracking option or alarm source alone provides no such evidence. A sensitivity selector requires a valid reported level. Unavailable switches stay out of the editor. A rejection may indicate a firmware or request difference.
+
+On a C200 V5 running 1.5.7 Build 260918, disabling baby crying detection without a sensitivity field returned a successful device acknowledgement but changed Medium to Low. A fresh read confirmed the change. Akealens now includes the selected or freshly read Low, Medium or High value in the same device command and verifies both fields. Unknown levels stay omitted. This observation does not establish the same behaviour on other builds or for other detectors.
 
 ## Maintenance
 
@@ -59,7 +62,7 @@ Both cameras reported the clock and maintenance schedules. Neither supplied test
 From an isolated Linux checkout with the project's test dependencies installed, run
 
 ```sh
-PYTHONPATH=source:tests python -m unittest test_camera_info test_tapo_transports test_camera_help test_i18n test_tapo_controls \
+PYTHONPATH=source:tests python -m unittest test_camera_info test_tapo_transports test_camera_help test_i18n test_tapo_controls test_managed_credentials \
   test_admin_overview.AdminOverview.test_tapo_drafts_confirmation_and_sweep_are_independent \
   test_admin_overview.AdminOverview.test_camera_device_controls_follow_confirmed_parent_values
 ```

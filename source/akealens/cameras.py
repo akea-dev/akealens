@@ -306,6 +306,13 @@ def register(app):
     def form_page(error=None, status=200, camera=None):
         return render_template("camera_form.html", error=error, camera=camera), status
 
+    def managed_form_error(error):
+        # Only fixed keys may leave this site. Never include form or host data.
+        allowed = ('credential_profile_invalid', 'credential_defaults_missing',
+                   'Give the camera a name of up to 60 characters.', 'Choose stream1 or stream2.',
+                   'Enter the camera account username and password (created in the Tapo app).')
+        return dict(form_error=error if error in allowed else 'settings_invalid'), 400
+
     def management_cameras():
         from .dashboard import camera_cards
         return camera_cards(db, state.get("supervisor"), me()["id"])
@@ -331,6 +338,8 @@ def register(app):
     def camera_create():
         data, error = read_form()
         if error:
+            if getattr(g, 'managed_check', None):
+                return managed_form_error(error)
             return form_page(error, 400)
         rtsp_port, onvif_port = 554, 2020  # local Tapo connection, no WAN port forwarding
         try:
@@ -367,6 +376,8 @@ def register(app):
         check_version(camera)
         data, error = read_form(camera)
         if error:
+            if getattr(g, 'managed_check', None):
+                return managed_form_error(error)
             return render_template("camera_view.html", camera=camera, result=None, error=error, configured=bool(db.talk_secret(camera_id))), 400
         access_changed = data['host'] != camera['host'] or not same_account(vault, data, camera)
         connection_changed = access_changed or data['stream'] != camera['stream']
@@ -428,6 +439,8 @@ def register(app):
                 credential_ui.revoke(state, [camera_id])
         if not connection_changed or credential_ui.reconnect(state, [camera_id], invalidate=access_changed):
             flash("camera_settings_saved", "info")
+        elif getattr(g, 'managed_check', None):
+            return dict(saved=True, probe_ok=False)
         if request.headers.get('X-Review') == 'camera':
             return dict(saved=True)
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='connection'))

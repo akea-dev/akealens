@@ -61,10 +61,22 @@
   for (const select of page.querySelectorAll('[data-credential-target], [data-profile-edit] select[name=source]')) {
     const fields = select.dataset.credentialTarget ? document.getElementById(select.dataset.credentialTarget)
                                                   : select.form.querySelector('fieldset');
+    const copy = select.closest('[data-source]')?.querySelector('[data-copy-consent]');
     function update() {
       fields.hidden = fields.disabled = select.dataset.credentialTarget ? select.value !== 'individual' : !!select.value;
+      if (copy) {
+        const token = select.selectedOptions[0]?.dataset.consent;
+        const box = copy.querySelector('input');
+        copy.hidden = box.disabled = !token;
+        box.checked = false;
+        box.value = token || '';
+      }
     }
     select.addEventListener('change', update);
+    if (copy) {
+      for (const target of ['host', 'name']) select.form.elements[target].addEventListener('input', update);
+      window.addEventListener('pageshow', update);
+    }
     update();
   }
 

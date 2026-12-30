@@ -2,7 +2,7 @@
 
 Federation is optional. Install the same Akealens image on both sites. Site A is the controller in this example and Site B shares selected cameras. Both sites keep their own accounts, cameras, recordings, retention rules, keys and storage. Neither database is replicated. Removing a pairing leaves recordings in place.
 
-A viewer signs in to Site A. Site A requests the selected camera's data from Site B, using the site ID as well as the camera number. Camera 1 can exist independently at both sites. The browser needs no route to Site B. The controller never needs the camera password, camera address, or NAS credentials.
+A viewer signs in to Site A. Site A requests the selected camera's data from Site B, using the site ID as well as the camera number. Camera 1 can exist independently at both sites. The browser needs no route to Site B. Viewing requires no camera password, camera address or NAS credentials on A. Managed camera administration is described below.
 
 Open the [editable network diagram](diagrams/federation.drawio) in diagrams.net. Its three pages show the network paths, the live and talkback sequence, and a two-Raspberry-Pi test plan.
 
@@ -71,7 +71,7 @@ Older peers retain their existing pairing behaviour for supported sharing featur
 
 The source groups person and motion detections independently across playable files using the same [recorded mode and 30-second rule](INSTALLATION.md#recordings-and-detections-in-activity) as the local timeline. A newer controller can group individual detections from older sources. It cannot split motion markers already combined under the older 35-second rule. Update both sites to see person detections on new **All motion** recordings. Earlier event clips remain visible as recordings.
 
-- Live access includes incoming audio. PTZ and microphone access each require live access plus their own grant. The camera must support the requested control. Set up the talkback secret locally in Site B first. Microphone permission is requested at the browser's Site A origin.
+- Live access includes incoming audio. PTZ and microphone access each require live access plus their own grant. The camera must support the requested control. Set up the talkback secret on Site B first, either locally or through the managed camera editor. Microphone permission is requested at the browser's Site A origin.
 - **Archive** includes playback, file downloads and export of a selected time range. An old playback-only share or role remains restricted until its administrator reviews the camera and selects **Upgrade to Archive**. An older peer can still limit the available actions. Disabling clip creation at Site B leaves playback and individual downloads available on current peers. A job belongs to the initiating viewer session and pairing. Site B enforces its own duration, temporary storage and cleanup limits. The controller and source recheck access for job status and result downloads.
 - Open **Live & Archive** in Site A, select the Site B group and choose a camera. Live media starts on demand. HLS is receive-only. The calendar and export selection use the recording site's local day. The edge resolves local disk or [SMB](SMB.md) footage, with previews and HTTP range requests proxied through Site A.
 - The receiving site rechecks its grant on each operation. The controller checks the signed-in user's session and permissions. Removing a grant blocks subsequent requests using a previously copied URL. In-flight streams recheck authorization. Revoking an active WebRTC session can restart the shared gateway and briefly interrupt other live viewers. Video already delivered to a browser cannot be recalled.
@@ -126,10 +126,53 @@ Provide a private IPv4 address reachable from B. B enforces its own address
 policy, looks up named credential profiles locally, and runs the probes and
 recorder. A has no need for a route to the camera. Remote administration requires
 a private IPv4 literal for camera connection changes and device checks. Configure
-other destinations locally. A new individual secret travels over the authenticated
-link to B. The controller does not keep it. Leave individual account fields blank
-to preserve existing credentials. A receives profile names and opaque revisions,
-never stored usernames or passwords.
+other destinations locally. A receives profile names and opaque revisions from
+B. Stored usernames and passwords stay on B.
+
+### Choosing the login for a managed camera
+
+In **Add a camera** or **Connection**, choose the local camera account for RTSP
+and ONVIF and, independently, the optional TP-Link account for Tapo API access
+and talkback. Each source has its own scope.
+
+| Selection | Effect at the camera site (B) |
+| --- | --- |
+| Use the shared default | Follow B's default of this type, including later changes. Offered only if B has a default. |
+| Profile | Follow the named profile on B, independently of B's default. |
+| Individual credentials | Store a login exclusively for this camera. On an existing individual assignment, blank fields keep the corresponding saved values. A forwards newly typed values without saving them. |
+| Copy from the manager (A) | Select an A profile, including one marked **Default**, and confirm sending that login to B. B encrypts its own independent copy for this camera. After saving, the selection reads **Individual credentials**. |
+| No Tapo password | Remove the TP-Link login for this camera. The local video and event login is independent. |
+
+Prefer a suitable profile already on B. Copy only to a trusted managed site.
+An administrator of the receiving system controls its storage and keys.
+Matching names or numbers never connect profiles. Changing or removing the
+source profile on A does not change a copy. Repeat the explicit assignment
+to rotate it. Neither site's profile list or defaults change.
+
+Copying a login identical to the one already in use on B preserves the
+camera's existing connection checks and PTZ configuration. If the local
+camera login changes, review Home and presets after the connection test.
+Changing only the Tapo password invalidates the previous Tapo account check
+and leaves the video login and PTZ configuration intact.
+
+Each copied login requires a separate checkbox. **Save** authorizes sending
+the selected account over the signed HTTPS link. B first checks the active
+management grant, camera, editor revision and private target address. The
+manager rechecks the administrator, pairing and selected profile before sending.
+A changed source or stale editor requires reopening the form. If B requests a
+further review of recording impact or profile detachment, confirming submits
+the assignment again. Cancelling that review preserves the previous assignment.
+Older peers without the copy check offer only B's usual choices.
+
+Run the connection test on B from **Overview**. In **Camera features**, select
+**Read live values** with the intended account before applying device changes.
+Both operations resolve the login on B, even if B has no shared default.
+A newer check by another administrator invalidates the old form. A successful
+HTTP response alone cannot confirm a device change. Check the verified result
+or read the current values before retrying. During a Federation outage both
+sites can still use their own stored logins for local capture and events.
+
+### Activation and recovery
 
 Use **Overview** to test, activate, deactivate or reactivate the camera. Check
 the result at the selected site. Deactivating stops capture while keeping the
@@ -145,8 +188,14 @@ each write before acting and retains a result record without submitted fields.
 A asks for the result after a lost response. If the site stays offline, reopen
 **Cameras** in the same session and use **Refresh** on the pending result within
 30 minutes. Closing the notice only dismisses it. Check the actual state before
-submitting a new change. A device request can still have an uncertain outcome.
-Read back settings or check restart recovery before any further action.
+submitting a new change. For **Apply to camera**, Refresh checks the recorded
+verification outcome without sending another device command. If the first
+status check confirms the change, Site A shows the confirmation and asks you
+to **Read live values** to reopen the editor. Older sites may report completion
+without a verification result. In that case the change remains uncertain.
+An unverified result requires a fresh read. Other device requests can still
+have an uncertain outcome. Read back settings or check restart recovery before
+any further action.
 
 ### Local and remote controls
 

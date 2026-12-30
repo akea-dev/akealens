@@ -33,6 +33,63 @@ PLAN = dict(enabled='off', day='7', time='03:00:00', random_range='30')
 
 
 class FeatureTests(unittest.TestCase):
+    def test_baby_toggle_preserves_level_when_omission_resets_it_to_low(self):
+        from akealens.tapo_panel import edits
+        from werkzeug.datastructures import MultiDict
+        camera = fixture()
+        status = dict(enabled='on', sensitivity='medium')
+        writes = []
+        def rpc(method, params):
+            if method == 'setBCDConfig':
+                fields = params['sound_detection']['bcd']
+                writes.append(fields)
+                # An acknowledged write can reset omitted sensitivity on C200 V5.
+                status.update(enabled=fields['enabled'], sensitivity=fields.get('sensitivity', 'low'))
+                return {}
+            self.assertEqual(method, 'getBCDConfig')
+            return {'sound_detection': {'bcd': status.copy()}}
+        camera.call = rpc
+        authorize = Mock()
+        for enabled, chosen, expected in [('off', None, 'medium'), ('on', 'medium', 'medium'),
+                                          ('off', None, 'medium'), ('on', 'low', 'low'),
+                                          ('on', 'high', 'high'), ('off', None, 'high')]:
+            form = MultiDict({'set-baby':enabled})
+            if chosen:
+                form['level-baby'] = chosen
+            if enabled == 'off':
+                form['confirm'] = 'yes'
+            [change] = edits(form, dict(baby=read_setting(camera, 'baby')))
+            self.assertEqual(apply(camera, 'baby', change, [], authorize), 'camera_info_saved')
+            self.assertEqual(writes[-1], {'enabled':enabled, 'sensitivity':expected})
+            self.assertEqual(status, writes[-1])
+        self.assertEqual(len(writes), 6)
+        self.assertEqual(authorize.call_count, 6)
+
+    def test_baby_unknown_level_and_failed_or_coupled_readback(self):
+        camera = controls.CameraFixture()
+        camera.settings['baby'] = {'enabled':'off'}
+        payload = dict(host='', user='', password='', kind='baby', enabled=True)
+        self.assertEqual(run(payload, lambda *_:camera)['message'], 'camera_info_saved')
+        self.assertEqual(camera.writes, [('baby', {'enabled':'on'})])
+        camera.settings['baby'] = {'enabled':'off', 'sensitivity':'medium'}
+        camera.normalize = True
+        self.assertEqual(run(payload, lambda *_:camera)['message'], 'camera_info_unverified')
+        self.assertEqual(len(camera.writes), 2)
+        camera.normalize = False
+        camera.settings.update(baby={'enabled':'off', 'sensitivity':'medium'}, led={'enabled':'on'})
+        write = camera.write
+        def coupled(spec, fields):
+            write(spec, fields)
+            if spec == CONTROLS['led']:
+                camera.settings['baby']['sensitivity'] = 'low'
+        camera.write = coupled
+        changes = [dict(kind='baby', enabled=True, sensitivity=None, before=dict(enabled=False, sensitivity='medium')),
+                   dict(kind='led', value='off', before='on')]
+        result = run(dict(host='', user='', password='', changes=changes), lambda *_:camera)
+        self.assertEqual(result['message'], 'camera_info_unverified')
+        self.assertEqual(result['failed'], 'baby')
+        self.assertEqual(len(camera.writes), 4)
+
     def test_direct_read_variants_and_malformed_partial_success(self):
         camera = fixture()
         raw = {'audio_config': {'microphone': {'volume': '8'}, 'record_audio': {'enabled': 'off'}}}

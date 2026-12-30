@@ -50,6 +50,25 @@ def sanitized_error(data):
     return result
 
 
+def device_error(data, mode):
+    """Show the attempted account and a safe next step in the viewer's language."""
+    key = data.get('error')
+    if key not in (*WORKER_ERRORS, 'camera_info_manual_retry', 'camera_info_retry_interrupted',
+                   'camera_info_busy', 'camera_info_local_only', 'setup_changed', 'camera_edit_stale'):
+        key = 'camera_info_failed'
+    if key == 'camera_info_busy':
+        return t(key)
+    parts = [t('camera_info_tapo_account' if mode == 'tapo' else 'camera_info_local_account')]
+    if key != 'camera_info_manual_retry':
+        parts.append(t(key))
+    if key in ('camera_info_auth_failed', 'camera_info_lockout', 'camera_info_manual_retry'):
+        parts.append(t('credential_device_retry'))
+    for delay, label in (('retry_after', 'camera_info_retry_after'), ('app_retry_after', 'camera_info_app_retry_after')):
+        if type(data.get(delay)) is int and data[delay] > 0:
+            parts.append(t(label, seconds=data[delay]))
+    return ' · '.join(parts)
+
+
 def control(payload, *, authorize=None):
     interpreter = Path('/opt/akealens-camera/bin/python')
     if not interpreter.is_file():
@@ -498,6 +517,10 @@ def register(app):
                         if key in data}
             saved = db.save_camera_check(camera, secret, mode, ok, snapshot,
                                          vault.encrypt(candidate) if adopt else None)
+            if saved and ok and getattr(g, 'managed_check', None):
+                # The manager requests a fresh editor after this RPC. Never
+                # label this reply with another admin's newer account/check.
+                g.device_check = db.camera_checks(camera, secret)[mode]['at']
             if saved and adopt:
                 flash('credential_defaults_saved', 'success')
                 if state.get('gateway'):
@@ -549,7 +572,8 @@ def register(app):
                     if result == 'tapo_recovered' and last['status'] != 'recovered':
                         tapo_restart.remember(db, camera_id, dict(last, status='recovered'))
                 return dict(message=t(result))
-            if mode not in ('camera', 'tapo') or action not in ('read', 'apply', 'sweep', 'restart', *DETECTORS, *CONTROLS):
+            if (len(request.form.getlist('auth')) > 1 or mode not in ('camera', 'tapo')
+                    or action not in ('read', 'apply', 'sweep', 'restart', *DETECTORS, *CONTROLS)):
                 abort(400)
             candidate = request.form.get('password', '')
             if from_checks and mode == 'tapo' and candidate == PASSWORD_MASK:
@@ -565,6 +589,8 @@ def register(app):
                 abort(409)
             if from_checks and action != 'read':
                 abort(400)
+            if action == 'apply' and mode != setup['mode']:
+                return dict(error=t('camera_edit_stale')), 409
             if mode == 'tapo' and not (secret or candidate):
                 abort(400)
             change = {}
@@ -699,9 +725,13 @@ def register(app):
                 return dict(message=t(data['message']))
             if review == 'device':
                 if status != 200:
-                    return dict(error=t(data['error'])), status
+                    error = dict(error=device_error(data, mode))
+                    if getattr(g, 'managed_check', None):
+                        error.update(device_error=data, auth=mode)
+                    return error, status
                 if getattr(g, 'managed_check', None):
-                    return dict(device_result=data, verified=action=='apply' and data.get('message')=='camera_info_saved')
+                    return dict(device_result=data, checked=g.device_check, auth=mode,
+                                verified=action=='apply' and data.get('message')=='camera_info_saved')
                 return dict(html=render_template('camera_info.html', camera=camera, data=data,
                                                   setup=setup_for(camera)),
                             verified=action=='apply' and data.get('message')=='camera_info_saved')
