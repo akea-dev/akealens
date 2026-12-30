@@ -60,7 +60,11 @@
           <label class="settings-check"><input type="checkbox" data-bulk="function" value="ptz_{{ level }}" disabled>{{ t('rights_ptz_' ~ level) }}</label>
         {% endfor %}
       {% else %}
-        <label class="settings-check"><input type="checkbox" data-bulk="function" value="{{ action }}" disabled>{{ labels[action] }}</label>
+        <label class="settings-check">
+          <input type="checkbox" data-bulk="function" value="{{ action }}" disabled
+                 {% if not (share or readonly) and action in ('delete', 'purge') %}data-remote-delete{% endif %}>
+          {{ labels[action] }}
+        </label>
       {% endif %}
     {% endfor %}
   </div>

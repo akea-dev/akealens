@@ -8,10 +8,97 @@ import unittest
 from unittest.mock import patch
 
 import test_admin_overview as overview
+import test_federation_modes as modes
 import test_federation_recordings as recordings
 from akealens.auth_local import hash_password
 from akealens.federation_transport import FederationError
 from akealens.i18n import CATALOGS, LANGUAGES
+
+
+class RoleDeletionUI(unittest.TestCase):
+    def setUp(self):
+        self.case = modes.ModeTest()
+        self.addCleanup(self.case.doCleanups)
+        self.case.setUp()
+        fx = self.fx = self.case.fx
+        fx.fed.db.change_password(fx.admin, hash_password("admin-fixture"))
+        fx.client = self.admin = fx.browser(fx.base, fx.admin)
+        self.app = fx.base
+        self.page, self.origin = overview.AdminOverview.camera_browser(self)
+        errors = []
+        self.addCleanup(self.assertEqual, errors, [])
+        self.page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def save(self):
+        self.page.locator("[name=admin_confirm_password]").fill("admin-fixture")
+        with self.page.expect_response(lambda r: r.request.method == "POST" and r.request.is_navigation_request()) as saved:
+            self.page.locator("button[value=save]").click()
+        self.assertEqual(saved.value.status, 302)
+        self.page.goto(self.origin + "/settings/roles?role=user")
+
+    def test_managed_columns_preserve_unrelated_edits_and_legacy_limits(self):
+        from playwright.sync_api import expect
+
+        self.case.manage()
+        page, fed = self.page, self.fx.fed
+        previous = {"live", "ptz", "archive"}  # Movement only and playback only.
+        fed.db.save_role("user", "user", {"local.1": [], self.case.edge + ".1": sorted(previous)})
+        page.set_viewport_size(dict(width=1280, height=800))
+        page.goto(self.origin + "/settings/users")
+        page.locator('[data-section-tabs] a[href="/settings/roles"]').click()
+        local, remote = page.locator("[data-camera-row]").all()
+        local.locator("[data-right][value=live]").check()
+        for action in recordings.BOTH:
+            header = page.locator(f"[data-bulk=function][value={action}]")
+            local.locator(f"[data-right][value={action}]").tap()
+            expect(header).to_have_js_property("indeterminate", True)
+            header.press("Space")
+            expect(header).to_be_checked()
+            expect(page.locator(f"[data-right][value={action}]:checked")).to_have_count(2)
+            expect(page.locator("[data-right][value=archive]:checked")).to_have_count(2)
+        expect(remote.locator("[data-convert]")).not_to_be_checked()
+        self.assertFalse(fed.deletion_rights(fed.config["out"][self.case.edge], "user", 1))
+
+        def verify_saved(methods):
+            self.save()
+            self.assertEqual(set(fed.db.rights("user", 1)), {"live", "archive", "export"} | methods)
+            self.assertEqual(set(fed.inventory(self.fx.regular)[0]["grants"]), previous | methods)
+            self.assertFalse(fed.deletion_rights(fed.config["out"][self.case.edge], "admin", 1))
+            expect(page.locator("[data-individual]:checked")).to_have_count(len(methods))
+
+        verify_saved(set(recordings.BOTH))
+        page.set_viewport_size(dict(width=360, height=800))
+        for action in recordings.BOTH:
+            page.locator(f"[data-bulk=function][value={action}]").tap()
+            expect(page.locator(f"[data-right][value={action}]:checked")).to_have_count(0)
+        verify_saved(set())
+
+    def test_limited_shares_exclude_both_methods_even_on_direct_submit(self):
+        from playwright.sync_api import expect
+
+        page, fx = self.page, self.fx
+        for mode in ("live", "recordings"):
+            ticket = self.case.review(mode, selected="1")
+            self.assertEqual(self.case.confirm(ticket).status_code, 302)
+            page.goto(self.origin + "/settings/roles")
+            for action in recordings.BOTH:
+                page.locator(f"[data-bulk=function][value={action}]").check()
+                box = page.locator(f"[data-individual][value={action}]")
+                expect(box).to_be_disabled()
+                expect(box).not_to_be_checked()
+            key = self.case.edge + ".1"
+            form = overview.AdminOverview.role_form(self, grouped="1", **{
+                "camera-local.1": ["archive", *recordings.BOTH],
+                "camera-" + key: ["live", "archive", *recordings.BOTH],
+            })
+            self.assertEqual(self.admin.post("/settings/roles", data=form).status_code, 302)
+            self.assertTrue(set(recordings.BOTH).issubset(fx.fed.db.rights("user", 1)))
+            peer = fx.fed.config["out"][self.case.edge]
+            self.assertFalse(fx.fed.deletion_rights(peer, "user", 1))
+            expected = {"live"} if mode == "live" else {"live", "archive", "export"}
+            self.assertEqual(set(fx.fed.inventory(fx.regular)[0]["grants"]), expected)
+            self.assertEqual(self.case.form("revoke", site=self.case.site).status_code, 302)
+            fx.fed.change("out", self.case.edge, None)
 
 
 class FederatedArchiveUI(unittest.TestCase):
@@ -33,13 +120,33 @@ class FederatedArchiveUI(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
-    def test_only_individual_remote_rights_including_admin(self):
+    def test_offline_site_keeps_only_the_previous_method(self):
+        fx, page = self.fx, self.page
+        fx.assign(("delete",), "user")
+        with patch.object(fx.fed, "_snapshot", return_value={}):
+            page.goto(self.origin + "/settings/roles")
+            self.assertEqual(page.locator("[data-camera-row]").count(), 1)
+            page.locator("[data-bulk=function][value=delete]").uncheck()
+            page.locator("[data-bulk=function][value=purge]").check()
+            page.locator("[name=admin_confirm_password]").fill("admin-fixture")
+            page.locator("button[value=save]").click()
+            self.assertEqual(set(fx.fed.db.rights("user", 1)) & set(recordings.BOTH), {"purge"})
+        self.assertEqual(set(fx.fed.inventory(fx.regular)[0]["grants"]), {"archive", "delete"})
+
+    def test_legacy_columns_and_individual_only_admin_and_source(self):
         from playwright.sync_api import expect
 
         page = self.page
         page.goto(self.origin + "/settings/roles?role=new")
         page.locator("[data-bulk=all]").tap()
+        expect(page.locator("[data-individual]:checked")).to_have_count(0)
+        expect(page.locator("[data-right][value=purge]:checked")).to_have_count(0)
         page.locator("[data-bulk=function][value=purge]").press("Space")
+        expect(page.locator("[data-individual][value=purge]")).to_be_checked()
+        expect(page.locator("[data-individual][value=delete]")).not_to_be_checked()
+        page.locator("[data-bulk=function][value=delete]").tap()
+        expect(page.locator("[data-individual]:checked")).to_have_count(2)
+        page.locator("[data-bulk=function][value=archive]").tap()
         expect(page.locator("[data-individual]:checked")).to_have_count(0)
         page.goto(self.origin + "/settings/roles?role=admin")
         expect(page.locator("[data-right]:enabled")).to_have_count(2)

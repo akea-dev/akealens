@@ -54,8 +54,11 @@ for (const matrix of document.querySelectorAll('[data-rights]')) {
         [...matrix.querySelectorAll('[data-ptz="' + bulk.value.slice(4) + '"]')] :
         all.filter(box => box.value === bulk.value);
     }
-    // Only an individual camera checkbox may grant a remote archive change.
-    scope = scope.filter(box => !box.hasAttribute('data-individual'));
+    // Only explicit deletion columns on editable roles may include remote
+    // methods. Administrator exceptions and source shares stay per camera.
+    if (!bulk.hasAttribute('data-remote-delete')) {
+      scope = scope.filter(box => !box.hasAttribute('data-individual'));
+    }
     // Require an explicit check in the permanent deletion column.
     if (kind !== 'function') scope = scope.filter(box => box.value !== 'purge');
     groups.set(bulk, scope);
