@@ -67,6 +67,13 @@ class UnsupportedSetting(SettingRejected):
     pass
 
 
+def read_request(request):
+    """Only known read requests may be retried after a lost transport reply."""
+    commands = (request.get('params', {}).get('requests', [])
+                if request.get('method') == 'multipleRequest' else [request])
+    return bool(commands) and all(str(command.get('method', '')).startswith('get') for command in commands)
+
+
 # Only report a bounded, positive whole number supplied by the camera. Do not
 # guess, clamp, or expose arbitrary values from a response.
 def safe_retry_delay(value):

@@ -6,6 +6,7 @@ import sys
 
 from .camera_controls import BABY_LEVELS, CONTROLS, DETECTORS
 from .tapo_patrol import DIRECTIONS, patrol, sweep
+from .tapo_options import GROUPS, changed_group, collect, read_group
 from .tapo_local.errors import CameraError, Lockout, SettingRejected, UnsupportedSetting
 
 
@@ -42,12 +43,16 @@ def read_setting(camera, kind, evidence=None):
     spec = (DETECTORS if kind in DETECTORS else CONTROLS)[kind]
     try:
         raw = camera.read(spec)
+        if not isinstance(raw, dict):
+            return None
         if kind in DETECTORS:
             return detector(raw, kind)
         value = str(raw[spec.field])
         if value in spec.options:
             return value
     except UnsupportedSetting:
+        if evidence is not None:
+            evidence.setdefault('unsupported', []).append(kind)
         if kind == 'tracking' and evidence is not None:
             evidence['tracking_unsupported'] = True
     except (SettingRejected, KeyError, TypeError):
@@ -55,10 +60,16 @@ def read_setting(camera, kind, evidence=None):
         return None
 
 
-def apply(camera, kind, payload, night_modes):
+def apply(camera, kind, payload, night_modes, authorize):
+    if kind in GROUPS:
+        return changed_group(camera, payload, authorize)
     current = read_setting(camera, kind)
     if current is None:
         return 'camera_info_unavailable'
+    if 'before' in payload and payload['before'] != current:
+        return 'camera_edit_stale'
+    spec = (DETECTORS if kind in DETECTORS else CONTROLS)[kind]
+    block = camera.read(spec)
     if kind in DETECTORS:
         spec = DETECTORS[kind]
         requested = payload.get('sensitivity')
@@ -77,24 +88,34 @@ def apply(camera, kind, payload, night_modes):
             return 'camera_info_unavailable'
         fields = {spec.field: expected}
         if kind == 'alarm':
-            raw = camera.read(spec)
-            for key in ('alarm_mode', 'alarm_type', 'light_type'):
-                if key in raw:
-                    fields[key] = raw[key]
+            fields = {**block, **fields}
     if expected != current:
+        preserve = {key: value for key, value in block.items() if key not in fields}
+        if kind == 'alarm':
+            preserve = {key: value for key, value in block.items() if key != 'enabled'}
         try:
+            authorize()
             camera.write(spec, fields)
         except UnsupportedSetting:
             return 'camera_info_unavailable'
         except SettingRejected:
             return 'camera_info_unverified'
-    return 'camera_info_saved' if read_setting(camera, kind) == expected else 'camera_info_unverified'
+        if read_setting(camera, kind) != expected:
+            return 'camera_info_unverified'
+        if spec.section in ('audio_config', 'msg_push', 'msg_alarm'):
+            actual = camera.read(spec)
+            if any(actual.get(k) != v for k, v in preserve.items()):
+                return 'camera_info_unverified'
+    return 'camera_info_saved'
 
 
 def validate(payload):
     kind = payload.get('kind')
     if kind is not None:
-        if kind in DETECTORS:
+        if kind in GROUPS:
+            if not isinstance(payload.get('fields'), dict) or not isinstance(payload.get('before'), dict):
+                raise ValueError('invalid setting group')
+        elif kind in DETECTORS:
             value = payload.get('sensitivity')
             if value is not None:
                 if kind == 'baby':
@@ -109,43 +130,73 @@ def validate(payload):
             raise ValueError('unsupported setting')
 
 
-def run(payload, factory):
+def run(payload, factory, authorize=lambda: None):
     validate(payload)
     changes = payload.get('changes', [payload] if 'kind' in payload else [])
-    if len(changes) > len(DETECTORS) + len(CONTROLS) or 'sweep' in payload and (
+    if len(changes) > len(DETECTORS) + len(CONTROLS) + len(GROUPS) or 'sweep' in payload and (
             changes or payload['sweep'] not in (*DIRECTIONS, 'stop')):
         raise ValueError('invalid operation')
     for change in changes:
         validate(change)
+    if payload.get('restart') and (changes or 'sweep' in payload or payload['restart'] is not True):
+        raise ValueError('invalid action')
     camera = factory(payload['host'], payload['user'], payload['password'], payload.get('cloud_password', ''))
     try:
         result = {'info': basic_info(camera.basicInfo)}
+        if payload.get('restart'):
+            if not result['info'] or result['info'] != payload.get('expected_info'):
+                result['message'] = 'camera_edit_stale'
+                return result
+            authorize()
+            if camera.klap:
+                camera.call('device_reboot', {'delay': 1})
+            else:
+                camera.call('rebootDevice', {'system': {'reboot': 'null'}})
+            result['message'] = 'tapo_accepted'
+            return result
         result['patrol'] = patrol(camera, result['info'])
         if 'sweep' in payload:
-            result['message'] = sweep(camera, payload['sweep'], result['patrol'], read_setting(camera, 'tracking'))
+            tracking = read_setting(camera, 'tracking')
+            authorize()
+            result['message'] = sweep(camera, payload['sweep'], result['patrol'], tracking)
             return result
         modes = camera.night_modes() if read_setting(camera, 'night_vision') is not None else []
         result['night_modes'] = [mode for mode in CONTROLS['night_vision'].options if mode in modes]
         # Check all selected fields before the first write. Never retry partial
         # changes automatically or overwrite a concurrent edit in the Tapo app.
-        if any('before' in edit and read_setting(camera, edit['kind']) != edit['before'] for edit in changes):
+        def stale(edit):
+            if 'before' not in edit:
+                return False
+            if edit['kind'] in GROUPS:
+                try:
+                    group = read_group(camera, edit['kind'])[0]
+                    return (group['values'] != edit['before'] or
+                            any(v not in group['choices'].get(k, ()) for k, v in edit['fields'].items()))
+                except (SettingRejected, KeyError, TypeError, ValueError, AttributeError):
+                    return True
+            return read_setting(camera, edit['kind']) != edit['before']
+
+        if any(stale(edit) for edit in changes):
             result['message'] = 'camera_edit_stale'
         else:
             for change in changes:
                 key = change['kind']
-                result['message'] = apply(camera, key, change, result['night_modes'])
+                result['message'] = apply(camera, key, change, result['night_modes'], authorize)
                 if result['message'] != 'camera_info_saved':
                     result['failed'] = key
                     break
         for key in (*DETECTORS, *CONTROLS):
             result[key] = read_setting(camera, key, result)
+        collect(camera, result)
         if result['night_vision'] not in result['night_modes']:
             result['night_vision'] = None
         if result.get('message') == 'camera_info_saved':
             # A later write can change a related field on some firmware.
             for change in changes:
                 key = change['kind']
-                if key in DETECTORS:
+                if key in GROUPS:
+                    verified = result['groups'][key].get('values') == {**change['before'], **change['fields']}
+                elif key in DETECTORS:
                     reported = result[key] or {}
                     verified = (reported.get('enabled') == change['enabled'] and
                                 (change.get('sensitivity') is None or
@@ -197,11 +248,15 @@ def main():
     # This isolated process publishes only sanitized JSON (stderr is discarded).
     logging.disable(logging.CRITICAL)
     try:
-        payload = json.load(sys.stdin)
+        payload = json.loads(sys.stdin.readline())
         restrict_connections(payload['host'])
+        def authorize():
+            print('authorize', file=sys.__stdout__, flush=True)
+            if sys.stdin.readline().strip() != 'allow':
+                raise PermissionError()
         with contextlib.redirect_stdout(sys.stderr):
             from .tapo_local.client import Camera
-            result = run(payload, Camera)
+            result = run(payload, Camera, authorize)
     except Exception as exc:
         result = failure_result(exc)
     # stdout is an internal JSON channel; no third-party exception text is returned.

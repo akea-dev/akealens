@@ -279,7 +279,8 @@ class SessionAndErrorTests(unittest.TestCase):
         transport._dropSession()
         with patch.object(transport, '_loginWith', side_effect=success) as again, \
              patch.object(transport, '_roundTrip', side_effect=[tpap.TpapError(-40401), INFO_REPLY]) as rpc:
-            self.assertEqual(transport._sendSync({'method':'multipleRequest'}), INFO_REPLY)
+            read = {'method':'multipleRequest', 'params':{'requests':[{'method':'getDeviceInfo'}]}}
+            self.assertEqual(transport._sendSync(read), INFO_REPLY)
             self.assertEqual(rpc.call_count, 2)
             self.assertEqual(again.call_count, 2)
             self.assertEqual(again.call_args_list[0].args, again.call_args_list[1].args)
@@ -287,7 +288,7 @@ class SessionAndErrorTests(unittest.TestCase):
         with patch.object(transport, '_loginWith', side_effect=success), \
              patch.object(transport, '_roundTrip', side_effect=tpap.TpapError(-40401)) as rpc:
             with self.assertRaises(ProtocolError):
-                transport._sendSync({'method':'multipleRequest'})
+                transport._sendSync(read)
             self.assertEqual(rpc.call_count, 2)
 
     def test_tpap_ambiguous_rejected_passcodes_not_diagnosed_as_bad_password(self):
