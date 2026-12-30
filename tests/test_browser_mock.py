@@ -299,6 +299,9 @@ with sync_playwright() as p:
   path=urlsplit(route.request.url).path
   if path=='/':
    route.fulfill(content_type='text/html',body=html)
+  elif path=='/csp':
+   route.fulfill(content_type='text/html',body=html,headers={
+       'Content-Security-Policy':"default-src 'self'; img-src 'self' data:; frame-src 'none'; media-src 'self' blob:"})
   elif path.startswith('/static/'):
    static_requests.append(path)
    asset=base/'static'/path.removeprefix('/static/')
@@ -870,12 +873,39 @@ with sync_playwright() as p:
      return play.call(this);
    };
  }"""
+ page.set_viewport_size({'width':375 if mobile else 1280,'height':800})
+ # Use locators here. The string polling helper requires unsafe-eval,
+ # which the shipped CSP deliberately excludes.
+ for fallback in (False,True):
+  secure=b.new_page(viewport=page.viewport_size,has_touch=mobile,is_mobile=mobile)
+  secure.route('**/*',serve)
+  secure.add_init_script(setup+';window.acceptHLS=true;window.rejectRTC='+json.dumps(fallback)+';('+setup_blocked+')()')
+  secure.goto('http://akealens.test/csp')
+  enable=secure.locator('#nvr-unmute')
+  enable.wait_for(state='visible',timeout=10000)
+  assert enable.bounding_box()['height']>=44 and secure.locator('#nvr-video').evaluate('e=>e.muted')
+  assert secure.evaluate('!!window.hlsStarts')==fallback
+  secure.evaluate('window.blockSound=false')
+  if fallback:
+   enable.focus()
+   secure.keyboard.press('Enter')
+  elif mobile: enable.tap()
+  else: enable.click()
+  enable.wait_for(state='hidden')
+  assert not secure.locator('#nvr-video').evaluate('e=>e.muted')
+  secure.close()
  page.evaluate(setup_blocked)
  page.evaluate("document.querySelector('#nvr-video').muted=false")
  page.locator('#nvr-live').evaluate('e=>e.click()')
  page.wait_for_function("!document.querySelector('#nvr-unmute').hidden && document.querySelector('#nvr-video').muted",timeout=5000)
  page.evaluate("window.blockSound=false")
- page.locator('#nvr-unmute').evaluate("e=>e.click()")
+ button=page.locator('#nvr-unmute')
+ button.scroll_into_view_if_needed()
+ assert button.is_visible() and button.bounding_box()['height']>=44
+ assert button.evaluate("""el=>{const r=el.getBoundingClientRect(),p=el.parentElement.getBoundingClientRect();
+   return r.left>=p.left && r.right<=p.right && r.top>=p.top && r.bottom<=p.bottom &&
+     document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el}""")
+ button.tap() if mobile else button.click()
  page.wait_for_function("document.querySelector('#nvr-unmute').hidden && !document.querySelector('#nvr-video').muted")
  assert page.evaluate('micTracks.every(t=>t.readyState==="ended")')
  print('Blocked audible autoplay retained video and offered manual sound')
