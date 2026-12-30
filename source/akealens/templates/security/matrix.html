@@ -1,6 +1,9 @@
 {% from 'setting_help.html' import info with context %}
-{% macro matrix(sites, selected, readonly=false, share=false) %}
-{% set help = f.choose ~ '\n\n' ~ t('role_delete_help') %}
+{% macro matrix(sites, selected, readonly=false, share=false, subject='') %}
+{% set columns = ('live', 'talk', 'ptz', 'archive', 'delete', 'purge') %}
+{% set help = t('rights_dependencies') ~ '\n\n' ~ t('rights_ptz_control') ~ ' · ' ~ t('rights_ptz_control_help')
+               ~ '\n' ~ t('rights_ptz_management') ~ ' · ' ~ t('rights_ptz_management_help')
+               ~ '\n\n' ~ f.archive ~ ' · ' ~ t('rights_archive_help') ~ '\n\n' ~ t('role_delete_help') %}
 {% if share or sites|length > 1 %}
   {% set help = help ~ '\n\n' ~ t('integration_roles') ~ '\n\n' ~ t('remote_delete_rights') %}
 {% endif %}
@@ -8,11 +11,16 @@
   <strong>{{ t('camera_permissions') }}</strong>
   {{ info('camera_permissions', t('camera_permissions'), help) }}
 </div>
-<div class="rights{% if 'purge' in actions %} rights-local{% endif %}" data-rights>
+<input type="hidden" name="grouped" value="1">
+<div class="rights" data-rights>
   <div class="rights-row rights-head">
     <label class="settings-check"><input type="checkbox" data-bulk="all" disabled>{{ t('camera_permissions_all') }}</label>
-    {% for action in actions %}
-      <label class="settings-check"><input type="checkbox" data-bulk="function" value="{{ action }}" disabled>{{ f[action] }}</label>
+    {% for action in columns %}
+      {% if action == 'ptz' %}
+        <strong>{{ f.ptz }}</strong>
+      {% else %}
+        <label class="settings-check"><input type="checkbox" data-bulk="function" value="{{ action }}" disabled>{{ f[action] }}</label>
+      {% endif %}
     {% endfor %}
   </div>
   {% for site in sites %}
@@ -21,19 +29,54 @@
       {% for camera in site.cameras %}
         {% set key = camera.id|string if share else site.id ~ '.' ~ camera.id %}
         {% set available = camera.grants|default(actions) %}
+        {% set current = selected.get(key, []) %}
+        {% set state = permission_row(current, available) %}
         <div class="rights-row" data-camera-row>
           <label class="settings-check"><input type="checkbox" data-bulk="camera" disabled><strong>{{ camera.name }}</strong></label>
-          {% for action in actions %}
-            {% set specific = (share or site.id != 'local') and action in ('delete', 'purge') %}
-            <label class="settings-check{% if action not in available %} rights-missing{% endif %}">
-              <input type="checkbox" name="camera-{{ key }}" value="{{ action }}" data-right
-                {% if specific %}data-individual{% endif %}
-                aria-label="{{ camera.name }} · {{ f[action] }}{% if action not in available %} · {{ t('role_unavailable') }}{% endif %}"
-                {% if action in available and action in selected.get(key,[]) %}checked{% endif %}
-                {% if (readonly and not specific) or action not in available %}disabled{% endif %}>
-              <span>{{ f[action] }}</span>
-            </label>
+          {% for action in columns %}
+            {% if action == 'ptz' %}
+              <label class="rights-ptz">
+                <span>{{ f.ptz }}</span>
+                <select class="form-select form-select-sm" name="ptz-{{ key }}" data-ptz-level
+                        aria-label="{{ camera.name }} · {{ f.ptz }}"
+                        {% if readonly or 'live' not in available or (state.choices|length == 1 and state.level == 'off') %}disabled{% endif %}>
+                  {% if state.level == 'keep' %}<option value="keep" selected>{{ t('rights_keep') }}</option>{% endif %}
+                  {% for level in state.choices %}
+                    <option value="{{ level }}" {% if level == state.level %}selected{% endif %}>{{ t('rights_ptz_' ~ level) }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+            {% else %}
+              {% set specific = (share or site.id != 'local') and action in ('delete', 'purge') %}
+              <label class="settings-check{% if action not in available %} rights-missing{% endif %}">
+                <input type="checkbox" name="camera-{{ key }}" value="{{ action }}" data-right
+                  {% if specific %}data-individual{% endif %}
+                  aria-label="{{ camera.name }} · {{ f[action] }}{% if action not in available %} · {{ t('role_unavailable') }}{% endif %}"
+                  {% if action in available and action in current %}checked{% endif %}
+                  {% if (readonly and not specific) or action not in available %}disabled{% endif %}>
+                <span>{{ f[action] }}</span>
+              </label>
+            {% endif %}
           {% endfor %}
+          {% if state.level == 'keep' %}
+            <small class="rights-note">{{ t('rights_ptz_previous') }} ·
+              {% for label in state.saved %}{{ t(label) }}{{ ', ' if not loop.last }}{% endfor %}
+              {% if state.limited %} · {{ t('integration_roles') }}
+                {% for label in state.effective %}{{ t(label) }}{{ ', ' if not loop.last }}{% else %}{{ t('rights_ptz_off') }}{% endfor %}
+              {% endif %}
+            </small>
+          {% endif %}
+          {% if state.playback %}
+            <small class="rights-note">{{ subject }} · {{ camera.name }} · {{ t('rights_playback') }}
+              {% if 'export' in available and not readonly %}
+                <label class="settings-check">
+                  <input type="checkbox" name="convert-{{ key }}" value="1" data-convert
+                         aria-label="{{ subject }} · {{ camera.name }} · {{ t('rights_convert') }}">
+                  {{ t('rights_convert') }} · {{ t('rights_archive_help') }}
+                </label>
+              {% else %} · {{ t('integration_roles') }}{% endif %}
+            </small>
+          {% endif %}
         </div>
       {% else %}<p>{{ t('Keine Kamera vorhanden.') if site.id == 'local' else t('role_unavailable') }}</p>{% endfor %}
     </div>

@@ -1,17 +1,23 @@
 """Camera editor evidence. Only the explicit profile check uses the network."""
+from collections import Counter
 import time
 from .federation_labels import labels
 from .i18n import t
-from .roles import LOCAL_ACTIONS
+from .permission_groups import summary
 
 
 def access_counts(db, camera_id):
     """Count active accounts once per right, including built-ins and exclusions."""
     names = dict(labels(), delete=t('recording_delete'), purge=t('recording_purge'))
-    grants = {user['id']: db.rights(user['role'], camera_id) for user in
-              db._all('SELECT id,role FROM users WHERE active=1')}
-    return dict(total=sum(bool(rights) for rights in grants.values()),
-                actions=[(key, names[key], sum(key in rights for rights in grants.values())) for key in LOCAL_ACTIONS])
+    grants = [summary(db.rights(user['role'], camera_id)) for user in
+              db._all('SELECT role FROM users WHERE active=1')]
+    counts = Counter(key for rights in grants for key in rights)
+    # Count each account in its actual level. Only list partial legacy rights
+    # when somebody still has them. Never label plain movement as Control.
+    grouped = ['live', 'talk', 'rights_ptz_control', 'rights_ptz_management', 'archive', 'delete', 'purge']
+    keys = grouped + sorted(counts.keys() - set(grouped))
+    return dict(total=sum(map(bool, grants)),
+                actions=[(key, names.get(key) or t(key), counts[key]) for key in keys])
 
 
 def detection_conflicts(policy, check, cutoff):

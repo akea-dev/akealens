@@ -45,6 +45,22 @@ class SchemaTests(unittest.TestCase):
         }.items():
             self.assertLessEqual(fields, {r[1] for r in self.conn.execute(f'PRAGMA table_info({table})')})
 
+    def test_camera_birth_controls_the_user_default_without_upgrading_implicit_rows(self):
+        from akealens.roles import LOCAL_DEFAULT, NEW_CONTROL
+        self.store.migrate()
+        self.store._run("""INSERT INTO cameras
+            (id,user_id,name,host,port,onvif_port,stream,username_enc,password_enc,created_at)
+            VALUES (1,0,'Old','localhost',554,2020,'stream1','u','p',0)""")
+        new = self.store.add_camera(0, "New", "localhost", 554, 2020, "stream1", "u", "p")
+        self.store.migrate()
+        self.assertEqual(set(self.store.rights("user", 1)), set(LOCAL_DEFAULT))
+        self.assertEqual(set(self.store.rights("user", new)), set(LOCAL_DEFAULT + NEW_CONTROL))
+        self.store.save_role("user", "user", {f"local.{new}": ["live"]})
+        self.assertEqual(self.store.rights("user", new), ("live",))
+        self.store.save_role("user", "user", {})
+        self.assertEqual(set(self.store.rights("user", new)), set(LOCAL_DEFAULT + NEW_CONTROL))
+        self.assertEqual(set(self.store.rights("user", 1)), set(LOCAL_DEFAULT))
+
     def test_role_upgrade_preserves_per_account_permissions_and_offline_sites(self):
         with patch.object(db, "SCHEMA_VERSION", 21):
             self.store.migrate()

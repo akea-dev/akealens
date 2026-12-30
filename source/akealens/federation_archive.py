@@ -109,7 +109,7 @@ def register(app, fed):
         owner["role"] = "user"
         download = options.pop("download", False)
         lease = Lease(cid, lambda: fed.edge_allowed(peer, cid, action) and (
-            not download or (state["settings"].daily_export_enabled and fed.edge_allowed(peer, cid, "export"))
+            not download or fed.edge_allowed(peer, cid, "export")
         ))
         if not lease.allowed():
             abort(403)

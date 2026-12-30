@@ -66,6 +66,8 @@ class PTZControls(unittest.TestCase):
 
     def test_camera_managed_default_and_existing_viewer_rights(self):
         self.assertEqual(self.send("state")["mode"], "camera")
+        self.assertEqual(set(PTZ_ACTIONS).intersection(self.db.rights("user", 1)), {"ptz_recall", "ptz_patrol"})
+        self.delegate("ptz")
         self.assertFalse(set(PTZ_ACTIONS).intersection(self.db.rights("user", 1)))
         self.assertTrue(set(PTZ_ACTIONS).issubset(self.db.rights("admin", 1)))
         self.send("move", client=self.viewer, direction="up", fine="1")

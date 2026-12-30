@@ -65,7 +65,9 @@ class ModeTest(unittest.TestCase):
         self.b.db.set_camera_status(cid, enabled=1)
         self.a.refresh(p)
         self.assertIn('ptz_home', self.a.inventory(self.fx.admin)[0]['grants'])
-        self.assertNotIn('ptz_home', self.a.inventory(self.fx.regular)[0]['grants'])
+        rights = self.a.inventory(self.fx.regular)[0]['grants']
+        self.assertNotIn('ptz_home', rights)
+        self.assertTrue({'ptz','ptz_patrol','ptz_recall'} <= set(rights))
         self.assertNotIn('delete', self.a.inventory(self.fx.admin)[0]['grants'])
         self.assertEqual(self.form('issue', mode='managed', handover='yes').status_code, 400)
         self.assertEqual(self.form('revoke', site=self.site).status_code, 403)
