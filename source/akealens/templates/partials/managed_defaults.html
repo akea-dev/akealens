@@ -15,7 +15,15 @@
         <dd>{{ show(key, applied[key]) if key in applied else '–' }}
           {% if applied.get(key) != wanted %}
             → {{ show(key, wanted) }}
-            {% if key in receipt.get('rejected', {}) %} · {{ t(receipt.rejected[key]) }}{% else %} · {{ t('integrity_pending') }}{% endif %}
+            {% if key in receipt.get('rejected', {}) %}
+              · {{ t(receipt.rejected[key]) }}
+              {% if key == 'max_clip_seconds' and receipt.compatible_clip %}
+                <p class="settings-hint">{{ t('setting_buffer_segment_seconds') }} {{ receipt.limits.buffer_segment_seconds }}
+                  · {{ t('managed_clip_example', seconds=receipt.compatible_clip) }}</p>
+              {% elif key == 'local_keep_days' and receipt.limits %}
+                {% with limits=receipt.limits %}{% include 'partials/managed_storage_limits.html' %}{% endwith %}
+              {% endif %}
+            {% else %} · {{ t('integrity_pending') }}{% endif %}
           {% endif %}
         </dd>
       </div>

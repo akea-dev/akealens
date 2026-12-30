@@ -392,8 +392,10 @@ def register(app):
         uid, sid = app.current_user()['id'], session.get('sid')
 
         def permitted(right, source=None):
+            # A source awaiting a new device check is absent from the editor's
+            # list, even though its owner has not manually disabled live access.
             return bool(state['db'].camera_session_expiry(uid, source or camera_id, sid,
-                        'live' if right == 'source' else right))
+                        'live' if right == 'source' else right, require_enabled=right == 'source'))
 
         return control(camera, data, permitted)
 

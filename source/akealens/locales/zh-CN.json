@@ -1495,6 +1495,7 @@
   "tapo_unresolved": "恢复情况尚未确认。请检查录像与完整性诊断。",
   "managed_confirmed": "上次确认",
   "managed_rejected": "部分值已被拒绝",
+  "managed_clip_example": "两个站点均支持 {seconds} 秒的片段时长。",
   "managed_warming": "正在填充预录缓冲区 · 约剩 {seconds} 秒",
   "managed_defaults_note": "先显示上次确认的值。箭头表示请求的更改。延长预录需要等待缓冲区填满。",
   "managed_review": "检查缩短保存期限的影响",

@@ -8,6 +8,7 @@
     <h2 class="h5">{{ peer.name }} · {{ t('setting_local_keep_days') }}</h2>
     <p>{{ report.previous }} → <strong>{{ report.days }}</strong></p>
     <p>{{ t('capacity_memory_free_storage') }} {{ (preview.free / 1073741824)|round(2) }} GiB · {{ t('impact_used') }} {{ (preview.used / 1073741824)|round(2) }} GiB</p>
+    {% with limits=report.limits %}{% include 'partials/managed_storage_limits.html' %}{% endwith %}
     <p>{{ t('impact_due') }} ≈ {{ (preview.due.total / 1048576)|round(1) }} → {{ (preview.risk.total / 1048576)|round(1) }} MiB</p>
     {% if preview.risk.count %}<p>{{ preview.risk.count }} × {{ t("Aufzeichnung") }} · {{ preview.risk.oldest }} – {{ preview.risk.newest }}</p>{% endif %}
     {% if preview.network %}<p>{{ t('nas_title') }} · {{ t('managed_nas_note') }}</p>{% endif %}

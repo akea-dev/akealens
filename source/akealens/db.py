@@ -595,13 +595,14 @@ class Database(RoleStore, CredentialStore):
     def cameras_for_user(self, user_id, action=None):
         return self._authorized_cameras(user_id, action=action)
 
-    def camera_session_expiry(self, user_id, camera_id, session_id, action="live"):
+    def camera_session_expiry(self, user_id, camera_id, session_id, action="live", *, require_enabled=False):
         row = self._one('SELECT s.expires,u.role ' + self._CAMERA_USER + '''
             JOIN login_sessions s ON s.user_id=u.id AND s.auth_version=u.auth_version
             ''' + self._CAMERA_ACCESS + '''
             AND c.id=? AND s.id=? AND s.expires>? AND (? OR c.manually_disabled=0)
+            AND (? OR c.enabled=1)
             AND NOT EXISTS (SELECT 1 FROM camera_deletions d WHERE d.camera_id=c.id)''',
-            (user_id, camera_id, session_id, time.time(), action in ('archive', 'export')))
+            (user_id, camera_id, session_id, time.time(), action in ('archive', 'export'), not require_enabled))
         return row['expires'] if row and action in self.rights(row['role'], camera_id) else None
 
     def session_can_view_camera(self, user_id, camera_id, session_id):

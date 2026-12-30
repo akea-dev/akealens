@@ -1495,6 +1495,7 @@
   "tapo_unresolved": "Recuperación sin confirmar. Revisa la grabación y la integridad.",
   "managed_confirmed": "Última confirmación",
   "managed_rejected": "Algunos valores rechazados",
+  "managed_clip_example": "Una duración de {seconds} s es válida en ambos sitios.",
   "managed_warming": "Llenando el búfer previo · quedan unos {seconds} s",
   "managed_defaults_note": "Primero se muestran los últimos valores confirmados. La flecha indica el cambio solicitado. Un búfer previo más largo tarda en llenarse.",
   "managed_review": "Revisar la reducción de retención",
