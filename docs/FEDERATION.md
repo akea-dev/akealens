@@ -41,7 +41,7 @@ Provide private routing, for example through a VPN managed by the operator. Chec
 | Site A gateway | Site B private IPv4, UDP 8555 with return traffic | Direct WebRTC live audio/video and talkback |
 | Browser | Site A only | Existing [LAN live streaming](LIVE-STREAMING.md) or [external access](../TURN-SETUP.md) |
 
-For [PTZ controls](PTZ.md#grants), update both sites to 1.1.0. Choose the PTZ level for the camera at both sites. A viewer with Management at one site and Control at the other gets Control. Earlier directional or partial grants retain their exact scope.
+For [PTZ controls](PTZ.md#grants), update both sites to 1.1.0. Select the camera's PTZ checkboxes at both sites. Management includes Control. Clearing Control turns off both. A viewer with Management at one site and Control at the other gets Control. Red cells preserve earlier per-camera grants. Review them with **?** before selecting a new level or **×** for Off and saving.
 
 There is no inter-site TURN server. Site B needs no public DNS record or inbound Internet port. Restrict the two private paths to the controller's VPN source. The edge address entered in Site A must also be Site B's advertised `GO2RTC_LAN_IP` and must reach the published UDP port on the same address. Configure the VPN to route that address. HTTPS success alone cannot test the UDP path. Leave go2rtc administration and RTSP on loopback. Camera listeners and camera callback port 8081 stay local.
 
@@ -79,7 +79,7 @@ The source groups person and motion detections independently across playable fil
 
 ## Changing recordings at the source
 
-1. At Site B, open the incoming share under **Settings → Integrations → Federation**. Select **Archive** for the camera and explicitly check **Hide recording**, **Delete permanently**, both or neither. Save the share.
+1. At Site B, open the incoming share under **Settings → Integrations → Federation**. Select **Archive** for the camera and explicitly check **Soft Delete**, **Hard Delete**, both or neither. Save the share.
 2. At Site A, refresh the site and open **Security → Roles**. Select the intended role, review the affected accounts and grant the required method for that camera. Confirm with your administrator password. Even the Administrator role needs this step. Bulk selectors and role duplication never grant either remote method.
 3. In **Live & Archive** at Site A, select the remote camera and play an event. Use the recording action button and check the site, camera, time zone and affected parts. The timeline shows Site B's time. **Hide recording** keeps files under normal retention. Only an administrator signed in at Site B can see and restore hidden recordings there. **Delete permanently** requires explicit confirmation and cannot be undone.
 
