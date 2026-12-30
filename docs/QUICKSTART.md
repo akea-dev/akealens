@@ -1,10 +1,10 @@
 # Your first Akealens recording at home
 
-This guide is for a **new 1.0.0 installation** on a trusted LAN. For [HTTPS or remote access](TRAEFIK.md), [updating an installation](../UPDATE.md) or [continuous recording](INSTALLATION.md#continuous-recording), follow the corresponding guide instead.
+This guide is for a **new 1.0.0 installation** on a trusted LAN. It uses the published image on Linux ARM64 or AMD64. The [1.1.0 interface tour](TOUR.md) shows development features that are absent from this release.
 
 You will download one file, change two values and start Akealens. You can use a phone or computer on your home network to watch the camera.
 
-You need a computer that stays on, such as a Raspberry Pi running 64-bit Linux, with Docker and Docker Compose v2 installed. You also need a compatible Tapo camera on the same network. No domain name, Traefik or separate settings file is needed.
+You need a computer that stays on, such as a Raspberry Pi running 64-bit Linux, with Docker and Docker Compose v2 installed. You also need a [compatible Tapo camera](../COMPATIBILITY.md) on the same network, `curl` and a text editor. No domain name, Traefik or separate settings file is needed.
 
 **Keep this setup inside your trusted home network.** The connection uses unencrypted HTTP. Do not open ports on your router. If you already use Akealens, follow the [update guide](../UPDATE.md) instead. For an existing Traefik setup, use the [HTTPS guide](TRAEFIK.md).
 
@@ -52,7 +52,7 @@ In nano, press **Ctrl+O**, **Enter**, then **Ctrl+X** to save and exit.
 ## 4. Start Akealens and sign in
 
 ```sh
-docker compose up -d
+docker compose config --quiet && docker compose up -d
 docker compose ps
 ```
 
@@ -68,11 +68,11 @@ After signing in successfully, open `nano compose.yaml` again. Delete the two li
 
 1. In the Tapo app, open the camera settings. Enable motion detection and set up a local [Camera Account](https://www.tp-link.com/en/support/faq/2790/) under **Advanced Settings** if you have not already done so. Menu names may vary by model.
 2. In Akealens, open **Cameras** and choose **Add camera**. Enter its name and address. Select a saved local account or enter the one you just prepared. You can save it as the default for other cameras. These credentials are separate from your Akealens login.
-3. Choose **Save camera**. The Administrator and User roles can see new cameras by default. [Review permissions](INSTALLATION.md#camera-permissions-and-default-credentials) before activation. On the camera’s **Overview** tab, select **Test connection and enable recording**.
+3. Choose **Save camera**. The Administrator and User roles can see new cameras by default. [Review 1.0.0 permissions](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#camera-permissions-and-default-credentials) before activation. On the camera’s **Overview** tab, select **Test connection and enable recording**.
 4. Walk in front of the camera, then leave the area. Wait about a minute so the recording can finish.
 5. Open **Live & Archive**, select your camera and play the new event.
 
-When you can play the event, setup is complete. Review available disk space and set how long you want to keep recordings. Back up the entire `/srv/akealens` folder while the service is stopped, including `installation.key`.
+When you can play the event, setup is complete. Review available disk space and set how long you want to keep recordings. [Back up the entire `/srv/akealens` folder](../UPDATE.md#updating-a-published-image) while the service is stopped, including `installation.key`. Keep the Compose file with your deployment backup. To record around the clock, see [continuous recording in 1.0.0](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#continuous-recording).
 
 ## If something goes wrong
 
@@ -83,4 +83,4 @@ When you can play the event, setup is complete. Review available disk space and 
 | Live video works but there is no recording | Check motion detection in the Tapo app. Make sure `x-lan-ip` is the computer's address. Repeat **Test connection** on the camera page. |
 | The time looks wrong | Set [the optional timezone](IMAGES.md#optional-settings) and run `docker compose up -d` again. |
 
-[More help](INSTALLATION.md#troubleshooting) / [Storage and backup](SMB.md) / [Updating Akealens](../UPDATE.md)
+[All guides](README.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Storage](SMB.md) · [Backups](BACKUPS.md) · [Updates](../UPDATE.md)

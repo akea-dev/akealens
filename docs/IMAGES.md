@@ -13,37 +13,11 @@ For [Akealens 1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0), 
 
 Use this template for a **new installation on a trusted LAN**. The browser connects over HTTP. Anyone able to intercept that traffic could read passwords and video. Do not forward these ports to the internet. Use the [HTTPS setup](INSTALLATION.md#new-lan-installation) for remote access or browser microphone support.
 
-### Get the file
+<a name="get-the-file"></a><a name="edit-two-values-in-composeyaml"></a><a name="start-and-sign-in"></a>Follow [the single-file walkthrough](QUICKSTART.md) to download `compose.lan.yaml`, set the host address and initial password, sign in and play a real event. For an existing Beta 8 deployment, use its [tagged proxy instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.8/docs/IMAGES.md#new-installation-without-git).
 
-Use 64-bit Linux, Docker Engine and Compose v2. The command below downloads the versioned template. For Beta 8, use its [tagged proxy instructions](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.8/docs/IMAGES.md#new-installation-without-git).
+The [template](../compose.lan.yaml) binds TCP 8080 for the web interface, TCP 8081 for camera callbacks and TCP/UDP 8555 for WebRTC. Check available space at `/srv/akealens`. Keep the file private. Use `docker compose config --quiet` to validate without displaying secrets.
 
-```sh
-umask 077
-mkdir akealens && cd akealens || exit 1
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0/compose.lan.yaml -o compose.yaml
-```
-
-For a local build, follow the [installation guide](INSTALLATION.md).
-
-### Edit two values in compose.yaml
-
-| Setting | What to enter |
-| --- | --- |
-| `x-lan-ip` | The Docker host's private IPv4 address reachable by browsers and cameras. Enter it once at the top of the file. Keep the YAML anchor `&lan-ip`. |
-| `ADMIN_PASSWORD` | Replace `CHANGE_ME` with a long, unique password of at least eight characters. Use `$$` for a literal dollar sign in Compose. |
-
-The [template](../compose.lan.yaml) binds TCP 8080 for the web interface, TCP 8081 for camera callbacks and TCP/UDP 8555 for WebRTC. Check available space at `/srv/akealens`. Keep the file private and do not share the rendered configuration.
-
-### Start and sign in
-
-```sh
-docker compose config --quiet && docker compose up -d
-docker compose ps
-```
-
-Open `http://<host-ip>:8080` and sign in as `admin`. After the first successful login remove both ADMIN entries and run `docker compose up -d` again to clear them from the container environment. Existing accounts are preserved. If you prefer to omit both entries from the start, create the first account interactively with `docker compose exec akealens python -m akealens create-admin`.
-
-Choose **Cameras → Add camera**, enter the name, address and local camera account, then select **Save camera**. [Review camera permissions](INSTALLATION.md#camera-permissions-and-default-credentials). On **Overview**, select **Test connection and enable recording**. Trigger motion, wait for post-roll and verify playback in **Live & Archive**.
+If you prefer interactive setup, remove the two `ADMIN_` entries **before** starting. After the service starts, create the first account with `docker compose exec akealens python -m akealens create-admin`. For unattended bootstrap use a unique password of at least eight characters. After the first successful login remove both entries and recreate the service with `docker compose up -d`.
 
 ### Optional settings
 

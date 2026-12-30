@@ -1,5 +1,9 @@
 # Recorder diagnostics
 
+[All guides](README.md) · [Troubleshooting by symptom](TROUBLESHOOTING.md) · [Ping history](TROUBLESHOOTING.md#camera-ping-history) · [Recording Integrity](TROUBLESHOOTING.md#recording-integrity)
+
+For a single missing clip, [follow the event from trigger to playback](TROUBLESHOOTING.md#follow-a-missing-event). Use the incident tools below when a fault repeats or you need to compare healthy and affected cameras. For a problem confined to the live player, collect a [browser report](LIVE-STREAMING.md#diagnostics).
+
 ## Recorder lifecycle
 
 [The camera loop](../source/akealens_recorder.py) checks the free-space reserve before each launch. It pauses for 30 seconds below or at the reserve. While FFmpeg runs, [the monitor](../source/recorder/monitor.py) checks storage and write progress every two seconds. FFmpeg has 60 seconds to start writing. Once writing starts, a 90-second stall triggers a restart. A growing file alone cannot confirm video. Video evidence comes from increasing frame counts or a recent completed segment with video samples.
@@ -56,7 +60,7 @@ Output FPS uses differences between reported FFmpeg counters and their actual mo
 
 Extended video details require Integrity and a readable closed fragmented MP4. Size includes the file container. Video byte totals and rates exclude audio. Peak uses non-overlapping one-second decode bins starting with the first video sample. The longest eight entries include duration in seconds, sample index, decode offset in seconds and distance from an explicitly identified sync sample where available. Up to 32 sync intervals are listed. Missing sample flags can hide sync points. These figures cannot measure network traffic.
 
-Original RTP arrival, sequence and pre-replacement PTS/DTS remain unavailable in the production subprocess interface. A long displayed picture does not establish loss. Use the separate #171 loopback lab for known source timing, omissions and delayed delivery. The application does not enable FFmpeg debug output or connect another stream.
+Original RTP arrival, sequence and pre-replacement PTS/DTS remain unavailable in the production subprocess interface. A long displayed picture does not establish loss. Use the separate [RTSP timing lab](../tests/rtsp/VFR.md) for known source timing, omissions and delayed delivery. The application does not enable FFmpeg debug output or connect another stream.
 
 ## Clock selection and validation
 

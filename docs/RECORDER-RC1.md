@@ -1,5 +1,7 @@
 # Recorder decisions for RC1
 
+This report concerns 1.0.0 RC1 and its follow-up. For development builds see the [current recorder lifecycle](RECORDER-LIFECYCLE.md), [capacity guidance](CAPACITY.md) and [Pi measurements](VALIDATION.md#reading-the-evidence).
+
 ## What saturated the Pi
 
 On two four-core Pi 4 hosts with 4 GB of RAM, one physical source and four simultaneous synthetic continuous sources reproduced the Beta 15 CPU protection stop. A 500 ms process trace showed concurrent FFmpeg concat jobs followed by FFprobe and decode checks. The test source was already running during the low-load warm-up. The playback and export counters were still zero at the stop. A run with naturally separated completions behaved differently. This makes simultaneous assembly and validation the first bottleneck to address. There is no evidence here that the camera's original audio alone or a particular release caused the spike.

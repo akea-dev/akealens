@@ -1,5 +1,11 @@
 # Live streaming
 
+[All guides](README.md) · [Camera and browser ports](INSTALLATION.md#camera-connectivity) · [Remote access](../TURN-SETUP.md) · [Troubleshooting](TROUBLESHOOTING.md)
+
+Choose **HD** or **SD** for WebRTC. If it cannot connect, the browser can play HLS while WebRTC recovers. HLS carries incoming audio and video only. To speak through a supported camera, use HTTPS, a WebRTC connection, microphone permission, the Talkback grant and a verified camera account for the backchannel. Start talkback deliberately.
+
+These notes cover the 1.1.0 development player. See [1.0.0 live streaming](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/LIVE-STREAMING.md) for the published build.
+
 ## Other viewers
 
 [Home Assistant](HOME-ASSISTANT.md) uses its camera WebSocket API for signaling. Media flows from the Akealens gateway to the browser. The configured recorder profile must already be publishing. The HA viewer cannot select a different camera stream or initiate a direct camera connection. Its JPEG preview uses the same recorder feed. PTZ requires a separate grant.
@@ -28,6 +34,15 @@ If the matching feed is absent or reports a writer error, [source selection](../
 
 Signalling remains authenticated through the web app. The private go2rtc API and RTSP listener bind to loopback. No extra port, public direct ICE, TURN quota change or new setting is required. ICE selects among allowed transports. Check the active path in live view. Browser statistics can omit the relay protocol.
 
+## Live settings
+
+Use **Settings → Advanced** to select **HLS stream profile** (HD by default) and **Maximum concurrent HLS cameras** (1–8). A lower limit keeps current viewers connected. It can delay a new camera until an idle slot closes. These settings leave recording quality and WebRTC selection independent. At high bitrates watch available RAM and allow outgoing bandwidth for each viewer. See the HLS [measurements and limitations](HLS-VALIDATION.md).
+
+### Checking TURN use
+
+- **Settings → Integrations → Remote Access & TURN** shows whether TURN is configured and enabled. **Effective settings** distinguishes a saved preference from current service availability. TURN cannot issue new credentials if WebRTC was disabled at startup or is now switched off. When the two WebRTC values differ, review the pending restart even after resetting the preference to its default. These views only read existing observations. A last media timestamp requires an actual WebRTC consumer on the corresponding stream, its selected relay matching an offered endpoint on the configured TURN server, and a positive media byte count. Issuing credentials, gathering ICE candidates and playing a direct LAN stream do not establish use. This is evidence of transmission, not playback or uninterrupted availability.
+- Akealens samples the private local gateway once three seconds after a remote video answer, at most once per five seconds or thirty seconds after a positive observation. Short sessions, slow setup and unavailable counters can leave the status unknown. The server keeps only a UTC timestamp after sampling, marks it historical after five minutes and clears it on restart or a TURN configuration change. A newer failed diagnostic is shown separately. Opening the settings does not start a probe. Run the explicit diagnostics when needed.
+
 ## Playback and recovery
 
 - Replacing a recorder feed or recording profile during WebRTC setup can make a pending answer stale. Akealens rechecks the session, camera and permissions. When access is still valid it withholds the stale answer and returns HTTP 409. Automatic recovery can try again while an existing HLS picture keeps playing. A new viewer can start HLS during recovery. The gateway keeps tracking expiry for upstream peers. Actual revocation still closes the shared gateway as described above.
@@ -54,7 +69,7 @@ The optional report identifies profile and generation. Queue, connection and wri
 During a five-minute administrator report, repeat the same camera and quality on normal and private mobile Chrome without clearing browser state. Record UTC, selected transport, decoded frames, HTTP result and gateway wait/work times. Activate talk explicitly for more than five seconds to compare successive outbound counters. Confirm the speaker independently. A stalled browser negotiation after permission is cancelled after 32 seconds. Only the play button or an explicit user action can restore sound when the browser blocks autoplay.
 
 
-Enable **My profile → Advanced diagnostics** and save. This personal administrator setting starts off. It makes connection history (up to 16 entries per tab), console traces and report controls available on the next page load. Switching it off clears the current tab's history and tells other open players in the same browser to discard active reports. The server also rejects report requests while disabled. Enabling the setting starts no capture. These tools collect troubleshooting evidence. The normal health snapshot, warnings, recording integrity, current transport, stall detection, WebRTC retries and HLS fallback stay available. Recorder incident collection and ping history retain their own installation-wide switches.
+In 1.1.0 enable **My profile → Advanced diagnostics** and save. In 1.0.0 look under **Diagnostics → Diagnostic settings**. This personal administrator setting starts off. It makes connection history (up to 16 entries per tab), console traces and report controls available on the next page load. Switching it off clears the current tab's history and tells other open players in the same browser to discard active reports. The server also rejects report requests while disabled. Enabling the setting starts no capture. These tools collect troubleshooting evidence. The normal health snapshot, warnings, recording integrity, current transport, stall detection, WebRTC retries and HLS fallback stay available. Recorder incident collection and ping history retain their own installation-wide switches.
 
 Admins can start a five-minute report in Live View and download JSON before leaving the page. The tab keeps up to 360 entries. When full, it discards repeated media, RTP, talk and server samples first, initially retaining samples across five-second windows. Startup, transport changes, disconnects and errors take priority. If these alone exceed the limit, the opening entries and the most recent events survive. Camera numbers are per-report pseudonyms. No recordings, SDP, network addresses, credentials or raw error strings are exported. Browser evidence includes the selected path, ICE, per-interval inbound counters, rendered progress and monotonic durations. RTT and jitter are seconds. Missing statistics are unknown. Server snapshots contain app-wide signalling counters and last timings plus this camera's HLS slots. They do not count actual TURN allocations or active WebRTC peers. A 429 is admission pressure, a reported 486 is a TURN capacity signal, and an unanswered offer alone cannot diagnose a mobile operator.
 

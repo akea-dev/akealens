@@ -26,6 +26,10 @@ Use the evidence-X64 and evidence-ARM64 artifacts from the same run. Each contai
 
 The automatic checks reject missing scans or assets, reported secrets, critical license findings, vulnerabilities listed in the [CISA Known Exploited Vulnerabilities catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) and critical vulnerabilities with a listed fix. Other high and critical findings require review of exposure, vendor status and remediation before promotion. Compare risk.json across builds. A missing fix or an absent catalog entry does not establish safety. Withhold approval for unresolved material risks.
 
+### Historical example from Beta 8
+
+These findings describe the named build. For release decisions use the two reports from the actual candidate.
+
 The first patched beta 8 build on both architectures reported 95 high and three critical package findings across 49 distinct IDs. Two critical reports concern TLS in the mbedtls source package. The Debian installation contains libmbedcrypto16, and the TLS implementation needs separate applicability assessment. FFmpeg and ffprobe load libxml2. Treat XML processing as an open review item. Check the embedded Go runtime and x/net separately from Debian updates. See Debian's [first TLS entry](https://security-tracker.debian.org/tracker/CVE-2026-115490), [second TLS entry](https://security-tracker.debian.org/tracker/CVE-2026-116375) and [XML entry](https://security-tracker.debian.org/tracker/CVE-2026-6653). Recheck every candidate.
 
 For beta 8 the intended deployment is a trusted camera network with an HTTPS proxy. Keep go2rtc management and RTSP on loopback. Restrict the callback and WebRTC ports to intended peers. The motion receiver limits payloads and rejects DTDs. These controls reduce exposure without proving that all findings are unreachable. Retest the next go2rtc update with WebRTC, audio and recording before adoption. Track the embedded Go runtime and x/net separately. Keep unresolved findings visible to the maintainer.
@@ -47,7 +51,7 @@ Edit the root notice, then run `python3 tests/image/notices.py --write` to regen
 
 ## Prepare the source archive locally
 
-From a clean checkout of the exact candidate commit, download both reports from the same successful run. Use Python 3.12, Git and Docker on Linux. No registry login or deployment is needed.
+From a clean checkout of the exact candidate commit, download both reports from the same successful run. Use Python 3, the GitHub CLI, Git and Docker on Linux. The [test environment](../CONTRIBUTING.md#run-tests) tracks the regression job. No registry login or deployment is needed.
 
 ```sh
 gh run download "$RUN_ID" -p 'evidence-*' -D .release-evidence/current

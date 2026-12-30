@@ -2,7 +2,9 @@
 
 Akealens shares selected local cameras with Home Assistant. Recording runs independently. Home Assistant polls one endpoint per installation every five seconds and requests images and recordings on demand. It needs access to the Akealens web address. For live WebRTC the viewing device also needs access to the Akealens LAN address on UDP 8555. No camera credentials, direct connections to individual cameras, MQTT broker or cloud account are required.
 
-[Pi measurements and validation limits](HA-VALIDATION.md)
+[All guides](README.md) · [API routes](API.md#home-assistant-requests) · [Pi measurements and validation limits](HA-VALIDATION.md)
+
+Use the component from **the same version** as the server. [1.0.0 Stable](https://github.com/akea-dev/akealens/tree/v1.0.0/custom_components/akealens) supports monitoring, media, recording controls and directional movement. The expanded selector and preset grants below are part of 1.1.0 development. Review the [legacy recording mode behavior](API.md#recording-mode-compatibility) before automating a mode change.
 
 A manually disabled camera is unavailable for live sessions, controls and recording triggers. Existing recordings remain subject to media grants and retention. Reactivate it in Akealens after verifying the connection. Home Assistant does not provide Akealens talkback.
 
@@ -10,8 +12,8 @@ A manually disabled camera is unavailable for live sessions, controls and record
 
 Open **?** next to **Camera permissions** to check the requirements for live video and the effects of sharing media. The form shows changes to existing grants before you apply them. If no recent request is available, the **?** next to the last successful status request suggests what to check.
 
-1. In Akealens, sign in as an administrator and open **Settings → Integrations → Home Assistant**. Existing links to `/settings/home-assistant` still work. Select **Monitor** to share a local camera and reveal the optional **Control**, **Media** and **PTZ** permissions for that camera. Create the token and copy it now. It is displayed only once.
-2. From the matching Akealens release, copy the entire [`custom_components/akealens`](../custom_components/akealens) directory into the Home Assistant configuration directory. The resulting file should be `/config/custom_components/akealens/manifest.json` on a standard container installation. Restart Home Assistant after installing or updating these files.
+1. Sign in to Akealens as an administrator. Open **Settings → Home Assistant** in 1.0.0 or **Settings → Integrations → Home Assistant** in 1.1.0. Existing links to `/settings/home-assistant` still work. Select **Monitor** to share a local camera and reveal the optional **Control**, **Media** and **PTZ** permissions for that camera. Create the token and copy it now. It is displayed only once.
+2. Copy the entire `custom_components/akealens` directory from [1.0.0 Stable](https://github.com/akea-dev/akealens/tree/v1.0.0/custom_components/akealens) or [this development checkout](../custom_components/akealens) into your Home Assistant configuration directory. Match the running server version. The resulting file should be `/config/custom_components/akealens/manifest.json` on a standard container installation. Restart Home Assistant after installing or updating these files.
 3. In Home Assistant go to **Settings → Devices & services → Add integration → Akealens**. Enter the server's base URL, such as `https://nvr.example.net`, and the dedicated token. Use the actual destination URL. Requests do not follow redirects.
 4. Home Assistant creates the recorder device and discovers all authorized cameras. Changes to camera grants appear on later polls. Repeat with another base URL and token for each independent Akealens site. Federation cameras are not re-exported.
 
@@ -54,7 +56,7 @@ Open the camera entity in Home Assistant or use a picture entity card with `came
 
 Enable the Akealens video gateway and configure its LAN IPv4 address. On a separate VLAN or VPN, allow UDP 8555 from viewing devices to that address. Keep the private gateway API and RTSP ports closed. A web reverse proxy alone does not carry WebRTC media. The integration does not set up TURN or open public ports.
 
-When native streaming is unavailable, Home Assistant can request still images and a low-rate JPEG preview, about one frame per second while viewed. These also require the recorder feed and gateway. If the browser cannot reach the advertised address, a live card may fail to connect. Check the route and firewall or use the snapshot view. Recorded MP4 playback travels through the authenticated Home Assistant web connection with byte ranges for seeking and no re-encoding. Each request requires media access.
+When native streaming is unavailable, Home Assistant can request still images and a low-rate JPEG preview, about one frame per second while viewed. These also require the recorder feed and gateway. If the browser cannot reach the advertised address, a live card may fail to connect. Check the route and firewall or use the snapshot view. Recordings use the authenticated Home Assistant web connection with byte ranges for seeking. Browser playback requests MP4. Native MOV can require [audio conversion](RECORDING.md#verify-the-actual-format). Each request requires media access.
 
 **Talkback feasibility.** Home Assistant Core 2026.12.3 uses a single bidirectional WebRTC audio track for its experimental two-way feature. Akealens uses a separate microphone connection with a dedicated camera backchannel and separate authorization. Bridging the two would require a combined media session and explicit microphone permission, including revocation and camera ownership checks. The integration keeps upstream audio disabled. Use the Akealens web interface for talkback.
 

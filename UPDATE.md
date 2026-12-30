@@ -1,5 +1,22 @@
 # Updating Akealens
 
+[All guides](docs/README.md) · [Configuration backups](docs/BACKUPS.md) · [Rollback](#rollback)
+
+**Stable is [1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0).** Use the [published image procedure](#updating-a-published-image) for a normal release upgrade. For a reviewed source build, follow [the stopped snapshot procedure](#before-changing-the-running-service). In either case keep the old image, the data it last used and its matching keys. Test the restore on a separate copy before changing a working recorder.
+
+## Testing the 1.1.0 development branch
+
+1.1.0 has no published image for this work. Keep a separate test installation. Record the Git commit, since two builds can still display the same version and build number. A shared schema number does not guarantee that an older program can safely open newer journals, permissions or settings.
+
+| After upgrading an isolated copy | Check |
+| --- | --- |
+| Accounts and sharing | Verify older [role restrictions](docs/INSTALLATION.md#camera-permissions-and-default-credentials) before granting Archive or both PTZ levels. Existing shares keep their scope. [Managed Site](docs/FEDERATION.md) requires a deliberate handover. |
+| Camera and recording settings | Verify local and Tapo credentials, disabled cameras, Home, schedules, audio and individual recording exceptions. Activation defaults for new cameras do not replace existing PTZ choices. |
+| Storage and memory | Check [retention and SMB](docs/SMB.md), [automatic buffer allocation](#recording-buffer-in-this-update) and publication of pending work. Rerun the [capacity benchmark](docs/CAPACITY.md) if needed. |
+| Monitoring and automation | Check Recording Integrity, personal live diagnostics under **My profile**, [Home Assistant commands](docs/API.md#recording-mode-compatibility) and playback at both ends of each site connection. |
+
+See the [versioned upgrade and rollback trials](docs/measurements/1.1.0-milestone-evidence.md#published-predecessor-matrix) for known test coverage. Rehearse these checks on the exact build you intend to run.
+
 ## Before upgrading from RC1 to 1.0.0
 
 Use [1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0), build `26Q4.1`, and the versioned image `ghcr.io/akea-dev/akealens:v1.0.0`. RC1 (`26Q4.1-rc.1`) remains the supported baseline. Both use schema 27. There is no database migration or bulk media conversion for this update. Preserve pending work and allow it to drain. An upgrade cannot recreate previously lost footage.
@@ -18,7 +35,7 @@ Preserve a stopped snapshot with all keys before first start. The [configuration
 Use this checklist before changing the live service. Keep a protected, untouched stopped snapshot. Restore a second copy on an isolated host, including the entire data mount with SQLite sidecars, saved overrides, camera namespaces, pending clips, installation key or original external keys, and any separate archive. Restore the matching environment, time zone, Compose files and proxy configuration. Keep the copy disconnected from production cameras and SMB shares. Use an isolated copy of the SMB archive with matching encryption requirements for remote playback tests.
 
 1. Verify the restored database with SQLite `PRAGMA quick_check`. Start the matching previous image against the working copy. Check sign-in, restricted access with a second account, settings and playback of an older clip.
-2. Stop it and repeat with a copy of the same snapshot and the candidate. Verify schema 27, credentials, restrictions and older playback. On a dedicated test camera check a newly published clip with sound. For [continuous recording](docs/INSTALLATION.md#continuous-recording), also check quiet video and a motion marker. Keep archive paths unchanged inside the container. Verify deleted recordings remain inaccessible from a regular test account after reindexing. Review ambiguous replacements as an administrator before restoring access. A replacement of the same length, or one with a pre-Beta 12 deletion marker, can stay restricted until explicitly restored.
+2. Stop it and repeat with a copy of the same snapshot and the candidate. Verify schema 27, credentials, restrictions and older playback. On a dedicated test camera check a newly published clip with sound. For [continuous recording](docs/RECORDING.md#continuous-recording), also check quiet video and a motion marker. Keep archive paths unchanged inside the container. Verify deleted recordings remain inaccessible from a regular test account after reindexing. Review ambiguous replacements as an administrator before restoring access. A replacement of the same length, or one with a pre-Beta 12 deletion marker, can stay restricted until explicitly restored.
 3. Stop the candidate. Preserve newly recorded media separately. Rehearse rollback with the previous image, its keys and another fresh copy of the pre-upgrade snapshot. Repeat login, permissions and playback checks. Never start an older image against a newer database as a rollback test.
 
 ## Updating a published image
@@ -53,7 +70,7 @@ Keep your own Compose configuration and keys. When adopting the new example set 
 
 New installations keep 30 days and reserve 2 GiB. An installation can already have unlimited retention and a 1 GiB reserve. Check saved overrides before resetting settings. A pending retention initialization recorded in schema 20 is still honored. Explicit saved settings and environment overrides are retained. An older clip interval that only works with the old implicit 10-second segment keeps that segment. Existing SMB destinations continue to require encryption until explicitly changed.
 
-With no saved or environment preference the new baseline applies, including HD HLS and automatic RAM buffering. Recording Integrity and recorder diagnostics are opt-in. Check Diagnostics after upgrading if you relied on previously implicit monitoring. Basic health and camera ping monitoring remain available.
+With no saved or environment preference, HLS uses HD and RAM buffering starts enabled. 1.0.0 uses the configured RAM allowance. Development builds use automatic allocation. Recording Integrity and recorder diagnostics are opt-in. Check Diagnostics after upgrading if you relied on previously implicit monitoring. Basic health and camera ping monitoring remain available.
 
 ## Camera monitoring on upgrade
 
@@ -77,7 +94,7 @@ Keep the data and archive mounts, ownership, credentials and camera paths unchan
 
 ## Recording buffer in this update
 
-For 1.1 development builds the recorder and capacity tests share [automatic RAM buffering](docs/INSTALLATION.md#recording-buffer-and-recovery). Existing tmpfs limits, including 512 MiB, can stay in place. No Compose edit is required. Older `RAM_BUFFER_MIB` and saved size values are ignored. Saving settings or creating or staging a backup drops the retired size. An explicit RAM-off setting and unrelated preferences remain in effect. Earlier capacity results are stale. Run Quick or Full again. Before rollback keep the pre-upgrade settings with the stopped snapshot if the earlier version needs the old size.
+For 1.1.0 development builds the recorder and capacity tests share [automatic RAM buffering](docs/RECORDING.md#recording-buffer-and-recovery). Existing tmpfs limits, including 512 MiB, can stay in place. No Compose edit is required. Older `RAM_BUFFER_MIB` and saved size values are ignored. Saving settings or creating or staging a backup drops the retired size. An explicit RAM-off setting and unrelated preferences remain in effect. Earlier capacity results are stale. Run Quick or Full again. Before rollback keep the pre-upgrade settings with the stopped snapshot if the earlier version needs the old size.
 
 Wait for an active motion event to finish before a planned update when possible. Completed protected segments are synced to the data mount. Container recreation clears volatile pre-roll. Existing camera settings and recordings require no migration for the buffer or capacity test.
 
