@@ -2,7 +2,9 @@
 
 Akealens shares selected local cameras with Home Assistant. Recording runs independently. Home Assistant polls one endpoint per installation every five seconds and requests images and recordings on demand. It needs access to the Akealens web address. For live WebRTC the viewing device also needs access to the Akealens LAN address on UDP 8555. No camera credentials, direct connections to individual cameras, MQTT broker or cloud account are required.
 
-[Pi measurements and validation limits](HA-VALIDATION.md)
+[All guides](README.md) · [API routes](API.md#home-assistant-requests) · [Pi measurements and validation limits](HA-VALIDATION.md)
+
+Use the component from **the same version** as the server. [1.0.0 Stable](https://github.com/akea-dev/akealens/tree/v1.0.0/custom_components/akealens) supports monitoring, media, recording controls and directional movement. The expanded selector and preset grants below are part of 1.1.0 development. Review the [legacy recording mode behavior](API.md#recording-mode-compatibility) before automating a mode change.
 
 A manually disabled camera is unavailable for live sessions, controls and recording triggers. Existing recordings remain subject to media grants and retention. Reactivate it in Akealens after verifying the connection. Home Assistant does not provide Akealens talkback.
 
@@ -54,7 +56,7 @@ Open the camera entity in Home Assistant or use a picture entity card with `came
 
 Enable the Akealens video gateway and configure its LAN IPv4 address. On a separate VLAN or VPN, allow UDP 8555 from viewing devices to that address. Keep the private gateway API and RTSP ports closed. A web reverse proxy alone does not carry WebRTC media. The integration does not set up TURN or open public ports.
 
-When native streaming is unavailable, Home Assistant can request still images and a low-rate JPEG preview, about one frame per second while viewed. These also require the recorder feed and gateway. If the browser cannot reach the advertised address, a live card may fail to connect. Check the route and firewall or use the snapshot view. Recorded MP4 playback travels through the authenticated Home Assistant web connection with byte ranges for seeking and no re-encoding. Each request requires media access.
+When native streaming is unavailable, Home Assistant can request still images and a low-rate JPEG preview, about one frame per second while viewed. These also require the recorder feed and gateway. If the browser cannot reach the advertised address, a live card may fail to connect. Check the route and firewall or use the snapshot view. Recordings use the authenticated Home Assistant web connection with byte ranges for seeking. Browser playback requests MP4. Native MOV can require [audio conversion](RECORDING.md#verify-the-actual-format). Each request requires media access.
 
 **Talkback feasibility.** Home Assistant Core 2026.12.3 uses a single bidirectional WebRTC audio track for its experimental two-way feature. Akealens uses a separate microphone connection with a dedicated camera backchannel and separate authorization. Bridging the two would require a combined media session and explicit microphone permission, including revocation and camera ownership checks. The integration keeps upstream audio disabled. Use the Akealens web interface for talkback.
 

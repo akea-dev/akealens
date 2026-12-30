@@ -1,4 +1,20 @@
-# Akealens 1.0.0 - Build 26Q4.1
+# Akealens changelog
+
+[Published releases](https://github.com/akea-dev/akealens/releases) · [Update and rollback](UPDATE.md) · [Camera compatibility](COMPATIBILITY.md)
+
+## 1.1.0 in development
+
+These changes are on the development line. The published image and Compose templates still install **[1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0)**. Test results below apply to the named revisions.
+
+- **Camera control.** [PTZ controls](docs/PTZ.md) add fine and large steps, holds, Home, named views, patrols and event rules. The recording site resolves camera orientation and can save a verified fixed Home at first activation. Existing PTZ choices survive an upgrade. [Tapo settings](docs/TAPO-DEVICE.md) expose supported sound, alarm, detection and maintenance options with device readback.
+- **Access and remote sites.** [Roles](docs/INSTALLATION.md#camera-permissions-and-default-credentials) group PTZ Control, PTZ Management and Archive while preserving earlier restrictions. [Federation](docs/FEDERATION.md) adds two limited sharing modes and confirmed Managed Site administration. Administrators can explicitly copy selected camera credentials from the manager to one camera on a managed site. User and custom roles can set deletion methods for eligible local and remote cameras by column. The Administrator role still requires an explicit choice for each remote camera.
+- **Recording and storage.** [Recording options](docs/RECORDING.md) show effective values and individual exceptions. [Automatic RAM allocation](docs/RECORDING.md#recording-buffer-and-recovery), [staggered continuous rotation](docs/RECORDER-LIFECYCLE.md#continuous-clip-timing) and [SMB recovery checks](docs/SMB.md#recovery-checks-in-11) affect operation and capacity testing.
+- **Review and automation.** [Activity](docs/ARCHIVE.md#recordings-and-detections-in-activity) groups person and motion detections by type. [Home Assistant](docs/HOME-ASSISTANT.md) gains explicit recording policies and preset recall. [Live playback](docs/LIVE-STREAMING.md#playback-and-recovery) handles stale connections and shared fallbacks.
+- **Verification.** See [prior upgrade, media and buffer trials](docs/measurements/1.1.0-milestone-evidence.md) and the [measurement index](docs/VALIDATION.md#reading-the-evidence). Hardware and simulated results are listed separately.
+
+Earlier entries describe the behavior of the named build. For a matching guide, browse the corresponding tag.
+
+## Akealens 1.0.0 - Build 26Q4.1
 
 - [Upgrade from RC1](UPDATE.md) using a stopped snapshot. Schema 27 stays in place. Keep the previous image, keys and snapshot together for rollback.
 - Preserve separate motion episodes whose overlapping pre-roll crosses the same recording format change, including delayed publication and recovery.
@@ -29,7 +45,7 @@
 - [Reduce repeated integrity reads and unnecessary retention sorting](docs/measurements/archive-worker.md). Defer premature integrity verdicts while matching clips await publication.
 - [Back up the stopped installation](UPDATE.md) before upgrading to SQLite schema 25. Rollback requires the matching earlier snapshot.
 
-# Akealens 1.0.0 - Build 26Q4.1-beta.14
+## Akealens 1.0.0 - Build 26Q4.1-beta.14
 
 - [Federation](docs/FEDERATION.md) connects independent sites over private HTTPS. Pair with a short-lived code, verify identity, then grant cameras and actions. Browse the remote timeline without mirroring archives. Live viewers share a gateway stream. The site link uses UDP 8555 for WebRTC and needs no inter-site TURN service.
 - [Backup and restore](docs/BACKUPS.md) packages application configuration, keys and the SQLite snapshot. Download on demand or schedule an SMB copy with retention. An empty password requires explicit confirmation. Restore validates first, restarts into review and waits for administrator approval. Keep video, external certificates and deployment files separately.
@@ -37,7 +53,7 @@
 - Reduce Pi overhead with a bounded loopback health check, watched recording inventories and reuse of validated media across a local rename. Preserve fallback scans and checks for pending files.
 - Keep database schema 21. Exercise native upgrades from Beta 7 through Beta 13. After a restore, reauthorize external integrations and re-enter any scheduled backup password.
 
-# Akealens 1.0.0 - Build 26Q4.1-beta.13
+## Akealens 1.0.0 - Build 26Q4.1-beta.13
 
 - Reuse unchanged timeline revisions within the same access scope. Limit File View resource use across tabs and expire idle snapshots.
 - Allow two independent cameras to establish live sessions concurrently. Recheck access after negotiation. Revoke affected sessions when inherited credentials change and keep sessions on equivalent saves.
@@ -45,7 +61,7 @@
 - Pause live retries for disabled cameras. Link camera settings sections and show the effective recording mode, its source and pending changes. Reduce translation data on the login page.
 - Keep schema 21, recording defaults, role permissions and diagnostics polling unchanged. Add native upgrade checks from Beta 12.
 
-# Akealens 1.0.0 - Build 26Q4.1-beta.12
+## Akealens 1.0.0 - Build 26Q4.1-beta.12
 
 - Protect continuous recordings across recorder clock corrections. Isolate conflicting archive files and retry unavailable volumes. Roll back failed standalone database writes.
 - Preserve recording visibility after file-level restores. Revalidate the selected episode before an action and flag estimated times consistently. Use the matching stopped snapshot for rollback.
@@ -61,7 +77,7 @@
 - Release temporary SQLite databases after the last file view request and close connections in test fixtures and the administrator command.
 - Add the upgrade check from Beta 11. Existing installations keep schema 21 and their keys.
 
-# Akealens 1.0.0 - Build 26Q4.1-beta.11
+## Akealens 1.0.0 - Build 26Q4.1-beta.11
 
 - Stop WebRTC access when a session expires or is revoked. Logout and password changes also disconnect affected peers. Other viewers may briefly reconnect through the shared gateway. See [live streaming](docs/LIVE-STREAMING.md#ending-a-session).
 - Update go2rtc to 1.11.0, HLS.js to 1.7.5, python-kasa to 0.13.0 and pip to 26.3.1. Refresh the Python base image and package pins. Check for updates weekly on GitHub without installing software on the recorder.
@@ -69,20 +85,20 @@
 - Restart FFmpeg after 60 seconds without an initial write. Keep the 90-second threshold for later stalls.
 - Keep schema 21, keys, settings and the recording format. Follow the [upgrade guide](UPDATE.md).
 
-# Akealens 1.0.0 - Build 26Q4.1-beta.10
+## Akealens 1.0.0 - Build 26Q4.1-beta.10
 
 - Clean up FFmpeg even if live registration fails or a pipe reader cannot start. Preserve the original thread startup error.
 - Keep recording when optional incident reporting fails. Separate process management, write and video monitoring, and reconnect decisions. See [Recorder diagnostics](docs/RECORDER-DIAGNOSTICS.md#recorder-lifecycle).
 - Cover simultaneous storage and connection faults, interrupted retries, timestamp fallback, and local segment completion during NAS failure.
 - Keep schema 21, existing settings, keys and the recording format. Follow the [upgrade guide](UPDATE.md).
 
-# Akealens 1.0.0 - Build 26Q4.1-beta.9
+## Akealens 1.0.0 - Build 26Q4.1-beta.9
 
 - Connect to an [existing Traefik network](docs/TRAEFIK.md) using a dedicated Compose file and HTTPS route without publishing the backend HTTP port.
 - Add a [single-file LAN installation](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.9/docs/IMAGES.md#single-file-lan-setup-beta-9) with a default admin name, persistent generated keys and host timezone detection. Keep external keys on existing installations.
 - Use one LAN address for ONVIF and WebRTC by default. Trust only a configured individual proxy IP with one hop by default. Omit the address or use `0` to ignore forwarded headers.
 
-# Akealens 1.0.0 · Build 26Q4.1-beta.8
+## Akealens 1.0.0 · Build 26Q4.1-beta.8
 
 - Administrators can override pre-roll, post-roll and recording policy independently for each camera (#3). Empty durations inherit the effective system values. Explicit zero stays fixed. Changes wait for the end of the current episode, including post-roll. People only requires both motion and person notifications.
 - The public compatibility baseline starts at beta.7. PR #5 removed obsolete initialization paths and unused code, preserved schema 20 baseline repair and introduced atomic versioned migrations. Schema 21 adds independent camera overrides. Existing cameras inherit all three defaults.
@@ -90,17 +106,17 @@
 
 [Beta 8 release and upgrade instructions](docs/RELEASE-beta.8.md)
 
-# Akealens 1.0.0 · Build 26Q4.1-beta.7 (first public beta)
+## Akealens 1.0.0 · Build 26Q4.1-beta.7 (first public beta)
 
 - Fix `create-admin` returning status 1 after creating an administrator. Success now prints to stdout and exits with status 0.
 
-# Akealens 1.0.0 · Build 26Q4.1-beta.6
+## Akealens 1.0.0 · Build 26Q4.1-beta.6
 
 - Include GPLv3 and third-party notices in the source release and web interface.
 - Use 192.168.1.10 as the example address for new cameras.
 - Refresh the screenshot gallery and document tested C200 and C210 models, first recording, file management and diagnostic defaults.
 
-# Akealens 1.0.0 · Build 26Q4.1-beta.5
+## Akealens 1.0.0 · Build 26Q4.1-beta.5
 
 - Display product version and build separately in the footer and live reports (#226).
 - Improve Live Console and log exports with camera and event details (#223).
@@ -115,24 +131,24 @@
 - Share recorder video with WebRTC and normal HLS. Emergency HLS reads the opposite camera profile (#204, #205, #208).
 - Video sound starts enabled by default. Each user can change this in Profile. If autoplay is blocked, use Enable sound. The microphone remains off.
 
-# Akealens Beta · 26Q4.1-beta.4
+## Akealens Beta · 26Q4.1-beta.4
 
 - Monitor live media progression, retry transient failures and export a five-minute administrator report (#203).
 - Reuse private go2rtc camera sources for WebRTC and HLS. Keep recording independent (#204).
 - Support shared HD and SD simultaneously and direct emergency SD. Talk requires WebRTC on LAN and WAN (#205). See [paths, validation and limitations](docs/LIVE-STREAMING.md).
 
-# Akealens Beta · 26Q4.1-beta.3
+## Akealens Beta · 26Q4.1-beta.3
 
 - Group adjacent archive recordings within 150 ms on the timeline (#199).
 - Start buffered playback inside a sequence and prefetch subsequent parts (#200).
 - Export a closed sequence from any member, including separate motion events (#201).
 
-# Akealens Beta · 26Q4.1-beta.2
+## Akealens Beta · 26Q4.1-beta.2
 
 - SMB 2.0.2 through 3.1.1 negotiation and per-target encryption policy (#197).
 - Shared factory defaults, reset baselines and a version footer on every page (#196). See [upgrade notes](UPDATE.md).
 
-# Akealens Beta · 26Q4.1-beta.1
+## Akealens Beta · 26Q4.1-beta.1
 
 - **Network storage (#70, #191–#193)** adds optional encrypted SMB 3, verified transfers, overflow, age-based retention, authenticated range playback and export staging. Local storage remains the default. Read the [upgrade and recovery notes](docs/SMB.md) before enabling it.
 - **Versioning (#194)** introduces quarterly release identifiers and shows the beta version in the menu.
@@ -208,7 +224,7 @@
 - Improve daily export progress/retention, separate microphone and native audio controls, recorder and archive status. Preserve UTC ring-buffer names, unique epoch-suffixed event names, bounded indexing work and failed-event quarantine. Schema 8 tracks pending camera deletion.
 - See [validation](docs/VALIDATION.md) for automated tests and remaining physical deployment checks. Built-in backup/restore (#7) remains backlog.
 
-# Akealens 2026.12.06.3
+## Akealens 2026.12.06.3
 
 Proxy/HTTPS maintenance release based on 2026.12.06.2.
 
@@ -218,7 +234,7 @@ Proxy/HTTPS maintenance release based on 2026.12.06.2.
 
 ---
 
-# Akealens 2026.12.06.2
+## Akealens 2026.12.06.2
 
 Feature release based on 2026.12.06.1.
 
@@ -232,7 +248,7 @@ Feature release based on 2026.12.06.1.
 
 ---
 
-# Akealens 2026.12.06.1
+## Akealens 2026.12.06.1
 
 Maintenance release based on akealens-clean (2026-12-06). Date-based version assigned for this release.
 

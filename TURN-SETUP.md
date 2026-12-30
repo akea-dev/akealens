@@ -1,6 +1,12 @@
 # Optional remote access
 
-For optional TURN over TLS see [TCP 443 with a second name](#tcp-443-with-a-second-name).
+[All guides](docs/README.md) · [HTTPS with Traefik](docs/TRAEFIK.md) · [Live paths](docs/LIVE-STREAMING.md) · [Troubleshooting](#troubleshooting)
+
+This guide covers a **browser outside your private network**. For recorder-to-recorder links use [Federation](docs/FEDERATION.md#network-checklist). For a Home Assistant card use the [local media route](docs/HOME-ASSISTANT.md#live-video-and-audio).
+
+1. [Choose names and proxy topology](#choose-hostnames-and-proxy-topology), [reserve the proxy address](#reserve-the-proxy-ip-required-for-both-topologies) and [prepare certificates](#prepare-client-certificates).
+2. [Generate configuration](#generate-turn-and-proxy-configuration) from the version you run and check [DNS and firewall rules](#dns-and-router-rules). For optional TURN over TLS see [TCP 443 with a second name](#tcp-443-with-a-second-name).
+3. [Verify access and recovery](#validation-checklist). For an existing setup, review [changes and rollback](#change-or-roll-back-an-existing-installation) before replacing files.
 
 Start with a working [LAN installation](docs/INSTALLATION.md). Remote HTTPS requires a valid client certificate at the reverse proxy and an Akealens login. Browsers also need a TURN relay for remote live video, audio and talkback. Akealens issues short-lived TURN credentials only after remote ingress authorization and application login. LAN browsers use direct WebRTC on TCP/UDP 8555. When UDP is blocked remotely, HLS can carry video over HTTPS with higher latency. Talkback requires WebRTC.
 

@@ -1,5 +1,14 @@
 # Backup and restore
 
+[All guides](README.md) · [Independent restore rehearsal](../UPDATE.md#independent-restore-check) · [Rollback after an upgrade](../UPDATE.md#rollback)
+
+| What you need to recover | What to protect |
+| --- | --- |
+| Configuration, accounts and keys | Download a configuration backup or schedule one on SMB. Test it in isolation. |
+| Local recordings and work still being processed | Keep a full stopped copy of the data volume and any separate archive mount. |
+| Remote media | Protect the actual NAS objects separately. Retain the matching local catalog and receipts. |
+| Complete deployment | Also keep the matching image, Compose files, environment, proxy, certificates, secrets and storage settings. |
+
 Use **Settings → Backup & Restore** as a local administrator. You can download a configuration snapshot while Akealens records. Restoration stops recording and requires two application restarts. Plan a maintenance window and keep a separate copy of the recordings.
 
 > **Protect the backup like the installation itself.** It includes user accounts, password hashes, camera and network storage credentials, and the keys needed to use them. Prefer HTTPS with a trusted certificate for the web interface, including on a VPN. Anyone who can read an unencrypted backup may gain access to cameras, recordings and network storage. Protect both the destination and the data mount.
@@ -8,7 +17,7 @@ RC1 and 1.0.0 snapshots include role policies, encrypted credential profiles, th
 
 ## Compatible configuration backups
 
-1.0.0 accepts configuration backups with database schemas **25 through 27**. Beta 15 (schema 25) is the earliest supported source. Verify the schema in the restore preview. A stopped copy of the data mount is a separate recovery method and cannot be uploaded as a configuration backup.
+1.0.0 and the current 1.1.0 development tree accept configuration backups with database schemas **25 through 27**. Beta 15 (schema 25) is the earliest supported source. Verify the schema in the restore preview. A stopped copy of the data mount is a separate recovery method and cannot be uploaded as a configuration backup.
 
 For older backups, prefer a fresh 1.0.0 setup. Retain the original backup, keys, deployment files and independent media snapshots. If you need to recover older settings, try the [Beta 15 restore procedure](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.15/docs/BACKUPS.md) on an isolated copy with no route to production cameras, sites or storage. Recovery of older versions is not guaranteed. Only proceed after verifying the accounts, camera assignments, access restrictions and credentials. Create a new configuration backup in Beta 15 and rehearse its restore into a separate 1.0.0 installation. Never edit the schema number or modify the original backup.
 
@@ -50,7 +59,7 @@ For a test restore, keep the copy isolated from real cameras and production SMB 
 ## Coverage and limitations
 
 - The file includes an online SQLite snapshot of `tapo.db`, users and permissions, preferences, cameras, recording policies, storage configuration, saved application overrides, installation key material, and the disabled backup schedule with its SMB credentials. The manifest records relevant defaults. Destination environment defaults still apply where no override was saved. The scheduled backup password stays encrypted in the running installation's vault and is omitted from the exported schedule.
-- Role permissions are checked before import. When restoring over an existing installation, matching non-administrator accounts keep the more restrictive camera rights from both snapshots. This can create a custom role. For a Beta 15 import, verify which accounts can hide recordings and ensure permanent deletion requires an explicit grant for non-administrators. Check default and individual credentials separately for local access and talkback. Review roles before reconnecting sites.
+- Role permissions are checked before import. When restoring over an existing installation, matching non-administrator accounts keep the more restrictive camera rights from both snapshots. This can create a custom role. For a Beta 15 import, verify which accounts can hide recordings and ensure permanent deletion requires an explicit grant for non-administrators. Check default and individual credentials separately for local access and talkback. In 1.1.0 verify earlier playback-only or partial PTZ grants with a regular account. Review roles before reconnecting sites. A restored configuration does not restore trust in a manager or remote deletion permissions. Check [pairing recovery](FEDERATION.md#operations-and-recovery).
 - Upgraded installations can still have the original per-user retention table (`user_settings`). The backup preserves it. The export omits four retired tables from earlier development versions (`storage_configs`, `storage_sources`, `youtube_links` and `quota`) that can contain obsolete credentials. This cleanup applies only to the exported copy. The live database and local rollback copy retain their original data.
 - For SMB recordings, the database preserves object references and the backup carries remote receipts and available timeline metadata. A fresh host needs the corresponding objects on the same share, folder and namespace. Existing catalog entries on a populated destination take precedence. Missing receipts can be recreated after review. Incompatible paths, conflicting camera assignments and pending camera deletions can block restoration. Verify the archive independently, especially if it is newer than the backup.
 - No videos, pending or quarantined media, buffers, exports, rebuildable indexes, separate diagnostic databases, Docker images, Compose files or reverse proxy files are included. The application backup cannot recover lost video or recreate remote objects. Use a complete stopped snapshot for deployment rollback, pending clips and a point-in-time copy of the full installation.

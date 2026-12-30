@@ -8,7 +8,7 @@ records the separate before/after check of controller responsibilities.
 
 This is a diagnostic comparison of burst handling. For the regular,
 incremental camera estimate on your installation use the
-[capacity validation guide](VALIDATION.md). The number selected here is
+[capacity guide](CAPACITY.md). The number selected here is
 the **additional** simulated stream count, on top of the real background.
 A short successful stage alone does not establish sustained capacity.
 

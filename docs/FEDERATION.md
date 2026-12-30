@@ -6,6 +6,18 @@ A viewer signs in to Site A. Site A requests the selected camera's data from Sit
 
 Open the [editable network diagram](diagrams/federation.drawio) in diagrams.net. Its three pages show the network paths, the live and talkback sequence, and a two-Raspberry-Pi test plan.
 
+## Choose a pairing mode
+
+This guide covers **1.1.0 development builds**. For existing 1.0.0 installations, follow the [published pairing and permissions guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/FEDERATION.md). Older shares keep their individual limits. Updating the software never turns an existing share into a Managed Site.
+
+| Mode chosen on B | Access from A | What stays on B |
+| --- | --- | --- |
+| Live View Only | Selected live feeds with sound. Optional talkback and PTZ. | Archive, camera administration and all defaults |
+| Live View & Recordings | Same live options plus playback, downloads and available exports | Deletion, camera administration and all defaults |
+| Managed Site | Administration of every current and future camera. Viewer access follows A's roles. Remote deletion needs explicit grants on A. | Recording, storage, site credentials, local access and recovery |
+
+Before pairing, check the [private network paths](#network-checklist). Then [pair two installations](#pair-two-installations). For Managed Site, first review [which defaults apply](#managed-recording-defaults) and [how to confirm shorter retention](#retention-confirmation). Each camera site can have one manager.
+
 Each role operates within the source site's grants. Archive playback alone never authorizes hiding or deleting recordings. Manually disabling a source camera ends live access and controls while preserving authorized archive access. Recheck grants on both sides after upgrades. Revoking an active WebRTC session can cause other viewers to reconnect when the shared gateway restarts.
 
 ## Managed recording defaults
@@ -41,7 +53,7 @@ Provide private routing, for example through a VPN managed by the operator. Chec
 | Site A gateway | Site B private IPv4, UDP 8555 with return traffic | Direct WebRTC live audio/video and talkback |
 | Browser | Site A only | Existing [LAN live streaming](LIVE-STREAMING.md) or [external access](../TURN-SETUP.md) |
 
-For [PTZ controls](PTZ.md#grants), update both sites to 1.1.0. Select the camera's PTZ checkboxes at both sites. Management includes Control. Clearing Control turns off both. A viewer with Management at one site and Control at the other gets Control. Red cells preserve earlier per-camera grants. Review them with **?** before selecting a new level or **×** for Off and saving.
+For the full [PTZ controls](PTZ.md#grants), both sites need the new protocol features. On limited shares review the camera's PTZ checkboxes at both sites. On a Managed Site, review A's roles. Management includes Control. Clearing Control turns off both. A viewer with Management at one site and Control at the other gets Control. Red cells preserve earlier per-camera grants. Review them with **?** before selecting a new level or **×** for Off and saving.
 
 There is no inter-site TURN server. Site B needs no public DNS record or inbound Internet port. Restrict the two private paths to the controller's VPN source. The edge address entered in Site A must also be Site B's advertised `GO2RTC_LAN_IP` and must reach the published UDP port on the same address. Configure the VPN to route that address. HTTPS success alone cannot test the UDP path. Leave go2rtc administration and RTSP on loopback. Camera listeners and camera callback port 8081 stay local.
 
@@ -55,7 +67,7 @@ Use the **?** next to a connection field to check the address, certificate or po
 2. In Site A open **Settings → Integrations → Federation**. Save Site A's own name. Expand **Add remote site**, enter Site B's private IPv4 address, the HTTPS hostname used by its certificate or proxy and the code. The hostname is used for TLS and the HTTP Host header. The socket always connects to the supplied IP. Leaving the hostname blank requires an IP certificate or a verified pin. Only RFC 1918 addresses and ports 443 or 1024–65535 are accepted.
 3. By default the controller checks the certificate chain and hostname using its system trust store. With a self-signed or private certificate, enter the SHA-256 fingerprint of the actual server leaf certificate under **Advanced**. Obtain it independently from the server administrator, for example using `openssl x509 -in server.crt -noout -fingerprint -sha256` on the server's certificate file. An explicit pin replaces chain and host validation with an exact certificate match. Akealens verifies it before sending sensitive data. A mismatched pin blocks the connection.
 4. Select **Verify site**. Compare the site ID with the value displayed in Site B, check the name, mode, scope and endpoint. For Managed Site, refresh the Federation page on B, verify the pending manager name and ID independently, then approve on B. Finally confirm on A in the same signed-in browser. Converting a share requires a fresh managed pairing and approval. To release a manager on B, confirm revocation with the local administrator password. Disconnecting A alone cannot release B during an outage. Both sites retain a protected pairing credential. The API uses signed requests with a timestamp, a fresh nonce and a short replay cache. It does not use browser cookies to authorize a peer.
-5. Review the discovered cameras. Site A administrators receive all shared viewing and PTZ rights. For new cameras, the default User role receives shared Live, Talkback, PTZ Control and Archive rights within Site B's grants. Older camera defaults remain unchanged. Use **Security → Roles** on Site A to restrict User or assign selected rights to custom roles. Review who has the User role before sharing sensitive cameras. [Changes to recordings](#changing-recordings-at-the-source) always require a separate grant on both sites.
+5. Review the discovered cameras. Site A administrators receive all shared viewing and PTZ rights. For new cameras, the default User role receives shared Live, Talkback, PTZ Control and Archive rights within Site B's grants. Older camera defaults remain unchanged. Use **Security → Roles** on Site A to restrict User or assign selected rights to custom roles. Review who has the User role before sharing sensitive cameras. For [changes to recordings](#changing-recordings-at-the-source), check the mode on B and explicit deletion rights on A.
 
 Site B sets the maximum available rights. Older custom grants stay in their original editor. New shares keep the mode agreed during pairing. Select all cameras, a site, a camera or a single function. Expand **Advanced settings** on an existing connection to see the site ID and technical details. Site A keeps ordinary role settings by site and camera ID during outages and when pairing again with the same identity. A rebuilt site with a different identity counts as a new site.
 
@@ -69,13 +81,13 @@ Older peers retain their existing pairing behaviour for supported sharing featur
 
 ## Access and playback
 
-The source groups person and motion detections independently across playable files using the same [recorded mode and 30-second rule](INSTALLATION.md#recordings-and-detections-in-activity) as the local timeline. A newer controller can group individual detections from older sources. It cannot split motion markers already combined under the older 35-second rule. Update both sites to see person detections on new **All motion** recordings. Earlier event clips remain visible as recordings.
+The source groups person and motion detections independently across playable files using the same [recorded mode and 30-second rule](ARCHIVE.md#recordings-and-detections-in-activity) as the local timeline. A newer controller can group individual detections from older sources. It cannot split motion markers already combined under the older 35-second rule. Update both sites to see person detections on new **All motion** recordings. Earlier event clips remain visible as recordings.
 
 - Live access includes incoming audio. PTZ and microphone access each require live access plus their own grant. The camera must support the requested control. Set up the talkback secret locally in Site B first. Microphone permission is requested at the browser's Site A origin.
 - **Archive** includes playback, file downloads and export of a selected time range. An old playback-only share or role remains restricted until its administrator reviews the camera and selects **Upgrade to Archive**. An older peer can still limit the available actions. Disabling clip creation at Site B leaves playback and individual downloads available on current peers. A job belongs to the initiating viewer session and pairing. Site B enforces its own duration, temporary storage and cleanup limits. The controller and source recheck access for job status and result downloads.
 - Open **Live & Archive** in Site A, select the Site B group and choose a camera. Live media starts on demand. HLS is receive-only. The calendar and export selection use the recording site's local day. The edge resolves local disk or [SMB](SMB.md) footage, with previews and HTTP range requests proxied through Site A.
 - The receiving site rechecks its grant on each operation. The controller checks the signed-in user's session and permissions. Removing a grant blocks subsequent requests using a previously copied URL. In-flight streams recheck authorization. Revoking an active WebRTC session can restart the shared gateway and briefly interrupt other live viewers. Video already delivered to a browser cannot be recalled.
-- Camera administration remains local. Federation does not run a second recorder or mirror the archive.
+- Limited shares leave camera administration local. A [Managed Site](#managing-cameras-on-another-site) also accepts administrative changes. In every mode, B records independently. Federation does not mirror the archive.
 
 ## Changing recordings at the source
 
@@ -85,7 +97,7 @@ The source groups person and motion detections independently across playable fil
 
 Site B applies its own recording protections and metadata cleanup. For recordings on [SMB](SMB.md), confirmation covers the source operation and queuing the removal. The NAS copy can remain on disk until the destination is available again and the queued job finishes. Check the storage queue at Site B for completion.
 
-Revoke the method on either site to stop further access. A temporary outage or removal of the source grant can leave a stored controller choice inactive. Review the role before granting access again. Upgrades and newly discovered cameras start without either method. The controller stores these choices with the pairing. Pairing again, including after a configuration restore, requires a fresh grant. With older peers, existing supported functions remain available and the controller omits remote File View and recording changes.
+Clear the method in A’s role to withdraw it from those users. For older custom shares, B can also revoke an individual method. A managed B can release its manager, which ends the entire handover. A temporary outage or removal of the source grant can leave a stored controller choice inactive. Review the role before granting access again. Upgrades and newly discovered cameras start without either method. The controller stores these choices with the pairing. Pairing again, including after a configuration restore, requires a fresh grant. With older peers, existing supported functions remain available and the controller omits remote File View and recording changes.
 
 In **File View**, choose one remote camera or **All local and compatible remote cameras**. The default group stays local. Filters and confirmation times use Site A's time zone, so check the date when crossing a time zone boundary. Each search supports up to 10,000 indexed files per remote camera and 150,000 in total. Narrow the range on HTTP 413. If a visible site is unavailable, a combined search can return HTTP 503. Select a reachable camera or restore the connection. Review the count and time range per camera before confirming. A mixed selection offers only methods available for every recording.
 
@@ -106,7 +118,7 @@ The sharing site shows the administrator responsible for each connection and fla
 - **Rotate or remove** — Revoke the incoming grant in Site B and remove the outgoing site in Site A. Each action only changes its own installation and works offline. Pair again with a fresh code for a new credential, endpoint or leaf fingerprint. A normal certificate renewal with a trusted chain and unchanged hostname needs no new pin when pinning is disabled.
 - **Restore** — Configuration backups omit federation trust, including pending drafts. Revoke the old relationship at the surviving site before pairing again. For interrupted pairings, see [confirmation and recovery](#confirming-an-interrupted-pairing).
 
-The initial version uses an administrator-provided HTTPS endpoint. Automatic certificate provisioning, client certificate enrollment and VPN management are outside the application. Browser TURN credentials, camera authentication and site pairing credentials are separate.
+The [Federation API](API.md#federation-requests) uses an administrator-provided HTTPS endpoint. Automatic certificate provisioning, client certificate enrollment and VPN management are outside the application. Browser TURN credentials, camera authentication and site pairing credentials are separate.
 
 ## Validation
 
@@ -117,7 +129,7 @@ The initial version uses an administrator-provided HTTPS endpoint. Automatic cer
 ## Managing cameras on another site
 
 A confirmed **Managed Site** lets an administrator on A use **Cameras** to switch
-between sites. Choose the site at the top of **Add a camera**, even when that
+between sites. Choose the site at the top of **Add camera**, even when that
 site is empty. An existing custom or limited share does not offer these controls.
 Review roles at both sites before activation. The site and camera number together
 identify the target. Changing the site opens a different form.

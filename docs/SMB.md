@@ -1,6 +1,14 @@
-# SMB storage for Akealens Beta
+# Local storage and SMB
 
-This page covers video storage. For automatic configuration snapshots use [Backup and restore](BACKUPS.md). Use separate folders and restrict access to the backup destination because a configuration file can contain credentials.
+[All guides](README.md) · [Recording estimates](RECORDING.md#continuous-recording) · [Archive access](ARCHIVE.md) · [Configuration backups](BACKUPS.md)
+
+For 1.0.0 use the [tagged storage guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/SMB.md). This page describes the 1.1.0 development interface. On a [Managed Site](FEDERATION.md#retention-confirmation), check retention changes on the controller. The NAS, free-space reserve and quota remain local.
+
+## Start with local storage
+
+Use persistent local storage even when you plan to send every clip to a NAS. New installations keep 30 days by age with a 2 GiB reserve and no total archive quota. Quota and space pressure can shorten retention. Before adding a share, [review each mode](#retention) and allow enough local space to keep recording during an outage.
+
+Keep configuration snapshots separate from video. Restrict access to the backup destination because a configuration file can contain credentials.
 
 The default is local. There is no NAS poller, mount, extra container, privilege or video conversion in this mode. The optional destination is shared by all cameras. Camera permissions still control playback through Akealens. Anyone with direct access to the share bypasses those permissions.
 
@@ -18,7 +26,7 @@ The default is local. There is no NAS poller, mount, extra container, privilege 
 
 **Storage** opens the usage and transfer overview. **Storage → Settings** groups local age, the shared quota and free-space reserve. Review the estimate before applying local changes. The estimate can be incomplete while media are being indexed or when free space is unavailable. Reset here restores exactly these three limits including their installation defaults. General and Advanced no longer edit or reset storage limits. Old bookmarks for those controls open the selected field in Storage. The SMB form has its own save action. Save local days before choosing Archive. Updating either form can make a previous review stale.
 
-| Mode | Local MP4 | NAS |
+| Mode | Local recording | NAS |
 | --- | --- | --- |
 | Disabled | Existing local policy for new clips | Previous jobs and remote deletion paused. Existing remote clips remain readable on demand. |
 | Primary | Persistent staging until verified | Transfer after publication |
@@ -33,19 +41,19 @@ Overflow uses the local free-space reserve (minimum 1 GiB) or shared quota measu
 
 ## Recovery and limitations
 
-- The recorder still uses its normal RAM buffer, pending files and local finalization. SQLite, timeline indexes, coverage, sidecars and small .mp4.nas receipts stay local. Losing the local catalog or key requires recovery from backup. The share alone is not an install restore. No automatic migration between targets. A destination with jobs cannot be reassigned. Disabling keeps existing tracked files and credentials and suspends remote cleanup, including outstanding permanent deletes. Re-enable the same destination to resume.
-- Newly published and existing validated MP4s are discovered through the existing timeline sweep. Discovery is gradual. Invalid or unindexed media stays local. A local journal stores one row per tracked file. One worker writes a private .part, reads it back to verify size and SHA-256, then renames it without replacing any final object. After interruption, retries reconcile the same object. The transfer adds network reads and encryption CPU. There is no video re-encoding. No NAS scan is needed.
+- The recorder still uses its normal RAM buffer, pending files and local finalization. SQLite, timeline indexes, coverage, sidecars and small `.nas` receipts stay local. Losing the local catalog or key requires recovery from backup. The share alone is not an install restore. No automatic migration between targets. A destination with jobs cannot be reassigned. Disabling keeps existing tracked files and credentials and suspends remote cleanup, including outstanding permanent deletes. Re-enable the same destination to resume.
+- Newly published and existing validated recordings are discovered through the existing timeline sweep. Discovery is gradual. Invalid or unindexed media stays local. A local journal stores one row per tracked file. One worker writes a private .part, reads it back to verify size and SHA-256, then renames it without replacing any final object. After interruption, retries reconcile the same object. The transfer adds network reads and encryption CPU. There is no video re-encoding. No NAS scan is needed.
 - Playback prefers local files. Remote ranges use at most two concurrent readers including exports. Offline or busy reads can return 503. Cached timeline and integrity information describes prior validation, not a live check of remote availability. Uncached thumbnail generation is local only. Time-range export stages remote originals locally and checks the digest. Provide space for both inputs and output. Manual permanent deletion and camera removal enqueue remote removal, which may complete later. Logical deletion still follows the existing permissions.
 - Network operations run in short-lived child processes with credentials supplied over a pipe. Transfers and reads have a 15-minute wall-clock limit per operation. Slow clients may need to reconnect. Keep clips reasonably small. Failed jobs use increasing retry intervals up to 30 minutes. Fix permissions or capacity and save the configuration to retry sooner. Restore the same share after an outage. Do not edit remote files or receipts manually.
 - A busy timeline index can delay expiry. Leave the original destination enabled for the retry. After an interruption, check the failed-job count and create a fresh [configuration backup](BACKUPS.md) once the queue drains.
 - When a backup expires while its local original is still required, Akealens checks the local file identity and reads the file once to compare its SHA-256 digest with the verified upload. A restored receipt alone cannot prove that the local recording survived. If the original is missing or changed, or a receipt conflicts, the job fails and the NAS copy stays in place. Restore the original medium and retry while the local retention period still applies. Recordings already moved to the NAS follow their NAS expiry date.
 - RC1 could lose an expired clip’s receipt before retiring its job. With no remaining local files, Akealens checks the job identity and verifies that the exact object and partial upload are both absent from the accessible SMB day directory. This check cannot delete remote files. An already expired backup has a separate database record of successful remote deletion.
 - If an object still exists, the directory is unavailable or the local evidence conflicts, the job stays pending and a configuration backup can still fail. Check the original share and permissions first. If the problem persists, preserve the stopped data, keys and NAS snapshot. Restore a matching known-good set on an isolated installation, check the affected recordings and reconcile newer media before resuming. Do not clear the job or invent a replacement receipt.
-- Before downgrading, restore a consistent pre-upgrade backup into separate storage. Older versions cannot read remote receipts. Preserve newer recordings separately.
+- Before downgrading, restore a consistent pre-upgrade backup into separate storage. Versions predating SMB support cannot read remote receipts. Preserve newer recordings separately.
 
 ## Checks
 
-Run python -m unittest discover -s tests with project dependencies. On Linux, run bash tests/image/nas_matrix.sh for all five dialects, highest common negotiation and SMB1 rejection, or bash tests/image/nas_smoke.sh for the mixed server with Docker, FFmpeg and the application Python environment. It creates a temporary internal Docker network without host ports or data mounts. It exercises actual signed or encrypted Samba I/O, duplicate publication, playback, staging and deletion.
+Run `python -m unittest discover -s tests` with the [test dependencies](../CONTRIBUTING.md#run-tests). On Linux, run `bash tests/image/nas_matrix.sh` for all five dialects, highest common negotiation and SMB1 rejection, or `bash tests/image/nas_smoke.sh` for the mixed server with Docker, FFmpeg and the application Python environment. It creates a temporary internal Docker network without host ports or data mounts. It exercises actual signed or encrypted Samba I/O, duplicate publication, playback, staging and deletion.
 
 Before unattended use, test the target appliance with a non-production share. Check a recording during disconnect and recovery, full disk and wrong credentials, reboot midway through transfer, simultaneous playback and export, and oldest-first pressure relief. Measure recorder continuity, queue drain, CPU, RAM and write load over a full day on the intended Pi. Container CI and synthetic recordings do not measure these properties.
 

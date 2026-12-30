@@ -23,7 +23,7 @@ Check the request, milestone, affected versions and target branch first. The def
 | Stable changes for the next version | `main` | `develop` |
 
 1. Fork the repository and create a short-lived branch from the selected revision. Update long-running feature branches with `develop` and retest before integration.
-2. Work in an isolated test environment with separate data, keys and storage. Use the [LAN installation guide](docs/INSTALLATION.md) for a local Docker build.
+2. Work in an isolated test environment with separate data, keys and storage. Follow the [source build instructions](docs/INSTALLATION.md#new-lan-installation) from your selected branch instead of cloning the example release tag.
 3. Preserve existing recordings and configuration on upgrades. Consider CPU, RAM, disk writes and network traffic on Raspberry Pi hardware.
 4. Include a regression test for each fix. For example, a shared playback bug scheduled for the next release starts on `develop`, without a parallel stable PR. For interface changes, update the relevant translations and check both mobile and desktop layouts. Update documentation when behavior changes.
 
@@ -42,10 +42,10 @@ The compatibility baseline is [v1.0.0-rc.1](https://github.com/akea-dev/akealens
 
 ## Run tests
 
-On Linux with Python 3.12 and FFmpeg (including ffprobe), run these commands from the repository root in a dedicated development environment. Playwright may request permission to install system packages.
+Use Linux, FFmpeg with ffprobe and Python 3.15 to match the [regression workflow](.github/workflows/image-smoke.yml). Work from the repository root in an isolated environment. The [architecture and source map](docs/ARCHITECTURE.md#where-to-start-in-the-code) points to focused checks. Playwright may request permission to install system packages.
 
 ```sh
-python3.12 -m venv .venv
+python3.15 -m venv .venv
 . .venv/bin/activate
 python -m pip install -c source/constraints.txt -r source/requirements.txt -r source/requirements-camera.txt playwright
 python -m playwright install --with-deps chromium
@@ -54,6 +54,12 @@ python tests/camera_wording.py
 ```
 
 The [validation guide](docs/VALIDATION.md#automated-tests) covers additional browser scenarios. For recorder timing changes, see the [RTSP variable frame rate lab](.github/workflows/vfr-lab.yml). For documentation changes, check the affected links and examples.
+
+## Documentation and examples
+
+Start with the [guide index](docs/README.md). Keep the root README focused on a first recording. Put operator steps in the relevant guide and reproducible measurements under `docs/measurements/`. Record the revision, device model, software, workload and limits. Keep historical observations tied to their original versions. For an unreleased feature, label it and link the published alternative when the workflow differs.
+
+Check relative links, anchors and executable examples against the same source revision. Preserve existing entry points where practical. For screenshots use isolated synthetic data, verify visible text and remove metadata. Never use real camera images, accounts, credentials, site details or addresses. Include a useful alt description, and check the operator flow with a regular user as well as an administrator.
 
 ## Open a pull request
 
