@@ -1,11 +1,10 @@
 """Pairing scopes, capability-aware selection and authority on the camera site."""
 from flask import abort
-from .roles import LOCAL_ACTIONS, PTZ_ACTIONS
+from .roles import LOCAL_ACTIONS
+from .permission_groups import PTZ_LEVELS as LEVELS
 from .auth_local import LoginLimiter, verify_password
 
 MODES = ('live', 'recordings', 'managed')
-LEVELS = {'off': (), 'control': ('ptz', 'ptz_recall', 'ptz_patrol'),
-          'management': ('ptz', *PTZ_ACTIONS)}
 
 
 def manager(fed):

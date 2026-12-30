@@ -9,6 +9,7 @@ from flask import abort, flash, redirect, render_template, request, url_for
 from .federation_labels import labels
 from .federation_sites import CONFIG
 from .i18n import CATALOGS, t
+from .permission_groups import read_row, row_state, summary
 from .roles import LOCAL_ACTIONS, BUILTINS, actions, grant
 
 
@@ -44,7 +45,7 @@ def _review(state, role, names):
             if role == "new":
                 selected[key] = []
             else:
-                selected[key] = list(grant(policy, role, site["id"], camera["id"]))
+                selected[key] = list(db.rights(role, camera["id"], site["id"]))
                 if peer:
                     selected[key].extend(sorted(federation.deletion_rights(peer, role, camera["id"])))
     revision = hashlib.sha256(json.dumps([role, names.get(role), members, policy, catalog],
@@ -97,6 +98,7 @@ def _save_with_pairings(fed, role, name, policy, updates, operation):
 def register_roles(app, role_names):
     state = app.extensions["akealens"]
     db = state["db"]
+    app.jinja_env.globals.update(permission_row=row_state, permission_summary=summary)
 
     @app.get("/settings/roles")
     @app.admin_required
@@ -113,7 +115,8 @@ def register_roles(app, role_names):
                                            and (key.startswith("local.") or right != "delete")]
         return render_template("security/roles.html", names=names, duplicate=duplicate,
                                f=dict(labels(), delete=t("recording_delete"), purge=t("recording_purge")),
-                               actions=LOCAL_ACTIONS, future=grant({}, "new" if duplicate else role, "local", 0),
+                               actions=LOCAL_ACTIONS, future=grant({}, "new" if duplicate else role,
+                                                                  "local", 0, control=True),
                                **review)
 
     @app.post("/settings/roles")
@@ -151,9 +154,15 @@ def register_roles(app, role_names):
                     for camera in site["cameras"]:
                         key = f"{site['id']}.{camera['id']}"
                         available = set(camera["grants"])
-                        values = set(request.form.getlist("camera-" + key)) & available
-                        if operation != "copy":
-                            values |= set(review["selected"][key]) - available
+                        previous = review["selected"][key]
+                        if request.form.get("grouped") == "1" and role != "admin":
+                            values = read_row(request.form, key, previous, available, copy=operation == "copy")
+                        else:
+                            # Old forms post precise granular grants. Administrators only
+                            # edit remote removal exceptions, never their own fixed rights.
+                            values = set(request.form.getlist("camera-" + key)) & available
+                            if operation != "copy":
+                                values |= set(previous) - available
                         local = site["id"] == "local"
                         if not local:
                             if role == "admin":
@@ -163,7 +172,7 @@ def register_roles(app, role_names):
                         if role == "admin":
                             continue
                         chosen = actions(values, local=local)
-                        if set(chosen) == set(grant({}, role, site["id"], camera["id"])):
+                        if set(chosen) == set(db.rights(role, camera["id"], site["id"], default=True)):
                             policy.pop(key, None)
                         else:
                             policy[key] = chosen

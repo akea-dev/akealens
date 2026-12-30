@@ -21,7 +21,7 @@ Frame the view in Live View. **Set home** shows the current mode and asks for co
 
 Select a preset thumbnail to recall it. If the recorder feed is available, saving a preset can capture a small JPEG. These local previews are excluded from configuration backups. A view without a thumbnail can still be recalled. Akealens leaves the device's own preset list alone.
 
-Use **⋮** next to a preset in Live View or the camera's PTZ settings to rename or delete it. A rename preserves the position, thumbnail and all references. The menu identifies links that block deletion. First change the Home mode, remove the patrol stop or clear the event target as applicable and save those changes. Users with only the management grant can use the menus in Live View independently of permission to move the camera, recall views or operate a patrol.
+Use **⋮** next to a preset in Live View or the camera's PTZ settings to rename or delete it. A rename preserves the position, thumbnail and all references. The menu identifies links that block deletion. First change the Home mode, remove the patrol stop or clear the event target as applicable and save those changes. Earlier preset-only grants still allow these menus independently of movement or patrol rights.
 
 | Home mode | When the target changes |
 | --- | --- |
@@ -52,16 +52,19 @@ The timeline marks recent movements with **PTZ**. Nearby marks are grouped visua
 
 ## Grants
 
-The five additional local grants default to administrators. Assign them explicitly per camera. Local and federated controls require live access. Existing movement permissions do not acquire any of the new grants.
+Under **Security → Roles** or in an existing Federation share, select a level for each camera. Both active levels require Live. Removing Live also removes PTZ. Only the rights allowed at both sites apply.
 
-| Grant | Permitted action |
+| Level | Permitted actions |
 | --- | --- |
-| PTZ control | Move, stop a hold, check position or request a return |
-| Update home | Save a fixed target or allow a confirmed manual move to update last position |
-| Recall presets | View and recall saved entries |
-| Manage presets | Create, rename, replace and remove entries, subject to home and route protection |
-| Patrol | Start and stop an existing route |
-| PTZ settings | Configure timing and automation. Changing the home mode or target also requires update home. Routes require patrol and recall. Event rules require recall and visibility of the source camera. |
+| Off | No PTZ operations |
+| PTZ Control | Move, stop a hold, check position, return Home, view and recall presets, start and stop an existing patrol |
+| PTZ Management | All Control actions plus Home updates, preset creation, replacement, renaming and deletion, routes, schedules, automatic return and event rules |
+
+Control moves remain temporary even in last-authorised mode. A deliberate move can update that target only with Home permission and verified feedback. Linked presets retain their protections and event rules require visibility of the source camera. PTZ Management gives no general camera, Tapo, account or archive administration.
+
+New cameras default to **PTZ Control** for the built-in User role. This does not enable a disabled camera or give it capabilities it lacks. A remote camera also needs Live and a corresponding site grant. Existing cameras retain their previous defaults, including basic movement and return Home where applicable. An explicit role selection takes precedence.
+
+The camera overview counts each active account at its assigned level. Existing partial grants appear individually. A legacy `ptz_manage` grant covers preset editing only. Review the listed rights and choose a level explicitly to replace them. Storage, backup and Federation preserve the granular actions. Control includes `ptz`, `ptz_recall` and `ptz_patrol`. Management adds `ptz_home`, `ptz_manage` and `ptz_settings`.
 
 [Federation](FEDERATION.md) checks the controller and the camera site. Upgrade both sites for the full controller. A site that only understands the 1.0 direction command can still accept a normal tap. It rejects a fine tap or a held gesture before movement, which avoids an unintended full step. Configure cross-camera events locally at the camera site. The camera site checks its current share and the supplied session expiry for an explicitly started remote patrol. Early controller logout is not pushed to an already running remote patrol. Stop it before logging out or revoke the share on the camera site. [Home Assistant](HOME-ASSISTANT.md) uses separate scopes, including a recall-only selector.
 

@@ -361,7 +361,13 @@ document.addEventListener('DOMContentLoaded', () => {
     root.dispatchEvent(new Event('ptz-rights'));
     $('download').dataset.restricted=permitted('export')?'0':'1';
     const panel=$('export')?.closest('.nvr-export');
-    if(panel)panel.hidden=!permitted('export') || (!selected.site && panel.dataset.local==='0');
+    const enabled=selected.site ? selected.exportEnabled!=='0' : panel && panel.dataset.local!=='0';
+    if(panel)panel.hidden=!permitted('export') || !enabled;
+    const hint=$('export-hint');
+    if(hint){
+      hint.hidden=!permitted('archive') || (permitted('export') && enabled);
+      if(!hint.hidden)hint.textContent=window.akealensT(permitted('export')?'rights_export_disabled':'rights_playback');
+    }
     for(const area of root.querySelectorAll('[data-archive-panel]'))area.hidden=!permitted('archive');
     $('quality').disabled=!permitted('live');
     $('live').disabled=!permitted('live');

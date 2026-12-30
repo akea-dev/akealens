@@ -14,7 +14,7 @@ for (const matrix of document.querySelectorAll('[data-rights]')) {
     if (kind === 'site') scope = [...bulk.closest('[data-site-group]').querySelectorAll('[data-right]')];
     if (kind === 'function') scope = all.filter(box => box.value === bulk.value);
     // Only an individual camera checkbox may grant a remote archive change.
-    scope = scope.filter(box => !box.hasAttribute('data-individual') && !box.value.startsWith('ptz_'));
+    scope = scope.filter(box => !box.hasAttribute('data-individual'));
     // Require an explicit check in the permanent deletion column.
     if (kind !== 'function') scope = scope.filter(box => box.value !== 'purge');
     const editable = scope.filter(box => !box.disabled);
@@ -30,20 +30,30 @@ for (const matrix of document.querySelectorAll('[data-rights]')) {
   }
   matrix.addEventListener('change', event => {
     const input = event.target;
+    if (input.matches('[data-ptz-level], [data-convert]')) {
+      const row = rows.get(input.closest('[data-camera-row]'));
+      if (input.matches('[data-ptz-level]') && input.value !== 'off') row.live.checked = true;
+      if (input.matches('[data-convert]') && input.checked) row.archive.checked = true;
+      refresh();
+      return;
+    }
     for (const box of groups.get(input) || [input]) {
       if (box.disabled) continue;
-      const row = rows.get(box.closest('[data-camera-row]'));
+      const container = box.closest('[data-camera-row]');
+      const row = rows.get(container);
       box.checked = input.checked;
       if (box.checked) {
-        if (box === row.talk || box === row.ptz || box.value.startsWith('ptz_')) row.live.checked = true;
-        if (box === row.export || box === row.delete || box === row.purge) row.archive.checked = true;
+        if (box === row.talk) row.live.checked = true;
+        if (box === row.delete || box === row.purge) row.archive.checked = true;
       } else {
         if (box === row.live) {
-          row.talk.checked = row.ptz.checked = false;
-          for (const child of Object.values(row)) if(child.value.startsWith('ptz_')) child.checked=false;
+          row.talk.checked = false;
+          container.querySelector('[data-ptz-level]').value = 'off';
         }
         if (box === row.archive) {
-          for (const child of [row.export, row.delete, row.purge]) if (child) child.checked = false;
+          for (const child of [row.delete, row.purge, container.querySelector('[data-convert]')]) {
+            if (child) child.checked = false;
+          }
         }
       }
     }
