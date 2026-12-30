@@ -506,6 +506,9 @@ class Database(RoleStore, CredentialStore):
             self._conn.execute("INSERT INTO application_meta VALUES (?, 'control')",
                                (f"{DEFAULT_PREFIX}local.{cursor.lastrowid}",))
             self._camera_defaults = None
+            # No marker is added to existing cameras during an upgrade or restore.
+            self._conn.execute("INSERT INTO application_meta VALUES (?, 'pending')",
+                               (f"ptz-setup:{cursor.lastrowid}",))
             return cursor.lastrowid
 
     def tapo_auth_state(self, host):
@@ -764,7 +767,11 @@ class Database(RoleStore, CredentialStore):
                 stale[kind] = row['tested_at']
         return checks
 
-    def save_camera_check(self, camera, secret, kind, ok, data, replacement=None, *, activation_error=None, reactivate=False):
+    def needs_ptz_setup(self, cid):
+        return bool(self._one("SELECT 1 FROM application_meta WHERE key=?", (f'ptz-setup:{cid}',)))
+
+    def save_camera_check(self, camera, secret, kind, ok, data, replacement=None, *,
+                          activation_error=None, reactivate=False, ptz_setup=None):
         camera_id = camera['id']
         fingerprint = self.check_fingerprint(camera, secret, kind)
         with self._lock, self._conn:
@@ -785,6 +792,12 @@ class Database(RoleStore, CredentialStore):
                                (camera_id, kind, fingerprint, time.time(), int(ok), json.dumps(data)))
             if kind == 'stream' and activation_error is not None and not current['enabled'] and not camera['enabled']:
                 if ok:
+                    # Consume once in the activation transaction, after checking the fingerprint.
+                    if self._conn.execute("DELETE FROM application_meta WHERE key=?",
+                                          (f'ptz-setup:{camera_id}',)).rowcount and ptz_setup:
+                        cfg = dict(ptz_setup, device=self.check_fingerprint(current, None, 'ptz'))
+                        self._conn.execute("INSERT OR IGNORE INTO application_meta VALUES (?, ?)",
+                                           (f'ptz:{camera_id}', json.dumps(cfg)))
                     self._conn.execute("""UPDATE cameras SET enabled=1,manually_disabled=0,resume_after_check=0,
                                          status='ready',last_error=NULL WHERE id=?""", (camera_id,))
                 else:
@@ -820,7 +833,7 @@ class Database(RoleStore, CredentialStore):
             if not self._run("DELETE FROM cameras WHERE id = ?", (camera_id,)).rowcount:
                 return False
             self._run('DELETE FROM application_meta WHERE key=?', (f'event_rule:{camera_id}',))
-            self._run('DELETE FROM application_meta WHERE key=?', (f'ptz:{camera_id}',))
+            self._run('DELETE FROM application_meta WHERE key IN (?, ?)', (f'ptz:{camera_id}', f'ptz-setup:{camera_id}'))
             self._run('DELETE FROM application_meta WHERE key GLOB ?', (f'ptz_preview:{camera_id}:*',))
             self._recording.pop(camera_id, None)
             self._cancel_media_access(camera_id=camera_id)

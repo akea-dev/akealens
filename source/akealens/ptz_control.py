@@ -90,6 +90,7 @@ class Channel:
     last_move: float = -100
     manual_until: float = 0
     deadline: float = 0
+    retries: int = 0
     next_stop: float = 0
     patrol_allowed: object = None
     cursor: int = 0
@@ -120,15 +121,20 @@ class Controls:
         self.state, self.db, self.context, self.move = state, state['db'], context, move
         self.channels = {}
         self.scheduled = set()
+        self.reconnections = {}
         self.quit = threading.Event()
 
     def channel(self, cid):
         return self.channels.get(cid) or self.channels.setdefault(cid, Channel())
 
+    def reconnected(self, camera):
+        # Called from the existing ONVIF status path. No I/O or waiting for a
+        # held movement here. Coalesce transitions for the same device.
+        self.reconnections[camera['id']] = self.db.check_fingerprint(camera, None, 'ptz')
+
     def schedule(self, cid, cfg, ch):
-        # Saved positions and idle routes do not need a polling camera.
-        if (ch.next_stop or ch.deadline or cfg['schedule'] or cfg['trigger']
-                or cfg['reconnect'] and home(cfg)):
+        # A reconnect preference alone never puts an idle camera on the timer.
+        if ch.next_stop or ch.deadline or cfg['schedule'] or cfg['trigger']:
             self.scheduled.add(cid)
         else:
             self.scheduled.discard(cid)
@@ -427,7 +433,11 @@ class Controls:
                             ch.last_schedule = datetime.now().strftime('%Y-%m-%d %H:%M')
                         if action != 'home':
                             self.arm(ch, cfg)
+                        else:
+                            self.reconnections.pop(cid, None)
                         self.schedule(cid, cfg, ch)
+            if action in ('configure', 'fixed', 'set_home'):
+                self.reconnections.pop(cid, None)
             if action in ('configure', 'patrol', 'fixed', 'set_home', 'rename', 'remove', 'save'):
                 self.schedule(cid, cfg, ch)
             return self.view(cfg, ch, allowed)
@@ -444,6 +454,7 @@ class Controls:
 
     @staticmethod
     def arm(ch, cfg):
+        ch.retries = 0
         ch.deadline = time.monotonic() + cfg['delay'] if cfg['delay'] and home(cfg) else 0
 
     def edit(self, cam, cfg, ch, data, action, allowed, valid):
@@ -519,7 +530,8 @@ class Controls:
         linked = data.get('linked', cfg['linked']) if mode == 'preset' else cfg['linked']
         if (mode, linked) != (cfg['mode'], cfg['linked']) and not allowed('ptz_home'):
             raise Denied
-        if mode == 'preset' and linked not in cfg['presets'] or mode == 'fixed' and not cfg.get('fixed'):
+        if (mode == 'preset' and linked not in cfg['presets']
+                or mode == 'fixed' and cfg['mode'] != 'fixed' and not cfg.get('fixed')):
             raise Unconfirmed
         delay, interval = int(data.get('delay', cfg['delay'])), int(data.get('interval', cfg['interval']))
         if not (delay == 0 or 5 <= delay <= 86400) or not 10 <= interval <= 3600:
@@ -622,24 +634,26 @@ class Controls:
 
     def run(self):
         while not self.quit.wait(1):
-            for cid in self.scheduled.copy():
+            for cid in self.scheduled.copy().union(self.reconnections.copy()):
                 ch = self.channel(cid)
                 if not ch.lock.acquire(False):
                     continue
                 cfg = None
                 try:
+                    reconnect = self.reconnections.pop(cid, None)
                     cam = self.db.camera_by_id(cid)
                     if not cam or not cam['enabled'] or self.db.camera_deletion(cid):
                         ch.next_stop = ch.deadline = 0
                         ch.patrol_allowed = None
                         ch.online = None
-                        if not cam:
-                            self.scheduled.discard(cid)
+                        self.scheduled.discard(cid)
                         continue
                     cfg = self.load(cam)
                     if not cfg['revision']:
                         ch.next_stop = ch.deadline = 0
                         continue
+                    if reconnect and reconnect == cfg.get('device'):
+                        ch.online = False
                     self.tick(cam, cfg, ch)
                 except Exception as exc:
                     ch.status = 'ptz_unconfirmed'
@@ -657,8 +671,12 @@ class Controls:
         if ch.patrol_allowed and not ch.patrol_allowed('ptz_patrol'):
             ch.next_stop = 0
             ch.patrol_allowed = None
-        if online and ch.online is False and cfg['reconnect'] and home(cfg) and not ch.next_stop:
-            ch.deadline = now + max(5, cfg['delay'])
+        if (online and ch.online is False and cfg['reconnect'] and home(cfg)
+                and not ch.next_stop):
+            # ONVIF events can come back before PTZ. Respect a more recent
+            # operator deadline, including a hold that ended during recovery.
+            ch.deadline = max(now + 5, ch.manual_until, ch.deadline)
+            ch.retries = 0
         ch.online = online
         today = datetime.now().strftime('%Y-%m-%d %H:%M')
         if now < ch.manual_until:
@@ -707,7 +725,8 @@ class Controls:
         def current():
             latest = self.db.camera_by_id(cid)
             return (not self.quit.is_set() and not cancelled.is_set() and latest and latest['enabled']
-                    and not self.db.camera_deletion(cid) and not self.tracking(cid)
+                    and latest['status'] == 'online' and not self.db.camera_deletion(cid)
+                    and not self.tracking(cid)
                     and (not ch.patrol_allowed or ch.patrol_allowed('ptz_patrol'))
                     and (not triggered or self.valid_source(cfg))
                     and self.load(latest) == cfg)
@@ -715,13 +734,28 @@ class Controls:
         with ch.guard:
             ch.automatic = cancelled
         try:
-            device = Positioning(self.context(cam))
-            # Defer if the camera is moving independently, even with no
-            # person event. Do not reinterpret native tracking as a home edit.
-            device.stable()
+            try:
+                device = Positioning(self.context(cam))
+                device.stable()
+            except Exception:
+                # Only retry a *read*, never an ambiguously acknowledged move.
+                if key or cancelled.is_set() or ch.retries >= 3:
+                    raise
+                ch.deadline = time.monotonic() + (3, 10, 30)[ch.retries]
+                ch.retries += 1
+                ch.status = 'ptz_unconfirmed'
+                return
             if cancelled.is_set():
                 return
-            ch.feedback = device.go(point(target), current)
+            try:
+                ch.feedback = device.go(point(target), current)
+            except InterruptedError:
+                # The idle check and dispatch can straddle a tracking event.
+                if key or cancelled.is_set() or not self.tracking(cid):
+                    raise
+                ch.status = 'ptz_tracking'
+                ch.deadline = time.monotonic() + 1
+                return
         finally:
             with ch.guard:
                 ch.automatic = None

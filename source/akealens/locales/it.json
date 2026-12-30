@@ -35,6 +35,7 @@
   "ptz_new": "Nuova posizione",
   "ptz_save": "Salva vista attuale",
   "ptz_home_mode": "Modalità di ritorno",
+  "ptz_missing_home": "La posizione iniziale fissa non è impostata. Impostala per consentire il ritorno automatico della telecamera.",
   "ptz_camera_note": "La telecamera gestisce il ritorno. Lo spostamento può cambiare il punto di ritorno dopo il tracciamento.",
   "ptz_delay": "Ritorno dopo inattività in secondi (0 = no, minimo 5)",
   "ptz_restart": "Ritorna dopo la riconnessione",

@@ -149,7 +149,8 @@
       model = cfg;
       availability();
       clearTimeout(countdown);
-      state.textContent = cfg.status ? t(cfg.status) : '';
+      state.textContent = cfg.mode === 'fixed' && !cfg.ready ? t('ptz_missing_home') :
+        cfg.status ? t(cfg.status) : '';
       if (cfg.remaining != null || cfg.touring) {
         if (cfg.remaining != null) state.textContent = t('ptz_return') + ' · ' + cfg.remaining + ' s';
         refreshAfter(Math.max(2000, Math.min(10000, (cfg.remaining || 5)*1000)));

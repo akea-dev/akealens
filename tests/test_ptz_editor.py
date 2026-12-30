@@ -58,6 +58,25 @@ class PTZEditor(unittest.TestCase):
         self.find("#ptz-editor [data-command=configure]").click()
         expect(self.find("#ptz-editor")).to_be_hidden()
 
+    def test_unconfirmed_setup_and_explicit_home(self):
+        from unittest.mock import patch
+        from playwright.sync_api import expect
+
+        self.tracking = 'off'
+        self.control.store(self.camera, dict(self.config(), mode='fixed', delay=60, reconnect=True))
+        self.open()
+        expect(self.find('#ptz-mode')).to_have_value('fixed')
+        expect(self.find('#ptz-delay')).to_have_value('60')
+        expect(self.find('#ptz-reconnect')).to_be_checked()
+        expect(self.find('#ptz-missing-home')).to_be_visible()
+        self.find('#ptz-set-home').click()
+        with patch('akealens.live.safe_context'), patch('akealens.ptz_control.Positioning') as device:
+            device.return_value.stable.return_value = [.2, -.4]
+            self.find('#nvr-save-confirm').click()
+            expect(self.find('#ptz-missing-home')).to_be_hidden()
+        self.assertEqual(self.config()['fixed'], [.2, -.4])
+        self.assertFalse(self.errors)
+
     def test_pending_source_check_does_not_clear_rule_on_unrelated_save(self):
         from playwright.sync_api import expect
 

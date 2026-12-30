@@ -2,7 +2,9 @@
 import math
 import time
 
-from .ptz import discover, PTZ, SCHEMA, soap, xml_reply
+from xml.sax.saxutils import escape
+
+from .ptz import discover, NoMotionProfile, profile_for_motion, PTZ, SCHEMA, soap, xml_reply
 
 
 class Unconfirmed(Exception):
@@ -21,9 +23,9 @@ def close(a, b):
 
 
 class Positioning:
-    def __init__(self, ctx):
+    def __init__(self, ctx, profile=None):
         self.ctx = ctx
-        self.service, self.token, _ = discover(ctx, soap)
+        self.service, self.token = profile or discover(ctx, soap)[:2]
 
     def command(self, name, body=''):
         request = (f'<{name} xmlns="{PTZ}" xmlns:tt="{SCHEMA}">'
@@ -68,3 +70,36 @@ class Positioning:
         except Exception:
             self.command('Stop', '<PanTilt>true</PanTilt><Zoom>false</Zoom>')
             raise
+
+
+def setup_home(ctx, services):
+    """One read-only attempt before the camera can receive operator moves."""
+    media, service = services
+    cfg = dict(mode='fixed', delay=60, reconnect=True, revision=1)
+    try:
+        token, config = profile_for_motion(ctx, soap, media)
+        # ONVIF spells this field "PantTilt". Some devices use "PanTilt".
+        space = (config.findtext('{*}DefaultAbsolutePantTiltPositionSpace')
+                 or config.findtext('{*}DefaultAbsolutePanTiltPositionSpace'))
+        generic = '/PositionGenericSpace'
+        if space and not space.strip().endswith(generic):
+            return None
+        if not space:
+            identity = escape(config.attrib['token'])
+            body = (f'<GetConfigurationOptions xmlns="{PTZ}"><ConfigurationToken>{identity}'
+                    '</ConfigurationToken></GetConfigurationOptions>')
+            options = xml_reply(soap(ctx, service, body, timeout=3))
+            spaces = options.find('.//{*}Spaces')
+            if spaces is None:
+                raise Unconfirmed
+            if not any((v.text or '').strip().endswith(generic)
+                       for v in spaces.findall('{*}AbsolutePanTiltPositionSpace/{*}URI')):
+                return None
+        cfg['fixed'] = Positioning(ctx, (service, token)).stable()
+    except NoMotionProfile:
+        return None
+    except Exception:
+        # Failed feedback must not prevent recording or silently teach a
+        # later operator's position. The editor will request Set home.
+        pass
+    return cfg

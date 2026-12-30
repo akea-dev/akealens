@@ -33,6 +33,7 @@
     field('note').hidden = mode !== 'camera';
     field('link-box').hidden = mode !== 'preset';
     field('set-home').hidden = mode !== 'fixed';
+    field('missing-home').hidden = mode !== 'fixed' || cfg?.mode !== 'fixed' || cfg.ready;
     field('linked').required = mode === 'preset';
     field('return-options').hidden = mode === 'camera';
     field('delay').disabled = mode === 'camera';

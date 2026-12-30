@@ -95,6 +95,7 @@ class Supervisor:
         self.archive_lifecycle_lock = threading.RLock()
         self.index_recording = None
         self.recording_published = None
+        self.camera_reconnected = None
         self.integrity = None
         self._stop = threading.Event()
         self.wake = threading.Event()
@@ -456,6 +457,8 @@ class Supervisor:
             if camera["last_error"] and self._last_problem_was_offline(camera_id, camera["last_error"]):
                 fields["last_error"] = None     # the connection is back: its message is history (an archive problem stays)
             self.db.set_camera_status(camera_id, **fields)
+            if camera["status"] == "offline" and self.camera_reconnected:
+                self.camera_reconnected(camera)
         elif kind == "uploaded":
             if self.integrity is not None:
                 self.integrity.request_check(camera_id)

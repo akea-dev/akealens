@@ -27,12 +27,20 @@ Use **⋮** next to a preset in Live View or the camera's PTZ settings to rename
 
 | Home mode | When the target changes |
 | --- | --- |
-| Camera managed | Default for new installations and upgrades. Akealens stores no active home target and makes no automatic return. Ordinary moves can still affect the firmware's own tracking return point. |
+| Camera managed | Cameras with no saved PTZ setup keep this mode on upgrade. Akealens stores no active home target and makes no automatic return. Ordinary moves can still affect the firmware's own tracking return point. |
 | Last authorized position | A deliberate manual adjustment by a user with the home grant updates the target after confirmation. Select the temporary option to leave it unchanged. Movement-only users always move temporarily. |
-| Fixed position | Save the current view as a fixed position and select this mode. Later movements leave it unchanged. |
+| Fixed position | Default for new cameras with generic ONVIF absolute positioning. Use **Set home** to replace the saved view. Later movements leave it unchanged. |
 | Preset | Select a named position. Replacing the linked view also requires the home grant. Switch modes before removing the linked entry and remove references in patrols or triggers first. |
 
-Position data is bound to the camera connection and credentials. Review the setup after replacing a camera or changing credentials. Switching modes retains inactive targets. For managed modes choose an inactivity delay of 5 to 86,400 seconds or zero to disable timed return. An optional return after reconnection requires an observed offline to online transition. Akealens retains the target across restarts. It does not replay pending manual moves or missed triggers at startup.
+### First activation and automatic return
+
+Aim the camera before its first successful connection test. At activation the recording site checks the ONVIF profile and looks for two matching stationary position reports. This read-only check uses the services advertised in the connection test. It requires no Tapo account. The defaults for a new supported camera are **Fixed position**, **60 seconds** of inactivity and **Return after reconnection** enabled.
+
+If the position cannot be confirmed, recording can still start. The PTZ panel and editor show that Home needs to be set. A user with **PTZ Management** can point the camera at the desired scene and choose **Set home**. A move, another connection test or a restart cannot fill in that missing target. Non-PTZ devices and profiles that explicitly lack generic absolute positioning keep camera-managed behaviour. Existing modes, including zero delay and disabled reconnect return, survive an upgrade.
+
+The camera site runs the timer even if the operator closes the viewer or the Federation connection ends. Each step, completed hold or preset recall restarts it at command completion. Reconnection uses the recorder's existing ONVIF offline-to-online signal. A normal subscription renewal does nothing. The owner allows at least five seconds for PTZ to recover, respects active controls and waits for known tracking activity to clear. A failed position check can retry after 3, 10 and 30 seconds. A move with an uncertain result is never automatically resent. No idle camera polling is needed.
+
+Position data is bound to the camera connection and credentials. Review the setup after replacing a camera or changing credentials. Switching modes retains inactive targets. For managed modes choose an inactivity delay of 5 to 86,400 seconds or zero to disable timed return. Akealens retains the target across restarts. It does not replay pending manual moves or missed triggers at startup.
 
 Manual movement cancels a running patrol, restarts the return timer and takes priority over other automation for 15 seconds. An earlier configured return still runs at its deadline. A new home or configuration cancels a stale return. Preset recall, automated movement, tracking, digital zoom and Home Assistant direction commands never teach a new last position.
 
