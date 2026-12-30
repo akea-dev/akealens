@@ -226,7 +226,13 @@
       window.removeEventListener('beforeunload', guard);
       // A hash-only change does not fetch the saved values or retry notice.
       const target = new URL(result.target || endpoint + '#connection', location.href);
+      // Even a rename can leave a previous connection failure unresolved.
+      if (form.matches('[data-connection-review]') && page.querySelector('[data-camera-paused]')) {
+        target.hash = 'overview';
+      }
       if (location.pathname === target.pathname) {
+        // Restoring the submit button's scroll position can hide the retry action.
+        if (target.hash === '#overview') history.scrollRestoration = 'manual';
         history.replaceState(null, '', target);
         location.reload();
       } else location.assign(target);

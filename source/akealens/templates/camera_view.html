@@ -58,7 +58,7 @@
     </form>
     {% endif %}
   </div>
-  {% if camera.resume_after_check %}<p class="alert alert-warning" role="status">{{ t('camera_recheck') }}</p>{% endif %}
+  {% if camera.resume_after_check %}<p class="alert alert-warning" role="status" data-camera-paused>{{ t('camera_recheck') }}</p>{% endif %}
   {% if camera.last_error %}<p class="text-muted">{{ t("Last problem:") }} {{ t(camera.last_error) }}</p>{% endif %}
   <p data-recording-mode="{{ current_mode }}">
     {{ t('setting_motion_events') }} · <strong>{{ policies[current_mode] }}</strong>
