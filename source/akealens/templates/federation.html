@@ -58,6 +58,17 @@
   {% set integration_tab = 'federation_settings' %}
   {% include 'partials/integration_tabs.html' %}
   {% if error %}<p class="alert alert-danger" role="alert">{{ t(error) if error=='role_stale' else f[error] }}</p>{% endif %}
+  {% for site,peer in config.get('staged',{}).items() %}
+  <section class="card app-card">
+    <h2 class="h5">{{ peer.name }} · {{ mode_names[peer.mode] }}</h2>
+    <p>{{ site }}</p>
+    <p class="alert alert-warning">{{ f.unconfirmed }}</p>
+    <form method="post" class="nvr-button-group">{{ fields(site) }}
+      <button name="operation" value="resume_pair" class="btn btn-primary">{{ f.resume }}</button>
+      <button name="operation" value="forget_pair" class="btn btn-neutral">{{ f.forget }}</button>
+    </form>
+  </section>
+  {% endfor %}
   {% if proposal %}
   <div class="card app-card">
     <h2 class="h5">{{ t('site_mode_managed') }} · {{ proposal.name }}</h2>
@@ -117,7 +128,7 @@
       <form method="post" class="nvr-button-group">
         {{ fields(site) }}
         <button name="operation" value="refresh" class="btn btn-neutral btn-sm">{{ t('Aktualisieren') }}</button>
-        <button name="operation" value="disconnect" class="btn btn-danger btn-sm">{{ f.disconnect }}</button>
+      <button name="operation" value="disconnect" class="btn btn-danger btn-sm" {% if site in config.get('staged',{}) %}disabled{% endif %}>{{ f.disconnect }}</button>
       </form>
     </div>
     {{ peer_status(statuses[site], contacts['out', site]) }}
