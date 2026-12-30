@@ -63,7 +63,8 @@ window.fetch=async(url,opts={})=>{
    const data=new URLSearchParams(opts.body);
    if(data.get('action')==='move')window.ptzRequests.push(data.get('direction'));
    if(data.get('action')==='stop')window.stoppedPTZ=data.get('token');
-   return ok({ok:true,revision:1,mode:'camera',presets:{},delay:0,interval:60});
+   if(data.get('action')==='home')window.ptzHomeRequests=(window.ptzHomeRequests||0)+1;
+   return ok({ok:true,revision:1,ready:!!window.hasHome,mode:'camera',presets:{},delay:0,interval:60});
  }
  if(u.includes('/webrtc_offer/')){const p=new URLSearchParams(opts.body);window.testOffers.push({quality:p.get('quality'),offer:p.get('sdp')});return ((window.rejectRTC&&p.get('quality')!=='talk')||(window.rejectTalk&&p.get('quality')==='talk'))?new Response(JSON.stringify({error:'test fallback'}),{status:503}):ok({sdp:'v=0\r\n'});}
  if(u.startsWith('/api/recordings/')){
@@ -443,6 +444,7 @@ with sync_playwright() as p:
  page.wait_for_function("""window.ptzRequests.length===1 && window.ptzRequests[0]==="left" && !document.querySelector('[data-nvr-ptz=left]').disabled""")
  edges=page.locator('#nvr-ptz-edges')
  assert edges.is_visible()
+ assert not page.locator('#nvr-go-home').is_visible() and not page.locator('#nvr-ptz-stop').is_visible()
  for direction in ('up','down','left','right'):
   zone=page.locator(f'[data-ptz-edge="{direction}"]')
   assert zone.evaluate("""e=>{
@@ -460,7 +462,10 @@ with sync_playwright() as p:
  page.locator('#nvr-ptz-pad').focus()
  page.keyboard.down('ArrowUp')
  page.wait_for_function("window.ptzRequests.length>5",timeout=3000)
+ assert page.locator('#nvr-ptz-stop').is_visible()
+ page.locator('#nvr-ptz-stop').click()
  page.keyboard.up('ArrowUp')
+ assert not page.locator('#nvr-ptz-stop').is_visible()
  page.wait_for_function("!!window.stoppedPTZ",timeout=3000)
  assert not page.locator('#nvr-ptz-settings').is_visible()
  page.evaluate('window.stoppedPTZ=null')
@@ -476,10 +481,12 @@ with sync_playwright() as p:
  if not remote:
   page.evaluate("""() => {
    const cam=document.querySelector('#nvr-camera').selectedOptions[0];
-   window.oldGrants=cam.dataset.grants;
+   window.hasHome=true;window.oldGrants=cam.dataset.grants;
    cam.dataset.grants+=' ptz_recall ptz_manage ptz_home ptz_settings ptz_patrol';
   }""")
   page.locator('#nvr-ptz-toggle').click()
+  page.locator('#nvr-go-home').click()
+  assert page.evaluate('window.ptzHomeRequests')==1
   page.locator('#nvr-ptz-settings').click()
   page.locator('#ptz-editor [data-command=configure]:enabled').wait_for()
   assert not page.locator('#ptz-editor [data-command=remove]').is_visible()

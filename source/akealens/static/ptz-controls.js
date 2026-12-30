@@ -127,6 +127,10 @@
         return reply;
       } finally { clearTimeout(timer); }
     };
+    function centerButton() {
+      el('ptz-stop').hidden = !active?.holding;
+      el('go-home').hidden = !!active?.holding || !model.ready;
+    }
     function render(cfg) {
       for (const [key,item] of Object.entries(cfg.presets || {})) {
         const before = model.presets?.[key];
@@ -135,7 +139,7 @@
       model = cfg;
       const position = el('position');
       position.textContent = cfg.position ? cfg.position.map(x => Number(x).toFixed(3)).join(' / ') : '';
-      el('go-home').hidden = !cfg.ready;
+      centerButton();
       el('temporary-label').hidden = cfg.mode !== 'last' || !can('ptz_home');
       el('tour').textContent = t(cfg.touring ? 'ptz_stop' : 'ptz_patrol');
       el('tour').hidden = !can('ptz_patrol') || !(cfg.touring || cfg.has_route);
@@ -186,6 +190,7 @@
       const job = active;
       clearTimeout(job.timer);
       active = null;
+      centerButton();
       if (job.token && (stop || job.holding)) {
         fetch(job.url, {method:'POST', keepalive:true, credentials:'same-origin',
           headers:{'X-CSRF-Token':root.dataset.csrf},body:new URLSearchParams({action:'stop',token:job.token})}).catch(()=>{});
@@ -198,6 +203,7 @@
       job.timer = setTimeout(async function repeat() {
         if (active !== job || job.run !== epoch || document.hidden || pad.hidden) return;
         job.holding = true; job.token = token();
+        centerButton();
         const ok = await command({action:'move',direction,token:job.token,hold:'1',
           temporary:Number(el('temporary').checked),fine:Number(el('fine').checked)});
         if (active !== job) return;
@@ -237,6 +243,7 @@
       if (!event.repeat) start(keys[event.key]);
     };
     document.addEventListener('keyup', event => { if (active && active.pointerId == null && keys[event.key] === active.direction) end(); });
+    el('ptz-stop').onpointerdown = event => { event.preventDefault(); release(true); };
     el('ptz-stop').onclick = () => release(true);
     el('probe').onclick = () => command({action:'probe'});
     el('go-home').onclick = () => command({action:'home'});

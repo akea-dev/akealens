@@ -102,7 +102,8 @@
           {% for direction, label, icon in [('left','Nach links','arrow_back'),('up','Nach oben','arrow_upward'),('down','Nach unten','arrow_downward'),('right','Nach rechts','arrow_forward')] %}
             <button type="button" class="nvr-icon" data-nvr-ptz="{{ direction }}" aria-label="{{ t(label) }}" title="{{ t(label) }}"><span class="mi" aria-hidden="true">{{ icon }}</span></button>
           {% endfor %}
-            <button type="button" class="nvr-icon" id="nvr-ptz-stop" aria-label="{{ t('ptz_stop') }}"><span class="mi" aria-hidden="true">stop</span></button>
+            <button type="button" class="nvr-icon" id="nvr-go-home" hidden title="{{ t('ptz_return') }}" aria-label="{{ t('ptz_return') }}"><span class="mi" aria-hidden="true">home</span></button>
+            <button type="button" class="nvr-icon" id="nvr-ptz-stop" hidden title="{{ t('ptz_stop') }}" aria-label="{{ t('ptz_stop') }}"><span class="mi" aria-hidden="true">stop</span></button>
           </div>
           <div class="ptz-options">
             <div class="ptz-line"><label for="nvr-magnify">{{ t('ptz_zoom') }}</label>
@@ -112,7 +113,6 @@
             <div class="ptz-line" data-right-ptz="ptz">
               <label class="settings-check"><input type="checkbox" id="nvr-fine">{{ t('ptz_fine') }}</label>
               <label id="nvr-temporary-label" class="settings-check" hidden><input type="checkbox" id="nvr-temporary">{{ t('ptz_temporary') }}</label>
-              <button type="button" id="nvr-go-home" hidden class="btn btn-neutral btn-sm">{{ t('ptz_return') }}</button>
               <button type="button" id="nvr-probe" class="btn btn-neutral btn-sm">{{ t('ptz_probe') }}</button>
             </div>
             <div class="ptz-line"><button type="button" id="nvr-tour" data-right-ptz="ptz_patrol" class="btn btn-neutral btn-sm">{{ t('ptz_patrol') }}</button>
