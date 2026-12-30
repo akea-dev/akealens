@@ -195,6 +195,11 @@ identifies the site, camera, all its recordings and the number of users losing
 their last local camera. Review the consequences and confirm. A changed selection
 or a newly archived recording invalidates that preview.
 
+When you confirm a quality change for an active camera, B saves the selected
+stream and checks the connection. If the check fails, **Overview** shows that
+recording is paused. Check the connection and run the camera test again to
+resume recording. A completed save alone does not confirm that recording resumed.
+
 Changes use the camera site's connection and recording revisions. B reserves
 each write before acting and retains a result record without submitted fields.
 A asks for the result after a lost response. If the site stays offline, reopen

@@ -129,6 +129,27 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(self.b.db.camera_count(), 1)
         self.assertEqual(self.a.db.camera_count(), 1)
 
+    def test_create_revoked_after_validation_cannot_insert(self):
+        from akealens import credential_ui
+
+        self.case.manage()
+        url = self.button(self.page('new'), 'create')
+        assignments = credential_ui.assignments
+
+        def revoke(*args, **kwargs):
+            values = assignments(*args, **kwargs)
+            self.b.change('in', self.case.site, None)
+            return values
+
+        with patch.object(credential_ui, 'assignments', side_effect=revoke) as validate, \
+                patch.object(self.b.db, 'add_camera', wraps=self.b.db.add_camera) as insert:
+            response = self.post(url, name='Managed', host='192.168.7.2',
+                                 camera_user='fixture', camera_password='fixture-only')
+            self.assertEqual(response.status_code, 403)
+            validate.assert_called_once()
+            insert.assert_not_called()
+        self.assertEqual(self.b.db.camera_count(), 1)
+
     def test_limited(self):
         ticket = self.case.review('recordings', selected='1')
         self.case.confirm(ticket)
@@ -174,25 +195,76 @@ class ManagementTest(unittest.TestCase):
             self.assertNotIn('action="/cameras/1',read.json['html'])
             self.assertEqual(self.post(url,'tracking',action='status').json['status'],'off')
 
+    def recording_form(self, stream='stream2', **options):
+        page = self.page()
+        revision = re.search(r'name="recording_version" value="([^"]+)"', page)[1]
+        return self.button(page, 'recording'), dict(stream=stream, recording_version=revision, **options)
+
     def test_recording_and_review(self):
         peer = self.case.manage()
-        page = self.page()
-        url = self.button(page,'recording')
-        revision = re.search(r'name="recording_version" value="([^"]+)"',page)[1]
-        fields = dict(motion_pre_seconds='15', stream='stream2', recording_version=revision)
-        result = self.post(url, **fields)
+        self.a.db.save_preferences(self.fx.admin, language='en')
+        self.b.db.save_preferences(self.fx.owner, language='de')
+        url, fields = self.recording_form(motion_pre_seconds='15')
+        self.assertEqual(self.fx.viewer.post(url, data=dict(fields, csrf_token='test')).status_code, 403)
+        with patch.object(self.fx.edge, 'test_request_context', wraps=self.fx.edge.test_request_context) as local:
+            result = self.post(url, **fields)
+            local.assert_not_called()
         self.assertEqual(result.status_code,200)
         self.assertIn(peer['name'],result.json['warning'])
+        self.assertIn(CATALOGS['en']['impact_camera'], result.json['warning'])
+        status = url.replace('/recording?', '/status?')
+        self.assertEqual(self.post(status).json['state'], 'unknown')
         self.assertEqual(self.b.db.camera_by_id(1)['stream'],'stream1')
-        edited = self.post(url, review='camera', **dict(fields, motion_pre_seconds='10'))
+        edited = self.post(url, **dict(fields, motion_pre_seconds='10'))
         self.assertIn('review',edited.json)
         fields['review'] = result.json['review']
-        saved = self.client.post(url, data=dict(csrf_token='test', **fields), headers={'X-Review':'camera'})
+        with patch.object(self.fx.edge, 'test_request_context', wraps=self.fx.edge.test_request_context) as local:
+            saved = self.client.post(url, data=dict(csrf_token='test', **fields), headers={'X-Review':'camera'})
+            local.assert_not_called()
         self.assertTrue(saved.json['saved'])
+        self.assertEqual(self.client.post(url, data=dict(csrf_token='test', **fields)).status_code, 409)
+        self.assertEqual(self.post(status).json['state'], 'completed')
         self.assertEqual(self.b.db.camera_by_id(1)['recording']['motion_pre_seconds'],15)
         self.assertEqual(self.a.db.camera_by_id(1)['stream'],'stream1')
         self.b.state['probe'].assert_called_once()
         self.a.state['probe'].assert_not_called()
+
+    def test_recording_rejects_stale_and_revoked_edits(self):
+        self.case.manage()
+        original = self.a.db.camera_by_id(1)
+        url = self.button(self.page(), 'recording')
+        self.assertEqual(self.post(url, motion_pre_seconds='9', recording_version='old').status_code, 409)
+        self.assertEqual(self.post(url.replace('/recording?', '/status?')).json['state'], 'rejected')
+        url, fields = self.recording_form()
+        fields['review'] = self.post(url, **fields).json['review']
+        self.b.db.save_recording_options(1, dict(motion_pre_seconds=13))
+        self.assertEqual(self.client.post(url, data=dict(fields, csrf_token='test')).status_code, 409)
+        url = self.button(self.page(), 'recording')
+        self.b.change('in', self.case.site, None)
+        self.assertEqual(self.post(url, motion_pre_seconds='9').status_code, 403)
+        self.assertEqual(self.b.db.camera_by_id(1)['stream'], 'stream1')
+        self.assertEqual(self.b.db.recording_options(1), dict(motion_pre_seconds=13))
+        self.b.state['probe'].assert_not_called()
+        self.assertEqual(self.a.db.camera_by_id(1), original)
+
+    def test_recording_revoked_during_check_cannot_reactivate(self):
+        self.case.manage()
+        url, fields = self.recording_form()
+        fields['review'] = self.post(url, **fields).json['review']
+
+        def revoke(ctx, **kwargs):
+            self.b.change('in', self.case.site, None)
+            return ProbeResult(True, True, True, '')
+
+        self.b.state['probe'].side_effect = revoke
+        with patch.object(self.b.db, 'save_camera_check', wraps=self.b.db.save_camera_check) as check:
+            result = self.client.post(url, data=dict(fields, csrf_token='test'), headers={'X-Review':'camera'})
+            self.assertEqual(result.status_code, 403)
+            check.assert_not_called()
+        self.b.state['probe'].assert_called_once()
+        row = self.b.db.camera_by_id(1)
+        self.assertEqual((row['stream'], row['enabled'], row['resume_after_check']), ('stream2', 0, 1))
+        self.assertEqual(self.a.db.camera_by_id(1)['stream'], 'stream1')
 
     def recording_failure(self, *, managed, lose=False, legacy=False):
         from playwright.sync_api import expect
@@ -258,16 +330,16 @@ class ManagementTest(unittest.TestCase):
     def test_managed_recording_failure_lost_reply(self):
         self.recording_failure(managed=True, lose=True)
 
+    def test_managed_recording_failure_legacy_reply(self):
+        self.recording_failure(managed=True, legacy=True)
+
     def test_managed_recording_failure_legacy_receipt(self):
         self.recording_failure(managed=True, lose=True, legacy=True)
 
     def test_recording_receipt_after_outage(self):
         self.case.manage()
         self.b.state['probe'].return_value = ProbeResult(True, False, False, 'The connection test failed.')
-        page = self.page()
-        url = self.button(page, 'recording')
-        revision = re.search(r'name="recording_version" value="([^"]+)"', page)[1]
-        fields = dict(stream='stream2', recording_version=revision)
+        url, fields = self.recording_form()
         fields['review'] = self.post(url, **fields).json['review']
         send = self.a.post
 
@@ -293,10 +365,7 @@ class ManagementTest(unittest.TestCase):
                 if disabled:
                     self.assertTrue(self.b.db.deactivate(1))
                 self.b.state['probe'].reset_mock()
-                page = self.page()
-                url = self.button(page, 'recording')
-                revision = re.search(r'name="recording_version" value="([^"]+)"', page)[1]
-                fields = dict(stream=stream, recording_version=revision)
+                url, fields = self.recording_form(stream)
                 result = self.post(url, **fields)
                 if checks:
                     result = self.client.post(url, data=dict(fields, csrf_token='test', review=result.json['review']),

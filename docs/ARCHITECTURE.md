@@ -57,7 +57,7 @@ Paths are relative to the repository root. Start with the named boundary, then f
 | --- | --- | --- |
 | Configuration and migrations | [Settings](../source/akealens/runtime_settings.py) · [SQLite](../source/akealens/db.py) · [Installation keys](../source/akealens/startup.py) | [Factory defaults](../tests/test_factory_defaults.py) · [Schema](../tests/test_schema.py) |
 | Web interface | [Templates](../source/akealens/templates) · [Browser code](../source/akealens/static) · [Translations](../source/akealens/locales) | [UI matrix](../tests/ui_matrix.py) · [Languages](../tests/test_i18n.py) |
-| Camera setup | [Camera routes](../source/akealens/cameras.py) · [Recording options](../source/akealens/camera_recording.py) · [Credential profiles](../source/akealens/credential_profiles.py) | [Profiles](../tests/test_camera_profiles.py) · [Policy](../tests/test_camera_recording.py) |
+| Camera setup | [Camera routes](../source/akealens/cameras.py) · [Creation](../source/akealens/camera_actions.py) · [Recording options](../source/akealens/camera_recording.py) · [Credential profiles](../source/akealens/credential_profiles.py) | [Profiles](../tests/test_camera_profiles.py) · [Policy](../tests/test_camera_recording.py) |
 | Event recording | [Controller](../source/akealens_motion.py) · [Recorder modules](../source/recorder) | [Transitions](../tests/test_recorder_transitions.py) · [Lifecycle](../tests/test_recording_lifecycle.py) |
 | Playback and export | [Media](../source/akealens/media.py) · [File View](../source/akealens/file_view.py) · [Exports](../source/akealens/daily_export.py) | [File View](../tests/test_file_view.py) · [Downloads](../tests/test_media_downloads.py) |
 | Live paths | [Source selection](../source/akealens/live_source.py) · [Gateway](../source/akealens/gateway.py) · [HLS](../source/akealens/live.py) | [Gateway](../tests/test_gateway.py) · [Live recovery](../tests/test_live_monitor.py) |
@@ -66,6 +66,20 @@ Paths are relative to the repository root. Start with the named boundary, then f
 | Managed sites | [Controller](../source/akealens/managed_controller.py) · [Camera site](../source/akealens/managed_edge.py) · [Defaults](../source/akealens/managed_defaults.py) | [Cameras](../tests/test_managed_cameras.py) · [Defaults](../tests/test_managed_defaults.py) |
 | Storage and recovery | [SMB](../source/akealens/smb_io.py) · [Backups](../source/akealens/backup.py) · [Restore](../source/akealens/backup_restore.py) | [Backup runtime](../tests/test_backup_runtime.py) · [Archive lifecycle](../tests/test_archive_lifecycle.py) |
 | Diagnostics and load | [Health](../source/akealens/health.py) · [Integrity](../source/akealens/integrity.py) · [Capacity worker](../source/akealens/capacity_worker.py) | [Coverage](../tests/test_recording_integrity.py) · [Capacity](../tests/test_capacity.py) |
+
+### Changing the camera editor
+
+The local routes and the managed site call `camera_actions.create` and
+`camera_recording.save` on the recording site. Creation returns the inserted ID.
+Recording returns either a signed preview or a saved result with an optional
+connection check. Keep [preview wording](../source/akealens/camera_review.py)
+and navigation outside the write. The managed endpoint selects the fields for
+the reply and receipt explicitly.
+
+Run `PYTHONPATH=source:tests python -m unittest test_camera_profiles test_managed_cameras`
+to exercise the actions directly and through Flask, paired sites and Chromium.
+The paired fixture uses the same camera number on both sites. Set each site's
+`state['probe']` to a synthetic probe before changing an active stream.
 
 ## Before changing a boundary
 

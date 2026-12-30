@@ -10,7 +10,7 @@ from .camera_recording import RECORDING_KEYS
 from .crypto import VaultError
 from .federation_labels import labels
 from .federation_transport import FederationError
-from .i18n import t
+from .i18n import language, t
 from .managed_edge import OPERATIONS
 from .runtime_settings import BY_KEY
 
@@ -63,6 +63,8 @@ def register(app, fed):
 
         payload = dict(op=operation, admin=True, actor=uid, binding=binding,
                        until=time.time()+120, purge=guard(), **values)
+        if operation == 'recording':
+            payload['language'] = language()
         result = fed.post(peer, cid, 'manage', payload, before_send=before_send)
         guard()
         return result
@@ -128,11 +130,11 @@ def register(app, fed):
     def recording_target(peer, cid, result):
         # Older sites only acknowledge the save. The overview renders the
         # current pause notice and retry button, even after a lost response.
-        if 'probe_ok' not in result or result['probe_ok'] is False:
-            anchor = 'overview'
-        else:
+        if result.get('probe_ok') is True or result.get('probe_skipped') is True:
             flash('camera_settings_saved', 'info')
             anchor = 'recording'
+        else:
+            anchor = 'overview'
         return url_for('managed_camera', site=peer['site'], camera_id=cid, _anchor=anchor)
 
     @app.post('/federation/<site>/manage/receipt')

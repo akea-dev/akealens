@@ -10,7 +10,7 @@ from werkzeug.datastructures import MultiDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from akealens.app import create_app
-from akealens import camera_actions
+from akealens import camera_actions, camera_recording
 from akealens.cameras import ProbeResult
 from akealens.config import Settings
 from akealens.credential_profiles import check_profiles
@@ -211,6 +211,52 @@ class Profiles(unittest.TestCase):
         result = self.admin.post(f'/cameras/{cid}/recording', data=data, headers={'X-Review': 'camera'})
         self.assertEqual(result.status_code, status)
         return result.get_json(silent=True)
+
+    def test_recording_action_without_a_request(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        cid = self.add(1, camera_user='fixture', camera_password='test-only')
+        self.db.set_camera_status(cid, enabled=1)
+        form = MultiDict(self.recording_edit(cid, stream='stream2', motion_post_seconds='19'))
+
+        def save():
+            return camera_recording.save(self.state, self.app.secret_key, cid, form,
+                                         lambda: self.db.user_by_id(self.owner))
+
+        def read_while_probing():
+            for lock in (self.state['camera_access_lock'], self.state['settings'].lock, self.db._lock):
+                self.assertTrue(lock.acquire(timeout=1))
+                lock.release()
+            return self.status(cid)
+
+        def probe(ctx, **kwargs):
+            # A different thread must be able to read the committed pause during the check.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                row = pool.submit(read_while_probing).result(timeout=5)
+            self.assertEqual((ctx.stream, row['stream'], row['resume_after_check']), ('stream2', 'stream2', 1))
+            self.assertEqual(row['recording']['motion_post_seconds'], 19)
+            return ProbeResult(True, False, False, 'The connection test failed.')
+
+        self.probe.side_effect = probe
+        preview = save()
+        self.assertIsInstance(preview, camera_recording.Review)
+        self.assertEqual(preview.quality, ('stream1', 'stream2'))
+        self.assertEqual(self.status(cid)['recording'], {})
+        self.probe.assert_not_called()
+        form['review'] = preview.token
+        saved = save()
+        self.assertIsInstance(saved, camera_recording.Saved)
+        self.assertIs(saved.probe_ok, False)
+        with self.assertRaises(camera_actions.StaleEdit):
+            save()
+        form = MultiDict(self.recording_edit(cid, stream='stream2'))
+        self.assertIsNone(save().probe_ok)
+        self.probe.assert_called_once()
+        self.probe.side_effect = None
+        form = MultiDict(self.recording_edit(cid, stream='stream1'))
+        self.assertIs(save().probe_ok, True)
+        self.assertEqual(self.probe.call_count, 2)
+        self.assertTrue(self.status(cid)['enabled'])
 
     def test_recording_save_during_webrtc_offer_preserves_both_viewers(self):
         from concurrent.futures import ThreadPoolExecutor
