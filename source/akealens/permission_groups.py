@@ -47,7 +47,8 @@ def row_state(before, available):
     limited = bool((_PTZ.intersection(before)) - set(available))
     return dict(
         level="keep" if limited or level is None else level,
-        choices=[name for name, group in PTZ_LEVELS.items() if group.issubset(available)],
+        choices=[name for name, group in PTZ_LEVELS.items()
+                 if not group or "live" in available and group.issubset(available)],
         saved=ptz_labels(before),
         effective=ptz_labels(visible),
         limited=limited,

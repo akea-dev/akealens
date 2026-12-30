@@ -12,6 +12,7 @@ from werkzeug.exceptions import BadRequest
 import test_admin_overview as accounts
 import test_federation_sites as sites
 from akealens.permission_groups import ARCHIVE, PTZ_LEVELS, ptz_level, read_row, row_state, summary
+from akealens.federation_modes import selection
 from akealens.roles import LOCAL_ACTIONS, LOCAL_DEFAULT, actions
 
 
@@ -58,6 +59,27 @@ class Groups(unittest.TestCase):
         with self.assertRaises(BadRequest):
             read_row(form, "x", before)
 
+    def test_limited_pairing_preserves_subsets_and_validates_replacement(self):
+        rows = [dict(id=1, ptz=False, talk=True)]
+        form = MultiDict([("selected", "1"), ("talk-1", "1"), ("level-1", "keep")])
+        old = {"1": ["live", "ptz_manage"]}
+        for mode, extra in (("live", set()), ("recordings", ARCHIVE)):
+            self.assertEqual(set(selection(form, mode, rows, old)["1"]), {"live", "talk", "ptz_manage", *extra})
+        with self.assertRaises(BadRequest):
+            selection(form, "live", rows)
+        form["level-1"] = "off"
+        self.assertEqual(selection(form, "live", rows, old), {"1": ["live", "talk"]})
+        form["level-1"] = "control"
+        with self.assertRaises(BadRequest):
+            selection(form, "live", rows, old)
+        rows[0]["ptz"] = True
+        for name, rights in PTZ_LEVELS.items():
+            form["level-1"] = name
+            self.assertEqual(set(selection(form, "live", rows, old)["1"]), {"live", "talk", *rights})
+        form.add("level-1", "off")
+        with self.assertRaises(BadRequest):
+            selection(form, "live", rows, old)
+
 
 class LocalRoles(unittest.TestCase):
     setUp = accounts.AdminOverview.setUp
@@ -73,7 +95,9 @@ class LocalRoles(unittest.TestCase):
         key = f"local.{self.cid}"
         url = "/settings/roles"
         original = self.admin.get(url).text
-        self.assertIn('value="control" selected', original)
+        self.assertIn('name="ptz-' + key + '" value="control"', original)
+        self.assertRegex(original, r'data-ptz="control"[^>]*checked')
+        self.assertNotRegex(original, r'data-ptz="management"[^>]*checked')
         self.assertNotIn('value="export"', original)
         self.submit(**{"camera-" + key: list(LOCAL_DEFAULT), "ptz-" + key: "control"})
         self.assertFalse(self.db.role_policy("user"))

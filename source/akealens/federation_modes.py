@@ -55,12 +55,22 @@ def selection(form, mode, rows, previous=None):
         if key not in selected:
             continue
         old = (previous or {}).get(key, ())
-        level = form.get('level-' + key, 'off')
-        talk = form.get('talk-' + key) == '1'
-        if (level not in LEVELS or not row['ptz'] and not set(LEVELS[level]).issubset(old)
-                or talk and not row['talk'] and 'talk' not in old):
+        submitted = form.getlist('level-' + key)
+        if len(submitted) > 1:
             abort(400)
-        grants[key] = sorted(['live', *LEVELS[level]] + (['talk'] if talk else [])
+        level = submitted[0] if submitted else 'off'
+        if level == 'keep' and old:
+            # Only preserve the exact existing grant for this camera. A new
+            # pairing must still pass the current PTZ capability check.
+            ptz = LEVELS['management'].intersection(old)
+        elif level in LEVELS and (row['ptz'] or LEVELS[level].issubset(old)):
+            ptz = LEVELS[level]
+        else:
+            abort(400)
+        talk = form.get('talk-' + key) == '1'
+        if talk and not row['talk'] and 'talk' not in old:
+            abort(400)
+        grants[key] = sorted(['live', *ptz] + (['talk'] if talk else [])
                              + (['archive', 'export'] if mode == 'recordings' else []))
     return grants
 

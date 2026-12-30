@@ -3,19 +3,27 @@
 .role-page .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere }
 .role-page .manage-confirm { display:block; max-width:28rem; margin:1rem 0 }
 .rights { margin:1rem 0; overflow-wrap:anywhere; container-type:inline-size }
-.rights-row { display:grid; align-items:center; gap:.5rem; padding:.5rem; border-bottom:1px solid var(--line);
-  grid-template-columns:minmax(0,1.5fr) repeat(2,minmax(0,1fr)) minmax(14rem,2fr) repeat(3,minmax(0,1fr)) }
+.rights-row { display:grid; align-items:center; gap:.5rem; padding:.35rem .5rem; border-bottom:1px solid var(--line);
+  grid-template-columns:minmax(0,1.6fr) repeat(2,minmax(0,1fr)) minmax(0,1.2fr) minmax(0,1.5fr) repeat(3,minmax(0,1fr)) }
 .rights-row > * { min-width:0 }
 .rights-head { background:var(--nvr-soft); font-weight:600; border-radius:8px; hyphens:auto }
 .rights .rights-site { padding:.4rem; font-weight:700; margin-top:.4rem }
-.rights .rights-missing { opacity:.6; text-decoration:line-through; cursor:default }
-.rights-note { grid-column:1/-1; padding:.4rem .6rem; background:var(--nvr-soft); border-radius:6px }
+.rights-missing { opacity:.6; text-decoration:line-through; cursor:default }
+.rights-note { grid-column:1/-1; padding:.4rem .6rem; background:var(--nvr-soft); border-radius:6px; font-size:.875rem }
 .rights-note .settings-check { margin-top:.4rem }
-.rights-ptz select { width:100%; min-height:2.5rem }
-.rights-row:not(.rights-head) > label > span { display:none }
-@container (max-width:58rem) {
-  .rights-row { grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)) }
-  .rights-row > :first-child, .rights-ptz { grid-column:1/-1 }
-  .rights-row:not(.rights-head) > label > span { display:inline }
-  .rights-head > strong { display:none }
+.rights-row:not(.rights-head) label > span { display:none }
+.rights-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:.5rem; margin:.4rem 0 }
+.rights-ptz-cell { display:flex; min-width:0; gap:.15rem; align-items:center }
+.rights-ptz { flex:1; min-width:0; overflow-wrap:anywhere }
+.rights-ptz-legacy { color:#751324; background:#ffe0e3; box-shadow:inset 0 0 0 1px #bd5361;
+  border-radius:.4rem; padding:0 .35rem }
+[data-theme="dark"] .rights-ptz-legacy { color:#ffe3e8; background:#54242c; box-shadow:inset 0 0 0 1px #f58c99 }
+.rights-ptz-off { background:none; color:var(--ink); border:1px solid var(--control-line); border-radius:50%;
+  width:32px; height:32px; flex:none; padding:0; line-height:1; font-size:1.25rem }
+.rights-ptz-cell [hidden] { display:none }
+.rights-ptz-cell :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@container (max-width:61rem) {
+  .rights-row { grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap:.25rem .5rem }
+  .rights-row > :first-child { grid-column:1/-1 }
+  .rights-row:not(.rights-head) label > span { display:inline }
 }

@@ -9,17 +9,22 @@
 <input type="hidden" name="revision" value="{{ revision }}">
 {% if site %}<input type="hidden" name="site" value="{{ site }}">{% endif %}
 {% endmacro %}
-{% from 'security/matrix.html' import matrix with context %}
+{% from 'security/matrix.html' import matrix, ptz_boxes with context %}
 {% macro grants(cameras, selected, subject='') %}
 {{ matrix([dict(id='local',name=t('local_cameras'),cameras=cameras)],selected,share=true,subject=subject) }}
 {% endmacro %}
 {% macro scope_form(selected, mode='') %}
 <div data-mode-options>
-  {% if not mode %}
   <div class="setting-help-row">
     <strong>{{ t('camera_permissions') }}</strong>
-    {{ info('camera_permissions', t('camera_permissions'), t('integration_roles') ~ '\n\n' ~ t('rights_ptz_control') ~ ' · ' ~ t('rights_ptz_control_help') ~ '\n\n' ~ t('rights_ptz_management') ~ ' · ' ~ t('rights_ptz_management_help')) }}
+    {% set help = f.live ~ ' · ' ~ t('rights_live_help') ~ '\n' ~ f.talk ~ ' · ' ~ t('rights_talk_help')
+                  ~ '\n' ~ f.archive ~ ' · ' ~ t('rights_archive_help')
+                  ~ '\n\n' ~ t('rights_ptz_control') ~ ' · ' ~ t('rights_ptz_control_help')
+                  ~ '\n' ~ t('rights_ptz_management') ~ ' · ' ~ t('rights_ptz_management_help')
+                  ~ '\n\n' ~ t('integration_roles') %}
+    {{ info('camera_permissions', t('camera_permissions'), help) }}
   </div>
+  {% if not mode %}
   <fieldset class="settings-grid">
     {% for key in ['live','recordings','managed'] if key!='managed' or not manager %}
     <label class="settings-check"><input type="radio" name="mode" value="{{ key }}" {% if key=='live' %}checked{% endif %}>{{ mode_names[key] }}</label>
@@ -35,17 +40,12 @@
     {% for cam in options %}
     {% set key=cam.id|string %}
     {% set rights=selected.get(key,[]) %}
-    <div class="settings-grid">
+    {% set state=permission_row(rights, actions if cam.ptz else rights) %}
+    <div class="settings-grid rights-pair" data-camera-row data-pair-row {% if state.level == 'keep' %}data-ptz-legacy{% endif %}>
       <label class="settings-check"><input type="checkbox" name="selected" value="{{ key }}" {% if rights %}checked{% endif %}>{{ cam.name }}</label>
       {% if cam.talk or 'talk' in rights %}<label class="settings-check"><input type="checkbox" name="talk-{{ key }}" value="1" {% if 'talk' in rights %}checked{% endif %}>{{ f.talk }}</label>{% endif %}
-      {% if cam.ptz or 'ptz' in rights %}
-      <label class="settings-check">PTZ
-        <select name="level-{{ key }}" class="form-control">
-          <option value="off">{{ t('cam_off') }}</option>
-          <option value="control" {% if 'ptz' in rights and 'ptz_settings' not in rights %}selected{% endif %}>{{ t('rights_ptz_control') }}</option>
-          <option value="management" {% if 'ptz_settings' in rights %}selected{% endif %}>{{ t('rights_ptz_management') }}</option>
-        </select>
-      </label>
+      {% if cam.ptz or state.level != 'off' %}
+        {{ ptz_boxes(cam, 'level-' ~ key, state) }}
       {% endif %}
     </div>
     {% else %}<p>{{ t('site_empty') }}</p>{% endfor %}
@@ -90,7 +90,7 @@
     {% for cam in review.scope %}<p>{{ cam.name }} · {{ f.live }}
       {% if 'archive' in cam.grants %} · {{ f.archive }}{% endif %}
       {% if 'talk' in cam.grants %} · {{ f.talk }}{% endif %}
-      {% if 'ptz_settings' in cam.grants %} · PTZ Management{% elif 'ptz' in cam.grants %} · PTZ Control{% endif %}
+      {% for key in permission_row(cam.grants, actions).saved %} · {{ t(key) }}{% endfor %}
     </p>{% endfor %}
     <p>HTTPS · {{ review.host }} · {{ review.ip }} · TCP {{ review.port }} · API v1</p>
     {% if review.pin %}<p class="text-break">SHA-256 · {{ review.pin }}</p><p class="alert alert-warning">{{ f.verify }}</p>{% endif %}

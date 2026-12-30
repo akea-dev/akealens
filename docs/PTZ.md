@@ -54,7 +54,7 @@ The timeline marks recent movements with **PTZ**. Nearby marks are grouped visua
 
 ## Grants
 
-Under **Security → Roles** or in an existing Federation share, select a level for each camera. Both active levels require Live. Removing Live also removes PTZ. Only the rights allowed at both sites apply.
+Under **Security → Roles**, in a Federation share or when pairing sites, use the **PTZ Control** and **PTZ Management** checkboxes for each camera. Leave both clear for Off. Selecting Management also selects Control. Clearing Control clears both. Both require Live. Only the rights allowed at both sites apply.
 
 | Level | Permitted actions |
 | --- | --- |
@@ -66,7 +66,9 @@ Control moves remain temporary even in last-authorised mode. A deliberate move c
 
 New cameras default to **PTZ Control** for the built-in User role. This does not enable a disabled camera or give it capabilities it lacks. A remote camera also needs Live and a corresponding site grant. Existing cameras retain their previous defaults, including basic movement and return Home where applicable. An explicit role selection takes precedence.
 
-The camera overview counts each active account at its assigned level. Existing partial grants appear individually. A legacy `ptz_manage` grant covers preset editing only. Review the listed rights and choose a level explicitly to replace them. Storage, backup and Federation preserve the granular actions. Control includes `ptz`, `ptz_recall` and `ptz_patrol`. Management adds `ptz_home`, `ptz_manage` and `ptz_settings`.
+Red PTZ cells with a dash mark an earlier combination or a grant the other site currently limits. Hover over a cell or open **?** beside it to review the saved rights and any site limits. For example, a legacy `ptz_manage` grant covers preset editing only. Saving another setting and using bulk controls preserve these combinations. To replace one, select the desired checkbox in that camera's row or choose **×** for Off, then save. To remove Live from a protected row, first clear its PTZ grant.
+
+In the rights matrix, use the PTZ column checkboxes to apply each permission across eligible cameras. Selecting all cameras, a site or a camera grants no PTZ rights. The camera overview counts each active account at its assigned level. Storage, backup and Federation preserve the granular actions. Control includes `ptz`, `ptz_recall` and `ptz_patrol`. Management adds `ptz_home`, `ptz_manage` and `ptz_settings`.
 
 ## Editing a local or shared camera
 
