@@ -37,7 +37,10 @@ def inspect(page, origin, role, lang, path, cid):
         assert page.locator('input[name=admin_confirm_password]').is_visible()
         assert page.locator('#restore input[type=file]').is_visible()
     if path == '/settings/home-assistant':
-        assert page.locator('input[type=checkbox]').count() == (4 if cid else 0)
+        expected = {'monitor', 'media', 'control', 'ptz', 'ptz_home', 'ptz_manage',
+                    'ptz_settings', 'ptz_recall', 'ptz_patrol'}
+        actual = page.locator('input[type=checkbox]').evaluate_all('boxes=>boxes.map(b=>b.name)')
+        assert sorted(actual) == sorted(f'{key}-{cid}' for key in expected if cid)
     if path == '/diagnostics?tab=tools':
         assert page.locator('#advanced-diagnostics').count() == 0
     if path == '/diagnostics':
