@@ -329,6 +329,7 @@ class Controls:
             current = self.db.camera_by_id(cid)
             return (not self.quit.is_set() and current and current['enabled']
                     and not self.db.camera_deletion(cid) and allowed(right)
+                    and (action != 'move' or current.get('ptz_inverted') == cam.get('ptz_inverted'))
                     and self.db.check_fingerprint(current, None, 'ptz') ==
                     self.db.check_fingerprint(cam, None, 'ptz'))
 

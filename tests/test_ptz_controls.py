@@ -465,6 +465,22 @@ class PTZControls(unittest.TestCase):
             right(1)
             self.assertEqual(len(probes), 2)
 
+    def test_mounting_change_while_identifying_camera_cancels_move(self):
+        self.context.side_effect = None
+        self.context.return_value = SimpleNamespace(onvif_netloc='owner.test:2020')
+
+        def change_mount(ctx, service, body, timeout):
+            self.assertIn('GetDeviceInformation', body)
+            self.db.set_camera_status(1, ptz_inverted=int(not self.camera['ptz_inverted']))
+            return identity_xml('Tapo C210')
+
+        wire = Mock(side_effect=change_mount)
+        self.move.side_effect = lambda *a, **kw: move_camera(*a, call=wire, **kw)
+        with patch("akealens.ptz.discover", return_value=("service", "profile", "")):
+            self.send('move', direction='left', status=409)
+        wire.assert_called_once()
+        self.assertFalse(self.ch.history)
+
     def test_no_unidentified_velocity_and_no_movement_after_probe_revocation(self):
         self.context.side_effect = None
         self.context.return_value = SimpleNamespace(onvif_netloc='camera.test:2020')
@@ -718,6 +734,16 @@ class ONVIFPosition(unittest.TestCase):
                                 self.assertEqual(max(map(abs, xy)), .3 if fine else .5)
         for info in ({}, {"info": {"model": "C200"}}, {"info": {"model": "Other"}, "flip": "off"}):
             self.assertIsNone(velocity_axis(info))
+
+    def test_identity_cache_follows_resolved_onvif_address(self):
+        cache = VelocityIdentity()
+        ctx = SimpleNamespace(onvif_netloc='192.0.2.1:2020')
+        query = Mock(side_effect=[identity_xml('C210'), identity_xml('Other')])
+        self.assertEqual(cache.axis(ctx, query, 'unchanged', False), 'x')
+        ctx.onvif_netloc = '192.0.2.2:2020'
+        self.assertIsNone(cache.axis(ctx, query, 'unchanged', False))
+        self.assertEqual(query.call_count, 2)
+        self.assertIn(ctx.onvif_netloc, query.call_args.args[1])
 
     def test_identity_scope_retry_and_unknown_models(self):
         ctx = SimpleNamespace(onvif_netloc='owner.test')

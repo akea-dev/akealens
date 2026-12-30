@@ -54,7 +54,8 @@ class VelocityIdentity:
 
     def axis(self, ctx, call, fingerprint, inverted):
         now = time.monotonic()
-        if self.fingerprint != fingerprint or now >= self.expires:
+        endpoint_key = (fingerprint, ctx.onvif_netloc)
+        if self.fingerprint != endpoint_key or now >= self.expires:
             # This is an ordinary authenticated ONVIF request. Never start a
             # vendor session or use viewer-supplied identity or orientation.
             try:
@@ -70,7 +71,7 @@ class VelocityIdentity:
                 self.tapo = maker in ('tp-link', 'tp-link technologies co., ltd.', 'tapo') and tapo_ptz(model)
             except (OSError, RuntimeError, ValueError, ET.ParseError):
                 self.tapo = None
-            self.fingerprint = fingerprint
+            self.fingerprint = endpoint_key
             self.expires = now + (30 if self.tapo is None else 900)
         if self.tapo is None:
             raise UnknownDirection
