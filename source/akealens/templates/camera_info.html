@@ -29,7 +29,15 @@
       </form>
       <div class="tapo-stamp">{{ t('setup_stale' if stale else 'setup_verified') }} · {{ t('camera_info_tapo_account' if setup.mode=='tapo' else 'camera_info_local_account') }} · {{ verified.at|session_date }}</div>
     {% else %}<span>Tapo API · {{ t('health_state_unverified') }}</span>{% endif %}
-    <a href="{{ url_for('setup_checks', _anchor='camera-' ~ camera.id) }}">{{ t('diagnostics') }}</a>
+    {% if managed_site %}
+      {% for method in ('camera','tapo') if method != setup.mode and (method == 'camera' or configured) %}
+      <form method="post" action="{{ endpoint }}" data-tapo-read>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="auth" value="{{ method }}">
+        <button class="btn btn-neutral btn-sm" name="action" value="read">{{ t('camera_info_read') }} · {{ t('camera_info_tapo_account' if method=='tapo' else 'camera_info_local_account') }}</button>
+      </form>
+      {% endfor %}
+    {% else %}<a href="{{ url_for('setup_checks', _anchor='camera-' ~ camera.id) }}">{{ t('diagnostics') }}</a>{% endif %}
     {% if 'info' in data %}
     <details><summary>{{ data.info.model|default(t('camera_info_device')) }} · {{ data.info.firmware|default(t('technical_details')) }}</summary>
       <dl class="compact-facts">
@@ -62,7 +70,7 @@
     {% endif %}
   </div>
   {% if 'info' in data %}
-  <form method="post" action="{{ endpoint }}" data-camera-write data-tapo data-camera-label="{{ camera.name }}">
+  <form method="post" action="{{ endpoint }}" data-camera-write data-tapo data-camera-label="{{ managed_site.name ~ ' · ' if managed_site else '' }}{{ camera.name }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="checked" value="{{ verified.at if verified else '' }}">
     <fieldset class="tapo-groups"{% if stale %} disabled{% endif %}>

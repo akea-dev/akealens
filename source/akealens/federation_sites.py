@@ -657,6 +657,9 @@ def register(app):
     managed_defaults.register(app, fed)
     fed.recordings = RemoteRecordings(app, fed)
     register_archive(app, fed)
+    from . import managed_controller, managed_edge
+    managed_edge.register_edge(app, fed)
+    managed_controller.register(app, fed)
 
     @app.get("/api/federation/inventory")
     @app.login_required
@@ -701,17 +704,21 @@ def register(app):
             if action == "pair_ack":
                 return jsonify(fed.acknowledge(raw, data, request.headers.get("Authorization", "")))
             peer = fed.authenticate(raw, data, request.headers.get("Authorization", ""))
-            if action == "defaults":
-                if (type(data.get("cid")) is not int or data["cid"] != 0 or not fed.managed(peer)
-                        or not isinstance(data.get("data"), dict)):
+            if action in ('defaults','manage'):
+                if not fed.managed(peer) or not isinstance(data.get('data'), dict):
                     abort(403)
                 if not fed.slots.acquire(blocking=False):
                     abort(429)
                 try:
-                    result = fed.defaults.receive(peer, data["data"])
+                    if action == 'manage':
+                        result = fed.management(peer, data.get('cid'), data['data'])
+                    else:
+                        if type(data.get('cid')) is not int or data['cid'] != 0:
+                            abort(403)
+                        result = fed.defaults.receive(peer, data['data'])
                     if not fed.managed(peer):
                         abort(403)
-                    fed.note_contact("in", peer)
+                    fed.note_contact('in', peer)
                     return jsonify(result)
                 except (OSError, sqlite3.Error):
                     abort(503)

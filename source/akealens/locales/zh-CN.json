@@ -1498,5 +1498,9 @@
   "managed_warming": "正在填充预录缓冲区 · 约剩 {seconds} 秒",
   "managed_defaults_note": "先显示上次确认的值。箭头表示请求的更改。延长预录需要等待缓冲区填满。",
   "managed_review": "检查缩短保存期限的影响",
-  "managed_nas_note": "此估算仅涵盖本地文件。NAS 可能会延迟传输或空间释放。"
+  "managed_nas_note": "此估算仅涵盖本地文件。NAS 可能会延迟传输或空间释放。",
+  "site_lan": "输入摄像机所在站点的内网 IPv4 地址。凭据和连接测试保留在该站点。",
+  "site_impact": "将删除此摄像机的所有录像。失去最后一台本地摄像机的用户数为 {count}。",
+  "site_uncertain": "结果未确认。发送其他命令前请检查站点。",
+  "site_roles_scope": "启用摄像机前，请分别检查 {local} 和 {remote} 的角色。"
 }

@@ -22,6 +22,10 @@
     if (run !== generation || !dialog.open || !context.valid()) throw Error('ptz_denied');
     if (!response.ok) throw Object.assign(Error(value.error), {status:response.status, detail:camera && value.error});
     if (body.action === 'state' && !value.editor) throw Error('ptz_denied');
+    if (camera && value.next_edit) {
+      context.tracking = value.next_edit;
+      if (editor) editor.dataset.tracking = value.next_edit;
+    }
     return ordered(value);
   }
   function dependencies() {

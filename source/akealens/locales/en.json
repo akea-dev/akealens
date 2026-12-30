@@ -1498,5 +1498,9 @@
   "managed_warming": "Pre-roll buffer filling · about {seconds} s remaining",
   "managed_defaults_note": "Last confirmed values appear first. An arrow shows a requested change. A longer pre-roll takes time to fill the buffer.",
   "managed_review": "Review shorter retention",
-  "managed_nas_note": "This estimate covers local files. The NAS can delay transfers or release of space."
+  "managed_nas_note": "This estimate covers local files. The NAS can delay transfers or release of space.",
+  "site_lan": "Enter the private IPv4 address on the camera site. Credentials and connection tests stay there.",
+  "site_impact": "All recordings of this camera will be deleted. Users losing their last local camera: {count}.",
+  "site_uncertain": "No confirmed result. Check the site before sending another command.",
+  "site_roles_scope": "Review roles separately on {local} and {remote} before activating the camera."
 }

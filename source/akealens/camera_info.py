@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from flask import abort, flash, make_response, redirect, render_template, request, session, url_for
+from flask import abort, flash, g, make_response, redirect, render_template, request, session, url_for
 from . import tapo_restart
 from .tapo_dispatch import guarded_worker
 from .integrity_alerts import digest
@@ -576,7 +576,8 @@ def register(app):
                     if (review != 'device' or not setup['restart_ticket']
                             or request.form.getlist('confirm') != ['yes']
                             or request.form.getlist('ticket') != [setup['restart_ticket']]
-                            or set(request.form) != {'action','confirm','ticket','checked','csrf_token'}):
+                            or set(request.form) != ({'action','confirm','ticket','checked'}
+                                | (set() if getattr(g, 'managed_check', None) else {'csrf_token'}))):
                         return dict(error=t('camera_edit_stale')), 409
                     change = dict(restart=True, expected_info=check['data']['info'])
                 elif action == 'apply':
@@ -699,6 +700,8 @@ def register(app):
             if review == 'device':
                 if status != 200:
                     return dict(error=t(data['error'])), status
+                if getattr(g, 'managed_check', None):
+                    return dict(device_result=data, verified=action=='apply' and data.get('message')=='camera_info_saved')
                 return dict(html=render_template('camera_info.html', camera=camera, data=data,
                                                   setup=setup_for(camera)),
                             verified=action=='apply' and data.get('message')=='camera_info_saved')

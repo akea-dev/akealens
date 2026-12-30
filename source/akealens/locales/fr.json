@@ -1498,5 +1498,9 @@
   "managed_warming": "Remplissage du tampon · environ {seconds} s restantes",
   "managed_defaults_note": "Les dernières valeurs confirmées apparaissent en premier. La flèche indique la modification demandée. Le tampon doit se remplir pour une prélecture plus longue.",
   "managed_review": "Vérifier la réduction de la conservation",
-  "managed_nas_note": "L’estimation concerne les fichiers locaux. Le NAS peut retarder le transfert ou la libération d’espace."
+  "managed_nas_note": "L’estimation concerne les fichiers locaux. Le NAS peut retarder le transfert ou la libération d’espace.",
+  "site_lan": "Saisissez l’adresse IPv4 privée du site de la caméra. Les identifiants et les tests restent sur ce site.",
+  "site_impact": "Tous les enregistrements de cette caméra seront supprimés. Utilisateurs perdant leur dernière caméra locale : {count}.",
+  "site_uncertain": "Résultat incertain. Vérifiez le site avant une nouvelle commande.",
+  "site_roles_scope": "Vérifiez séparément les rôles sur {local} et {remote} avant d’activer la caméra."
 }

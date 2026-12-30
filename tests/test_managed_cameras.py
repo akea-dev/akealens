@@ -1,0 +1,270 @@
+"""Management is site-bound, also when the two sites use identical numeric IDs."""
+import re
+from unittest.mock import patch
+import unittest
+
+import test_federation_modes as modes
+from akealens.cameras import ProbeResult
+from akealens.federation_transport import FederationError
+
+
+class ManagementTest(unittest.TestCase):
+    def setUp(self):
+        case = modes.ModeTest()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        self.case = case
+        self.fx = case.fx
+        self.a, self.b = case.a, case.b
+        self.client = case.fx.client
+        self.root = self.fx.prefix + '/manage/cameras/'
+
+    def page(self, cid=1):
+        page = self.client.get(self.root + str(cid))
+        self.assertEqual(page.status_code, 200)
+        return page.text
+
+    def button(self, page, op):
+        return re.search(r'(?:action|data-tracking)="([^"]+/' + op + r'\?edit=[^"#]+)', page)[1]
+
+    def post(self, url, review='camera', **fields):
+        return self.client.post(url, data=dict(csrf_token='test', **fields), headers={'X-Review':review})
+
+    def test_managed(self):
+        self.case.manage()
+        page = self.page()
+        self.assertIn('edge camera', page)
+        self.assertNotIn('dummy', page)
+        self.assertNotIn('action="/cameras/1', page)
+        self.assertNotIn('/delete?edit=', page)
+        self.assertIn(self.root + '1', self.client.get('/cameras').text)
+        self.assertIn(self.root + 'new', self.client.get('/cameras/new').text)
+        self.assertEqual(self.fx.viewer.get(self.root+'1').status_code, 403)
+        url = self.button(page, 'orientation')
+        self.assertEqual(self.post(url, ptz_inverted='1').status_code, 200)
+        self.assertEqual(self.b.db.camera_by_id(1)['ptz_inverted'], 1)
+        self.assertEqual(self.a.db.camera_by_id(1)['ptz_inverted'], 0)
+        self.assertEqual(self.post(url, ptz_inverted='0').status_code, 409)
+        self.assertEqual(self.post(self.button(page, 'disable'), confirm='yes').status_code, 409)
+
+    def test_create_lost_reply(self):
+        self.b.db._run('DELETE FROM cameras')
+        self.case.manage()
+        page = self.page('new')
+        url = self.button(page, 'create')
+        params = dict(name='First', stream='stream1', host='192.168.7.1', camera_user='test-account',
+                      camera_password='not-a-real-password')
+        send = self.a.post
+        def lose(peer,cid,op,body,**kw):
+            result = send(peer,cid,op,body,**kw)
+            if op == 'manage' and body['op'] == 'create':
+                raise FederationError()
+            return result
+        with patch.object(self.a, 'post', side_effect=lose):
+            result = self.post(url, **params)
+        self.assertEqual(result.status_code, 200)
+        self.assertTrue(result.json['saved'])
+        self.assertEqual(self.post(url, **params).status_code, 409)
+        self.assertEqual(self.b.db.camera_count(), 1)
+        cid = self.b.db.all_cameras()[0]['id']
+        page = self.page(cid)
+        self.assertNotIn('not-a-real-password',page)
+        self.assertNotIn('test-account',page)
+        self.assertIn('First',page)
+        self.assertEqual(self.post(url.replace('/create?', '/status?')).json['created'],cid)
+        self.assertEqual(self.a.db.camera_count(), 1)
+        self.assertNotIn(b'not-a-real-password', self.a.db._conn.serialize())
+
+    def test_limited(self):
+        ticket = self.case.review('recordings', selected='1')
+        self.case.confirm(ticket)
+        self.assertEqual(self.client.get(self.root+'new').status_code,403)
+        self.assertEqual(self.post(self.root+'1/disable', confirm='yes').status_code,403)
+        self.assertNotIn(self.root,self.client.get('/cameras').text)
+
+    def test_target_and_local_change(self):
+        self.case.manage()
+        url = self.button(self.page(), 'connection')
+        self.assertEqual(self.post(url,name='wrong',host='127.0.0.1').status_code,400)
+        self.assertEqual(self.post(self.button(self.page(), 'connection'),name='wrong',
+                                   host='192.168.20.1', local_mode='profile:999').status_code,400)
+        url = self.button(self.page(),'connection')
+        self.b.db._run("UPDATE cameras SET name='B edit' WHERE id=1")
+        self.assertEqual(self.post(url, name='A edit', host='192.168.5.8').status_code, 409)
+        self.assertEqual(self.b.db.camera_by_id(1)['name'],'B edit')
+        url = self.button(self.page(), 'connection')
+        self.assertEqual(self.post(url,name='Approved',host='192.168.5.8').status_code,200)
+        self.assertEqual(self.b.db.camera_by_id(1)['name'],'Approved')
+        self.assertEqual(self.a.db.camera_by_id(1)['name'],'base camera')
+        self.b.change('in', self.case.site, None)
+        self.assertEqual(self.post(url, name='wrong',host='192.168.5.8').status_code,403)
+
+    def test_disable_and_reactivate(self):
+        self.case.manage()
+        self.assertEqual(self.post(self.button(self.page(),'disable'),'',confirm='yes').status_code,303)
+        self.assertFalse(self.b.db.camera_by_id(1)['enabled'])
+        self.assertTrue(self.a.db.camera_by_id(1)['enabled'])
+        for ok in (False,True):
+            self.b.state['probe'] = lambda *a, **kw: ProbeResult(True,ok,ok,'')
+            test = self.button(self.page(),'test')
+            self.assertEqual(self.post(test,'',reactivate='yes').status_code,303)
+            self.assertEqual(bool(self.b.db.camera_by_id(1)['enabled']),ok)
+
+    def test_device(self):
+        self.case.manage()
+        with patch.dict(self.b.state, tapo_control=lambda body:dict(info=dict(model='Test model'),tracking='off')):
+            url = self.button(self.page(), 'device')
+            read = self.post(url,'device', action='read',auth='camera')
+            self.assertEqual(read.status_code,200)
+            self.assertIn('Test model',read.json['html'])
+            self.assertNotIn('action="/cameras/1',read.json['html'])
+            self.assertEqual(self.post(url,'tracking',action='status').json['status'],'off')
+
+    def test_recording_and_review(self):
+        peer = self.case.manage()
+        page = self.page()
+        url = self.button(page,'recording')
+        revision = re.search(r'name="recording_version" value="([^"]+)"',page)[1]
+        fields = dict(motion_pre_seconds='15', stream='stream2', recording_version=revision)
+        result = self.post(url, **fields)
+        self.assertEqual(result.status_code,200)
+        self.assertIn(peer['name'],result.json['warning'])
+        self.assertEqual(self.b.db.camera_by_id(1)['stream'],'stream1')
+        edited = self.post(url, review='camera', **dict(fields, motion_pre_seconds='10'))
+        self.assertIn('review',edited.json)
+        fields['review'] = result.json['review']
+        saved = self.client.post(url, data=dict(csrf_token='test', **fields), headers={'X-Review':'camera'})
+        self.assertTrue(saved.json['saved'])
+        self.assertEqual(self.b.db.camera_by_id(1)['recording']['motion_pre_seconds'],15)
+        self.assertEqual(self.a.db.camera_by_id(1)['stream'],'stream1')
+
+    def test_managed_delete(self):
+        peer = self.case.manage()
+        page = self.page()
+        url = self.button(page,'disable').replace('/disable?', '/delete?')
+        self.assertEqual(self.post(url, confirm='yes').status_code,403)
+        self.a.change('out', self.case.edge, dict(peer, removals={'admin':{'1':['purge']}}))
+        page = self.page()
+        url = self.button(page,'delete')
+        self.assertEqual(self.post(url,confirm='yes',impact='invalid').status_code,409)
+        page = self.page()
+        url = self.button(page,'delete')
+        impact = re.search(r'name="impact" value="([^"]+)"',page)[1]
+        result = self.post(url,'',confirm='yes',impact=impact)
+        self.assertEqual(result.status_code,303)
+        self.assertIsNone(self.b.db.camera_by_id(1))
+        self.assertTrue(self.a.db.camera_by_id(1))
+        self.assertEqual(self.post(url.replace('/delete?', '/status?')).json['state'],'completed')
+
+    def test_restart_consent_and_lost_reply(self):
+        from test_tapo_controls import device_data
+        peer = self.case.manage()
+        calls = []
+        def control(payload, *, authorize=None):
+            if authorize is None:
+                return device_data()
+            self.assertTrue(authorize())
+            calls.append(True)
+            return {'error':'camera_info_timeout'}
+        with patch.dict(self.b.state, tapo_control=control):
+            read = self.post(self.button(self.page(),'device'),'device',action='read',auth='camera')
+            self.assertEqual(read.status_code,200)
+            page = read.json['html']
+            self.assertIn('data-camera-label="'+peer['name'],page)
+            url = self.button(page,'device')
+            checked = re.search(r'name="checked" value="([^"]+)"',page)[1]
+            ticket = re.search(r'data-restart="([^"]+)"',page)[1]
+            fields = dict(action='restart',checked=checked,ticket=ticket,confirm='yes')
+            self.assertEqual(self.post(url,'device',**dict(fields,confirm='no')).status_code,409)
+            url = self.button(self.page(),'device')
+            answer = self.post(url,'device',**fields)
+            self.assertEqual(answer.status_code,200)
+            self.assertEqual(self.post(url,'device',**fields).status_code,409)
+            self.assertEqual(calls,[True])
+
+    def test_revoke_during_probe(self):
+        self.case.manage()
+        self.post(self.button(self.page(),'disable'),'',confirm='yes')
+        def revoke(*args, **kwargs):
+            self.b.change('in',self.case.site,None)
+            return ProbeResult(True,True,True,'')
+        self.b.state['probe'] = revoke
+        response = self.post(self.button(self.page(),'test'),'',reactivate='yes')
+        self.assertEqual(response.status_code,403)
+        self.assertFalse(self.b.db.camera_by_id(1)['enabled'])
+
+    def test_managed_browser(self):
+        import threading
+        import os
+        from playwright.sync_api import sync_playwright, expect
+        from werkzeug.serving import make_server
+        from test_federation_sites import Quiet
+        from test_tapo_controls import device_data
+        self.case.manage()
+        app = self.fx.base
+        server = make_server('127.0.0.1', 0, app, threaded=True, request_handler=Quiet)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        origin = f'http://127.0.0.1:{server.server_port}'
+        cookie = app.config['SESSION_COOKIE_NAME']
+        self.b.state['tapo_control'] = lambda payload: device_data()
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'), args=['--no-sandbox'])
+            page = browser.new_page(has_touch=True,is_mobile=True)
+            page.set_default_timeout(5000)
+            page.context.add_cookies([dict(name=cookie,value=self.client.get_cookie(cookie).value,url=origin)])
+            errors = []
+            page.on('pageerror',lambda error: errors.append(str(error)))
+            for width, lang, theme in ((320,'de','dark'),(1280,'en','light')):
+                self.a.db.save_preferences(self.fx.admin,language=lang,theme=theme)
+                page.set_viewport_size(dict(width=width,height=800))
+                page.goto(origin+'/cameras')
+                self.assertIn(self.root+'1',page.locator('.camera-picker').first.inner_html())
+                page.locator('.camera-picker summary').tap()
+                link = page.locator('.camera-picker a').filter(has_text='edge camera')
+                self.assertTrue(link.count(), (page.url,page.locator('.camera-picker').first.inner_html()[-530:]))
+                self.assertTrue(link.get_attribute('href').split('#')[0].endswith(self.root+'1'), link.get_attribute('href'))
+                link.tap()
+                expect(page.locator('#summary h2')).to_contain_text('edge camera')
+                page.locator('#tab-features').tap()
+                page.locator('[data-tapo-read] button').first.tap()
+                expect(page.locator('[data-tapo]')).to_be_visible()
+                self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
+                self.assertFalse(page.locator('main form[action^="/cameras/"]').count())
+                page.locator('#tab-connection').tap()
+                expect(page.locator('#camera_user')).to_have_value('')
+                self.assertFalse(page.locator('#camera_user').evaluate('el=>el.required'))
+                page.locator('#tab-recording').tap()
+                expect(page.locator('#stream')).to_be_visible()
+                page.locator('a.camera-add').tap()
+                expect(page.locator('form[data-camera-create]')).to_have_attribute(
+                    'action', re.compile(self.root+'0/create'))
+                self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
+            browser.close()
+            self.assertFalse(errors)
+
+    def test_check_after_full_outage_without_replaying_create(self):
+        self.case.manage()
+        url = self.button(self.page('new'),'create')
+        send = self.a.post
+        def outage(peer,cid,op,body,**kw):
+            if op == 'manage' and body['op'] == 'status':
+                raise FederationError()
+            result = send(peer,cid,op,body,**kw)
+            if op == 'manage' and body['op'] == 'create':
+                raise FederationError()
+            return result
+        with patch.object(self.a,'post',side_effect=outage):
+            result = self.post(url,name='Outage', host='192.168.2.5',camera_user='alex',
+                               camera_password='transient-only')
+        self.assertEqual(result.status_code,503)
+        receipt = self.fx.prefix+'/manage/receipt'
+        self.assertIn(receipt,self.client.get('/cameras').text)
+        with self.client.session_transaction() as session:
+            self.assertNotIn('transient-only',str(session))
+        check = self.post(receipt)
+        self.assertEqual(check.status_code,303)
+        self.assertIn(self.root,check.location)
+        self.assertEqual(self.b.db.camera_count(),2)
+        self.assertNotIn(receipt,self.client.get('/cameras').text)

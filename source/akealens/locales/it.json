@@ -1498,5 +1498,9 @@
   "managed_warming": "Riempimento del buffer · circa {seconds} s rimanenti",
   "managed_defaults_note": "Prima sono mostrati gli ultimi valori confermati. La freccia indica la modifica richiesta. Un preavvio più lungo richiede tempo per riempire il buffer.",
   "managed_review": "Verifica la riduzione della conservazione",
-  "managed_nas_note": "La stima riguarda i file locali. Il NAS può ritardare i trasferimenti o la liberazione dello spazio."
+  "managed_nas_note": "La stima riguarda i file locali. Il NAS può ritardare i trasferimenti o la liberazione dello spazio.",
+  "site_lan": "Inserisci l’indirizzo IPv4 privato della sede della telecamera. Credenziali e test restano in sede.",
+  "site_impact": "Verranno eliminate tutte le registrazioni della telecamera. Utenti che perdono l’ultima telecamera locale: {count}.",
+  "site_uncertain": "Esito incerto. Controlla la sede prima di inviare altri comandi.",
+  "site_roles_scope": "Prima di attivare la telecamera, controlla separatamente i ruoli su {local} e {remote}."
 }

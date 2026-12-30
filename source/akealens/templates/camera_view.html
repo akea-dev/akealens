@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from 'camera_picker.html' import picker, add_camera, status with context %}
 {% block title %}{{ camera.name }} · Akealens{% endblock %}
-{% block page_title %}{{ t('Kameras') }}{% endblock %}
+{% block page_title %}{{ managed_site.name ~ ' · ' ~ camera.name if managed_site else t('Kameras') }}{% endblock %}
 {% block page_actions %}{{ add_camera() }}{% endblock %}
 {% block content %}
 {% from 'setting_help.html' import info with context %}
@@ -29,7 +29,7 @@
 </nav>
 <div data-camera-panel id="overview" tabindex="0" aria-labelledby="tab-overview">
 <div class="card app-card camera-summary" id="summary">
-  {% set selected_card = manage_cameras|selectattr('id', 'equalto', camera.id)|first|default(none) %}
+  {% set selected_card = none if managed_site else manage_cameras|selectattr('id', 'equalto', camera.id)|first|default(none) %}
   {% set fields, defaults, pending, current_mode = recording_form(camera) %}
   {% set policies = {'IsMotion': t('recording_policy_all_motion'), 'IsPeople': t('recording_policy_people_only'), 'Continuous': t('recording_policy_continuous')} %}
   {% set inherited = defaults.motion_events == 'Continuous' or not camera.recording.get('motion_events') %}
@@ -42,9 +42,9 @@
   {% set native = camera.recording.get('native_audio', defaults.native_audio) %}
   <div class="nvr-panel-heading">
     <div>
-      <h2>{{ camera.name }}</h2>
+      <h2>{{ managed_site.name ~ " · " if managed_site else "" }}{{ camera.name }}</h2>
       <div class="camera-state">
-        <span class="nvr-status{{ ' online' if selected_card and selected_card.online else '' }}">{{ status(selected_card or camera) }}</span>
+        <span class="nvr-status{{ ' online' if (selected_card and selected_card.online) or (managed_site and camera.status == 'online') else '' }}">{{ status(selected_card or camera) }}</span>
         <span class="badge {{ 'badge-ok' if camera.enabled else 'badge-idle' }}">{{ t('recording enabled' if camera.enabled else 'not recording') }}</span>
       </div>
     </div>
@@ -104,7 +104,7 @@
 <div class="card app-card" id="permissions">
   {% if observations is defined %}
     <details>
-      <summary>{{ t('camera_access_count', count=observations.rights.total) }}</summary>
+      <summary>{{ managed_site.name ~ ' · ' if managed_site else '' }}{{ t('camera_access_count', count=observations.rights.total) }}</summary>
       <dl class="compact-facts">
         {% for key, label, count in observations.rights.actions %}
         <div data-camera-right="{{ key }}"><dt>{{ label }}</dt><dd>{{ count }}</dd></div>
@@ -113,7 +113,8 @@
     </details>
   {% endif %}
   {% if not camera.enabled %}<p>{{ t('camera_sharing') }}</p>{% endif %}
-  <a href="{{ url_for('admin_roles') }}">{{ t('security') }} · {{ t('roles') }}</a>
+  {% if managed_site %}<p>{{ t('site_roles_scope', local=local_site_name, remote=managed_site.name) }}</p>{% endif %}
+  <a href="{{ url_for('admin_roles') }}">{{ local_site_name ~ ' · ' if managed_site else '' }}{{ t('security') }} · {{ t('roles') }}</a>
 </div>
 </div>
 
@@ -125,8 +126,8 @@
     <div class="control-grid">
     <div class="form-group"><div class="setting-help-row"><label for="name">{{ t("Name") }}</label>{{ info('camera_name', t("Name")) }}</div><input class="form-control" id="name" name="name" maxlength="60" required value="{{ camera.name }}"></div>
     <div class="form-group" id="network">
-      <div class="setting-help-row"><label for="host">{{ t("Address") }}</label>
-        {{ info('camera_host', t('Address'), [t('help_camera_host'),
+      <div class="setting-help-row"><label for="host">{{ t("Address") }}{{ ' · IPv4' if managed_site else '' }}</label>
+        {{ info('camera_host', t('Address'), [t('site_lan' if managed_site else 'help_camera_host'),
                 t('network_ports', rtsp=camera.port, onvif=camera.onvif_port),
                 t('Bei getrennten VLANs die benötigten lokalen Firewallregeln einrichten. Keine Freigabe ins Internet notwendig.'),
                 t('Den Verbindungstest starten.')]|join('\n\n')) }}
@@ -216,7 +217,7 @@
       {% endif %}
     </div>
   </form>
-  <a href="{{ url_for('settings_page', _anchor='settings_category_recording') }}">{{ t('Einstellungen') }} · {{ t('settings_category_recording') }}</a>
+  {% if not managed_site %}<a href="{{ url_for('settings_page', _anchor='settings_category_recording') }}">{{ t('Einstellungen') }} · {{ t('settings_category_recording') }}</a>{% endif %}
 </section>
 
 <div data-camera-panel id="features" tabindex="0" aria-labelledby="tab-features">
@@ -252,7 +253,7 @@
 <p>{{ t('setup_credentials_configured' if configured else 'setup_credentials_optional') }}</p>
 <div class="nvr-button-group">
   <a class="btn btn-neutral btn-sm" href="#connection">{{ t('camera_connection') }}</a>
-  <a class="btn btn-neutral btn-sm" href="{{ url_for('admin_credentials') }}">{{ t('security') }} · {{ t('credentials') }}</a>
+  {% if not managed_site %}<a class="btn btn-neutral btn-sm" href="{{ url_for('admin_credentials') }}">{{ t('security') }} · {{ t('credentials') }}</a>{% endif %}
 </div>
 </div>
 {% if not camera.manually_disabled %}
@@ -284,20 +285,28 @@
     <div><dt>{{ t('video port') }}</dt><dd>{{ camera.port }}</dd></div>
     <div><dt>{{ t('events port') }}</dt><dd>{{ camera.onvif_port }}</dd></div>
   </dl>
-  <p><a href="{{ url_for('setup_checks', _anchor='camera-' ~ camera.id) }}">{{ t('diagnostics') }} · {{ t('diag_health') }}</a></p>
+  {% if not managed_site %}<p><a href="{{ url_for('setup_checks', _anchor='camera-' ~ camera.id) }}">{{ t('diagnostics') }} · {{ t('diag_health') }}</a></p>
   {% if preferences().advanced_diagnostics %}
     <a href="{{ url_for('setup_checks', _anchor='live-history') }}">{{ t('rtc_history') }}</a>
   {% endif %}
+{% endif %}
 </section>
+{% if not managed_site or impact %}
 <details class="card app-card"><summary>{{ t('Delete this camera') }}</summary><p class="text-muted">{{ t('camera_delete_warning') }}</p>
 {% set affected = users_losing_last_camera(camera.id) %}
 {% if affected %}<p class="alert alert-warning">{{ t('camera_permissions_delete_warning') }} {{ affected|map(attribute='username')|join(', ') }}</p>{% endif %}
-<form method="post" action="/cameras/{{ camera.id }}/delete">
+<form method="post" action="{{ url_for('camera_delete',camera_id=camera.id) }}">
+  {% if managed_site %}
+  <strong>{{ managed_site.name }} · {{ camera.name }} (#{{ camera.id }})</strong>
+  <p>{{ t('site_impact', count=affected_users) }}</p>
+  <input type="hidden" name="impact" value="{{ impact }}">
+  {% endif %}
   {% for user in affected %}<input type="hidden" name="confirm_affected" value="{{ user.id }}">{% endfor %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="setting-help-row"><label class="settings-check"><input type="checkbox" required name="confirm" value="yes"> {{ t("camera_delete_confirm") }}</label>{{ info('camera_delete', t('Delete this camera')) }}</div><button class="btn btn-danger btn-round" type="submit">{{ t("Delete this camera") }}</button>
 </form>
 </details>
+{% endif %}
 </div>
 </div></section>
 <script src="{{ url_for('static', filename='recording-settings.js') }}" defer></script>
