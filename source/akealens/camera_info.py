@@ -12,7 +12,9 @@ import sys
 import threading
 import time
 
-from flask import abort, flash, make_response, redirect, render_template, request, url_for
+from flask import abort, flash, make_response, redirect, render_template, request, session, url_for
+from . import tapo_restart
+from .tapo_dispatch import guarded_worker
 from .integrity_alerts import digest
 from .i18n import t
 from .camera_controls import CONTROLS, DETECTORS
@@ -31,6 +33,7 @@ PRIVATE_V4 = tuple(ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/1
 
 
 WORKER_ERRORS = {
+    'tapo_denied',
     'camera_info_failed', 'camera_info_dependency', 'camera_info_timeout',
     'camera_info_connectivity', 'camera_info_protocol', 'camera_info_auth_failed',
     'camera_info_lockout', 'camera_info_unavailable',
@@ -47,7 +50,7 @@ def sanitized_error(data):
     return result
 
 
-def control(payload):
+def control(payload, *, authorize=None):
     interpreter = Path('/opt/akealens-camera/bin/python')
     if not interpreter.is_file():
         interpreter = Path(sys.executable)
@@ -58,10 +61,14 @@ def control(payload):
     env['PYTHONUNBUFFERED'] = '1'
     env['NO_PROXY'] = '*'
     try:
-        done = subprocess.run([str(interpreter), '-m', 'akealens.tapo_camera_worker'], input=json.dumps(payload),
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                              timeout=35, check=True, env=env, cwd=source_dir)
-        result = json.loads(done.stdout)
+        args = [str(interpreter), '-m', 'akealens.tapo_camera_worker']
+        if authorize:
+            result = guarded_worker(args, payload, authorize, env, source_dir)
+        else:
+            done = subprocess.run(args, input=json.dumps(payload), stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, timeout=35, check=True,
+                                  env=env, cwd=source_dir)
+            result = json.loads(done.stdout)
         if not isinstance(result, dict):
             return {'error': 'camera_info_failed'}
         return sanitized_error(result) if result.get('error') else result
@@ -202,7 +209,7 @@ def register(app):
     state.setdefault('tapo_control', control)
     guard = state['tapo_auth_guard'] = AuthGuard(db)
 
-    def query_camera(camera, mode, secret, candidate, change, manual):
+    def query_camera(camera, mode, secret, candidate, change, manual, authorize=None):
         host = checked_host(camera['host'], settings.allow_private_hosts, state['resolver'])
         ip = ipaddress.ip_address(host)
         # This integration is for directly reachable local Tapo cameras only.
@@ -215,13 +222,18 @@ def register(app):
             else:
                 credentials = {'user': vault.decrypt(camera['username_enc']),
                                'password': vault.decrypt(camera['password_enc'])}
-            data = state['tapo_control']({'host': host, **credentials, **change})
+            payload = {'host': host, **credentials, **change}
+            if change:
+                data = state['tapo_control'](payload, authorize=authorize)
+            else:
+                data = state['tapo_control'](payload)
             if not isinstance(data.get('info'), dict) or not data['info'] or data.get('error'):
                 return sanitized_error(data)
             return data
 
         data, attempted = guard.run(host, manual, query)
-        return data, (200 if 'error' not in data else 502 if attempted else 429), attempted
+        return data, (200 if 'error' not in data else 403 if data['error']=='tapo_denied'
+                      else 502 if attempted else 429), attempted
 
     def tapo_revision(camera, secret):
         # Bind the action to the exact source described to this administrator.
@@ -239,7 +251,12 @@ def register(app):
         stale = {}
         checks = db.camera_checks(camera, secret, stale=stale)
         mode = active_auth_method(checks)
+        check = checks.get(mode)
+        consent = None
+        if tapo_restart.available(camera, check, tapo_restart.previous(db, camera['id']), time.time()):
+            consent = tapo_restart.ticket(app.secret_key, session.get('sid'), camera, check)
         return {'checks': checks, 'stale': stale, 'mode': mode, 'configured': bool(secret),
+                'restart_ticket': consent, 'recovery': tapo_restart.recovery(state, camera),
                 'auth_block': guard.status(camera['host']), 'revision': tapo_revision(camera, secret)}
 
     def automation(camera):
@@ -476,7 +493,8 @@ def register(app):
                     flash(t('candidate_verified', name=camera['name']), 'info')
                 return True
             snapshot = {key: data[key] for key in ('info', 'night_modes', 'error', 'tracking_unsupported',
-                                                   'patrol', *CONTROLS, *DETECTORS)
+                                                   'patrol', 'groups', 'camera_clock', 'firmware_state',
+                                                   'unsupported', *CONTROLS, *DETECTORS)
                         if key in data}
             saved = db.save_camera_check(camera, secret, mode, ok, snapshot,
                                          vault.encrypt(candidate) if adopt else None)
@@ -522,7 +540,16 @@ def register(app):
                     action = 'read'
                 else:
                     abort(400)
-            if mode not in ('camera', 'tapo') or action not in ('read', 'apply', 'sweep', *DETECTORS, *CONTROLS):
+            if review == 'device' and action == 'recovery':
+                with db._lock:
+                    last = tapo_restart.previous(db, camera_id)
+                    if not last:
+                        abort(409)
+                    result = tapo_restart.recovery(state, camera)
+                    if result == 'tapo_recovered' and last['status'] != 'recovered':
+                        tapo_restart.remember(db, camera_id, dict(last, status='recovered'))
+                return dict(message=t(result))
+            if mode not in ('camera', 'tapo') or action not in ('read', 'apply', 'sweep', 'restart', *DETECTORS, *CONTROLS):
                 abort(400)
             candidate = request.form.get('password', '')
             if from_checks and mode == 'tapo' and candidate == PASSWORD_MASK:
@@ -541,11 +568,18 @@ def register(app):
             if mode == 'tapo' and not (secret or candidate):
                 abort(400)
             change = {}
-            if action in ('apply', 'sweep'):
+            if action in ('apply', 'sweep', 'restart'):
                 if (not check or request.form.get('checked') != str(check['at'])
                         or check['at'] < time.time() - CHECK_MAX_AGE):
                     return dict(error=t('camera_edit_stale')), 409
-                if action == 'apply':
+                if action == 'restart':
+                    if (review != 'device' or not setup['restart_ticket']
+                            or request.form.getlist('confirm') != ['yes']
+                            or request.form.getlist('ticket') != [setup['restart_ticket']]
+                            or set(request.form) != {'action','confirm','ticket','checked','csrf_token'}):
+                        return dict(error=t('camera_edit_stale')), 409
+                    change = dict(restart=True, expected_info=check['data']['info'])
+                elif action == 'apply':
                     change = {'changes': edits(request.form, check['data'])}
                 else:
                     direction = request.form.get('direction')
@@ -555,6 +589,8 @@ def register(app):
                         abort(409)
                     change = {'sweep': direction}
             elif action in CONTROLS:
+                if action in ('record_audio', 'push', 'push_rich'):
+                    abort(400)
                 value = 'off' if review == 'tracking' else request.form.get('value')
                 if value not in CONTROLS[action].options or request.form.get('confirm') != 'yes':
                     abort(400)
@@ -570,6 +606,8 @@ def register(app):
                 change = {'kind': action, 'enabled': enabled == 'on', 'sensitivity': (raw if action == 'baby' else int(raw)) if raw else None}
             if action != 'read' and mode != setup['mode']:
                 abort(409)
+            if 'kind' in change and check and check['data'].get(action) is not None:
+                change['before'] = check['data'][action]
             moves = action in ('tracking', 'sweep') or any(c['kind']=='tracking' for c in change.get('changes', ()))
             tracking_lock = state['ptz'].channel(camera_id).lock if moves else None
             if tracking_lock and not tracking_lock.acquire(blocking=False):
@@ -589,13 +627,51 @@ def register(app):
                     if action == 'sweep' and direction != 'stop' and automation(camera):
                         return dict(error=t('tapo_automation_conflict')), 409
                     attempted = False
+                    dispatch = {}
+
+                    def authorize():
+                        # Called on the owning request thread after device reads, before EACH RPC.
+                        with state['camera_access_lock']:
+                            actor = app.current_user(refresh=True)
+                            if not actor or actor['role'] != 'admin':
+                                return False
+                            current = db.camera_for_user(actor['id'], camera_id)
+                            if (not current or current['manually_disabled'] or db.camera_deletion(camera_id)
+                                    or current['enabled'] != camera['enabled']
+                                    or current['name'] != camera['name']):
+                                return False
+                            latest = setup_for(current)
+                            if latest['mode'] != mode or latest['checks'].get(mode) != check:
+                                return False
+                            if moves and not required.issubset(db.rights(actor['role'], camera_id)):
+                                return False
+                            delegated = state.get('tapo_authorize_write')
+                            if delegated and not delegated(current, action):
+                                return False
+                            if action == 'restart':
+                                if dispatch or latest['restart_ticket'] != setup['restart_ticket']:
+                                    return False
+                                dispatch.update(sent=time.time(), checked=check['at'], status='uncertain')
+                                tapo_restart.remember(db, camera_id, dispatch)
+                            return True
+
                     try:
-                        data, status, attempted = query_camera(camera, mode, secret, candidate, change, manual=action == 'read')
+                        data, status, attempted = query_camera(camera, mode, secret, candidate, change,
+                                                               manual=action == 'read', authorize=authorize)
                     except UnsafeHost:
                         data, status = {'error':'camera_info_local_only'}, 400
                     except Exception:
                         data, status = {'error':'camera_info_failed'}, 502
-                    if attempted and action != 'sweep' and not accept_result(camera, secret, mode, data, status == 200, candidate,
+                    if dispatch:
+                        if data.get('message') == 'tapo_accepted':
+                            dispatch['status'] = 'accepted'
+                        elif data.get('error') == 'camera_info_unavailable':
+                            dispatch['status'] = 'rejected'
+                        tapo_restart.remember(db, camera_id, dispatch)
+                        return dict(message=t('tapo_' + dispatch['status']))
+                    if action == 'restart':
+                        return dict(error=t(data.get('error') or data.get('message') or 'camera_edit_stale')), status if status != 200 else 409
+                    if attempted and status != 403 and action != 'sweep' and not accept_result(camera, secret, mode, data, status == 200, candidate,
                                                        adopt, setup['revision']):
                         data, status = {'error':'setup_changed'}, 409
                 finally:

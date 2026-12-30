@@ -67,6 +67,10 @@ class LegacyTransport:
         self._send_lock_depth = 0
 
     async def send(self, request, retry=0):
+        from .errors import read_request
+        read_only = read_request(request)
+        if not read_only:
+            retry = MAX_LOGIN_RETRIES
         self.debugLog(f"send called, retry: {retry}")
         await self._acquire_send_lock()
         try:
@@ -107,6 +111,7 @@ class LegacyTransport:
                     "POST",
                     url,
                     data=json.dumps(fullRequest),
+                    transientRetryCount=0 if read_only else TRANSIENT_REQUEST_RETRIES,
                     headers=self.headers,
                     verify=False,
                 )

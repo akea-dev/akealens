@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from flask import abort
 
 from .camera_controls import CONTROLS, DETECTORS
+from .tapo_options import GROUPS, SENSITIVE
 
 
 def tracking_status(setup, cutoff):
@@ -35,6 +36,25 @@ def superseded(checks, observation):
 def edits(form, values):
     """Build a bounded list of deltas against the exact snapshot shown."""
     changes = []
+    groups = values.get('groups', {})
+    supported = {'set-' + k for k in (*CONTROLS, *DETECTORS)}
+    supported.update('level-' + k for k in DETECTORS)
+    for kind in GROUPS:
+        group = groups.get(kind, {})
+        fields = {}
+        for key, choices in group.get('choices', {}).items():
+            name = 'set-' + kind + '-' + key
+            supported.add(name)
+            if name in form:
+                if len(form.getlist(name)) != 1 or form[name] not in choices:
+                    abort(400)
+                if form[name] != group['values'][key]:
+                    fields[key] = form[name]
+        if fields:
+            changes.append(dict(kind=kind, fields=fields, before=group['values']))
+    if any(k.startswith(('set-', 'level-')) and (k not in supported or len(form.getlist(k)) != 1)
+           for k in form):
+        abort(400)
     for key, spec in {**CONTROLS, **DETECTORS}.items():
         field = 'set-' + key
         if field not in form:
@@ -70,4 +90,9 @@ def edits(form, values):
                 changes.append(dict(kind=key, value=value, before=before))
     if not changes:
         abort(400)
+    if any(change['kind'] in SENSITIVE for change in changes) and form.getlist('confirm') != ['yes']:
+        abort(400)
+    # Disable the master before changing alarm routing, enable it last.
+    changes.sort(key=lambda entry: (1 if entry['kind'] == 'alarm' and entry['value'] == 'on'
+                                    else -1 if entry['kind'] in ('alarm', 'mic_mute') else 0))
     return changes

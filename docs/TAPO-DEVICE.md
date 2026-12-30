@@ -9,6 +9,22 @@ As an administrator, open **Camera features → Device information** for the sel
 - The editor rechecks changed fields against their previous device values before writing. A concurrent change stops the batch. The camera may accept one setting and reject another. Akealens verifies readback and stops at the first failure. Check the values shown alongside your draft before retrying. Refreshing preserves unsaved fields that the camera still offers.
 - Muting the microphone hides input volume and noise reduction. Day mode hides night vision choices. The **?** controls explain dependencies and the camera's sensitivity scale.
 
+## Sound, alarms and detectors
+
+**Record audio on camera** controls the camera's own recording option. It leaves the Akealens recording policy, audio conversion and browser player's sound setting unchanged. Muting the microphone can affect audio available to other listeners and recorders. The camera speaker setting controls output at the camera. Check actual recordings on each device before relying on audio capture.
+
+Alarm modes, individual alarm sources, notifications and rich notifications have separate controls when the camera reports them. Turning the master alarm off retains its mode. Saving can enable real alarms for subsequent events and can affect other users. Akealens never requests a test alarm. The notification switches cannot confirm phone delivery or eligibility for Tapo services.
+
+A dedicated detector response for the camera and its primary channel is required for each pet or vehicle switch. A tracking option or alarm source alone provides no such evidence. A sensitivity selector requires a valid reported level. Unavailable switches stay out of the editor. A rejection may indicate a firmware or request difference.
+
+## Maintenance
+
+Scheduled restarts and automatic firmware updates use the camera's local clock. Review the camera name and effective settings before confirming. Fixed day codes and random windows are displayed as device values. Akealens only offers timing choices explicitly listed by the camera and preserves the existing times and windows on switch changes. Incomplete windows stay read-only. Enabling automatic updates allows future installations by the camera. A normal firmware state does not establish that firmware is current. Reading or saving settings never asks for an update search or installation.
+
+**Restart camera now** requires a reading less than two minutes old and a separate confirmation. Cancel sends nothing. A restart interrupts live view, event delivery and recording. Akealens records dispatch before sending the command and never retries it automatically. If the result is uncertain, check the camera and Diagnostics before considering another restart.
+
+Use the recovery check to review the recorder's observations. It requires an observed disconnection, reconnection, fresh video, completed segments, an event subscription and a new archive result. Event-triggered recording also needs an event notification. A quiet camera may need a real event before this can be established. Missing evidence after ten minutes leaves recovery unresolved. Check Diagnostics and inspect recordings around the gap. The recovery check cannot prove uninterrupted coverage or repair missing footage.
+
 ## Two different patrol functions
 
 [TP-Link's Pan & Tilt FAQ, question 3](https://www.tp-link.com/us/support/faq/4650/) describes a single horizontal or vertical pass in the Tapo app for the C200 and C210. Some other camera models offer a route through marked positions. This comparison uses TP-Link's published app instructions. The physical checks below exercised the local camera API.
@@ -32,12 +48,18 @@ Private Raspberry Pi 4 lab with two cameras on 30 December 2026. The local camer
 - For the movement checks, the operator temporarily disabled Motion tracking and verified readback. Only the intended axis changed in each full sweep. All four returned to the initial view on their own. Times measure from command acceptance to the last observed position change using periodic ONVIF samples. They are approximate single-run results.
 - A separate stop trial left each device at an intermediate position. The table measures the stop request in an authenticated local camera session and two matching ONVIF samples. These figures exclude browser and login time. After each trial, the original views and Motion tracking were restored and verified. Camera presets and Akealens PTZ configuration were unchanged.
 
+## Additional device control checks
+
+Both firmware builds in the table were tested through authenticated local TPAP calls. The isolated worker read the audio blocks without the extra inner method field and obtained the alarm and its capabilities through `getAlertConfig`. The existing inner `method: set` worked for each microphone and speaker volume change. On each camera the operator reduced each level by one step, independently read back the result, restored the original level and verified it again. The final audio, alarm, notification and maintenance settings matched the initial readings. ONVIF positions and presets also matched.
+
+Both cameras reported the clock and maintenance schedules. Neither supplied tested writable day or window choices. Both rejected the separate direct and primary-channel pet and vehicle queries. These results apply to these builds. Alarm, notification, camera recording, detector and maintenance writes, immediate restarts, uncertain replies, positive detector support and recovery states were covered with simulations. There was no physical restart, firmware change or alarm test in this check.
+
 ## Reproduction without cameras
 
 From an isolated Linux checkout with the project's test dependencies installed, run
 
 ```sh
-PYTHONPATH=source:tests python -m unittest test_camera_info test_tapo_transports test_camera_help test_i18n \
+PYTHONPATH=source:tests python -m unittest test_camera_info test_tapo_transports test_camera_help test_i18n test_tapo_controls \
   test_admin_overview.AdminOverview.test_tapo_drafts_confirmation_and_sweep_are_independent \
   test_admin_overview.AdminOverview.test_camera_device_controls_follow_confirmed_parent_values
 ```
