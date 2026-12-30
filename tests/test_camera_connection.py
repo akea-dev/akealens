@@ -321,6 +321,36 @@ class CameraConnection(unittest.TestCase):
         self.b.state['probe'].assert_called_once()
         self.a.state['probe'].assert_not_called()
 
+    def test_revocation_cannot_interleave_between_authorization_and_activation(self):
+        self.fx.case.manage()
+        url, fields = self.form()
+        fields['review'] = self.submit(url, fields).json['review']
+        db = self.b.db
+        publish = db.save_camera_check
+        interleaved = []
+
+        def try_revoke():
+            # Federation publishes grant changes under this same lock.
+            if not db._lock.acquire(blocking=False):
+                return False
+            try:
+                self.b.change('in', self.fx.case.site, None)
+                return True
+            finally:
+                db._lock.release()
+
+        def save(*args, **kwargs):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                interleaved.append(pool.submit(try_revoke).result(timeout=5))
+            return publish(*args, **kwargs)
+
+        with patch.object(db, 'save_camera_check', side_effect=save):
+            response = self.submit(url, fields)
+        self.assertEqual(interleaved, [False])
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(db.camera_by_id(1)['enabled'])
+        self.b.state['probe'].assert_called_once()
+
     def test_outage_recovers_a_failed_check_from_the_receipt_only(self):
         self.fx.case.manage()
         url, fields = self.form()
