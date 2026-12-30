@@ -5,16 +5,20 @@
 {% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
 {% macro encryption(value) %}<strong class="{{ 'text-muted' if value else 'backup-warning' }}">{{ bt('encrypted' if value else 'plain') }}</strong>{% endmacro %}
 {% macro password_fields(existing=false, scheduled=false) %}
+{% set suffix = 'schedule' if scheduled else 'manual' %}
 <div class="backup-passwords">
   <div class="storage-details-grid">
-    <div>
+    <div class="backup-password-field">
       <div class="setting-help-row">
-        <label for="backup-password-{{ 'schedule' if scheduled else 'manual' }}">{{ bt('password') }}</label>
+        <label for="backup-password-{{ suffix }}">{{ bt('password') }}</label>
         {{ info('backup_password', bt('password'), bt('recommend'), extra=bt('keep_password' if existing else 'optional')) }}
       </div>
-      <input class="form-control" id="backup-password-{{ 'schedule' if scheduled else 'manual' }}" name="backup_password" type="password" autocomplete="new-password">
+      <input class="form-control" id="backup-password-{{ suffix }}" name="backup_password" type="password" autocomplete="new-password">
     </div>
-    <label>{{ t('repeat_password') }}<input class="form-control" name="confirmation" type="password" autocomplete="new-password"></label>
+    <div class="backup-password-field">
+      <label class="mb-0" for="backup-confirmation-{{ suffix }}">{{ t('repeat_password') }}</label>
+      <input class="form-control" id="backup-confirmation-{{ suffix }}" name="confirmation" type="password" autocomplete="new-password">
+    </div>
   </div>
   <label><input type="checkbox" data-show> {{ bt('show') }}</label>
   {% if existing %}<label><input type="checkbox" name="disable_encryption" value="1"> {{ bt('disable') }}</label>{% endif %}
