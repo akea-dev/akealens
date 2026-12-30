@@ -1,4 +1,10 @@
 {
+  "managed_confirmed": "Ultima conferma",
+  "managed_rejected": "Alcuni valori rifiutati",
+  "managed_warming": "Riempimento del buffer · circa {seconds} s rimanenti",
+  "managed_defaults_note": "Prima sono mostrati gli ultimi valori confermati. La freccia indica la modifica richiesta. Un preavvio più lungo richiede tempo per riempire il buffer.",
+  "managed_review": "Verifica la riduzione della conservazione",
+  "managed_nas_note": "La stima riguarda i file locali. Il NAS può ritardare i trasferimenti o la liberazione dello spazio.",
   "ptz_pad": "Comando circolare",
   "ptz_large": "Passi ampi",
   "ptz_set_home": "Imposta home",

@@ -21,7 +21,7 @@
     <li>
       <a href="{{ url_for('setup_checks',tab='tools',_anchor=key) if field.group=='tools' else url_for('storage_page', tab='settings', _anchor=key) if field.group=='storage' else url_for('settings_page',tab=field.group,_anchor=field.category) }}">{{ t('setting_' ~ key) }}</a>
       <strong>{{ t('turn_preference_on') if key=='turn_enabled' and values[key] else show(key, values[key]) }}</strong>
-      <small class="settings-origin">{{ t('settings_environment' if origins[key]=='ENV' else origins[key]) }}</small>
+      <small class="settings-origin">{{ t('site_managed_by', name=manager_name) if key in managed_keys else t('settings_environment' if origins[key]=='ENV' else origins[key]) }}</small>
       {% if key=='turn_enabled' and values[key] %}{{ turn_status(relay) }}{% endif %}
       {% if inactive %} · {{ t('settings_dormant') }}{% endif %}
       {% if key in startup and startup[key]!=values[key] %} · {{ t('settings_restart_pending') }} · {{ t('settings_current') }} {{ show(key,startup[key]) }}{% endif %}

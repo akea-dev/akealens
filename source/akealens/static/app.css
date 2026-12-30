@@ -846,6 +846,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 
 .compact-facts { display:flex; flex-wrap:wrap; gap:var(--ui-gap) 24px; margin:0; }
 .compact-facts > div { min-width:0; }
+[data-defaults] .compact-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr)); margin-block:var(--ui-gap); }
 .compact-facts dt { color:var(--muted); font-size:.83rem; font-weight:550; }
 .compact-facts dd { color:var(--ink); margin:2px 0 0; font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .diagnostic-result { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px 12px; align-items:start; }

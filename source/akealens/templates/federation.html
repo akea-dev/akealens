@@ -117,6 +117,7 @@
       </form>
     </div>
     {{ peer_status(statuses[site], contacts['out', site]) }}
+    {% if peer.mode == 'managed' %}{% include 'partials/managed_defaults.html' %}{% endif %}
     <details><summary>{{ t('settings_advanced') }}</summary>
     <p class="settings-hint">HTTPS · {{ peer.host }} · {{ peer.ip }} · TCP {{ peer.port }} · API v1 · {{ site }}</p>
     {% if statuses[site]=='Online' %}

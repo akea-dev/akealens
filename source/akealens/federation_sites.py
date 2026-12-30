@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import shutil
+import sqlite3
 import threading
 import time
 import uuid
@@ -27,7 +28,9 @@ from .federation_transport import (
     send,
 )
 from .i18n import t
+from . import managed_defaults
 from .roles import LOCAL_ACTIONS, BUILTINS, actions as _actions
+from .runtime_settings import BY_KEY, validate
 from .timeline import archive_zone
 
 CONFIG = "federation_v1"
@@ -65,6 +68,7 @@ class Federation:
         self.contacts = {}
         self.checking = set()
         self.slots = threading.BoundedSemaphore(8)
+        self.defaults = managed_defaults.ManagedDefaults(self)
         row = self.db._one("SELECT value FROM application_meta WHERE key=?", (CONFIG,))
         self.config = (
             json.loads(row["value"])
@@ -303,6 +307,11 @@ class Federation:
             else None
         )
 
+    def managed(self, peer):
+        current = modes.manager(self)
+        return bool(current and current["site"] == peer["site"] and current["auth"] == peer["auth"]
+                    and self._owner(current))
+
     def edge_allowed(self, peer, cid, action):
         current = self.config["in"].get(peer["site"])
         cam = self.db.camera_by_id(cid)
@@ -338,6 +347,9 @@ class Federation:
                     "status": cam["status"],
                     "grants": grants,
                     "segment": segment,
+                    **({"exceptions": {k: v for k, v in cam["recording"].items()
+                                       if k in managed_defaults.EXCEPTIONS}}
+                       if peer.get("mode") == "managed" else {}),
                 }
             )
         try:
@@ -402,6 +414,8 @@ class Federation:
                     "status": _name(cam["status"]),
                     "files": recordings,
                     "grants": _actions(cam["grants"], local=recordings),
+                    "exceptions": {k: validate(BY_KEY[k], v) for k, v in cam.get("exceptions", {}).items()
+                                   if peer.get("mode") == "managed" and k in managed_defaults.EXCEPTIONS},
                     "segment": _name(cam.get("segment", "initializing")),
                 }
             snap = {
@@ -439,6 +453,8 @@ class Federation:
             if self.config["out"].get(site, {}).get("auth") == peer["auth"]:
                 self.snapshots[site] = snap
             self.checking.discard(site)
+        if snap["ok"] and peer.get("mode") == "managed":
+            self.defaults.sync(peer)
 
     def _snapshot(self, peer):
         # Never let a slow site block the local dashboard or recorder.
@@ -529,6 +545,7 @@ def register(app):
 
     state = app.extensions["akealens"]
     fed = state["federation"] = Federation(state)
+    managed_defaults.register(app, fed)
     fed.recordings = RemoteRecordings(app, fed)
     register_archive(app, fed)
 
@@ -571,6 +588,22 @@ def register(app):
             if action in ("identify", "pair"):
                 return jsonify(fed.accept(data))
             peer = fed.authenticate(raw, data, request.headers.get("Authorization", ""))
+            if action == "defaults":
+                if (type(data.get("cid")) is not int or data["cid"] != 0 or not fed.managed(peer)
+                        or not isinstance(data.get("data"), dict)):
+                    abort(403)
+                if not fed.slots.acquire(blocking=False):
+                    abort(429)
+                try:
+                    result = fed.defaults.receive(peer, data["data"])
+                    if not fed.managed(peer):
+                        abort(403)
+                    fed.note_contact("in", peer)
+                    return jsonify(result)
+                except (OSError, sqlite3.Error):
+                    abort(503)
+                finally:
+                    fed.slots.release()
             if action == "inventory":
                 inventory = fed.describe(peer)
                 if fed.config["in"].get(peer["site"]) is not peer or not fed._owner(peer):

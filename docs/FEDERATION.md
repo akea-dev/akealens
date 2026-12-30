@@ -8,6 +8,27 @@ Open the [editable network diagram](diagrams/federation.drawio) in diagrams.net.
 
 Each role operates within the source site's grants. Archive playback alone never authorizes hiding or deleting recordings. Manually disabling a source camera ends live access and controls while preserving authorized archive access. Recheck grants on both sides after upgrades. Revoking an active WebRTC session can cause other viewers to reconnect when the shared gateway restarts.
 
+## Managed recording defaults
+
+After a confirmed Managed Site handover, the manager (A) supplies the defaults below. Live View Only and Live View & Recordings leave all defaults local. Two circular arrows beside a setting indicate shared ownership even during an outage. The symbol appears once per setting at A, regardless of the number of managed sites. At B, the manager's name appears above the relevant controls. Centrally owned fields remain read-only until B releases the handover.
+
+| Source | Settings |
+| --- | --- |
+| A | Recording policy, pre-roll, post-roll, motion-state timeout, ONVIF state synchronisation, clip rotation interval, native audio preference, recorder diagnostics and local retention days |
+| B | Credentials, storage destinations, NAS policy, quota, disk reserve, RAM buffer, segment length, live gateway, time zone, network, export limits, local diagnostics and recovery |
+
+Open **Settings → Integrations → Federation** at A and expand **Effective settings** under B. The first value is B's last confirmed value. An arrow shows the requested change. Open a camera for its effective values and any explicit exceptions. Global continuous recording suspends individual event policies and timings while preserving them for later use. An explicit audio preference still applies.
+
+If A increases pre-roll from 5 to 10 seconds, an inheriting camera uses 10 seconds for future events. A camera with an explicit 15-second value keeps it. Allow time to accumulate the longer buffer. The warm-up estimate describes the requested interval and cannot guarantee that a camera delivered every frame. An active event keeps its original motion policy through post-roll. Existing recorder rules govern rotation and any worker restart needed for a changed audio format. Synchronisation itself never opens a camera connection.
+
+B checks each request against its active manager, local constraints and the latest accepted revision for this pairing. It can reject an incompatible rotation interval while accepting unrelated changes. Adjust the interval to a multiple of B's segment length covering at least five segments. A retries after settings changes, inventory refresh and periodically while the service runs. An outage, delayed response or restart leaves B operating with its last saved configuration. Releasing the handover also keeps those values in place. Current per-camera exceptions remain intact.
+
+### Retention confirmation
+
+Review each managed site separately. A shorter retention period, including switching from unlimited retention to a positive limit, waits for **Review shorter retention** at A. Check B's current and proposed days, local disk use and estimated eligible recordings. Active NAS transfers can delay release of local space. Archive-mode NAS retention must exceed a positive local age. B rejects a retention extension when the local disk is at or below its reserve.
+
+Confirm the removal warning explicitly on A. The review expires after five minutes. B rechecks the camera scope, cleanup estimate and local storage policy before accepting it. A changed estimate requires a fresh review. Approval updates the policy only. The normal retention process handles cleanup. Pending work and videos are never transferred as part of this exchange.
+
 ## Network checklist
 
 Provide private routing, for example through a VPN managed by the operator. Check reachability from the controller container, including any Docker subnet overlaps. Synchronize the clocks on both hosts. Assign each installation its own local IANA time zone using `TZ`, for example `Europe/Paris` and `Asia/Tokyo`.

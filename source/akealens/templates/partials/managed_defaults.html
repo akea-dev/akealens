@@ -1,0 +1,47 @@
+{% from 'partials/settings_sources.html' import show with context %}
+{% set receipt=defaults_status(peer) %}
+{% set applied=receipt.get('applied', {}) %}
+<details class="settings-field" data-defaults>
+  <summary>{{ t('settings_sources') }} · {{ t('managed_confirmed') }} {{ receipt.confirmed or '–' }}
+    {% if receipt.pending or receipt.review %} · {{ t('integrity_pending') }}{% endif %}
+    {% if receipt.rejected %} · {{ t('managed_rejected') }}{% endif %}
+  </summary>
+  <p class="settings-hint">{{ t('managed_defaults_note') }}</p>
+  {% if receipt.warming %}<p class="settings-hint">{{ t('managed_warming', seconds=receipt.warming) }}</p>{% endif %}
+  <dl class="compact-facts">
+    {% for key, wanted in receipt.target.items() %}
+      <div>
+        <dt>{{ t('setting_' ~ key) }}</dt>
+        <dd>{{ show(key, applied[key]) if key in applied else '–' }}
+          {% if applied.get(key) != wanted %}
+            → {{ show(key, wanted) }}
+            {% if key in receipt.get('rejected', {}) %} · {{ t(receipt.rejected[key]) }}{% else %} · {{ t('integrity_pending') }}{% endif %}
+          {% endif %}
+        </dd>
+      </div>
+    {% endfor %}
+  </dl>
+  {% if receipt.review and not receipt.pending %}
+    <form method="post" action="{{ url_for('managed_retention',site=site) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-neutral btn-sm" name="operation" value="preview">{{ t('managed_review') }}</button>
+    </form>
+  {% endif %}
+  {% if applied and statuses[site]=='Online' %}
+    {% for cam in snap.cameras.values() %}
+      {% set r=cam.exceptions %}
+      {% set continuous=applied.motion_events=='Continuous' %}
+      {% set mode='Continuous' if continuous else r.get('motion_events',applied.motion_events) %}
+      <details>
+        <summary>{{ cam.name }} · {{ show('motion_events',mode) }}</summary>
+        {% for key in ('motion_events','motion_pre_seconds','motion_post_seconds','native_audio') %}
+          {% set active=key in r and (not continuous or key=='native_audio') %}
+          <p>{{ t('setting_' ~ key) }} · {{ show(key, r[key] if active else applied[key]) }} · {{ t('Kamera' if active else 'camera_system_default') }}
+            {% if continuous and key in r and key!='native_audio' %} · {{ t('settings_dormant') }} · {{ show(key,r[key]) }}
+            {% elif mode=='Continuous' and key in ('motion_pre_seconds','motion_post_seconds') %} · {{ t('settings_dormant') }}{% endif %}
+          </p>
+        {% endfor %}
+      </details>
+    {% endfor %}
+  {% endif %}
+</details>

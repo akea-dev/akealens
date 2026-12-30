@@ -1,4 +1,10 @@
 {
+  "managed_confirmed": "Dernière confirmation",
+  "managed_rejected": "Certaines valeurs refusées",
+  "managed_warming": "Remplissage du tampon · environ {seconds} s restantes",
+  "managed_defaults_note": "Les dernières valeurs confirmées apparaissent en premier. La flèche indique la modification demandée. Le tampon doit se remplir pour une prélecture plus longue.",
+  "managed_review": "Vérifier la réduction de la conservation",
+  "managed_nas_note": "L’estimation concerne les fichiers locaux. Le NAS peut retarder le transfert ou la libération d’espace.",
   "ptz_pad": "Commande circulaire",
   "ptz_large": "Grands pas",
   "ptz_set_home": "Définir le repère",

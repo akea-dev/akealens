@@ -49,6 +49,10 @@ def render_all():
                                   "camera_picker.html", "camera_evidence.html", "diagnostic_widgets.html", "health_snapshot.html",
                                   "tools.html","recorder_panel.html","recording_integrity.html", "system_performance.html"): continue
                 context = dict(common)
+                if file.name == 'managed_retention.html':
+                    context.update(peer={'site': 'a', 'name': 'Remote'}, report=dict(previous=30, days=10,
+                                   preview=dict(free=10000, used=500, due=dict(total=0),
+                                                risk=dict(total=1, count=1, oldest='2024-01-01', newest='2024-01-01'))))
                 if file.name == 'federation.html':
                     from akealens.federation_labels import _MESSAGES
                     context.update(f=_MESSAGES[lang], rows=[cam], actions=('live','archive','talk','export','ptz'),

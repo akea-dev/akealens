@@ -1,4 +1,10 @@
 {
+  "managed_confirmed": "Zuletzt bestätigt",
+  "managed_rejected": "Einzelne Werte abgelehnt",
+  "managed_warming": "Vorlauf im Aufbau · noch etwa {seconds} s",
+  "managed_defaults_note": "Links stehen die zuletzt bestätigten Werte. Der Pfeil zeigt die gewünschte Änderung. Für einen längeren Vorlauf muss sich der Puffer erst füllen.",
+  "managed_review": "Kürzere Aufbewahrung prüfen",
+  "managed_nas_note": "Die Schätzung betrifft lokale Dateien. Das NAS kann die Übertragung oder Freigabe von Speicherplatz verzögern.",
   "ptz_pad": "Runde Steuerung",
   "ptz_large": "Grosse Schritte",
   "ptz_set_home": "Home setzen",
