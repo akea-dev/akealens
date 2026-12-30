@@ -36,6 +36,14 @@ Use the **?** next to a connection field to check the address, certificate or po
 
 Site B sets the maximum available rights. Older custom grants stay in their original editor. New shares keep the mode agreed during pairing. Select all cameras, a site, a camera or a single function. Expand **Advanced settings** on an existing connection to see the site ID and technical details. Site A keeps ordinary role settings by site and camera ID during outages and when pairing again with the same identity. A rebuilt site with a different identity counts as a new site.
 
+### Confirming an interrupted pairing
+
+With two current installations, Site B keeps any previous share active until A has saved the new protected credential and sent a signed confirmation. Until then, B keeps the proposed access in memory for the lifetime of the original five-minute code. The new credential cannot open camera data before confirmation. A and B cannot make each other managers at the same time.
+
+If the first reply is lost before A can save the credential, generate a new code and repeat the review. If A shows **Confirmation pending**, use **Retry confirmation** on A. This repeats only the signed confirmation. B might already have accepted it, in which case it checks the same active key without replacing rights. A restart of A preserves the pending draft. A refresh or website visit never confirms it automatically. If the code expired or B restarted before accepting, check B's current shares and discard the draft on A before restarting the review. Discarding the draft cannot revoke an already accepted grant on B. Release an unwanted manager there with administrator reauthentication.
+
+Older peers retain their existing pairing behaviour for supported sharing features. Managed pairing requires a peer that supports the confirmation step.
+
 ## Access and playback
 
 The source groups person and motion detections independently across playable files using the same [recorded mode and 30-second rule](INSTALLATION.md#recordings-and-detections-in-activity) as the local timeline. A newer controller can group individual detections from older sources. It cannot split motion markers already combined under the older 35-second rule. Update both sites to see person detections on new **All motion** recordings. Earlier event clips remain visible as recordings.
@@ -73,7 +81,7 @@ The sharing site shows the administrator responsible for each connection and fla
 - **429** — Wait before retrying. Each remote site limits simultaneous media and control requests to protect recording capacity.
 - **503** — Check VPN routing, HTTPS identity and gateway availability. If only direct live media fails, inspect UDP 8555 and the advertised edge IP.
 - **Rotate or remove** — Revoke the incoming grant in Site B and remove the outgoing site in Site A. Each action only changes its own installation and works offline. Pair again with a fresh code for a new credential, endpoint or leaf fingerprint. A normal certificate renewal with a trusted chain and unchanged hostname needs no new pin when pinning is disabled.
-- **Restore** — Configuration backups omit federation trust. Revoke the old relationship at the surviving site before pairing again. After an interrupted pairing, remove any incomplete relationship at both ends before retrying.
+- **Restore** — Configuration backups omit federation trust, including pending drafts. Revoke the old relationship at the surviving site before pairing again. For interrupted pairings, see [confirmation and recovery](#confirming-an-interrupted-pairing).
 
 The initial version uses an administrator-provided HTTPS endpoint. Automatic certificate provisioning, client certificate enrollment and VPN management are outside the application. Browser TURN credentials, camera authentication and site pairing credentials are separate.
 
