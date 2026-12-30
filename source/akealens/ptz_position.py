@@ -4,7 +4,8 @@ import time
 
 from xml.sax.saxutils import escape
 
-from .ptz import discover, NoMotionProfile, profile_for_motion, PTZ, SCHEMA, soap, xml_reply
+from .onvif_transport import soap
+from .ptz import discover, NoMotionProfile, profile_for_motion, PTZ, SCHEMA, xml_reply
 
 
 class Unconfirmed(Exception):

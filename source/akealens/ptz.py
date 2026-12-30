@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
-from akealens_motion import soap
+from .onvif_transport import soap
 
 DEVICE = 'http://www.onvif.org/ver10/device/wsdl'
 MEDIA = 'http://www.onvif.org/ver10/media/wsdl'

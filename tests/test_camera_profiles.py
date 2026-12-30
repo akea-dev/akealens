@@ -103,7 +103,7 @@ class Profiles(unittest.TestCase):
         profiles = '<Envelope><GetProfilesResponse><Profiles token="a">{}</Profiles></GetProfilesResponse></Envelope>'
         ptz = '<PTZ><XAddr>http://other.invalid/ptz</XAddr></PTZ>'
         config = '<PTZConfiguration/>'
-        with patch('akealens.ptz.soap') as soap:
+        with patch('akealens.onvif_transport.soap') as soap:
             self.assertIn('name="ptz_inverted"', self.admin.get(path).text)
             self.assertEqual(self.user.post(endpoint, data=dict(csrf_token='test')).status_code, 403)
             self.assertEqual(self.admin.post(endpoint).status_code, 400)
