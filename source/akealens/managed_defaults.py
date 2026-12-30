@@ -63,7 +63,6 @@ class ManagedDefaults:
     def __init__(self, fed):
         self.fed = fed
         self.state = fed.state
-        self.settings = self.state["settings"]
         self.wake = threading.Event()
         self.reviews = {}
         self.last = {}
@@ -71,6 +70,12 @@ class ManagedDefaults:
         self.running = set()
         self.warm_until = 0
         self.warming = {}
+
+    @property
+    def settings(self):
+        # Offline upgrade and restore checks can inspect legacy pairings with
+        # only a database and vault. Only a managed exchange needs settings.
+        return self.state["settings"]
 
     def _read(self, direction, peer):
         key = f"managed_defaults:{direction}:{peer['site']}"

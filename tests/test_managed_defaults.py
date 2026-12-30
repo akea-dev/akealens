@@ -30,6 +30,13 @@ class ManagedDefaultsTest(unittest.TestCase):
         self.main.save(dict(motion_pre_seconds=5))
         self.url = f"/settings/federation/{self.edge}/retention"
 
+    def test_upgrade_can_open_existing_shares_offline(self):
+        from akealens.federation_sites import Federation
+        self.fx.pair(('archive',))
+        offline = Federation(dict(db=self.b.db, vault=self.b.vault))
+        self.assertEqual(offline.config['in'][self.site]['grants'], {'1':['archive']})
+        self.assertFalse(offline.defaults.running)
+
     def test_current_event_exception_audio_and_continuous_mode(self):
         self.edge_settings.save(dict(ram_buffer_enabled=False, disk_min_free_gb=4, local_quota_gb=17))
         cid = self.b.db.add_camera(0, "Exception", "localhost", 554, 2020, "stream1", "u", "p")
