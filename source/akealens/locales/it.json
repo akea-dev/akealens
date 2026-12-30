@@ -1439,5 +1439,8 @@
   "site_authorise": "Autorizza questa sede",
   "site_approved": "Autorizzato. Completa la connessione dalla sede principale.",
   "site_managed_by": "Gestito da {name}",
-  "site_empty": "Nessuna telecamera"
+  "site_empty": "Nessuna telecamera",
+  "site_lan": "Inserisci l’indirizzo IPv4 privato della sede della telecamera. Credenziali e test restano in sede.",
+  "site_impact": "Verranno eliminate tutte le registrazioni della telecamera. Utenti che perdono l’ultima telecamera locale: {count}.",
+  "site_uncertain": "Esito incerto. Controlla la sede prima di inviare altri comandi."
 }

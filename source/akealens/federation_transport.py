@@ -63,6 +63,7 @@ def encode(data):
 
 
 def send(peer, body, secret=None, *, before_send=None):
+    managing = body.get("action") == "manage"
     converting = body.get("action") == "archive" and body.get("data", {}).get("compatible") is True
     body = encode({**body, "api": 1, "time": int(time.time()), "nonce": secrets.token_hex(16)})
     if len(body) > MAX_REQUEST:
@@ -76,7 +77,7 @@ def send(peer, body, secret=None, *, before_send=None):
             if before_send:
                 before_send()
             conn.request("POST", PATH, body=body, headers=headers)
-            conn.sock.settimeout(190 if converting else 15)
+            conn.sock.settimeout(190 if converting else 75 if managing else 15)
             response = conn.getresponse()
             if converting and conn.sock:
                 conn.sock.settimeout(15)

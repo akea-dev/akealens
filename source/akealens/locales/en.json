@@ -1439,5 +1439,8 @@
   "site_authorise": "Approve this manager",
   "site_approved": "Approved. Complete the connection on the main site.",
   "site_managed_by": "Managed by {name}",
-  "site_empty": "No cameras yet"
+  "site_empty": "No cameras yet",
+  "site_lan": "Enter the private IPv4 address on the camera site. Credentials and connection tests stay there.",
+  "site_impact": "All recordings of this camera will be deleted. Users losing their last local camera: {count}.",
+  "site_uncertain": "No confirmed result. Check the site before sending another command."
 }

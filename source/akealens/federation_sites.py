@@ -531,6 +531,9 @@ def register(app):
     fed = state["federation"] = Federation(state)
     fed.recordings = RemoteRecordings(app, fed)
     register_archive(app, fed)
+    from . import managed_controller, managed_edge
+    managed_edge.register_edge(app, fed)
+    managed_controller.register(app, fed)
 
     @app.get("/api/federation/inventory")
     @app.login_required
@@ -571,6 +574,19 @@ def register(app):
             if action in ("identify", "pair"):
                 return jsonify(fed.accept(data))
             peer = fed.authenticate(raw, data, request.headers.get("Authorization", ""))
+            if action == "manage":
+                if not isinstance(data.get("data"), dict):
+                    abort(400)
+                if not fed.slots.acquire(blocking=False):
+                    abort(429)
+                try:
+                    result = fed.management(peer, data.get("cid"), data["data"])
+                    if not managed_edge.manager_active(fed, peer):
+                        abort(403)
+                    fed.note_contact("in", peer)
+                    return jsonify(result)
+                finally:
+                    fed.slots.release()
             if action == "inventory":
                 inventory = fed.describe(peer)
                 if fed.config["in"].get(peer["site"]) is not peer or not fed._owner(peer):

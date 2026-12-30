@@ -1439,5 +1439,8 @@
   "site_authorise": "Diese Hauptinstanz bestätigen",
   "site_approved": "Bestätigt. Verbindung an der Hauptinstanz abschliessen.",
   "site_managed_by": "Verwaltet von {name}",
-  "site_empty": "Noch keine Kameras"
+  "site_empty": "Noch keine Kameras",
+  "site_lan": "Private IPv4-Adresse am Kamerastandort eingeben. Zugangsdaten und Verbindungstests bleiben dort.",
+  "site_impact": "Alle Aufnahmen dieser Kamera werden gelöscht. Nutzer, die ihre letzte lokale Kamera verlieren: {count}.",
+  "site_uncertain": "Ergebnis unklar. Vor einem weiteren Befehl den Standort prüfen."
 }

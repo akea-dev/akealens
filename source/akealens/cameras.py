@@ -233,7 +233,7 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
 
 
 def register(app):
-    from flask import abort, flash, redirect, render_template, request, url_for
+    from flask import abort, flash, g, redirect, render_template, request, url_for
     from .i18n import t, host_detail
     state = app.extensions["akealens"]
     settings, db, vault = state["settings"], state["db"], state["vault"]
@@ -579,6 +579,8 @@ def register(app):
         if not check or check['ok'] != result.ok or (result.ok and not current['enabled']):
             return render_template("camera_view.html", camera=current, result=None, error='setup_changed',
                                    configured=bool(db.talk_secret(camera_id))), 409
+        if getattr(g, 'managed_check', None):
+            return dict(saved=True, probe_ok=result.ok)
         return render_template("camera_view.html", camera=current, result=result,
                                tested_at=check['at'] if check else None,
                                configured=bool(db.talk_secret(camera_id)))

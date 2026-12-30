@@ -1439,5 +1439,8 @@
   "site_authorise": "批准此管理方",
   "site_approved": "已批准。请在主站点完成连接。",
   "site_managed_by": "由 {name} 管理",
-  "site_empty": "暂无摄像机"
+  "site_empty": "暂无摄像机",
+  "site_lan": "输入摄像机所在站点的内网 IPv4 地址。凭据和连接测试保留在该站点。",
+  "site_impact": "将删除此摄像机的所有录像。失去最后一台本地摄像机的用户数为 {count}。",
+  "site_uncertain": "结果未确认。发送其他命令前请检查站点。"
 }

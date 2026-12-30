@@ -1,0 +1,252 @@
+"""Narrow, signed camera administration requests on the recording site.
+
+Only model data crosses the link. The controller renders its own templates.
+"""
+import hashlib
+import hmac
+import json
+import logging
+import ipaddress
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from urllib.parse import urlsplit
+
+from flask import abort, g, session, url_for
+from itsdangerous import BadSignature, TimestampSigner
+from werkzeug.datastructures import MultiDict
+from werkzeug.exceptions import HTTPException
+
+from .camera_recording import RECORDING_KEYS
+from .credential_ui import mode_for
+from .security import assert_public_host, UnsafeHost
+
+log = logging.getLogger(__name__)
+# No peer-provided endpoint, verb, URL, server headers or local credentials.
+OPERATIONS = {
+    'create': 'camera_create', 'connection': 'camera_update', 'recording': 'camera_recording',
+    'check': 'camera_check_ptz', 'orientation': 'camera_orientation', 'test': 'camera_test',
+    'disable': 'camera_deactivate', 'delete': 'camera_delete', 'device': 'camera_info',
+}
+CAMERA_FIELDS = ('id', 'name', 'host', 'stream', 'port', 'onvif_port', 'ptz_inverted',
+                 'manually_disabled', 'enabled', 'resume_after_check', 'status', 'recording')
+DEFAULTS = (*RECORDING_KEYS, 'native_audio')
+
+
+def manager_active(fed, peer):
+    current = fed.config['in'].get(peer['site'])
+    return bool(current and current.get('mode') == 'managed' and current['auth'] == peer['auth']
+                and fed._owner(current))
+
+
+def stamp(app, fed, peer, cam, binding):
+    helpers = app.jinja_env.globals
+    db = fed.db
+    values = [peer['auth'], binding, helpers['connection_version'](cam)]
+    if cam:
+        values.extend([cam['id'], cam['ptz_inverted'], helpers['recording_version'](
+            cam, fed.state['settings'].snapshot())])
+    else:
+        values.append([row['id'] for row in db.permission_cameras()])
+    return hmac.digest(app.secret_key.encode(), json.dumps(values).encode(), 'sha256').hex()
+
+
+def describe(app, fed, peer, cam):
+    db = fed.db
+    h = app.jinja_env.globals
+    profiles = {k: [{field: row[field] for field in ('id','name','is_default')}
+                    for row in db.profiles(k).values()] for k in ('local','tapo')}
+    item = dict(profiles=profiles, connection=h['connection_version'](cam),
+                modes={k: mode_for(db, cam, k) for k in profiles})
+    if not cam:
+        return item
+    cid = cam['id']
+    _, defaults, pending, current = h['recording_form'](cam)
+    mode = defaults['motion_events']
+    if mode != 'Continuous':
+        mode = cam['recording'].get('motion_events', mode)
+    setup, observed = h['camera_observations'](cam, mode)
+    # Projection only. Never serialize a camera row, profile row or settings snapshot.
+    observed['runtime'] = {key: {field: item.get(field) for field in ('state','at')}
+                           for key,item in observed['runtime'].items()
+                           if key in ('segment','notification','archive','frame','subscription')}
+    audio = h['camera_audio_state'](cid)
+    item.update(camera={k: cam[k] for k in CAMERA_FIELDS},
+                recording=h['recording_version'](cam, defaults),
+                defaults={k: defaults[k] for k in DEFAULTS},
+                pending=pending, current=current, setup=setup, observations=observed,
+                automated=h['tapo_automation'](cam), audio={k:audio[k] for k in ('format','reason') if k in audio},
+                forecast=h['storage_forecast'](cam) if not cam['manually_disabled'] else {})
+    return item
+
+
+def register_edge(app, fed):
+    db = fed.db
+    signer = TimestampSigner(app.secret_key, salt='managed-edit-v1')
+    locks = [threading.Lock() for _ in range(17)]
+
+    def authorize(cam, action):
+        check = getattr(g, 'managed_check', None)
+        return not check or bool(check() and cam['id'] == g.managed_id)
+
+    fed.state['tapo_authorize_write'] = authorize
+
+    def permitted(host):
+        # No public destinations, loopback, link-local or mutable DNS for a
+        # delegated camera address. Apply the local host policy as well.
+        try:
+            ip = ipaddress.IPv4Address(host)
+            if not any(ip in ipaddress.ip_network(cidr) for cidr in
+                       ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')):
+                abort(400)
+            assert_public_host(host, fed.state['settings'].allow_private_hosts, fed.state['resolver'])
+        except (ValueError, UnsafeHost):
+            abort(400)
+
+    def invoke(peer, cid, op, payload):
+        rows = payload['values']
+        if (not isinstance(rows, list) or any(type(pair) is not list or len(pair) != 2
+                or any(type(s) is not str for s in pair) for pair in rows)):
+            abort(400)
+        values = MultiDict(rows)
+        if set(values).intersection(('csrf_token', 'save_local_default', 'save_tapo_default', 'adopt', 'setup')):
+            abort(400)
+        if op in ('create', 'connection'):
+            permitted(values.get('host', '').strip())
+        elif op in ('test', 'device', 'check'):
+            permitted(db.camera_by_id(cid)['host'])
+        if op == 'delete':
+            if payload.get('purge') is not True or values.get('confirm') != 'yes':
+                abort(403)
+            affected = db.users_losing_last_camera(cid)
+            if values.get('impact') != impact(cid, affected):
+                abort(409)
+            values.setlist('confirm_affected', [str(u['id']) for u in affected])
+        if op == 'connection' and not values.get('camera_user'):
+            values.pop('camera_user', None)
+        review = payload.get('review', '')
+        if review not in ('device','camera','tracking',''):
+            abort(400)
+        if op == 'device':
+            allowed = ('status','refresh','disable') if review == 'tracking' else (
+                'read','apply','sweep','restart','recovery')
+            if len(values.getlist('action')) != 1 or values['action'] not in allowed:
+                abort(400)
+        if op == 'device' and review not in ('device', 'tracking'):
+            review = 'device'
+        if op in ('create','connection','recording'):
+            review = 'camera'
+
+        def guard():
+            if manager_active(fed, peer) and payload['until'] >= time.time():
+                return fed._owner(peer)
+
+        params = {'camera_id':cid} if cid else {}
+        path = url_for(OPERATIONS[op], **params)
+        with app.app_context(), app.test_request_context(path, method='POST', data=values, base_url='https://localhost',
+                                      headers={'X-Review':review}):
+            session['sid'] = payload['binding']
+            g.managed_check = guard
+            g.managed_id = cid
+            if not guard():
+                abort(403)
+            response = app.make_response(app.view_functions[OPERATIONS[op]](**params))
+            try:
+                result = response.get_json(silent=True) or {}
+                # No HTML, redirects or user-supplied values are trusted on the controller.
+                clean = {k:result[k] for k in ('review','warning','saved','error','verified','status','at',
+                         'device_result','probe_ok','tracking','supported','enabled','message','checked','stale','recovery') if k in result}
+                if op == 'create' and result.get('saved'):
+                    target = urlsplit(result['target']).path
+                    clean['created'] = int(re.fullmatch(r'/cameras/(\d+)',target)[1])
+                clean['http'] = 200 if response.status_code in (302,303) else response.status_code
+                return clean
+            finally:
+                response.close()
+
+    def impact(cid, affected):
+        cam = db.camera_by_id(cid)
+        selection = [cid, cam['name'], cam['last_upload'], sorted(u['id'] for u in affected)]
+        return hmac.digest(app.secret_key.encode(), json.dumps(selection).encode(), 'sha256').hex()
+
+    def manage(peer, cid, payload):
+        op = payload.get('op')
+        if (not manager_active(fed, peer) or type(cid) is not int or not 0 <= cid < 2**63
+                or not isinstance(payload.get('binding'), str) or len(payload['binding']) != 64
+                or payload.get('admin') is not True or type(payload.get('actor')) is not int
+                or type(payload.get('until')) not in (float,int) or not time.time() <= payload['until'] <= time.time()+180):
+            abort(403)
+        if op not in ('view','status', *OPERATIONS) or op in OPERATIONS and bool(cid) == (op == 'create'):
+            abort(400)
+        token = payload.get('ticket', '')
+        if not isinstance(token, str):
+            abort(400)
+        if op != 'view':
+            try:
+                revision, unique = signer.unsign(token, max_age=1800).decode().split('.')
+            except (BadSignature, ValueError, TypeError):
+                abort(409)
+            key = 'managed-op:' + hashlib.sha256(
+                f"{peer['auth']}:{payload['actor']}:{cid}:{unique}".encode()).hexdigest()
+            if op == 'status':
+                row = db._one("SELECT value FROM application_meta WHERE key=?", (key,))
+                return json.loads(row['value']) if row else {'state':'unknown'}
+        lock = locks[cid % len(locks)]
+        if not lock.acquire(blocking=False):
+            abort(409)
+        try:
+            cam = db.camera_by_id(cid) if cid else None
+            if cid and (not cam or db.camera_deletion(cid)):
+                abort(404)
+            current = stamp(app, fed, peer, cam, payload['binding'])
+            if op == 'view':
+                with app.app_context(), app.test_request_context('/', base_url='https://localhost'):
+                    session['sid'] = payload['binding']
+                    item = describe(app, fed, peer, cam)
+                item['tickets'] = {operation: signer.sign(f'{current}.{secrets.token_hex(16)}').decode()
+                                   for operation in OPERATIONS}
+                if cid and payload.get('purge') is True:
+                    affected = db.users_losing_last_camera(cid)
+                    item.update(impact=impact(cid, affected), affected=len(affected))
+                return item
+            if not hmac.compare_digest(current,revision):
+                abort(409)
+            if op == 'device' and isinstance(payload.get('values'), list):
+                actions = [v[1] for v in payload['values'] if isinstance(v,list) and len(v)==2 and v[0]=='action']
+                if actions in (['status'], ['recovery'], ['read'], ['refresh']):
+                    return invoke(peer, cid, op, payload)
+            now = int(time.time())
+            audit = dict(at=now, actor=payload['actor'], site=peer['site'], camera=cid, operation=op, state='uncertain')
+            def save():
+                db._run("UPDATE application_meta SET value=? WHERE key=?", (json.dumps(audit),key))
+            # Reserve before dispatch. A crash or lost response cannot cause a repeated write.
+            with db._lock:
+                try:
+                    db._run("INSERT INTO application_meta(key,value) VALUES (?,?)", (key,json.dumps(audit)))
+                except sqlite3.IntegrityError:
+                    abort(409)
+                db._run("DELETE FROM application_meta WHERE key GLOB 'managed-op:*' AND json_extract(value,'$.at')<?",
+                        (now-86400,))
+            try:
+                result = invoke(peer, cid, op, payload)
+            except HTTPException as exc:
+                result = dict(http=exc.code)
+            if 'review' in result:
+                # A review makes no change. Use the reviewed form's signed second stage.
+                db._run("DELETE FROM application_meta WHERE key=?", (key,))
+            else:
+                audit.update(state='completed' if result['http'] < 400 else 'rejected', http=result['http'])
+                if result.get('created'):
+                    audit.update(created=result['created'])
+                save()
+                log.info("Managed request site %s actor %s camera %s %s %s",
+                         peer['site'],payload['actor'],cid,op,audit['state'])
+            if op == 'device' and result['http'] < 400:
+                result['next_edit'] = signer.sign(f'{current}.{secrets.token_hex(16)}').decode()
+            return result
+        finally:
+            lock.release()
+
+    fed.management = manage

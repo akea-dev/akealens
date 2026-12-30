@@ -1439,5 +1439,8 @@
   "site_authorise": "Autoriser ce gestionnaire",
   "site_approved": "Autorisé. Terminez la connexion sur le site principal.",
   "site_managed_by": "Géré par {name}",
-  "site_empty": "Aucune caméra"
+  "site_empty": "Aucune caméra",
+  "site_lan": "Saisissez l’adresse IPv4 privée du site de la caméra. Les identifiants et les tests restent sur ce site.",
+  "site_impact": "Tous les enregistrements de cette caméra seront supprimés. Utilisateurs perdant leur dernière caméra locale : {count}.",
+  "site_uncertain": "Résultat incertain. Vérifiez le site avant une nouvelle commande."
 }

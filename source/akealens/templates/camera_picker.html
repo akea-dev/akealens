@@ -8,26 +8,34 @@
 {%- endmacro %}
 {% macro picker(cameras, selected=none) %}
 <div class="page-toolbar camera-toolbar">
-  {% if cameras %}
+  {% if cameras or managed_sites %}
   <details class="camera-picker">
     <summary>
       <span class="mi" aria-hidden="true">videocam</span>
       <span class="sr-only">{{ t('Kamera') }}:</span>
-      <strong>{{ selected.name if selected else t('Kameras') }}</strong>
+      <strong>{{ managed_site.name ~ ' · ' if managed_site else '' }}{{ selected.name if selected else t('Kameras') }}</strong>
       <span class="mi picker-chevron" aria-hidden="true">expand_more</span>
     </summary>
     <ul>
+      {% if managed_sites and cameras %}<li><strong>{{ local_site_name }}</strong></li>{% endif %}
       {% for item in cameras %}
-      <li><a href="{{ url_for('camera_view', camera_id=item.id) }}" {% if selected and selected.id == item.id %}aria-current="page"{% endif %}>
+      <li><a href="{{ (local_url|default(url_for))('camera_view', camera_id=item.id) }}" {% if not managed_site and selected and selected.id == item.id %}aria-current="page"{% endif %}>
         <span>{{ item.name }}</span><small class="nvr-status{{ ' online' if item.online else '' }}">{{ status(item) }}</small>
       </a></li>
+      {% endfor %}
+      {% for remote in managed_sites %}
+      <li><strong>{{ remote.name }}</strong></li>
+      {% for item in remote.cameras %}
+      <li><a href="{{ url_for('managed_camera', site=remote.id, camera_id=item.id) }}" {% if managed_site and selected and managed_site.id == remote.id and selected.id == item.id %}aria-current="page"{% endif %}>
+        <span>{{ item.name }}</span><small class="nvr-status">{{ status(item) }}</small></a></li>
+      {% else %}<li><a href="{{ url_for('managed_new', site=remote.id) }}">{{ t('site_empty') }} · {{ t('Add a camera') }}</a></li>{% endfor %}
       {% endfor %}
     </ul>
   </details>
   {% endif %}
-  <a class="btn btn-neutral btn-sm camera-credentials-link" href="{{ url_for('admin_credentials') }}" aria-label="{{ t('credentials') }}" title="{{ t('credentials') }}">
+  {% if not managed_site %}<a class="btn btn-neutral btn-sm camera-credentials-link" href="{{ url_for('admin_credentials') }}" aria-label="{{ t('credentials') }}" title="{{ t('credentials') }}">
     <span class="mi" aria-hidden="true">key</span><span class="camera-action-text">{{ t('credentials') }}</span>
-  </a>
+  </a>{% endif %}
 </div>
 {% endmacro %}
 {% macro add_camera() %}

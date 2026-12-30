@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from flask import abort, flash, make_response, redirect, render_template, request, url_for
+from flask import g, abort, flash, make_response, redirect, render_template, request, url_for
 from .integrity_alerts import digest
 from .i18n import t
 from .camera_controls import CONTROLS, DETECTORS
@@ -623,6 +623,8 @@ def register(app):
             if review == 'device':
                 if status != 200:
                     return dict(error=t(data['error'])), status
+                if getattr(g, 'managed_check', None):
+                    return dict(device_result=data, verified=action=='apply' and data.get('message')=='camera_info_saved')
                 return dict(html=render_template('camera_info.html', camera=camera, data=data,
                                                   setup=setup_for(camera)),
                             verified=action=='apply' and data.get('message')=='camera_info_saved')

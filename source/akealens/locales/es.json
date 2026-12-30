@@ -1439,5 +1439,8 @@
   "site_authorise": "Autorizar este gestor",
   "site_approved": "Aprobado. Finaliza la conexión en el sitio principal.",
   "site_managed_by": "Gestionado por {name}",
-  "site_empty": "Aún no hay cámaras"
+  "site_empty": "Aún no hay cámaras",
+  "site_lan": "Introduce la dirección IPv4 privada del sitio de la cámara. Las credenciales y las pruebas se mantienen allí.",
+  "site_impact": "Se eliminarán todas las grabaciones de esta cámara. Usuarios que perderán su última cámara local: {count}.",
+  "site_uncertain": "Resultado incierto. Comprueba el sitio antes de enviar otro comando."
 }

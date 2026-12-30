@@ -5,6 +5,13 @@
 {% block content %}
 <div class="nvr-page" data-edit-guard>
 {% from 'setting_help.html' import info with context %}
+{% if managed_sites %}
+<nav class="nvr-button-group" aria-label="{{ t('site_mode_managed') }}">
+  <a class="btn btn-sm {{ 'btn-neutral' if managed_site else 'btn-primary' }}" href="{{ url_for('camera_new') }}">{{ local_site_name }}</a>
+  {% for remote in managed_sites %}<a class="btn btn-sm {{ 'btn-primary' if managed_site and remote.id == managed_site.id else 'btn-neutral' }}" href="{{ url_for('managed_new',site=remote.id) }}">{{ remote.name }}</a>{% endfor %}
+</nav>
+{% endif %}
+{% if managed_site %}<h2 class="h5">{{ managed_site.name }} · {{ t('Add a camera') }}</h2><p>{{ t('site_lan') }}</p>{% endif %}
 <p class="alert alert-info">{{ t('camera_sharing') }} <a href="{{ url_for('admin_roles') }}">{{ t('roles') }}</a></p>
 {% if error %}<div class="alert alert-danger" role="alert">{{ t(error) }}</div>{% endif %}
 <div class="card app-card">

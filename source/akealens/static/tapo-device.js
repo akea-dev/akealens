@@ -111,6 +111,7 @@
       if (result.error) return failed(result.error);
       if (!response.ok) throw Error();
       if (sweep) {
+        if (result.next_edit) form.setAttribute('action', result.next_edit);
         panel.querySelector('[data-sweep-feedback]').textContent = result.message;
         return;
       }
