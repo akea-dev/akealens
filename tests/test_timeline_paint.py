@@ -1,4 +1,4 @@
-"""Rasterize the production canvas renderer with fixed inputs in Chromium."""
+"""Exercise the production timeline modules with fixed inputs in Chromium."""
 import importlib.util
 import os
 from pathlib import Path
@@ -7,44 +7,144 @@ import unittest
 
 @unittest.skipUnless(importlib.util.find_spec('playwright'), 'requires Chromium')
 class TimelinePaint(unittest.TestCase):
-    def test_sequence_download(self):
+    def download_page(self):
         from playwright.sync_api import sync_playwright
-        js = (Path(__file__).resolve().parents[1]/'source/akealens/static/timeline.js').read_text()
-        grouping = js[js.index('  let stream=null, groups='):js.index('  function episodeTime(')]
-        download = js[js.index('  function setDownload('):js.index('  function positionAt(')]
-        with sync_playwright() as p:
-            browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'))
-            page = browser.new_page()
-            page.set_content('<a id="download"></a><a id="original" hidden></a>'
-                             '<button id="export"></button><div id="export-status"></div>')
-            page.evaluate("""() => {
-              const time=String,$=id=>document.getElementById(id),data={day:'2026-12-20'};
-              window.akealensT=k=>k;
-              const currentEvents=()=>['a','b','c'].map((episode,i)=>({episode,start:2*i,end:2*i+2,sequence:'a',
-                url:i===1?'/camera/b.mov':'/camera/'+episode+'.mp4',
-                part:0,final:true,closed:true,sequence_closed:true,sequence_token:'token',duration:2}));
-            """+grouping+download+"""
-              window.requests=[];
-              document.addEventListener('episode-export',e=>requests.push(e.detail));
-              regroup();
-              const parts=currentEvents();
-              for(const part of parts){setDownload(part);$('download').click();}
-              setDownload({...parts[1],sequence_closed:false});
-              window.pending=[$('download').getAttribute('aria-disabled'),$('download').title,
-                $('download').hasAttribute('href'),$('download').hidden,$('original').hidden];
-              $('download').dataset.restricted='1';
-              setDownload(parts[1]);
-              window.restricted=['original','download'].every(id=>$(id).hidden&&!$(id).hasAttribute('href'));
-              $('download').dataset.restricted='0';
-              setDownload(parts[1]);
-            }""")
-            self.assertEqual(page.evaluate('requests'),[dict(sequence='token',day='2026-12-20')]*3)
-            self.assertEqual(page.evaluate('pending'),['true','sequence_pending',False,False,True])
-            self.assertTrue(page.evaluate('restricted'))
-            self.assertEqual(page.locator('#original').get_attribute('href'), '/camera/b.mov?download=1')
-            self.assertIn('0 – 6',page.locator('#download').get_attribute('title'))
-            self.assertIsNone(page.locator('#download').get_attribute('aria-disabled'))
-            browser.close()
+        p = self.enterContext(sync_playwright())
+        browser = p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'))
+        self.addCleanup(browser.close)
+        page = browser.new_page()
+        errors = []
+        page.on('pageerror', lambda exc: errors.append(str(exc)))
+        self.addCleanup(self.assertEqual, errors, [])
+        page.set_content('<button id="before">Before</button><a id="original" download hidden>MOV</a>'
+                         '<a id="download" download hidden>Download</a><div class="nvr-export">'
+                         '<button id="export">Export</button><div id="export-status"></div></div>')
+        page.add_script_tag(path=Path(__file__).resolve().parents[1]/'source/akealens/static/timeline-download.js')
+        return page
+
+    def test_sequence_playback_clock(self):
+        page = self.download_page()
+        # The nested duplicate contributes no time. The next two parts each repeat a prefix.
+        result = page.evaluate("""() => {
+          const {group, members, position} = timelineDownload;
+          const rows = [
+            {id:'a', sequence:'s', duration:42},
+            {id:'copy', sequence:'s', duration:12, sequence_duplicate:true, sequence_skip:12},
+            {id:'b', sequence:'s', duration:48, sequence_skip:6},
+            {id:'c', sequence:'s', duration:60, sequence_skip:12},
+            {id:'other', duration:7}
+          ];
+          const groups = group(rows), parts = members(groups, rows[2]);
+          return [parts.map(p => [p.id, p.elapsedBefore]), parts.total,
+                  position(rows[2], 8), position(rows[3], 12), members(groups, rows[4]).total];
+        }""")
+        self.assertEqual(result, [[['a', 0], ['b', 42], ['c', 84]], 132, 44, 84, 7])
+
+    def test_sequence_download(self):
+        page = self.download_page()
+        page.evaluate("""() => {
+          const {group, createDownload} = timelineDownload;
+          const $ = id => document.getElementById(id);
+          window.actions = [];
+          const setDownload = createDownload({$, time:String, t:k=>k, message:k=>actions.push(k)});
+          window.show = ([rows, index, day, restricted, enabled]) => {
+            $('download').dataset.restricted = restricted ? '1' : '0';
+            $('export').closest('.nvr-export').hidden = !enabled;
+            setDownload(rows[index] ?? null, group(rows), day);
+          };
+          document.addEventListener('episode-export', e => actions.push(e.detail));
+          // Observe native links without leaving the fixture or fetching any media.
+          document.addEventListener('click', e => {
+            if (!e.defaultPrevented && e.target.matches('a[href]')) actions.push(e.target.getAttribute('href'));
+            e.preventDefault();
+          });
+        }""")
+        link, original = page.locator('#download'), page.locator('#original')
+        day = '2026-12-20'
+        parts = [dict(episode=name, start=2*i, end=2*i+2, duration=2, sequence='a', sequence_token='token',
+                      part=0, final=True, closed=True, sequence_closed=True,
+                      url='/camera/b.mov' if i == 1 else f'/camera/{name}.mp4')
+                 for i, name in enumerate('abc')]
+
+        def show(rows, index=0, date=day, restricted=False, enabled=True):
+            page.evaluate('args => show(args)', [rows, index, date, restricted, enabled])
+
+        def actions(*expected):
+            self.assertEqual(page.evaluate('actions.splice(0)'), list(expected))
+
+        def inactive(*anchors):
+            for anchor in anchors:
+                self.assertTrue(anchor.is_hidden())
+                self.assertIsNone(anchor.get_attribute('href'))
+                anchor.evaluate('a => a.click()')
+            actions()
+
+        for i in range(3):
+            show(parts, i)
+            self.assertIn('0 – 6', link.get_attribute('title'))
+            link.click()
+            actions(dict(sequence='token', day=day))
+        show(parts, 1, date='2026-12-21')
+        self.assertTrue(original.is_visible())
+        self.assertEqual(original.get_attribute('href'), '/camera/b.mov?download=1')
+        link.press('Enter')
+        actions(dict(sequence='token', day='2026-12-21'))
+
+        show([dict(p, sequence_closed=False) for p in parts], 1)
+        inactive(original)
+        self.assertTrue(link.is_visible())
+        self.assertIsNone(link.get_attribute('href'))
+        self.assertEqual(link.get_attribute('aria-disabled'), 'true')
+        self.assertEqual(link.get_attribute('title'), 'sequence_pending')
+        page.locator('#before').press('Tab')
+        self.assertTrue(link.evaluate('a => a === document.activeElement'))
+        page.keyboard.press('Enter')
+        actions('sequence_pending')
+        page.keyboard.press('Space')
+        actions('sequence_pending')
+        link.click(force=True)
+        actions('sequence_pending')
+
+        show(parts, 1)
+        show(parts, 1, restricted=True)
+        inactive(link, original)
+        show(parts, 1)
+        show(parts, enabled=False)
+        inactive(link, original)
+        # Even one visible part can belong to a whole episode spanning midnight.
+        tail = dict(url='/tail.mp4', episode='midnight', part=1, duration=5, closed=True, final=True)
+        show([tail])
+        self.assertIsNone(link.get_attribute('aria-disabled'))
+        self.assertIsNone(link.get_attribute('tabindex'))
+        link.press('Enter')
+        actions(dict(episode='midnight'))
+        show([dict(tail, part=0, split_episode=True, sequence_size=2, sequence_token='split')])
+        link.press('Enter')
+        actions(dict(sequence='split', day=day))
+        # A duplicate still contributes to the server token despite being skipped by the player.
+        only = dict(parts[0], sequence_size=2, sequence_token='with-copy')
+        show([only, dict(only, sequence_duplicate=True, sequence_skip=2)])
+        link.click()
+        actions(dict(sequence='with-copy', day=day))
+        show([dict(tail, deleted=True)])
+        inactive(link, original)
+        show(parts, 1)
+        show([])
+        inactive(link, original)
+
+        show(parts, 1)
+        show([dict(url='/single.mov', id='file', duration=2)])
+        original.click()
+        link.press('Enter')
+        actions('/single.mov?download=1', '/single.mov?compatible=1&download=1')
+        show([dict(url='/single.mp4', id='file', duration=2)])
+        inactive(original)
+        link.click()
+        actions('/single.mp4?download=1')
+        # A deleted single file still has its original, permission-checked route.
+        show([dict(url='/deleted.mp4', id='hidden', duration=2, deleted=True)])
+        link.press('Enter')
+        actions('/deleted.mp4?download=1')
 
     def test_native_source_selection_and_cancellation(self):
         from playwright.sync_api import sync_playwright

@@ -68,6 +68,17 @@ Paths are relative to the repository root. Start with the named boundary, then f
 | Storage and recovery | [SMB](../source/akealens/smb_io.py) · [Backups](../source/akealens/backup.py) · [Restore](../source/akealens/backup_restore.py) | [Backup runtime](../tests/test_backup_runtime.py) · [Archive lifecycle](../tests/test_archive_lifecycle.py) |
 | Diagnostics and load | [Health](../source/akealens/health.py) · [Integrity](../source/akealens/integrity.py) · [Capacity worker](../source/akealens/capacity_worker.py) | [Coverage](../tests/test_recording_integrity.py) · [Capacity](../tests/test_capacity.py) |
 
+### Sequence playback and downloads
+
+[timeline-download.js](../source/akealens/static/timeline-download.js) indexes the ordered
+parts supplied by the server. It excludes duplicate parts and subtracts repeated prefixes
+from the elapsed time and total. [timeline.js](../source/akealens/static/timeline.js) owns
+player state and passes the selection, groups and day to the download controls. Each
+selection clears the previous links and handlers before offering an original, compatible
+MP4 or a single episode or sequence export. [daily-export.js](../source/akealens/static/daily-export.js)
+submits the request. The server owns the 30-second grouping rule and enforces permissions.
+The [Chromium tests](../tests/test_timeline_paint.py) load the download module without a player.
+
 ### Changing the camera editor
 
 The local routes and the managed endpoint call the same actions on the
