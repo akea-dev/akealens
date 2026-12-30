@@ -64,13 +64,16 @@ class ManagementTest(unittest.TestCase):
             if op == 'manage' and body['op'] == 'create':
                 raise FederationError()
             return result
-        with patch.object(self.a, 'post', side_effect=lose):
+        with patch.object(self.a, 'post', side_effect=lose), \
+                patch.object(self.b.db, 'add_camera', wraps=self.b.db.add_camera) as write:
             result = self.post(url, **params)
+            write.assert_called_once()
         self.assertEqual(result.status_code, 200)
         self.assertTrue(result.json['saved'])
         self.assertEqual(self.post(url, **params).status_code, 409)
         self.assertEqual(self.b.db.camera_count(), 1)
         cid = self.b.db.all_cameras()[0]['id']
+        self.assertEqual(result.json['target'], self.root + str(cid) + '#overview')
         page = self.page(cid)
         self.assertNotIn('not-a-real-password',page)
         self.assertNotIn('test-account',page)
@@ -78,6 +81,53 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(self.post(url.replace('/create?', '/status?')).json['created'],cid)
         self.assertEqual(self.a.db.camera_count(), 1)
         self.assertNotIn(b'not-a-real-password', self.a.db._conn.serialize())
+
+    def test_create_does_not_depend_on_the_local_editor_url(self):
+        edge = self.fx.edge
+        url_for = edge.url_for
+
+        def renamed(endpoint, **kw):
+            if endpoint == 'camera_view':
+                return '/editor/' + str(kw['camera_id'])
+            return url_for(endpoint, **kw)
+
+        params = dict(name='Local', host='192.168.7.2', camera_user='fixture', camera_password='fixture-only')
+        with patch.object(edge, 'url_for', side_effect=renamed):
+            local = self.fx.issuer.post('/cameras/new', data=dict(params, csrf_token='test'),
+                                        headers={'X-Review':'camera'})
+            self.assertEqual(local.json['target'], '/editor/2')
+            self.case.manage()
+            url = self.button(self.page('new'), 'create')
+            before = self.a.db.all_cameras()
+            with patch.object(edge, 'test_request_context', wraps=edge.test_request_context) as local_request:
+                response = self.post(url, **dict(params, name='Managed'))
+            self.assertEqual(response.status_code, 200)
+            local_request.assert_not_called()
+            created = next(c['id'] for c in self.b.db.all_cameras() if c['name'] == 'Managed')
+            self.assertEqual(response.json, dict(saved=True, target=self.root + str(created) + '#overview'))
+            receipt = self.post(url.replace('/create?', '/status?')).json
+            self.assertEqual((receipt['created'], receipt['state']), (created, 'completed'))
+            self.assertNotIn('fixture-only', str(receipt))
+            self.assertEqual(self.a.db.all_cameras(), before)
+            self.b.state['probe'].assert_not_called()
+
+    def test_create_rejects_missing_profile_and_stale_or_revoked_access(self):
+        self.case.manage()
+        params = dict(name='New', host='192.168.7.2', local_mode='profile:999')
+        url = self.button(self.page('new'), 'create')
+        self.assertEqual(self.fx.viewer.post(url, data=dict(params, csrf_token='test')).status_code, 403)
+        self.assertEqual(self.post(url, **params).status_code, 400)
+        self.assertEqual(self.post(url, **params).status_code, 409)
+        url = self.button(self.page('new'), 'create')
+        params = dict(name='New', host='192.168.7.2', camera_user='fixture', camera_password='fixture-only')
+        self.assertEqual(self.post(url, connection_version='stale', **params).status_code, 409)
+        url = self.button(self.page('new'), 'create')
+        self.assertEqual(self.post(url, save_local_default='1', **params).status_code, 400)
+        url = self.button(self.page('new'), 'create')
+        self.b.change('in', self.case.site, None)
+        self.assertEqual(self.post(url, **params).status_code, 403)
+        self.assertEqual(self.b.db.camera_count(), 1)
+        self.assertEqual(self.a.db.camera_count(), 1)
 
     def test_limited(self):
         ticket = self.case.review('recordings', selected='1')

@@ -6,9 +6,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+from werkzeug.datastructures import MultiDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from akealens.app import create_app
+from akealens import camera_actions
 from akealens.cameras import ProbeResult
 from akealens.config import Settings
 from akealens.credential_profiles import check_profiles
@@ -72,6 +74,28 @@ class Profiles(unittest.TestCase):
 
     def status(self, cid):
         return self.db.camera_by_id(cid)
+
+    def test_create_without_a_request_rechecks_the_actor_and_returns_the_inserted_id(self):
+        form = MultiDict(dict(
+            name='First', host='192.0.2.1', camera_user='fixture', camera_password='test-only',
+            stream='stream2', ptz_inverted='1'))
+        secret = self.app.secret_key
+        form['connection_version'] = camera_actions.connection_version(secret, self.db)
+        for actor in (None, self.db.user_by_id(self.viewer)):
+            with self.assertRaises(camera_actions.AccessDenied):
+                camera_actions.create(self.state, secret, form, lambda: actor)
+        self.assertEqual(self.db.camera_count(), 0)
+        def admin():
+            return self.db.user_by_id(self.owner)
+        cid = camera_actions.create(self.state, secret, form, admin)
+        row = self.status(cid)
+        self.assertEqual((row['name'], row['stream'], row['ptz_inverted']), ('First', 'stream2', 1))
+        self.assertEqual(self.vault.decrypt(row['username_enc']), 'fixture')
+        self.create('local', 'New choice', 'synthetic')
+        with self.assertRaises(camera_actions.StaleEdit):
+            camera_actions.create(self.state, secret, form, admin)
+        self.assertEqual(self.db.camera_count(), 1)
+        self.probe.assert_not_called()
 
     def test_continuous_estimate_keeps_other_cameras_and_nas_separate(self):
         from types import SimpleNamespace

@@ -5,11 +5,11 @@ import json
 from flask import abort
 from itsdangerous import BadSignature, TimestampSigner
 
+from .camera_actions import STREAMS
 from .i18n import t
 from .runtime_settings import BY_KEY, validate
 
 
-STREAMS = ('stream1', 'stream2')
 RECORDING_KEYS = ('motion_events', 'motion_pre_seconds', 'motion_post_seconds')
 POLICIES = {'IsMotion': 'recording_policy_all_motion', 'IsPeople': 'recording_policy_people_only',
             'Continuous': 'recording_policy_continuous'}
