@@ -169,9 +169,16 @@ def register(app, fed):
         rights = data.get("rights", ["ptz"])
         if not isinstance(rights, list) or any(not isinstance(r, str) for r in rights):
             abort(400)
+        expires = data.get("expires")
+        if expires is None and "rights" not in data:
+            # Legacy requests support only a single bounded direction command.
+            expires = time.time() + 10
+        if type(expires) not in (int, float):
+            abort(403)
 
         def allowed(right, source=None):
-            return source is None and right in rights and fed.edge_allowed(peer, cid, right)
+            return (source is None and time.time() < expires and right in rights
+                    and fed.edge_allowed(peer, cid, right))
 
         return state["control_ptz"](fed.db.camera_by_id(cid), data, allowed)
 
@@ -430,6 +437,10 @@ def register(app, fed):
 
         data.pop("csrf_token", None)
         data["rights"] = permitted()
+        session_row = fed.db._one("SELECT expires FROM login_sessions WHERE id=? AND user_id=?", (sid, uid))
+        if not session_row:
+            abort(403)
+        data["expires"] = session_row["expires"]
 
         def current():
             if not lease.allowed() or data["rights"] != permitted():

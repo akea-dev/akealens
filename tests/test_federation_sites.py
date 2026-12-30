@@ -680,6 +680,29 @@ class FederationTest(unittest.TestCase):
                                                         csrf_token="test")).status_code, (302, 401, 403))
             device.return_value.go.assert_called_once()
 
+    def test_edge_patrol_stops_after_controller_session_expiry(self):
+        peer = self.pair(("live",))
+        controller = self.fed.config["site"]
+        edge = self.remote.config["in"][controller]
+        self.remote.change("in", controller, dict(edge, grants={"1": ["live", "ptz_patrol"]}))
+        self.fed.refresh(peer)
+        controls = self.edge.extensions["akealens"]["ptz"]
+        cam = self.remote.db.camera_by_id(1)
+        controls.store(cam, dict(controls.load(cam), patrol=["gate"],
+                                 presets={"gate": {"name": "Gate", "position": [.2, .3]}}))
+        with self.client.session_transaction() as session:
+            sid = session["sid"]
+        expires = self.fed.db._one("SELECT expires FROM login_sessions WHERE id=?", (sid,))["expires"]
+        response = self.client.post(self.prefix + "/cameras/1/live/ptz", data={
+            "action": "patrol", "start": "1", "revision": "1", "csrf_token": "test",
+            "expires": str(expires + 1000)})
+        self.assertEqual(response.status_code, 200)
+        with patch("akealens.federation_archive.time") as clock, patch("akealens.ptz_control.Positioning") as device:
+            clock.time.return_value = expires + 1
+            controls.tick(cam, controls.load(cam), controls.channel(1))
+            self.assertFalse(controls.channel(1).next_stop)
+            device.assert_not_called()
+
     def test_live_only_status(self):
         self.pair(("live",))
         self.clip.write_bytes(b"abcdefgh")

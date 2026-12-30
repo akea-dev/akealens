@@ -200,6 +200,13 @@ class HomeAssistantTest(unittest.TestCase):
             key = next(iter(saved.json["presets"]))
             self.assertEqual(self.command("position", action="recall", preset=key).status_code, 403)
             self.configure("monitor-1", "ptz_recall-1")
+            self.db._run("INSERT INTO application_meta VALUES (?,?)", (f"ptz_preview:1:{key}", "image"))
+            info = self.command("position", action="state", previews="1").json
+            self.assertNotIn("preview", info["presets"][key])
+            self.configure("monitor-1", "media-1", "ptz_recall-1")
+            info = self.command("position", action="state", previews="1").json
+            self.assertEqual(info["presets"][key]["preview"], "image")
+            self.configure("monitor-1", "ptz_recall-1")
             row = self.get().json["cameras"][0]
             self.assertTrue(row["ptz_recall"])
             self.assertEqual(row["presets"], {key: "Gate"})
@@ -240,6 +247,29 @@ class HomeAssistantTest(unittest.TestCase):
             position.assert_not_called()
             self.assertEqual(move.call_count, 2)
         self.assertEqual(controls.load(camera)["last"], saved)
+
+    def test_ha_obeys_manual_priority_and_patrol_revocation(self):
+        self.configure("monitor-1", "ptz-1", "ptz_patrol-1")
+        controls = self.state["ptz"]
+        camera = self.db.camera_by_id(1)
+        controls.store(camera, dict(controls.load(camera), patrol=["gate"],
+                                    presets={"gate": {"name": "Gate", "position": [.1, .2]}}))
+        with (patch("akealens.live.safe_context"), patch("akealens.live.move_camera") as move,
+              patch("akealens.ptz_control.Positioning") as device, patch("akealens.ptz_control.time") as clock):
+            clock.monotonic.return_value = 100
+            response = self.client.post("/cameras/1/live/ptz", data=dict(direction="left", csrf_token="test"))
+            self.assertEqual(response.status_code, 200)
+            clock.monotonic.return_value = 102
+            self.assertEqual(self.command("ptz", direction="up").status_code, 429)
+            patrol = dict(action="patrol", start="1", revision="1")
+            self.assertEqual(self.command("position", **patrol).status_code, 429)
+            clock.monotonic.return_value = 116
+            self.assertEqual(self.command("position", **patrol).status_code, 200)
+            self.configure("monitor-1", "ptz-1")
+            controls.tick(camera, controls.load(camera), controls.channel(1))
+            self.assertFalse(controls.channel(1).next_stop)
+            device.assert_not_called()
+            move.assert_called_once()
 
     def test_webrtc_media_scope_and_revocation(self):
         gateway = self.mock_gateway()

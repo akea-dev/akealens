@@ -47,10 +47,12 @@ class Channel:
     guard: object = field(default_factory=threading.Lock)
     cancellations: deque = field(default_factory=lambda: deque(maxlen=32))
     active: tuple = ()
+    automatic: threading.Event | None = None
     last_move: float = -100
     manual_until: float = 0
     deadline: float = 0
     next_stop: float = 0
+    patrol_allowed: object = None
     cursor: int = 0
     observed: float = 0
     online: bool | None = None
@@ -74,7 +76,17 @@ class Controls:
         self.quit = threading.Event()
 
     def channel(self, cid):
-        return self.channels.setdefault(cid, Channel())
+        return self.channels.get(cid) or self.channels.setdefault(cid, Channel())
+
+    def schedule(self, cid, cfg, ch):
+        # Saved positions and idle routes do not need a polling camera.
+        if (ch.next_stop or ch.deadline or cfg['schedule'] or cfg['trigger']
+                or cfg['reconnect'] and home(cfg)):
+            self.scheduled.add(cid)
+        else:
+            self.scheduled.discard(cid)
+        if not ch.next_stop:
+            ch.patrol_allowed = None
 
     def load(self, cam):
         row = self.db._one('SELECT value FROM application_meta WHERE key=?', (f"ptz:{cam['id']}",))
@@ -95,7 +107,26 @@ class Controls:
                 raise Denied
             self.db._run('INSERT OR REPLACE INTO application_meta VALUES (?,?)',
                          (f'ptz:{cid}', json.dumps(cfg, separators=(',', ':'))))
-        self.scheduled.add(cid)
+        self.schedule(cid, cfg, self.channel(cid))
+
+    def store_settings(self, cam, cfg):
+        # Serialize dependency checks with the write. Concurrent configuration
+        # on two cameras must never create a feedback loop between them.
+        with self.db._lock:
+            source = cfg['trigger']
+            seen = {cam['id']}
+            cfg.pop('source_device', None)
+            while source:
+                if source in seen:
+                    raise ValueError
+                seen.add(source)
+                other = self.db.camera_by_id(source)
+                if not other or not other['enabled'] or self.db.camera_deletion(source):
+                    raise Denied
+                if source == cfg['trigger']:
+                    cfg['source_device'] = self.db.check_fingerprint(other, None, 'ptz')
+                source = self.load(other)['trigger']
+            self.store(cam, cfg)
 
     def signals(self, cid):
         worker = getattr(self.state.get('supervisor'), 'running', {}).get(cid, {}).get('worker')
@@ -104,7 +135,26 @@ class Controls:
 
     def tracking(self, cid):
         signals = self.signals(cid)
-        return bool(signals and (signals[1] or time.time()-signals[3] < 5))
+        if not signals:
+            return False
+        now = time.time()
+        person = signals[1] or now - signals[3] < 5
+        motion = signals[0] or now - signals[2] < 5
+        if not (motion or person):
+            return False
+        # Use fingerprint-valid observations only. Never open an additional
+        # device session from a timer or while handling a movement command.
+        from .camera_info import active_auth_method, CHECK_MAX_AGE
+        camera = self.db.camera_by_id(cid)
+        if not camera:
+            return True
+        checks = self.db.camera_checks(camera, self.db.talk_secret(cid))
+        observed = checks.get(active_auth_method(checks))
+        if observed and now - observed['at'] <= CHECK_MAX_AGE:
+            tracking = observed['data'].get('tracking')
+            if tracking in ('on', 'off'):
+                return tracking == 'on'
+        return bool(person)
 
     def view(self, cfg, ch, allowed):
         result = dict(ok=True, revision=cfg['revision'], mode=cfg['mode'], status=ch.status,
@@ -151,7 +201,16 @@ class Controls:
                         item['preview'] = row['value']
             return result
         if not ch.lock.acquire(False):
-            raise Busy
+            # While an automatic stop is being probed, prefer the operator.
+            # Do not queue behind another operator or overlap camera commands.
+            with ch.guard:
+                if (not manual or action != 'move' or data.get('direction') not in DIRECTIONS
+                        or ch.automatic is None or ch.automatic.is_set()
+                        or token and token in ch.cancellations):
+                    raise Busy
+                ch.automatic.set()
+            if not ch.lock.acquire(timeout=1):
+                raise Busy
         cancel = threading.Event()
         with ch.guard:
             ch.active = (token, cancel)
@@ -169,33 +228,51 @@ class Controls:
             if not valid():
                 raise Denied
             cfg = self.load(cam)
+            if (not manual and time.monotonic() < ch.manual_until
+                    and action in ('move', 'recall', 'home', 'patrol')):
+                raise Busy
             if action in ('configure', 'fixed', 'save', 'remove', 'patrol'):
                 if str(cfg['revision']) != data.get('revision'):
                     raise Busy
             if action == 'configure':
                 if ch.next_stop and not allowed('ptz_patrol'):
                     raise Denied
+                if cfg['trigger'] and not allowed('source', cfg['trigger']):
+                    old_source = self.db.camera_by_id(cfg['trigger'])
+                    if old_source and old_source['enabled'] and not self.db.camera_deletion(cfg['trigger']):
+                        raise Denied
+                    # A removed source must not lock every future settings edit.
+                    cfg['trigger'] = 0
+                if (cfg['patrol'] and int(data.get('interval', cfg['interval'])) != cfg['interval']
+                        and not allowed('ptz_patrol')):
+                    raise Denied
                 self.configure(cfg, data, cid, allowed)
                 if not valid():
                     raise Denied
-                self.store(cam, cfg)
+                self.store_settings(cam, cfg)
                 ch.next_stop = ch.deadline = ch.cursor = 0
                 ch.observed = time.time()
                 ch.status = ''
             elif action == 'patrol':
                 if data.get('start') == '1':
-                    ch.manual_until = 0
                     if not cfg['patrol']:
                         raise ValueError
+                    ch.manual_until = 0
                     ch.cursor = 0
                     ch.next_stop = time.monotonic()
+                    ch.patrol_allowed = allowed
                     ch.deadline = 0
-                    self.scheduled.add(cid)
-                else:
+                elif data.get('start') == '0' and ch.next_stop:
                     ch.next_stop = 0
                     self.arm(ch, cfg)
+                elif data.get('start') != '0':
+                    raise ValueError
+                ch.last_schedule = datetime.now().strftime('%Y-%m-%d %H:%M')
             elif action == 'probe':
-                ch.feedback = Positioning(self.context(cam)).stable()
+                position = Positioning(self.context(cam)).stable()
+                if not valid():
+                    raise Denied
+                ch.feedback = position
                 ch.status = 'ptz_confirmed'
             elif action in ('fixed', 'save', 'remove'):
                 self.edit(cam, cfg, ch, data, action, allowed, valid)
@@ -208,9 +285,14 @@ class Controls:
                 finally:
                     if ch.last_move != previous:
                         ch.next_stop = ch.deadline = 0
-                        ch.manual_until = time.monotonic() + 15
+                        if manual:
+                            ch.manual_until = time.monotonic() + 15
+                            ch.last_schedule = datetime.now().strftime('%Y-%m-%d %H:%M')
                         if action != 'home':
                             self.arm(ch, cfg)
+                        self.schedule(cid, cfg, ch)
+            if action in ('configure', 'patrol', 'fixed', 'remove', 'save'):
+                self.schedule(cid, cfg, ch)
             return self.view(cfg, ch, allowed)
         except (Unconfirmed, OSError, RuntimeError):
             ch.feedback = None
@@ -231,9 +313,11 @@ class Controls:
         if linked and not allowed('ptz_home'):
             raise Denied
         if action == 'remove':
-            if (not key or key not in cfg['presets'] or linked
+            if (not key or key not in cfg['presets'] or (linked and cfg['mode'] == 'preset')
                     or key in cfg['patrol'] or key == cfg['target']):
                 raise ValueError
+            if linked:
+                cfg['linked'] = ''
             del cfg['presets'][key]
         else:
             if self.tracking(cam['id']):
@@ -353,10 +437,14 @@ class Controls:
             ch.status = 'ptz_confirmed'
 
     def start(self):
-        for row in self.db._all("SELECT key FROM application_meta WHERE key GLOB 'ptz:[0-9]*'"):
+        for row in self.db._all("SELECT key,value FROM application_meta WHERE key GLOB 'ptz:[0-9]*'"):
             value = row['key'][4:]
             if value.isdecimal() and len(value) < 19:
-                self.scheduled.add(int(value))
+                cid = int(value)
+                try:
+                    self.schedule(cid, dict(initial(), **json.loads(row['value'])), self.channel(cid))
+                except (TypeError, ValueError, KeyError):
+                    log.warning('Invalid PTZ settings for camera %s', cid)
         threading.Thread(target=self.run, name='ptz-scheduler', daemon=True).start()
 
     def run(self):
@@ -365,15 +453,19 @@ class Controls:
                 ch = self.channel(cid)
                 if not ch.lock.acquire(False):
                     continue
+                cfg = None
                 try:
                     cam = self.db.camera_by_id(cid)
                     if not cam or not cam['enabled'] or self.db.camera_deletion(cid):
                         ch.next_stop = ch.deadline = 0
+                        ch.patrol_allowed = None
                         ch.online = None
+                        if not cam:
+                            self.scheduled.discard(cid)
                         continue
                     cfg = self.load(cam)
                     if not cfg['revision']:
-                        self.scheduled.discard(cid)
+                        ch.next_stop = ch.deadline = 0
                         continue
                     self.tick(cam, cfg, ch)
                 except Exception as exc:
@@ -381,23 +473,34 @@ class Controls:
                     ch.next_stop = ch.deadline = 0
                     log.warning('PTZ automation paused for camera %s (%s)', cid, type(exc).__name__)
                 finally:
+                    if cfg is not None:
+                        self.schedule(cid, cfg, ch)
                     ch.lock.release()
 
     def tick(self, cam, cfg, ch):
         cid = cam['id']
         now = time.monotonic()
         online = cam.get('status') == 'online'
-        if online and ch.online is False and cfg['reconnect'] and home(cfg):
+        if ch.patrol_allowed and not ch.patrol_allowed('ptz_patrol'):
+            ch.next_stop = 0
+            ch.patrol_allowed = None
+        if online and ch.online is False and cfg['reconnect'] and home(cfg) and not ch.next_stop:
             ch.deadline = now + max(5, cfg['delay'])
         ch.online = online
+        today = datetime.now().strftime('%Y-%m-%d %H:%M')
+        if now < ch.manual_until:
+            # Do not replay a schedule or a fresh trigger once the user lets go.
+            ch.last_schedule = today
+            ch.observed = max(ch.observed, time.time() + ch.manual_until - now)
         if not online or (now < ch.manual_until and not (ch.deadline and now >= ch.deadline)):
             return
         if self.tracking(cid):
             ch.status = 'ptz_tracking'
             return
-        today = datetime.now().strftime('%Y-%m-%d %H:%M')
         if now >= ch.manual_until and cfg['schedule'] and today.endswith(cfg['schedule']) and ch.last_schedule != today:
             ch.last_schedule = today
+            ch.patrol_allowed = None
+            ch.deadline = 0
             ch.cursor = 0
             ch.next_stop = now
         key = None
@@ -408,8 +511,12 @@ class Controls:
                 if ch.observed and stamp > ch.observed and 0 <= time.time()-stamp < 5:
                     key = cfg['target']
                 ch.observed = max(ch.observed, stamp, time.time()-5)
-        if key:
+        triggered = bool(key)
+        if triggered:
+            if not self.valid_source(cfg):
+                return
             ch.next_stop = 0
+            ch.patrol_allowed = None
         elif ch.next_stop and now >= ch.next_stop and cfg['patrol']:
             key = cfg['patrol'][ch.cursor % len(cfg['patrol'])]
             ch.cursor += 1
@@ -422,18 +529,36 @@ class Controls:
         if not target:
             raise Unconfirmed
 
+        cancelled = threading.Event()
+
         def current():
             latest = self.db.camera_by_id(cid)
-            return (not self.quit.is_set() and latest and latest['enabled']
+            return (not self.quit.is_set() and not cancelled.is_set() and latest and latest['enabled']
                     and not self.db.camera_deletion(cid) and not self.tracking(cid)
+                    and (not ch.patrol_allowed or ch.patrol_allowed('ptz_patrol'))
+                    and (not triggered or self.valid_source(cfg))
                     and self.load(latest) == cfg)
 
-        device = Positioning(self.context(cam))
-        # Defer if the camera is moving independently, even with no
-        # person event. Do not reinterpret native tracking as a home edit.
-        device.stable()
-        ch.feedback = device.go(point(target), current)
+        with ch.guard:
+            ch.automatic = cancelled
+        try:
+            device = Positioning(self.context(cam))
+            # Defer if the camera is moving independently, even with no
+            # person event. Do not reinterpret native tracking as a home edit.
+            device.stable()
+            if cancelled.is_set():
+                return
+            ch.feedback = device.go(point(target), current)
+        finally:
+            with ch.guard:
+                ch.automatic = None
         ch.history.append(time.time())
         ch.status = 'ptz_confirmed'
         if key and not ch.next_stop:
             self.arm(ch, cfg)
+        self.schedule(cid, cfg, ch)
+
+    def valid_source(self, cfg):
+        source = self.db.camera_by_id(cfg['trigger'])
+        return (source and source['enabled'] and not self.db.camera_deletion(cfg['trigger'])
+                and self.db.check_fingerprint(source, None, 'ptz') == cfg.get('source_device'))

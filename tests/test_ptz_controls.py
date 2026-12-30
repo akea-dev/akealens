@@ -158,6 +158,29 @@ class PTZControls(unittest.TestCase):
         self.send("move", client=self.viewer, direction="right", status=403)
         self.assertEqual(home(self.config()), saved)
 
+    def test_tracking_uses_current_camera_check_and_off_allows_person_events(self):
+        active = (True, False, self.now, 0)
+        with patch.object(self.controls, "signals", return_value=active) as signals:
+            self.assertFalse(self.controls.tracking(1))
+            self.db.save_camera_check(self.camera, None, "camera", True, {"tracking": "on"})
+            self.assertTrue(self.controls.tracking(1))
+            signals.return_value = (False, True, 0, self.now)
+            self.db.save_camera_check(self.camera, None, "camera", True, {"tracking": "off"})
+            self.assertFalse(self.controls.tracking(1))
+            self.db.save_camera_check(self.camera, None, "camera", False, {})
+            self.assertTrue(self.controls.tracking(1))
+
+    def test_authorised_owner_can_remove_inactive_home_after_mode_change(self):
+        key = self.save("Gate", [.1, -.7])
+        self.send("configure", mode="preset", linked=key)
+        self.send("remove", preset=key, status=400)
+        self.send("configure", mode="camera")
+        self.assertEqual(self.config()["linked"], key)
+        self.delegate("ptz_manage")
+        self.send("remove", client=self.viewer, preset=key, status=403)
+        self.send("remove", preset=key)
+        self.assertFalse(self.config()["linked"])
+
     def test_short_delay_is_not_extended_by_the_manual_override(self):
         self.device.stable.return_value = [.1, .2]
         self.send("fixed")
@@ -168,6 +191,99 @@ class PTZControls(unittest.TestCase):
         self.tick(1)
         self.device.go.assert_called_once()
         self.assertEqual(self.device.go.call_args.args[0], [.1, .2])
+
+    def test_idle_presets_routes_and_finished_returns_do_not_poll_the_database(self):
+        key = self.save("Gate", [.2, -.1])
+        self.assertNotIn(1, self.controls.scheduled)
+        self.send("configure", mode="preset", linked=key, delay="5", patrol=key)
+        self.assertNotIn(1, self.controls.scheduled)
+        restarted = Controls(self.state, self.controls.context, self.controls.move)
+        with patch("akealens.ptz_control.threading.Thread"):
+            restarted.start()
+        self.assertNotIn(1, restarted.scheduled)
+        self.send("move", direction="left")
+        self.assertIn(1, self.controls.scheduled)
+        self.tick(5)
+        self.assertNotIn(1, self.controls.scheduled)
+        self.send("patrol", start="1")
+        self.assertIn(1, self.controls.scheduled)
+
+    def test_patrol_authority_does_not_outlive_role_or_login(self):
+        key = self.save("Gate", [.2, -.1])
+        self.send("configure", patrol=key)
+        self.delegate("ptz_patrol")
+        self.send("patrol", client=self.viewer, start="1")
+        self.delegate("ptz")
+        self.tick()
+        self.assertFalse(self.ch.next_stop)
+        self.delegate("ptz_patrol")
+        self.send("patrol", client=self.viewer, start="1")
+        self.db.revoke_login_sessions(self.regular)
+        self.tick()
+        self.assertFalse(self.ch.next_stop)
+        self.device.go.assert_not_called()
+
+    def test_event_configuration_rejects_cycles_and_replaced_sources(self):
+        gate = self.save("Gate", [.2, -.1])
+        yard = self.send("save", cid=2, revision="0", name="Yard")
+        self.send("configure", trigger="2", target=gate)
+        self.send("configure", cid=2, revision="1", trigger="1",
+                  target=next(iter(yard["presets"])), status=400)
+        self.delegate("ptz_settings", "ptz_recall")
+        self.send("configure", client=self.viewer, trigger="0", status=403)
+        self.db._run("UPDATE cameras SET host=? WHERE id=2", ("replacement.invalid",))
+        with patch.object(self.controls, "signals", side_effect={2: (True, True, 0, self.now + 1)}.get):
+            self.tick(2)
+        self.device.go.assert_not_called()
+
+    def test_manual_override_discards_events_and_does_not_restart_schedule(self):
+        key = self.save("Gate", [.2, -.1])
+        self.send("configure", patrol=key, schedule="10:30", trigger="2", target=key)
+        with patch("akealens.ptz_control.datetime") as clock:
+            clock.now.return_value = datetime(2026, 1, 8, 10, 30)
+            self.send("move", direction="left")
+            self.tick(14)
+            with patch.object(self.controls, "signals", side_effect={2: (True, True, 0, self.now)}.get):
+                self.tick(2)
+            self.device.go.assert_not_called()
+            self.assertFalse(self.ch.next_stop)
+
+    def test_manual_takeover_aborts_an_automatic_move_during_discovery(self):
+        key = self.save("Gate", [.2, -.1])
+        self.send("configure", patrol=key)
+        self.send("patrol", start="1")
+        probing = Event()
+
+        def probe():
+            probing.set()
+            self.assertTrue(self.ch.automatic.wait(3))
+
+        def automatic():
+            with self.ch.lock:
+                self.tick()
+
+        self.device.stable.side_effect = probe
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            active = executor.submit(automatic)
+            self.assertTrue(probing.wait(2))
+            self.send("move", direction="left")
+            active.result(3)
+        self.device.go.assert_not_called()
+        self.move.assert_called_once()
+        self.assertFalse(self.ch.next_stop)
+
+    def test_scheduled_patrol_supersedes_older_return(self):
+        key = self.save("Gate", [.2, -.1])
+        self.send("configure", mode="preset", linked=key, delay="30", patrol=key, schedule="10:30")
+        with patch("akealens.ptz_control.datetime") as clock:
+            clock.now.return_value = datetime(2026, 1, 8, 10, 29)
+            self.send("move", direction="left")
+            clock.now.return_value = datetime(2026, 1, 8, 10, 30)
+            self.tick(20)
+            self.tick(11)
+            self.device.go.assert_called_once()
+            self.assertTrue(self.ch.next_stop)
+            self.assertFalse(self.ch.deadline)
 
     def test_invalid_move_or_unauthorized_edit_cannot_cancel_a_patrol(self):
         key = self.save("Gate", [.2, -.1])

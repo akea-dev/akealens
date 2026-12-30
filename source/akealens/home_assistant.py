@@ -313,13 +313,18 @@ def register(app):
             action = data.get("action")
             if action not in PTZ_COMMANDS:
                 abort(400)
+            if "media" not in cfg["grants"][str(cid)]:
+                data.pop("previews", None)
 
             def allowed(right, source=None):
                 return (source is None and config() == cfg and owner(cfg)
                         and (right in cfg["grants"][str(cid)] or right == "live" and
                              any(r.startswith("ptz") for r in cfg["grants"][str(cid)])))
 
-            return state["control_ptz"](db.camera_by_id(cid), data, allowed, manual=False)
+            result = state["control_ptz"](db.camera_by_id(cid), data, allowed, manual=False)
+            if config() != cfg or not owner(cfg):
+                abort(403)
+            return result
         if operation not in ("mode", "trigger", "ptz", "webrtc"):
             abort(404)
         scope = {"ptz": "ptz", "webrtc": "media"}.get(operation, "control")
