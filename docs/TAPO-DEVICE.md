@@ -5,6 +5,7 @@ As an administrator, open **Camera features → Device information** for the sel
 ## Editing settings
 
 - Check the account type and verification time. Expand the model and firmware line for connection details. A check older than 30 days needs a refresh. A failed or unreadable check cannot establish that a feature is off.
+- For a [managed camera](FEDERATION.md#choosing-the-login-for-a-managed-camera), assign credentials under **Connection** and read the desired account on the camera site. A write uses the active account and the exact check shown in the editor. If a different account was checked in the meantime, read again before saving. An authentication rejection identifies the attempted account type. Respect any retry delay before testing it again.
 - Change the desired controls, then select **Apply to camera** once. The camera and other clients see these changes. Turning a detector off can prevent event recordings, so the form requests confirmation. A hidden sensitivity is omitted and its original camera value is retained. The recording rule in Akealens does not change.
 - The editor rechecks changed fields against their previous device values before writing. A concurrent change stops the batch. The camera may accept one setting and reject another. Akealens verifies readback and stops at the first failure. Check the values shown alongside your draft before retrying. Refreshing preserves unsaved fields that the camera still offers.
 - Muting the microphone hides input volume and noise reduction. Day mode hides night vision choices. The **?** controls explain dependencies and the camera's sensitivity scale.
@@ -59,7 +60,7 @@ Both cameras reported the clock and maintenance schedules. Neither supplied test
 From an isolated Linux checkout with the project's test dependencies installed, run
 
 ```sh
-PYTHONPATH=source:tests python -m unittest test_camera_info test_tapo_transports test_camera_help test_i18n test_tapo_controls \
+PYTHONPATH=source:tests python -m unittest test_camera_info test_tapo_transports test_camera_help test_i18n test_tapo_controls test_managed_credentials \
   test_admin_overview.AdminOverview.test_tapo_drafts_confirmation_and_sweep_are_independent \
   test_admin_overview.AdminOverview.test_camera_device_controls_follow_confirmed_parent_values
 ```

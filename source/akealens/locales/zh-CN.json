@@ -1502,7 +1502,11 @@
   "managed_defaults_note": "先显示上次确认的值。箭头表示请求的更改。延长预录需要等待缓冲区填满。",
   "managed_review": "检查缩短保存期限的影响",
   "managed_nas_note": "此估算仅涵盖本地文件。NAS 可能会延迟传输或空间释放。",
-  "site_lan": "输入摄像机所在站点的内网 IPv4 地址。凭据和连接测试保留在该站点。",
+  "site_lan": "请输入摄像头的专用 IPv4 地址。摄像头所在站点会保存所分配的凭据并测试连接。",
+  "credential_copy_from": "从 {site} 复制",
+  "credential_copy_consent": "将这些登录凭据发送到 {site}，仅为此摄像头保存，并替换当前分配。",
+  "credential_copy_help": "摄像头所在站点保留原有的配置文件和默认值。副本会在该站点加密保存，之后的更改不会同步。单独凭据字段留空可保留已保存的值。",
+  "credential_device_retry": "请在连接设置中检查登录凭据，然后使用所需账号读取当前值。",
   "site_impact": "将删除此摄像机的所有录像。失去最后一台本地摄像机的用户数为 {count}。",
   "site_uncertain": "结果未确认。发送其他命令前请检查站点。",
   "site_roles_scope": "启用摄像机前，请分别检查 {local} 和 {remote} 的角色。"

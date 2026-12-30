@@ -1502,7 +1502,11 @@
   "managed_defaults_note": "Les dernières valeurs confirmées apparaissent en premier. La flèche indique la modification demandée. Le tampon doit se remplir pour une prélecture plus longue.",
   "managed_review": "Vérifier la réduction de la conservation",
   "managed_nas_note": "L’estimation concerne les fichiers locaux. Le NAS peut retarder le transfert ou la libération d’espace.",
-  "site_lan": "Saisissez l’adresse IPv4 privée du site de la caméra. Les identifiants et les tests restent sur ce site.",
+  "site_lan": "Saisissez l’adresse IPv4 privée de la caméra. Le site de la caméra conserve les identifiants attribués et teste la connexion.",
+  "credential_copy_from": "Copier depuis {site}",
+  "credential_copy_consent": "Envoyer ces identifiants à {site} et les enregistrer pour cette seule caméra en remplaçant son affectation actuelle.",
+  "credential_copy_help": "Le site de la caméra conserve ses profils et ses choix par défaut. La copie y est chiffrée. Les modifications ultérieures ne sont pas répercutées. Laissez les champs individuels vides pour conserver les valeurs enregistrées.",
+  "credential_device_retry": "Vérifiez les identifiants dans Connexion. Relisez ensuite les valeurs actuelles avec le compte souhaité.",
   "site_impact": "Tous les enregistrements de cette caméra seront supprimés. Utilisateurs perdant leur dernière caméra locale : {count}.",
   "site_uncertain": "Résultat incertain. Vérifiez le site avant une nouvelle commande.",
   "site_roles_scope": "Vérifiez séparément les rôles sur {local} et {remote} avant d’activer la caméra."

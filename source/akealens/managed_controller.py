@@ -4,7 +4,10 @@ import time
 
 from flask import abort, flash, jsonify, redirect, render_template, request, session, url_for
 
+from . import managed_credentials
+from .camera_info import device_error
 from .camera_recording import RECORDING_KEYS
+from .crypto import VaultError
 from .federation_labels import labels
 from .federation_transport import FederationError
 from .i18n import t
@@ -37,7 +40,7 @@ def register(app, fed):
             abort(403)
         return peer
 
-    def send(peer, cid, operation, **values):
+    def send(peer, cid, operation, *, validate=None, **values):
         uid = app.current_user()['id']
         binding = hmac.digest(app.secret_key.encode(), str(session['sid']).encode(), 'sha256').hex()
 
@@ -53,9 +56,14 @@ def register(app, fed):
                 abort(403)
             return allowed
 
+        def before_send():
+            guard()
+            if validate:
+                validate()
+
         payload = dict(op=operation, admin=True, actor=uid, binding=binding,
                        until=time.time()+120, purge=guard(), **values)
-        result = fed.post(peer, cid, 'manage', payload, before_send=guard)
+        result = fed.post(peer, cid, 'manage', payload, before_send=before_send)
         guard()
         return result
 
@@ -85,6 +93,9 @@ def register(app, fed):
                    credential_profiles=lambda k:item['profiles'][k],
                    credential_mode=lambda cam,k:item['modes'][k],
                    connection_version=lambda camera=None:item['connection'])
+        if request.method == 'GET' and item.get('credential_copy') is True:
+            ticket = item['tickets']['connection' if cid else 'create']
+            ctx['copy_profiles'] = managed_credentials.offers(app, fed, peer, cid, ticket)
         if cid:
             # These counts describe accounts on the recording site. Use the
             # viewer's language here, independent of the site's own locale.
@@ -147,10 +158,31 @@ def register(app, fed):
         ticket = request.args.get('edit', '')
         review = request.headers.get('X-Review', '')
         fields = [(k,v) for k,v in request.form.items(multi=True) if k != 'csrf_token']
+
+        def sources():
+            return managed_credentials.selections(app, fed, peer, camera_id, ticket, fields)
+
+        values, validate = fields, None
+        if operation in ('create', 'connection') and sources():
+            # A stale editor or revoked manager must not even send a stored
+            # login. Check B before decrypting it, then recheck A at dispatch.
+            try:
+                check = send(peer, camera_id, 'check_copy', ticket=ticket,
+                             host=request.form.get('host', '').strip())
+                if check.get('ready') is not True:
+                    abort(409)
+                values = managed_credentials.individual(fed.vault, fields, sources())
+                validate = sources
+            except VaultError:
+                return dict(error=t('The stored camera credentials cannot be read.')), 409
+            except FederationError as error:
+                return dict(error=t('camera_edit_stale' if error.status == 409 else
+                                    'site_lan' if error.status == 400 else 'camera_info_failed')), error.status
         try:
             if operation == 'status':
                 return jsonify(send(peer, camera_id, 'status', ticket=ticket))
-            result = send(peer, camera_id, operation, ticket=ticket, values=fields, review=review)
+            result = send(peer, camera_id, operation, ticket=ticket, review=review,
+                          values=values, validate=validate)
         except FederationError as error:
             if error.status < 500:
                 abort(error.status)
@@ -170,6 +202,10 @@ def register(app, fed):
             result['saved'] = True
         status = result.pop('http', 502)
         if status >= 400:
+            if operation in ('create', 'connection') and 'form_error' in result:
+                return dict(error=t(result['form_error'])), status
+            if operation == 'device' and 'device_error' in result:
+                return dict(error=device_error(result['device_error'], result.get('auth'))), status
             return dict(error=result.get('error') or t('camera_edit_stale' if status == 409
                                                        else 'camera_info_failed')), status
         if 'review' in result:
@@ -180,8 +216,15 @@ def register(app, fed):
         if operation == 'device' and review in ('tracking','device'):
             action = request.form.get('action')
             if action not in ('status','recovery','restart','sweep'):
+                ctx = context(peer, cid)
+                if 'auth' in result:
+                    setup = ctx['setup']
+                    check = setup['checks'].get(result['auth'])
+                    if (not check or setup['mode'] != result['auth']
+                            or check['at'] != result.get('checked')):
+                        return dict(error=t('camera_edit_stale')), 409
                 result['html'] = render_template('camera_info.html', data=result.pop('device_result',None),
-                                                  **context(peer, cid))
+                                                  **ctx)
             if 'next_edit' in result:
                 result['next_edit'] = url_for('managed_edit',site=site,camera_id=cid,operation='device',
                                               edit=result['next_edit'])
@@ -191,6 +234,8 @@ def register(app, fed):
         if operation == 'test':
             flash('Connection OK. Recording is enabled.' if result.get('probe_ok')
                   else 'The connection test failed.', 'success' if result.get('probe_ok') else 'warning')
+        elif operation == 'connection' and result.get('probe_ok') is False:
+            flash('camera_recheck', 'warning')
         elif operation not in ('check','device'):
             flash('camera_settings_saved', 'info')
         anchor = {'connection':'connection','recording':'recording','device':'camera-controls',

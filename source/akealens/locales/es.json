@@ -1502,7 +1502,11 @@
   "managed_defaults_note": "Primero se muestran los últimos valores confirmados. La flecha indica el cambio solicitado. Un búfer previo más largo tarda en llenarse.",
   "managed_review": "Revisar la reducción de retención",
   "managed_nas_note": "La estimación cubre archivos locales. El NAS puede retrasar las transferencias o la liberación de espacio.",
-  "site_lan": "Introduce la dirección IPv4 privada del sitio de la cámara. Las credenciales y las pruebas se mantienen allí.",
+  "site_lan": "Introduce la dirección IPv4 privada de la cámara. El sitio de la cámara guarda las credenciales asignadas y comprueba la conexión.",
+  "credential_copy_from": "Copiar de {site}",
+  "credential_copy_consent": "Enviar estas credenciales a {site} y guardarlas solo para esta cámara en lugar de la asignación actual.",
+  "credential_copy_help": "Se conservan los perfiles y valores predeterminados del sitio de la cámara. La copia se cifra allí y no se actualiza con los cambios posteriores. Deja en blanco los campos individuales para conservar los valores guardados.",
+  "credential_device_retry": "Revisa las credenciales en Conexión. Después lee los valores actuales con la cuenta deseada.",
   "site_impact": "Se eliminarán todas las grabaciones de esta cámara. Usuarios que perderán su última cámara local: {count}.",
   "site_uncertain": "Resultado incierto. Comprueba el sitio antes de enviar otro comando.",
   "site_roles_scope": "Antes de activar la cámara, revisa por separado los roles en {local} y {remote}."

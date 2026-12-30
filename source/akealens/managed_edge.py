@@ -52,7 +52,7 @@ def describe(app, fed, peer, cam):
     h = app.jinja_env.globals
     profiles = {k: [{field: row[field] for field in ('id','name','is_default')}
                     for row in db.profiles(k).values()] for k in ('local','tapo')}
-    item = dict(profiles=profiles, connection=h['connection_version'](cam),
+    item = dict(profiles=profiles, credential_copy=True, connection=h['connection_version'](cam),
                 modes={k: mode_for(db, cam, k) for k in profiles})
     if not cam:
         return item
@@ -162,7 +162,8 @@ def register_edge(app, fed):
                 result = response.get_json(silent=True) or {}
                 # No HTML, redirects or user-supplied values are trusted on the controller.
                 clean = {k:result[k] for k in ('review','warning','saved','error','verified','status','at',
-                         'device_result','probe_ok','tracking','supported','enabled','message','checked','stale','recovery') if k in result}
+                         'device_result','device_error','form_error','auth','probe_ok','tracking','supported','enabled',
+                         'message','checked','stale','recovery') if k in result}
                 if op == 'create' and result.get('saved'):
                     target = urlsplit(result['target']).path
                     clean['created'] = int(re.fullmatch(r'/cameras/(\d+)',target)[1])
@@ -183,7 +184,7 @@ def register_edge(app, fed):
                 or payload.get('admin') is not True or type(payload.get('actor')) is not int
                 or type(payload.get('until')) not in (float,int) or not time.time() <= payload['until'] <= time.time()+180):
             abort(403)
-        if op not in ('view','status', *OPERATIONS) or op in OPERATIONS and bool(cid) == (op == 'create'):
+        if op not in ('view','status','check_copy', *OPERATIONS) or op in OPERATIONS and bool(cid) == (op == 'create'):
             abort(400)
         token = payload.get('ticket', '')
         if not isinstance(token, str):
@@ -218,6 +219,13 @@ def register_edge(app, fed):
                 return item
             if not hmac.compare_digest(current,revision):
                 abort(409)
+            if op == 'check_copy':
+                if db._one('SELECT 1 FROM application_meta WHERE key=?', (key,)):
+                    abort(409)
+                if not isinstance(payload.get('host'), str):
+                    abort(400)
+                permitted(payload.get('host', ''))
+                return {'ready': True}
             if op == 'device' and isinstance(payload.get('values'), list):
                 actions = [v[1] for v in payload['values'] if isinstance(v,list) and len(v)==2 and v[0]=='action']
                 if actions in (['status'], ['recovery'], ['read'], ['refresh']):
@@ -243,6 +251,10 @@ def register_edge(app, fed):
                 db._run("DELETE FROM application_meta WHERE key=?", (key,))
             else:
                 audit.update(state='completed' if result['http'] < 400 else 'rejected', http=result['http'])
+                if op == 'device' and 'verified' in result:
+                    audit['verified'] = result['verified']
+                    if not result['verified']:
+                        audit['state'] = 'unverified'
                 if 'probe_ok' in result:
                     audit.update(probe_ok=result['probe_ok'])
                 if result.get('created'):

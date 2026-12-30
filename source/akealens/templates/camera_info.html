@@ -50,7 +50,16 @@
     {% endif %}
     {% set auth_feedback = data if data.error else setup.auth_block %}
     {% if auth_feedback and auth_feedback.error %}<p class="alert alert-danger" role="alert">{{ t(auth_feedback.error) }}{% if auth_feedback.retry_after %} {{ t('camera_info_retry_after', seconds=auth_feedback.retry_after) }}{% elif auth_feedback.app_retry_after %} {{ t('camera_info_app_retry_after', seconds=auth_feedback.app_retry_after) }}{% endif %}</p>{% endif %}
-    {% if data.message %}<p class="alert alert-{{ 'success' if data.message=='camera_info_saved' else 'warning' }}" role="status">{{ t(data.message) }}</p>{% endif %}
+    {% if data.message %}
+      <p class="alert alert-{{ 'success' if data.message=='camera_info_saved' else 'warning' }}" role="status">
+        {% if data.failed %}
+          {% set labels = dict(motion='setting_motion', person='setting_people', alert='tapo_alerts',
+                               sources='tapo_sources', reboot='tapo_reboot', upgrade='tapo_upgrade') %}
+          {{ t(labels.get(data.failed, 'cam_' ~ data.failed)) }} ·
+        {% endif %}
+        {{ t(data.message) }}
+      </p>
+    {% endif %}
     {% if data.groups %}
       {% set missing = namespace(unknown=[], unsupported=[]) %}
       {% for key in ('mic_mute','mic_volume','mic_noise','speaker_volume','record_audio','alarm','push','push_rich','pet','vehicle') if data.get(key) is none %}
@@ -72,6 +81,7 @@
   {% if 'info' in data %}
   <form method="post" action="{{ endpoint }}" data-camera-write data-tapo data-camera-label="{{ managed_site.name ~ ' · ' if managed_site else '' }}{{ camera.name }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="auth" value="{{ setup.mode }}">
     <input type="hidden" name="checked" value="{{ verified.at if verified else '' }}">
     <fieldset class="tapo-groups"{% if stale %} disabled{% endif %}>
       <section class="card app-card">

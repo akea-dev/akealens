@@ -1502,7 +1502,11 @@
   "managed_defaults_note": "Links stehen die zuletzt bestätigten Werte. Der Pfeil zeigt die gewünschte Änderung. Für einen längeren Vorlauf muss sich der Puffer erst füllen.",
   "managed_review": "Kürzere Aufbewahrung prüfen",
   "managed_nas_note": "Die Schätzung betrifft lokale Dateien. Das NAS kann die Übertragung oder Freigabe von Speicherplatz verzögern.",
-  "site_lan": "Private IPv4-Adresse am Kamerastandort eingeben. Zugangsdaten und Verbindungstests bleiben dort.",
+  "site_lan": "Private IPv4-Adresse der Kamera eingeben. Der Kamerastandort speichert die zugewiesenen Zugangsdaten und prüft die Verbindung.",
+  "credential_copy_from": "Kopie von {site}",
+  "credential_copy_consent": "Diese Zugangsdaten an {site} senden und dort nur für diese Kamera speichern. Die bisherige Zuordnung wird ersetzt.",
+  "credential_copy_help": "Profile und Standards am Kamerastandort bleiben erhalten. Die Kopie wird dort verschlüsselt gespeichert. Spätere Änderungen werden nicht übernommen. Leere Einzelfelder behalten die gespeicherten Werte bei.",
+  "credential_device_retry": "Zugangsdaten unter Verbindung prüfen. Danach die aktuellen Werte mit dem gewünschten Konto auslesen.",
   "site_impact": "Alle Aufnahmen dieser Kamera werden gelöscht. Nutzer, die ihre letzte lokale Kamera verlieren: {count}.",
   "site_uncertain": "Ergebnis unklar. Vor einem weiteren Befehl den Standort prüfen.",
   "site_roles_scope": "Prüfe vor dem Aktivieren der Kamera die Rollen auf {local} und {remote} getrennt."
