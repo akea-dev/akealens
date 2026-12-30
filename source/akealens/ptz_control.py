@@ -189,8 +189,11 @@ class Controls:
 
     def device_check(self, camera):
         from .camera_info import active_auth_method
+        from .tapo_panel import superseded
         checks = self.db.camera_checks(camera, self.db.talk_secret(camera['id']))
-        return checks.get(active_auth_method(checks))
+        observed = checks.get(active_auth_method(checks))
+        if observed and not superseded(checks, observed):
+            return observed
 
     def velocity_axis(self, camera):
         from .camera_info import CHECK_MAX_AGE

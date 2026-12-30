@@ -452,6 +452,18 @@ class PTZControls(unittest.TestCase):
         self.send("move", direction="left")
         self.assertIsNone(self.move.call_args.kwargs["reverse_velocity"])
 
+    def test_failed_alternate_check_supersedes_native_rotation_and_tracking(self):
+        api = dict(info=dict(model='C210'), flip='center', tracking='off')
+        self.db.save_camera_check(self.camera, None, 'camera', True, api)
+        self.db._run("UPDATE camera_checks SET tested_at=990 WHERE kind='camera'")
+        self.db.save_camera_check(self.camera, self.db.talk_secret(1), 'tapo', False, {})
+        with patch.object(self.controls, 'signals', return_value=(False, True, 0, self.now)):
+            self.assertTrue(self.controls.tracking(1))
+        self.assertEqual(self.send('state', editor='1')['tracking']['status'], 'stale')
+        self.send('move', direction='up')
+        self.assertIsNone(self.move.call_args.kwargs['reverse_velocity'])
+        self.assertTrue(callable(self.move.call_args.kwargs['resolve_velocity']))
+
     def test_stream_only_owner_uses_mount_after_invalidated_or_stale_rotation(self):
         self.context.side_effect = None
         self.context.return_value = SimpleNamespace(onvif_netloc='camera.test:2020')
