@@ -1,5 +1,7 @@
 {
   "ptz_remove": "Elimina posizione",
+  "cam_tracking": "Tracciamento del movimento",
+  "cam_tracking_help": "La Tapo ruota per seguire il movimento. La regola di registrazione resta invariata. Disattiva il tracciamento per mantenere una vista fissa.",
   "ptz_home": "Aggiorna posizione iniziale",
   "ptz_recall": "Richiama posizioni",
   "ptz_manage": "Gestisci posizioni",

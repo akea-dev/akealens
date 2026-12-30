@@ -23,6 +23,7 @@ DETECTORS = {
     'baby': Spec('getBCDConfig', 'setBCDConfig', 'sound_detection', 'bcd', 'sensitivity', BABY_LEVELS),
 }
 CONTROLS = {
+    'tracking': Spec('getTargetTrackConfig', 'setTargetTrackConfig', 'target_track', 'target_track_info', 'enabled', TOGGLE),
     'mic_volume': Spec('getAudioConfig', 'setMicrophoneVolume', 'audio_config', 'microphone', 'volume', VOLUME),
     'mic_mute': Spec('getAudioConfig', 'setMicrophoneVolume', 'audio_config', 'microphone', 'mute', TOGGLE),
     'mic_noise': Spec('getAudioConfig', 'setMicrophoneVolume', 'audio_config', 'microphone', 'noise_cancelling', TOGGLE),

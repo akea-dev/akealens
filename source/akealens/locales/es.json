@@ -1,5 +1,7 @@
 {
   "ptz_remove": "Borrar posición",
+  "cam_tracking": "Seguimiento de movimiento",
+  "cam_tracking_help": "La Tapo gira para seguir el movimiento. La regla de grabación se conserva. Desactiva el seguimiento para mantener una vista fija.",
   "ptz_home": "Actualizar inicio",
   "ptz_recall": "Ir a posiciones",
   "ptz_manage": "Gestionar posiciones",

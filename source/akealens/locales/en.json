@@ -1,5 +1,7 @@
 {
   "ptz_remove": "Delete preset",
+  "cam_tracking": "Motion tracking",
+  "cam_tracking_help": "The Tapo pans and tilts to follow motion. The recording rule stays unchanged. Turn tracking off to maintain a fixed view.",
   "ptz_home": "Update home",
   "ptz_recall": "Recall presets",
   "ptz_manage": "Manage presets",

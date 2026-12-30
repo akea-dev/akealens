@@ -1,5 +1,7 @@
 {
   "ptz_remove": "Supprimer la position",
+  "cam_tracking": "Suivi de mouvement",
+  "cam_tracking_help": "La Tapo pivote pour suivre les mouvements. La règle d’enregistrement reste inchangée. Désactivez le suivi pour garder une vue fixe.",
   "ptz_home": "Modifier la position initiale",
   "ptz_recall": "Rappeler les positions",
   "ptz_manage": "Gérer les positions",

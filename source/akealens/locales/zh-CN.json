@@ -1,5 +1,7 @@
 {
   "ptz_remove": "删除预置位",
+  "cam_tracking": "移动追踪",
+  "cam_tracking_help": "Tapo 摄像机会转动以跟随移动。录像规则保持不变。如需固定视角，请关闭追踪。",
   "ptz_home": "更新归位点",
   "ptz_recall": "调用预置位",
   "ptz_manage": "管理预置位",

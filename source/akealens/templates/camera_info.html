@@ -28,6 +28,27 @@
       {% endfor %}
     </dl>
   </div>
+  {% if data.get('tracking') in ('on', 'off') %}
+  <div class="card app-card">
+    <div class="setting-help-row"><h2 class="h5">{{ t('cam_tracking') }}</h2>
+      {{ info('cam_tracking', t('cam_tracking'), t('cam_tracking_help')) }}</div>
+    <form method="post" action="{{ url_for('camera_info',camera_id=camera.id, _anchor='camera-controls') }}" data-camera-write>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="confirm" value="yes">
+      <label for="control-tracking">{{ t('Status:') }}</label>
+      <select class="form-control" id="control-tracking" name="value">
+        {% for value in ('on', 'off') %}
+          <option value="{{ value }}" {% if data.tracking==value %}selected{% endif %}>{{ t('cam_' ~ value) }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-primary btn-sm" name="action" value="tracking">{{ t('camera_info_apply') }}</button>
+    </form>
+  </div>
+  {% elif verified and 'tracking' not in data %}
+  <p class="text-muted">{{ t('cam_tracking') }} · {{ t('camera_info_read') }}</p>
+  {% elif 'tracking' in data %}
+  <p class="text-muted">{{ t('cam_tracking') }} · {{ t('camera_info_unavailable') }}</p>
+  {% endif %}
   {% for kind,label in [('motion','setting_motion'),('person','setting_people'),('pet','cam_pet'),('vehicle','cam_vehicle'),('baby','cam_baby')] %}
   {% set detection=data.get(kind) %}
   {% if detection is none and kind in ('motion','person') %}

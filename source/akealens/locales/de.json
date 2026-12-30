@@ -1,5 +1,7 @@
 {
   "ptz_remove": "Position löschen",
+  "cam_tracking": "Bewegungsverfolgung",
+  "cam_tracking_help": "Die Tapo folgt erkannten Bewegungen durch Schwenken und Neigen. Die Aufnahmeregel bleibt unverändert. Deaktiviere die Verfolgung, wenn du eine feste Blickrichtung brauchst.",
   "ptz_home": "Home-Position ändern",
   "ptz_recall": "Positionen anfahren",
   "ptz_manage": "Positionen verwalten",

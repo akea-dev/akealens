@@ -529,7 +529,12 @@ def register(app):
                 change = {'kind': action, 'enabled': enabled == 'on', 'sensitivity': (raw if action == 'baby' else int(raw)) if raw else None}
             if action != 'read' and mode != setup['mode']:
                 abort(409)
+            tracking_lock = state['ptz'].channel(camera_id).lock if action == 'tracking' else None
+            if tracking_lock and not tracking_lock.acquire(blocking=False):
+                return dict(error=t('camera_info_busy')), 409
             if not CONTROL_LOCK.acquire(blocking=False):
+                if tracking_lock:
+                    tracking_lock.release()
                 data, status = {'error': 'camera_info_busy'}, 409
             else:
                 try:
@@ -545,6 +550,8 @@ def register(app):
                         data, status = {'error':'setup_changed'}, 409
                 finally:
                     CONTROL_LOCK.release()
+                    if tracking_lock:
+                        tracking_lock.release()
             if from_checks:
                 if data.get('error'):
                     return check_page(data['error'], status, camera_id, data.get('retry_after'), auth_mode=mode,
