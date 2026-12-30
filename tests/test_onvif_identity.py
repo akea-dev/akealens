@@ -7,7 +7,7 @@ from unittest.mock import patch
 from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
-from akealens.ptz import move_camera
+from akealens import ptz
 from akealens_motion import renew_webhook, subscribe_webhook, unsubscribe
 from camera_context import CameraContext
 
@@ -15,7 +15,7 @@ from camera_context import CameraContext
 class Identity(unittest.TestCase):
     def test_ptz_import_does_not_load_the_recorder(self):
         # Discovery imports the recorder in this process. Inspect a fresh interpreter.
-        source = Path(__file__).resolve().parents[1] / 'source'
+        source = Path(ptz.__file__).resolve().parents[1]  # Also works with the image layout under /app.
         code = """
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -46,7 +46,7 @@ for name in sorted(sys.modules):
                     for chunk in (f'HTTP/1.1 200 OK\r\n\r\n<s:Envelope xmlns:s="urn:test">{reply}</s:En'.encode(),
                                   b'velope>')
                 ]
-                move_camera(ctx, "up", sleep=lambda _: None)
+                ptz.move_camera(ctx, "up", sleep=lambda _: None)
                 unsubscribe(ctx, f"http://{ctx.onvif_netloc}/events")
                 self.assertEqual([c.args[0] for c in connect.call_args_list], [('camera.invalid', 2020)] * 5)
                 self.assertEqual([c.kwargs['timeout'] for c in connect.call_args_list], [4, 4, 4, 4, 5])
