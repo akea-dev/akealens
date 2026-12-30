@@ -26,7 +26,7 @@
   "ha_request": "Última consulta de estado correcta",
   "ha_check": "Sin consultas recientes desde el inicio o cambio de token. Comprueba la URL y el token en Home Assistant.",
   "ha_scopes": "Los medios incluyen audio en directo y grabaciones. El vídeo en directo necesita el flujo del grabador y la pasarela. PTZ autoriza el movimiento por separado.",
-  "ha_motion_warning": "Un comando de modo de Home Assistant puede sustituir una regla heredada o de solo personas por cualquier movimiento.",
+  "ha_motion_warning": "La grabación continua global tiene prioridad. Volver a los eventos conserva la regla anterior.",
   "ha_transfer": "Al confirmar, {name} administrará el acceso y el token anterior dejará de funcionar. Vuelve a conectar Home Assistant con el nuevo token.",
   "ha_disable_effect": "Se invalida el token y Home Assistant pierde todo acceso. Las grabaciones siguen en Akealens.",
   "ha_unshare": "Al guardar, Home Assistant perderá todos los permisos de esta cámara.",

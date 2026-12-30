@@ -34,7 +34,7 @@ The integrations page shows the last successful status request since restart or 
 | Media | Camera entity, snapshots, live video with audio, recording events, `akealens.find_recording` and **Media → Akealens → camera → day → recording**. |
 | PTZ | Pan left, pan right, tilt up and tilt down buttons for cameras with supported movement controls. Each press requests one bounded movement with a server-side stop. |
 
-**Recording mode limitation** ([#96](https://github.com/akea-dev/akealens/issues/96)). Home Assistant reports both motion and person-only policies as motion. Writing that value back can enable all motion and replace an inherited rule. Avoid automations that write the reported mode back to the camera until the maintenance fix is available.
+**Recording rules** ([#96](https://github.com/akea-dev/akealens/issues/96)). In 1.0.0 and RC1, writing back `motion` could replace person-only or inherited settings. Check existing overrides after upgrading. In 1.1.0 the legacy command preserves the current event rule or resumes the previous one after continuous recording. Without a saved rule it resumes inheritance. The updated selector offers explicit all-motion, person-only, inherited and continuous choices. A global continuous override still takes priority.
 
 Use `button.press` to move the camera from a dashboard or automation. For example, target `button.gate_pan_left`. Grant PTZ only for supported cameras. The camera and the account configured in Akealens must support movement. Recording control alone does not allow movement. Home Assistant read-only users cannot press the buttons.
 

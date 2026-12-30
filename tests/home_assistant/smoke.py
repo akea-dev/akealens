@@ -89,6 +89,15 @@ async def check(hass, url):
     assert commands == [
         ("cameras/4/trigger", {"label": LABEL}), ("cameras/4/mode", {"mode": "continuous"}),
     ]
+    for rule in ("inherit", "person", "all_motion"):
+        CAMERA.update(rule=rule)
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        select = "select.gate_recording_mode"
+        assert hass.states.get(select).state == rule
+        await hass.services.async_call("select", "select_option",
+            {"entity_id": select, "option": rule}, blocking=True)
+        assert commands[-1] == ("cameras/4/mode", {"mode": rule})
     preview = get_camera_from_entity_id(hass, "camera.gate")
     assert preview.camera_capabilities.frontend_stream_types == {StreamType.WEB_RTC}
     assert not preview.camera_capabilities.two_way_audio
@@ -161,7 +170,7 @@ async def check(hass, url):
     CAMERA["latest"]["epoch"] = 30
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
-    assert len(events) == len(recordings) == 1 and len(commands) == 6
+    assert len(events) == len(recordings) == 1 and len(commands) == 9
     duplicate = await hass.config_entries.flow.async_init(
         "akealens", context={"source": "user"}, data={"url": url, "token": "private-token"},
     )

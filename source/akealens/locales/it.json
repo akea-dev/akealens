@@ -26,7 +26,7 @@
   "ha_request": "Ultima richiesta di stato riuscita",
   "ha_check": "Nessuna richiesta recente dall’avvio o dal cambio di token. Controlla URL e token in Home Assistant.",
   "ha_scopes": "I contenuti includono audio in diretta e registrazioni. Il video in diretta richiede il flusso del registratore e il gateway. PTZ consente il movimento separatamente.",
-  "ha_motion_warning": "Un comando di modalità da Home Assistant può sostituire una regola ereditata o per sole persone con qualsiasi movimento.",
+  "ha_motion_warning": "La registrazione continua globale ha priorità. Il ritorno agli eventi mantiene la regola precedente.",
   "ha_transfer": "Dopo la conferma, {name} gestirà la condivisione e il token precedente non sarà più valido. Riconnetti Home Assistant con il nuovo token.",
   "ha_disable_effect": "Il token sarà invalidato e Home Assistant perderà tutti gli accessi. Le registrazioni restano in Akealens.",
   "ha_unshare": "Salvando, Home Assistant perderà tutti i diritti per questa telecamera.",

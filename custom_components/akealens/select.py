@@ -11,11 +11,16 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class Mode(AkealensEntity, SelectEntity):
     permission = "control"
-    _attr_options = ["motion", "continuous"]
+
+    @property
+    def options(self):
+        if "rule" in self.values:
+            return ["inherit", "person", "all_motion", "continuous", "motion"]
+        return ["motion", "continuous"]
 
     @property
     def current_option(self):
-        return self.values.get("mode")
+        return self.values.get("rule", self.values.get("mode"))
 
     async def async_select_option(self, option):
         await self.request("mode", {"mode": option})
