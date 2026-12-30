@@ -65,7 +65,15 @@ The five additional local grants default to administrators. Assign them explicit
 | Patrol | Start and stop an existing route |
 | PTZ settings | Configure timing and automation. Changing the home mode or target also requires update home. Routes require patrol and recall. Event rules require recall and visibility of the source camera. |
 
-[Federation](FEDERATION.md) checks the controller and the camera site. Upgrade both sites for the full controller. A site that only understands the 1.0 direction command can still accept a normal tap. It rejects a fine tap or a held gesture before movement, which avoids an unintended full step. Configure cross-camera events locally at the camera site. The camera site checks its current share and the supplied session expiry for an explicitly started remote patrol. Early controller logout is not pushed to an already running remote patrol. Stop it before logging out or revoke the share on the camera site. [Home Assistant](HOME-ASSISTANT.md) uses separate scopes, including a recall-only selector.
+## Editing a local or shared camera
+
+With Live access and full PTZ Management, open **Live View → Camera controls → PTZ settings**. This opens the same editor as **Camera features** without requiring a camera administrator. Check the selected camera and site in the heading. Use **Set preset** to save the current position or replace a selected view. The three-dot menu renames or deletes an entry. These operations and **Set home** take effect immediately after confirmation. Save the form to apply the Home mode, return timing, route, schedule and event changes. If another operator saves first, reopen the editor before trying again.
+
+Starting a route at a set time uses the time zone displayed beside the schedule. It belongs to the camera site. Only cameras at that site with Live access on both sides can provide an event. The camera site rejects circular dependencies. If a source is hidden, unrelated edits preserve its rule and its target position is protected. The camera site runs scheduled patrols, event rules and returns independently during a Federation outage.
+
+An Akealens patrol visits selected presets. A camera's own sweep, image rotation and motion tracking are separate device settings. An authorised administrator can follow **Camera features** to manage supported features. PTZ Management alone shows stored tracking status and does not permit changing those device settings.
+
+[Federation](FEDERATION.md) checks the controller and camera site. Upgrade both for the full editor. A 1.0 edge can still accept a normal tap and rejects fine taps and holds before movement. On updated peers the controller renews an explicitly started remote patrol every five seconds while the viewer session and role allow it. Without a renewal the camera site ends that patrol after eight seconds. An expired session or withdrawn camera-site grant can stop it sooner. Older peers may rely on the original session expiry. Stop a manual patrol before logging out when using mixed versions. [Home Assistant](HOME-ASSISTANT.md) uses separate scopes, including a recall-only selector.
 
 ## Hardware limits and verification
 

@@ -12,6 +12,7 @@ import uuid
 
 from .ptz import DIRECTIONS, Released, UnknownDirection, VelocityIdentity, oriented_direction, velocity_axis
 from .ptz_position import Positioning, Unconfirmed, point, close
+from .roles import PTZ_ACTIONS
 
 log = logging.getLogger('akealens.ptz')
 ACTIONS = {'move': 'ptz', 'stop': 'ptz', 'probe': 'ptz', 'save': 'ptz_manage',
@@ -20,6 +21,8 @@ ACTIONS = {'move': 'ptz', 'stop': 'ptz', 'probe': 'ptz', 'save': 'ptz_manage',
            'state': 'live', 'set_home': 'ptz_home', 'rename': 'ptz_manage',
            'begin': 'ptz', 'keep': 'ptz'}
 MODES = ('camera', 'last', 'fixed', 'preset')
+MANAGEMENT = ('live', 'ptz', *PTZ_ACTIONS)
+EVENT_FIELDS = ('trigger', 'event', 'target')
 
 
 class Denied(Exception):
@@ -153,11 +156,18 @@ class Controls:
                          (f'ptz:{cid}', json.dumps(cfg, separators=(',', ':'))))
         self.schedule(cid, cfg, self.channel(cid))
 
-    def store_settings(self, cam, cfg):
+    def store_settings(self, cam, cfg, allowed, *, keep_rule):
         # Serialize dependency checks with the write. Concurrent configuration
         # on two cameras must never create a feedback loop between them.
         with self.db._lock:
+            if keep_rule:
+                # Saving an unrelated change cannot rebind an existing rule
+                # to a replaced source or clear one the viewer cannot see.
+                self.store(cam, cfg)
+                return
             source = cfg['trigger']
+            if source and not allowed('source', source):
+                raise Denied
             seen = {cam['id']}
             cfg.pop('source_device', None)
             while source:
@@ -223,14 +233,17 @@ class Controls:
         if allowed('ptz_manage'):
             for key, item in result['presets'].items():
                 item['uses'] = references(cfg, key)
+                if 'trigger' in item['uses'] and not allowed('source', cfg['trigger']):
+                    item['protected'] = True
                 if (key == cfg['linked'] and 'home' not in item['uses']
                         and not allowed('ptz_home')):
                     item['uses'].append('home')
         if allowed('ptz_settings'):
             result.update({k: cfg[k] for k in initial() if k != 'presets'})
             if cfg['trigger'] and not allowed('source', cfg['trigger']):
-                result.pop('trigger', None)
-                result.pop('target', None)
+                result['hidden_rule'] = True
+                for key in EVENT_FIELDS:
+                    result.pop(key, None)
         return result
 
     def execute(self, cam, data, allowed, *, manual=True):
@@ -239,7 +252,8 @@ class Controls:
         if not isinstance(action, str) or action not in ACTIONS:
             raise ValueError
         right = ACTIONS[action]
-        if not allowed(right):
+        editor = data.get('editor') == '1'
+        if not allowed(right) or editor and not all(map(allowed, MANAGEMENT)):
             raise Denied
         if not cam['enabled'] or self.db.camera_deletion(cid):
             raise Denied
@@ -263,6 +277,7 @@ class Controls:
             if not any(allowed(key) for key in set(ACTIONS.values()) - {'live'}):
                 raise Denied
             result = self.view(self.load(cam), ch, allowed)
+            result['editor'] = editor or all(map(allowed, MANAGEMENT))
             if not result['status'] and allowed('ptz') and not self.velocity_axis(cam):
                 result['status'] = 'ptz_mount_hint'
             if data.get('previews') == '1' and allowed('ptz_recall'):
@@ -330,6 +345,7 @@ class Controls:
             return (not self.quit.is_set() and current and current['enabled']
                     and not self.db.camera_deletion(cid) and allowed(right)
                     and (action != 'move' or current.get('ptz_inverted') == cam.get('ptz_inverted'))
+                    and (data.get('editor') != '1' or all(map(allowed, MANAGEMENT)))
                     and self.db.check_fingerprint(current, None, 'ptz') ==
                     self.db.check_fingerprint(cam, None, 'ptz'))
 
@@ -346,19 +362,18 @@ class Controls:
             if action == 'configure':
                 if ch.next_stop and not allowed('ptz_patrol'):
                     raise Denied
-                if cfg['trigger'] and not allowed('source', cfg['trigger']):
-                    old_source = self.db.camera_by_id(cfg['trigger'])
-                    if old_source and old_source['enabled'] and not self.db.camera_deletion(cfg['trigger']):
+                keep_rule = not any(key in data for key in EVENT_FIELDS)
+                if not keep_rule and cfg['trigger'] and not allowed('source', cfg['trigger']):
+                    # A permanently deleted source can be explicitly detached.
+                    if self.db.camera_by_id(cfg['trigger']) or data.get('trigger') != '0':
                         raise Denied
-                    # A removed source must not lock every future settings edit.
-                    cfg['trigger'] = 0
                 if (cfg['patrol'] and int(data.get('interval', cfg['interval'])) != cfg['interval']
                         and not allowed('ptz_patrol')):
                     raise Denied
-                self.configure(cfg, data, cid, allowed)
+                self.configure(cfg, data, cid, allowed, keep_rule=keep_rule)
                 if not valid():
                     raise Denied
-                self.store_settings(cam, cfg)
+                self.store_settings(cam, cfg, allowed, keep_rule=keep_rule)
                 ch.next_stop = ch.deadline = ch.cursor = 0
                 ch.observed = time.time()
                 ch.status = ''
@@ -443,6 +458,9 @@ class Controls:
         if action == 'set_home' and data.get('mode') != cfg['mode']:
             raise Busy
         linked = key and cfg['linked'] == key
+        rule_target = action == 'save' and key and key == cfg['target'] and cfg['trigger']
+        if rule_target and not allowed('source', cfg['trigger']):
+            raise Denied
         if linked and not allowed('ptz_home'):
             raise Denied
         if action == 'remove':
@@ -469,7 +487,8 @@ class Controls:
                 key = key or uuid.uuid4().hex
                 cfg['presets'][key] = dict(name=name, position=position)
             ch.feedback = position
-        if not valid() or linked and not allowed('ptz_home'):
+        if (not valid() or linked and not allowed('ptz_home')
+                or rule_target and not allowed('source', cfg['trigger'])):
             raise Denied
         if action in ('save', 'remove'):
             preview_key = f"ptz_preview:{cam['id']}:{key}"
@@ -490,7 +509,7 @@ class Controls:
             ch.deadline = 0
         ch.status = 'ptz_confirmed'
 
-    def configure(self, cfg, data, cid, allowed):
+    def configure(self, cfg, data, cid, allowed, *, keep_rule):
         mode = data.get('mode', cfg['mode'])
         if mode not in MODES:
             raise ValueError
@@ -516,12 +535,12 @@ class Controls:
                 or event not in ('motion', 'person')
                 or trigger and (trigger == cid or target not in cfg['presets'])):
             raise ValueError
-        if trigger and not allowed('source', trigger):
+        if trigger and not keep_rule and not allowed('source', trigger):
             raise Denied
         if ((patrol != cfg['patrol'] or schedule != cfg['schedule'] or schedule)
                 and not allowed('ptz_patrol')):
             raise Denied
-        if (trigger or patrol) and not allowed('ptz_recall'):
+        if (trigger and not keep_rule or patrol) and not allowed('ptz_recall'):
             raise Denied
         cfg.update(patrol=patrol, schedule=schedule, trigger=trigger, event=event,
                    target=target if trigger else '')

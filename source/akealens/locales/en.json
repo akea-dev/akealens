@@ -1,4 +1,5 @@
 {
+  "ptz_hidden_rule": "You cannot view the event source. Saving keeps the existing rule.",
   "ptz_mount_hint": "C200/C210 without current rotation data – check that mounting matches image rotation at the camera site before holding.",
   "ptz_identity_failed": "Unknown model. Check ONVIF device information at the camera site.",
   "ptz_pad": "Circular controller",
