@@ -58,6 +58,28 @@ class PTZEditor(unittest.TestCase):
         self.find("#ptz-editor [data-command=configure]").click()
         expect(self.find("#ptz-editor")).to_be_hidden()
 
+    def test_pending_source_check_does_not_clear_rule_on_unrelated_save(self):
+        from playwright.sync_api import expect
+
+        self.open()
+        self.find("#ptz-events summary").click()
+        self.find("#ptz-trigger").select_option(index=1)
+        self.find("#ptz-target").select_option("a")
+        self.save()
+        rule = self.config()
+        self.fx.db.require_check(rule["trigger"])
+        self.open()
+        self.find("#ptz-mode").select_option("last")
+        self.find("#ptz-delay").fill("19")
+        self.save()
+        saved = self.config()
+        self.assertEqual(saved["delay"], 19)
+        for key in ("trigger", "event", "target", "source_device"):
+            self.assertEqual(saved[key], rule[key])
+        self.open()
+        expect(self.find("#ptz-hidden-rule")).to_be_visible()
+        expect(self.find("#ptz-events")).to_be_hidden()
+
     def test_selection_order_rename_and_protected_delete(self):
         from playwright.sync_api import expect
 

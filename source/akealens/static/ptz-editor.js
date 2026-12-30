@@ -252,8 +252,11 @@
       for (const id of ['mode','delay','interval','schedule','event']) field(id).value = cfg[id] ?? '';
       field('reconnect').checked = !!cfg.reconnect;
       choices(field('trigger'), cfg.sources, cfg.trigger, '–');
-      field('events').hidden = !!cfg.hidden_rule || !Object.keys(cfg.sources || {}).length && !cfg.trigger;
-      field('hidden-rule').hidden = !cfg.hidden_rule;
+      // The source can disappear between checking the rule and building its
+      // choices. An empty select must never become an implicit unlink.
+      const unavailable = cfg.hidden_rule || (cfg.trigger && !field('trigger').value);
+      field('events').hidden = !!unavailable || !Object.keys(cfg.sources || {}).length;
+      field('hidden-rule').hidden = !unavailable;
       field('events').open = !!cfg.trigger;
       field('position').textContent = field('checked').textContent = '';
       field('probe').disabled = false;
