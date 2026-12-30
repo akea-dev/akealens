@@ -61,10 +61,17 @@ window.fetch=async(url,opts={})=>{
  if(u==='/recording_buffer_status')return ok({used:10485760,memory:{percent:94.9},mode:'ram'});
  if(u.includes('/live_ptz/')){
    const data=new URLSearchParams(opts.body);
-   if(data.get('action')==='move')window.ptzRequests.push(data.get('direction'));
-   if(data.get('action')==='stop')window.stoppedPTZ=data.get('token');
-   if(data.get('action')==='home')window.ptzHomeRequests=(window.ptzHomeRequests||0)+1;
-   return ok({ok:true,revision:1,ready:!!window.hasHome,mode:'camera',presets:{},delay:0,interval:60});
+   const action=data.get('action');
+   (window.ptzCommands??=[]).push(Object.fromEntries(data));
+   if(action==='move'||action==='begin')window.ptzRequests.push(data.get('direction'));
+   if(action==='stop')window.stoppedPTZ=data.get('token');
+   if(action==='home')window.ptzHomeRequests=(window.ptzHomeRequests||0)+1;
+   if(action==='begin' && window.delayBegin)await new Promise(resolve=>window.resolveBegin=resolve);
+   if(action==='keep' && window.denyKeep)return new Response('{}',{status:403});
+   if(['begin','keep'].includes(action))return ok({ok:true,running:true});
+   if(action==='save')window.ptzPresets={gate:{name:data.get('name'),uses:[]}};
+   if(action==='set_home')window.fixedHome=true;
+   return ok({ok:true,revision:1,ready:!!window.hasHome,mode:window.fixedHome?'fixed':'camera',presets:window.ptzPresets||{},delay:0,interval:60});
  }
  if(u.includes('/webrtc_offer/')){const p=new URLSearchParams(opts.body);window.testOffers.push({quality:p.get('quality'),offer:p.get('sdp')});return ((window.rejectRTC&&p.get('quality')!=='talk')||(window.rejectTalk&&p.get('quality')==='talk'))?new Response(JSON.stringify({error:'test fallback'}),{status:503}):ok({sdp:'v=0\r\n'});}
  if(u.startsWith('/api/recordings/')){
@@ -461,7 +468,7 @@ with sync_playwright() as p:
    const icon=parseFloat(getComputedStyle(e).paddingBottom);
    return icon<=18 && v.bottom-r.bottom<2 && document.elementFromPoint(r.x+r.width/2,r.bottom-icon-4)===e;
  }''')
- assert not page.locator('#nvr-go-home').is_visible() and not page.locator('#nvr-ptz-stop').is_visible()
+ assert page.locator('#nvr-go-home').get_attribute('aria-disabled')=='true' and not page.locator('#nvr-ptz-stop').is_visible()
  for direction in ('up','down','left','right'):
   zone=page.locator(f'[data-ptz-edge="{direction}"]')
   assert zone.evaluate("""e=>{
@@ -504,20 +511,8 @@ with sync_playwright() as p:
   page.locator('#nvr-ptz-toggle').click()
   page.locator('#nvr-go-home').click()
   assert page.evaluate('window.ptzHomeRequests')==1
-  page.locator('#nvr-ptz-settings').click()
-  page.locator('#ptz-editor [data-command=configure]:enabled').wait_for()
-  assert not page.locator('#ptz-editor [data-command=remove]').is_visible()
-  assert not page.locator('#ptz-return-options').is_visible()
-  page.locator('#ptz-mode').select_option('preset')
-  assert page.locator('#ptz-link-box').is_visible()
-  page.locator('#ptz-delay').fill('38')
-  page.locator('#ptz-name').fill('Garden')
-  page.locator('#ptz-editor [data-command=save]').click()
-  page.wait_for_function("document.querySelector('#ptz-result').textContent===window.akealensT('ptz_confirmed')")
-  assert page.locator('#ptz-mode').input_value()=='preset' and page.locator('#ptz-delay').input_value()=='38'
-  assert page.locator('#ptz-editor').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
-  page.keyboard.press('Escape')
-  assert page.locator('#nvr-ptz-pad').is_visible()
+  from ptz_ui import check_controls
+  check_controls(page,mobile)
   if page.evaluate('document.fullscreenEnabled'):
    page.locator('#nvr-fullscreen').click()
    page.wait_for_function("!!document.fullscreenElement")
