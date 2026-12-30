@@ -44,9 +44,10 @@ class FirstActivation(unittest.TestCase):
                               scrub=lambda text: text)
         caps = ('<Envelope><Capabilities><Events/><Media><XAddr>http://other.invalid/m</XAddr>'
                 '</Media><PTZ><XAddr>http://other.invalid/p</XAddr></PTZ></Capabilities></Envelope>')
-        with patch('akealens_motion.soap', return_value=caps) as call:
+        with patch('akealens.onvif_transport.soap', return_value=caps) as call:
             result = probe_camera(ctx, connect=MagicMock(), recorder_evidence='fresh')
             call.assert_called_once()
+            self.assertEqual(call.call_args.kwargs['timeout'], 10)
         self.assertEqual(result.ptz_services, ('http://camera.invalid:2020/m', 'http://camera.invalid:2020/p'))
         self.assertNotIn('camera.invalid', repr(result))
         self.assertTrue(result.ok)

@@ -214,11 +214,11 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
             notes.append(f"ffprobe could not run on the server ({type(err).__name__}).")
     services = None
     if onvif is None:
-        import akealens_motion
+        from .onvif_transport import soap
         def onvif(context):
             nonlocal services
             device = f"http://{context.onvif_netloc}/onvif/device_service"
-            reply = akealens_motion.soap(
+            reply = soap(
                 context, device,
                 '<GetCapabilities xmlns="http://www.onvif.org/ver10/device/wsdl">'
                 '<Category>All</Category></GetCapabilities>',
