@@ -40,9 +40,9 @@
     </p>
     {% endif %}
     <p><strong>{{ t('role_future') }}</strong> · {{ t('local_cameras') }} ·
-      {% for right in actions if right in future %}{{ f[right] }}{{ ', ' if not loop.last }}{% else %}{{ t('role_none') }}{% endfor %}
+      {% for right in permission_summary(future) %}{{ f.get(right, t(right)) }}{{ ', ' if not loop.last }}{% else %}{{ t('role_none') }}{% endfor %}
     </p>
-    {{ matrix(sites, selected, role == 'admin') }}
+    {{ matrix(sites, selected, role == 'admin', subject=names.get(role, '')) }}
     {% if role != 'admin' or admin_remote_editable %}
     {{ admin_password() }}
     <div class="nvr-button-group">

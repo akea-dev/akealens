@@ -327,10 +327,12 @@ Open **Security → Users** to create an account or change its role. Every accou
 | Role | Current cameras | New local and newly shared cameras |
 | --- | --- | --- |
 | Administrator | System administration and all available camera rights. Remote hiding and permanent deletion require individual grants. | All available rights except remote hiding and permanent deletion |
-| User | By default, all available rights except permanent deletion and remote hiding. Administrators can restrict each camera or reset the role. | All available rights except permanent deletion and remote hiding |
+| User | By default, Live, Talkback, basic movement, Archive and local hiding. Administrators can restrict each camera or reset the role. | The same defaults, within any sharing site's limits |
 | Custom | A new role starts with no access | No rights until granted |
 
-Under **Security → Roles**, select or clear all cameras, a site, a camera or one function across cameras. A dash means only part of a group is selected. Unavailable rights are disabled. Talkback and camera control require live video and sound. Export requires archive access. Anyone allowed to play a recording can save the delivered bytes. The export right controls explicit downloads and assembled exports.
+Under **Security → Roles**, select or clear all cameras, a site, a camera or one function across cameras. A dash means only part of a group is selected. Unavailable rights are disabled. Talkback and [PTZ](PTZ.md#grants) require live video and sound. Choose **Off**, **PTZ Control** or **PTZ Management** individually. The default User role retains basic movement and return to Home. Its existing permissions remain until you select a level. Bulk selection never grants a PTZ level.
+
+**Archive** covers playback, file downloads and clip export for one camera. The recording site can turn off clip creation without affecting individual downloads. A **Playback only** notice identifies an older, narrower grant. Review the role, affected accounts and camera, then explicitly select **Upgrade to Archive** to add downloads and clip export. Saving the form, selecting all or copying a role keeps that restriction. Playback already delivers media bytes that a viewer can save independently of the download controls.
 
 For each local camera, **Hide recording** and **Delete permanently** are independent. Both require archive access. Clearing **Archive** clears both permissions. Selecting a camera, site or all cameras leaves permanent deletion unchecked unless you have already granted it. Enable that right explicitly in its own column. A copied role also starts with permanent deletion unchecked. An upgrade from Beta 15 preserves the ability to hide recordings for existing local archive viewers and leaves permanent deletion with administrators.
 

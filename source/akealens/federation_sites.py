@@ -26,6 +26,7 @@ from .federation_transport import (
     send,
 )
 from .i18n import t
+from .permission_groups import read_row
 from .roles import LOCAL_ACTIONS, BUILTINS, actions as _actions
 from .timeline import archive_zone
 
@@ -297,8 +298,6 @@ class Federation:
                 continue
             if not self.db.talk_secret(cid) and "talk" in grants:
                 grants.remove("talk")
-            if not self.state["settings"].daily_export_enabled and "export" in grants:
-                grants.remove("export")
             checks = health.get(cid, {})
             segment = checks.get("segment", checks.get("camera", {})).get("state", "initializing")
             cameras.append(
@@ -308,6 +307,8 @@ class Federation:
                     "enabled": bool(cam["enabled"]),
                     "status": cam["status"],
                     "grants": grants,
+                    "export_enabled": self.state["settings"].daily_export_enabled,
+                    "export_hours": self.state["settings"].max_export_hours,
                     "segment": segment,
                 }
             )
@@ -371,6 +372,9 @@ class Federation:
                     "status": _name(cam["status"]),
                     "files": recordings,
                     "grants": _actions(cam["grants"], local=recordings),
+                    "export_enabled": cam.get("export_enabled", True) is True,
+                    "export_hours": cam.get("export_hours") if type(cam.get("export_hours")) is int
+                    and 1 <= cam["export_hours"] <= 24 else None,
                     "segment": _name(cam.get("segment", "initializing")),
                 }
             snap = {
@@ -515,6 +519,8 @@ def register(app):
                     "name": row["name"],
                     "enabled": row["enabled"],
                     "grants": row["grants"],
+                    "exportEnabled": row.get("export_enabled", True),
+                    "exportHours": row.get("export_hours"),
                     "files": row.get("files", False),
                 }
                 for row in rows
@@ -592,9 +598,17 @@ def register(app):
             return access_signer.get_signature(json.dumps(state, sort_keys=True).encode()).decode()
 
         def grants(before):
-            result = {}
+            # Keep entries outside the current camera list unchanged.
+            result = dict(before)
             for row in cameras:
                 cid = str(row["id"])
+                if request.form.get("grouped") == "1":
+                    chosen = read_row(request.form, cid, before.get(cid, ()))
+                    if chosen:
+                        result[cid] = sorted(chosen)
+                    else:
+                        result.pop(cid, None)
+                    continue
                 add = set(request.form.getlist(f"camera-{cid}"))
                 remove = set(request.form.getlist(f"off-camera-{cid}"))
                 if add.intersection(remove):
@@ -602,6 +616,8 @@ def register(app):
                 actions = _actions((set(before.get(cid, ())) | add) - remove, local=True)
                 if actions:
                     result[cid] = actions
+                else:
+                    result.pop(cid, None)
             return result
 
         if request.method == "POST":
@@ -669,8 +685,6 @@ def register(app):
                         available.intersection_update(("archive", "export", "delete", "purge"))
                     if "talk" in available and not fed.db.talk_secret(cid):
                         available.remove("talk")
-                    if not fed.state["settings"].daily_export_enabled:
-                        available.discard("export")
                     if configured != available:
                         unavailable[site].append((camera["name"], sorted(configured - available)))
         return render_template(

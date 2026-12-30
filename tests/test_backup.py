@@ -310,6 +310,20 @@ class BackupTests(TestCase):
             role = db.user_by_id(self.uid)["role"]
             self.assertEqual(set(db.rights(role, self.cid)), {"archive", "delete"})
 
+    def test_partial_ptz_and_playback_only_survive_restore(self):
+        self.dst = self.src
+        site = "a" * 32
+        policy = {"local.1": ["live", "ptz_manage", "archive"], site + ".1": ["live", "ptz_recall"]}
+        with closing(Database(self.src.data_dir / bk.DB)) as db:
+            db.save_role("user", "user", policy)
+        self.make_backup()
+        self.validate()
+        self.restore()
+        with closing(Database(self.dst.data_dir / bk.DB)) as db:
+            role = db.user_by_id(self.uid)["role"]
+            self.assertEqual(set(db.rights(role, self.cid)), set(policy["local.1"]))
+            self.assertEqual(set(db.rights(role, 1, site)), set(policy[site + ".1"]))
+
     def test_existing_restrictions_and_newer_recordings_survive(self):
         self.make_backup()
         self.dst = self.src

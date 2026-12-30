@@ -9,6 +9,7 @@ from flask import abort, flash, redirect, render_template, request, url_for
 from .federation_labels import labels
 from .federation_sites import CONFIG
 from .i18n import CATALOGS, t
+from .permission_groups import read_row, row_state, summary
 from .roles import LOCAL_ACTIONS, BUILTINS, actions, grant
 
 
@@ -97,6 +98,7 @@ def _save_with_pairings(fed, role, name, policy, updates, operation):
 def register_roles(app, role_names):
     state = app.extensions["akealens"]
     db = state["db"]
+    app.jinja_env.globals.update(permission_row=row_state, permission_summary=summary)
 
     @app.get("/settings/roles")
     @app.admin_required
@@ -151,9 +153,15 @@ def register_roles(app, role_names):
                     for camera in site["cameras"]:
                         key = f"{site['id']}.{camera['id']}"
                         available = set(camera["grants"])
-                        values = set(request.form.getlist("camera-" + key)) & available
-                        if operation != "copy":
-                            values |= set(review["selected"][key]) - available
+                        previous = review["selected"][key]
+                        if request.form.get("grouped") == "1" and role != "admin":
+                            values = read_row(request.form, key, previous, available, copy=operation == "copy")
+                        else:
+                            # Old forms post precise granular grants. Administrators only
+                            # edit remote removal exceptions, never their own fixed rights.
+                            values = set(request.form.getlist("camera-" + key)) & available
+                            if operation != "copy":
+                                values |= set(previous) - available
                         local = site["id"] == "local"
                         if not local:
                             if role == "admin":

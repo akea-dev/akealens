@@ -55,6 +55,7 @@ class MediaTests(unittest.TestCase):
         with self.client.session_transaction() as sess:
             from session_fixture import authenticate_fixture
             authenticate_fixture(db,sess,u)
+            sid = sess['sid']
         self.day = '2026-12-05'
         self.filename = 'Tapo 2026-12-05 event 09-30-00.mp4'
         archive = root / 'videos' / str(cam['user_id']) / f'camera-{cid}' / f'Tapo {self.day}'
@@ -76,7 +77,7 @@ class MediaTests(unittest.TestCase):
         folder = manager.root / jid; folder.mkdir(parents=True)
         self.export_path = folder / 'day.mp4'
         self.export_path.write_bytes(self.path.read_bytes())
-        manager.jobs[jid] = dict(uid=(u, db.user_by_id(u)['auth_version']), cid=cid,
+        manager.jobs[jid] = dict(uid=(u, db.user_by_id(u)['auth_version'], sid), cid=cid,
                                  day=self.day, status='ready', updated=time.time(), count=1)
         self.export = f'/api/export/download/{jid}'
         # Avoid cleanup on low free space in the test environment.
@@ -417,6 +418,37 @@ class MediaTests(unittest.TestCase):
         job['status']='ready'
         self.assertIsNone(self.client.get(url).get_json()['progress'])
         self.assertEqual(self.client.get(url).get_json()['download'],self.export)
+
+    def test_copied_export_urls_require_same_session_and_current_grants(self):
+        from session_fixture import authenticate_fixture
+        other = self.app.test_client()
+        with other.session_transaction() as session:
+            authenticate_fixture(self.db, session, self.uid)
+        url = self.export.replace('/download/', '/status/')
+        for endpoint in (url, self.export):
+            self.assertEqual(other.get(endpoint).status_code, 404)
+        state = self.app.extensions['akealens']
+        state['settings'].save({'daily_export_enabled': False})
+        for endpoint in (url, self.export):
+            self.assertEqual(self.client.get(endpoint).status_code, 404)
+        for filename in (self.media, self.pending):
+            with self.client.get(filename + '?download=1') as response:
+                self.assertEqual(response.status_code, 200)
+        state['settings'].save({'daily_export_enabled': True})
+        job = state['exports'].jobs['b' * 32]
+        job['status'] = 'running'
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.db.save_role('user', 'user', {f'local.{self.cid}': ['archive']})
+        self.assertEqual(self.client.get(url).status_code, 404)
+        job['status'] = 'ready'
+        for endpoint in (url, self.export, self.media + '?download=1', self.pending + '?download=1'):
+            self.assertEqual(self.client.get(endpoint).status_code, 404)
+        for filename in (self.media, self.pending):
+            with self.client.get(filename) as response:
+                self.assertEqual(response.status_code, 200)
+        self.db.save_role('user', 'user', {f'local.{self.cid}': ['live']})
+        for endpoint in (url, self.export, self.media, self.pending):
+            self.assertEqual(self.client.get(endpoint).status_code, 404)
 
     def test_full_range_head_resume_and_auth(self):
         expected = self.path.read_bytes()
