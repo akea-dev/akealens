@@ -159,7 +159,7 @@ class HomeReturn(unittest.TestCase):
         f = self.fx
         sup = object.__new__(Supervisor)
         sup.db, sup.clock, sup.integrity = f.db, lambda: f.now, None
-        sup.camera_reconnected = f.controls.reconnected
+        sup.camera_online = f.controls.became_online
         sup._on_status(1, 'online', 'renewed')
         with patch.object(f.db, 'camera_by_id') as read:
             self.run_once()
@@ -178,11 +178,32 @@ class HomeReturn(unittest.TestCase):
         f.now += 3
         self.run_once()
         f.device.go.assert_called_once()
-        self.assertFalse(f.controls.scheduled or f.controls.reconnections)
+        self.assertFalse(f.controls.scheduled or f.controls.online_events)
+
+    def test_reactivation_resumes_schedule_without_requesting_home(self):
+        f = self.fx
+        key = f.save('Gate', [.1, .3])
+        f.send('configure', patrol=key, schedule='10:30')
+        f.db.set_camera_status(1, enabled=0)
+        self.run_once()
+        self.assertNotIn(1, f.controls.scheduled)
+        f.db.set_camera_status(1, enabled=1, status='ready')
+        sup = object.__new__(Supervisor)
+        sup.db, sup.clock, sup.integrity = f.db, lambda: f.now, None
+        sup.camera_online = f.controls.became_online
+        sup._on_status(1, 'online', '')
+        with patch('akealens.ptz_control.datetime') as clock:
+            clock.now.return_value.strftime.return_value = '2026-12-30 10:29'
+            self.run_once()
+            self.assertIn(1, f.controls.scheduled)
+            self.assertFalse(f.ch.deadline)
+            clock.now.return_value.strftime.return_value = '2026-12-30 10:30'
+            self.run_once()
+        self.assertEqual(f.device.go.call_args.args[0], [.1, .3])
 
     def test_tracking_and_manual_activity_defer_return(self):
         f = self.fx
-        f.controls.reconnected(f.camera)
+        f.controls.became_online(dict(f.camera, status='offline'))
         f.send('move', direction='left', client=f.viewer)
         self.run_once()
         self.assertEqual(f.ch.deadline, f.now + 60)

@@ -121,16 +121,19 @@ class Controls:
         self.state, self.db, self.context, self.move = state, state['db'], context, move
         self.channels = {}
         self.scheduled = set()
-        self.reconnections = {}
+        self.online_events = {}
         self.quit = threading.Event()
 
     def channel(self, cid):
         return self.channels.get(cid) or self.channels.setdefault(cid, Channel())
 
-    def reconnected(self, camera):
+    def became_online(self, camera):
         # Called from the existing ONVIF status path. No I/O or waiting for a
         # held movement here. Coalesce transitions for the same device.
-        self.reconnections[camera['id']] = self.db.check_fingerprint(camera, None, 'ptz')
+        # A first connection or reactivation resumes saved routes and rules.
+        # Only a recovery from offline should request a Home movement.
+        self.online_events[camera['id']] = (self.db.check_fingerprint(camera, None, 'ptz')
+                                             if camera['status'] == 'offline' else None)
 
     def schedule(self, cid, cfg, ch):
         # A reconnect preference alone never puts an idle camera on the timer.
@@ -434,10 +437,10 @@ class Controls:
                         if action != 'home':
                             self.arm(ch, cfg)
                         else:
-                            self.reconnections.pop(cid, None)
+                            self.online_events.pop(cid, None)
                         self.schedule(cid, cfg, ch)
             if action in ('configure', 'fixed', 'set_home'):
-                self.reconnections.pop(cid, None)
+                self.online_events.pop(cid, None)
             if action in ('configure', 'patrol', 'fixed', 'set_home', 'rename', 'remove', 'save'):
                 self.schedule(cid, cfg, ch)
             return self.view(cfg, ch, allowed)
@@ -634,13 +637,13 @@ class Controls:
 
     def run(self):
         while not self.quit.wait(1):
-            for cid in self.scheduled.copy().union(self.reconnections.copy()):
+            for cid in self.scheduled.copy().union(self.online_events.copy()):
                 ch = self.channel(cid)
                 if not ch.lock.acquire(False):
                     continue
                 cfg = None
                 try:
-                    reconnect = self.reconnections.pop(cid, None)
+                    reconnect = self.online_events.pop(cid, None)
                     cam = self.db.camera_by_id(cid)
                     if not cam or not cam['enabled'] or self.db.camera_deletion(cid):
                         ch.next_stop = ch.deadline = 0
@@ -677,7 +680,7 @@ class Controls:
             # operator deadline, including a hold that ended during recovery.
             ch.deadline = max(now + 5, ch.manual_until, ch.deadline)
             ch.retries = 0
-        ch.online = online
+        ch.online = online if cam.get('status') in ('online', 'offline') else None
         today = datetime.now().strftime('%Y-%m-%d %H:%M')
         if now < ch.manual_until:
             # Do not replay a schedule or a fresh trigger once the user lets go.
