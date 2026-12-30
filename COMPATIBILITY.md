@@ -2,6 +2,8 @@
 
 Check the hardware revision and firmware in the Tapo app. Even cameras with the same model name can behave differently. For a first test, use a local camera account, try live video and [play back a motion event](docs/INSTALLATION.md#3-start-and-record-an-event).
 
+For 1.1.0, see [native Tapo controls and verified patrol behaviour](docs/TAPO-DEVICE.md) for the C200 and C210.
+
 | Camera | Status | Scope |
 | --- | --- | --- |
 | C200 v5.0, C210 v3.0 | **Verified** | [Project tests](#project-tests) on physical cameras. Each result applies to the listed feature and setup. |
