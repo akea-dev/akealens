@@ -10,7 +10,7 @@ from .camera_recording import RECORDING_KEYS
 from .crypto import VaultError
 from .federation_labels import labels
 from .federation_transport import FederationError
-from .i18n import t
+from .i18n import language, t
 from .managed_edge import OPERATIONS
 from .runtime_settings import BY_KEY
 
@@ -63,6 +63,8 @@ def register(app, fed):
 
         payload = dict(op=operation, admin=True, actor=uid, binding=binding,
                        until=time.time()+120, purge=guard(), **values)
+        if operation == 'recording':
+            payload['language'] = language()
         result = fed.post(peer, cid, 'manage', payload, before_send=before_send)
         guard()
         return result
@@ -128,11 +130,11 @@ def register(app, fed):
     def recording_target(peer, cid, result):
         # Older sites only acknowledge the save. The overview renders the
         # current pause notice and retry button, even after a lost response.
-        if 'probe_ok' not in result or result['probe_ok'] is False:
-            anchor = 'overview'
-        else:
+        if result.get('probe_ok') is True or result.get('probe_skipped') is True:
             flash('camera_settings_saved', 'info')
             anchor = 'recording'
+        else:
+            anchor = 'overview'
         return url_for('managed_camera', site=peer['site'], camera_id=cid, _anchor=anchor)
 
     @app.post('/federation/<site>/manage/receipt')
@@ -217,7 +219,10 @@ def register(app, fed):
                 return dict(verified=True, read_required=True, message=t('camera_info_recovered'))
             if device_edit and result.get('state') == 'unverified':
                 return dict(error=t('camera_info_unverified'), verified=False), 409
-            if result.get('state') != 'completed' or operation == 'device':
+            # A recorded rejection is final. Only unresolved writes need a later status check.
+            rejected = (operation in ('create', 'recording') and result.get('operation') == operation
+                        and result.get('state') == 'rejected' and result.get('http') in (400, 403, 404, 409))
+            if not rejected and (result.get('state') != 'completed' or operation == 'device'):
                 pending_edit = device_edit and result.get('state') in (None, 'uncertain', 'unknown')
                 if (pending_edit or operation not in ('device','status')) and len(ticket) < 256:
                     # Keep only a signed receipt. No submitted fields, camera address or password.
@@ -226,7 +231,8 @@ def register(app, fed):
                     if not review:
                         return redirect(url_for('cameras_index'),303)
                 return dict(error=t('site_uncertain')), 503
-            result['saved'] = True
+            if not rejected:
+                result['saved'] = True
         status = result.pop('http', 502)
         if status >= 400:
             if operation in ('create', 'connection') and 'form_error' in result:

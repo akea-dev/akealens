@@ -17,7 +17,7 @@ from itsdangerous import BadSignature, TimestampSigner
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import HTTPException
 
-from . import camera_actions
+from . import camera_actions, camera_recording, camera_review
 from .camera_recording import RECORDING_KEYS
 from .credential_ui import mode_for
 from .security import assert_public_host, UnsafeHost
@@ -43,12 +43,11 @@ def form_error_key(error):
 
 
 def stamp(app, fed, peer, cam, binding):
-    helpers = app.jinja_env.globals
     db = fed.db
-    values = [peer['auth'], binding, helpers['connection_version'](cam)]
+    values = [peer['auth'], binding, camera_actions.connection_version(app.secret_key, db, cam)]
     if cam:
-        values.extend([cam['id'], cam['ptz_inverted'], helpers['recording_version'](
-            cam, fed.state['settings'].snapshot())])
+        values.extend([cam['id'], cam['ptz_inverted'], camera_recording.version(
+            app.secret_key, cam, fed.state['settings'].snapshot())])
     else:
         values.append([row['id'] for row in db.permission_cameras()])
     return hmac.digest(app.secret_key.encode(), json.dumps(values).encode(), 'sha256').hex()
@@ -117,6 +116,13 @@ def register_edge(app, fed):
         except (ValueError, UnsafeHost):
             abort(400)
 
+    def create_result(values, guard):
+        try:
+            created = camera_actions.create(fed.state, app.secret_key, values, guard)
+        except ValueError as err:
+            return dict(http=400, form_error=form_error_key(err))
+        return dict(http=200, saved=True, created=created)
+
     def invoke(peer, cid, op, payload):
         rows = payload['values']
         if (not isinstance(rows, list) or any(type(pair) is not list or len(pair) != 2
@@ -148,25 +154,33 @@ def register_edge(app, fed):
                 abort(400)
         if op == 'device' and review not in ('device', 'tracking'):
             review = 'device'
-        if op in ('connection','recording'):
+        if op == 'connection':
             review = 'camera'
 
         def guard():
             if fed.managed(peer) and payload['until'] >= time.time():
                 return fed._owner(peer)
 
-        if op == 'create':
+        if op in ('create', 'recording'):
             if not guard():
                 abort(403)
             try:
-                created = camera_actions.create(fed.state, app.secret_key, values, guard)
+                if op == 'create':
+                    return create_result(values, guard)
+                edit = camera_recording.save(fed.state, app.secret_key, cid, values, guard)
             except camera_actions.AccessDenied:
                 abort(403)
             except camera_actions.StaleEdit:
                 abort(409)
-            except ValueError as err:
-                return dict(http=400, form_error=form_error_key(err))
-            return dict(http=200, saved=True, created=created)
+            except camera_recording.InvalidRecording:
+                abort(400)
+            except camera_recording.CameraNotFound:
+                abort(404)
+            if isinstance(edit, camera_recording.Review):
+                return dict(http=200, review=edit.token, warning=camera_review.warning(edit, payload.get('language')))
+            if edit.probe_ok is None:
+                return dict(http=200, saved=True, probe_skipped=True)
+            return dict(http=200, saved=True, probe_ok=edit.probe_ok)
 
         params = {'camera_id':cid} if cid else {}
         path = url_for(OPERATIONS[op], **params)
@@ -275,6 +289,8 @@ def register_edge(app, fed):
                 # Older receipt readers interpret a present null as failure.
                 if result.get('probe_ok') is not None:
                     audit.update(probe_ok=result['probe_ok'])
+                elif op == 'recording' and result.get('probe_skipped') is True:
+                    audit.update(probe_skipped=True)
                 if result.get('created'):
                     audit.update(created=result['created'])
                 save()

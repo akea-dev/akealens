@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from camera_context import CameraContext
 
-from . import camera_actions, credential_ui, camera_recording as recording_edit
+from . import camera_actions, camera_review, credential_ui, camera_recording as recording_edit
 from .camera_recording import RECORDING_KEYS
 from .credential_profiles import same_account, same_secret
 from .crypto import VaultError
@@ -451,45 +451,28 @@ def register(app):
     @app.admin_required
     def camera_recording(camera_id):
         ajax = request.headers.get('X-Review') == 'camera'
-        form = request.form
-        with state['camera_access_lock'], settings.lock, db._lock:
-            if (app.current_user(refresh=True) or {}).get('role') != 'admin':
-                abort(403)
-            camera = owned(camera_id)
-            if db.camera_deletion(camera_id):
+        try:
+            result = recording_edit.save(state, app.secret_key, camera_id, request.form,
+                                         lambda: app.current_user(refresh=True), require_version=ajax,
+                                         audio_only=request.endpoint == 'camera_audio')
+        except camera_actions.AccessDenied:
+            abort(403)
+        except camera_actions.StaleEdit:
+            abort(409)
+        except recording_edit.CameraNotFound:
+            abort(404)
+        except recording_edit.InvalidRecording:
+            abort(400)
+        if isinstance(result, recording_edit.Review):
+            if not ajax:
                 abort(409)
-            defaults = settings.snapshot()
-            stream, changes = recording_edit.parse(form, defaults, request.endpoint == 'camera_audio')
-            revision = recording_version(camera, defaults)
-            if (ajax or stream or 'recording_version' in form) and form.getlist('recording_version') != [revision]:
-                abort(409)
-            if stream == camera['stream']:
-                stream = None
-            review = recording_edit.review(app.secret_key, revision, camera, defaults,
-                                           stream, changes, form.get('review'))
-            if review:
-                if ajax:
-                    return review
-                abort(409)
-            previous = camera['recording'].get('native_audio', defaults['native_audio'])
-            target = changes.get('native_audio', previous)
-            format_changed = previous != (defaults['native_audio'] if target is None else target)
-            db.save_recording_options(camera_id, changes, stream=stream)
-
-        # Connection checks can take seconds. Never hold a shared lock while
-        # draining, probing or waiting for this camera to reconnect.
-        resume = camera['enabled'] or camera['resume_after_check']
-        if stream and resume:
-            connected = credential_ui.reconnect(state, [camera_id], invalidate=False)
+            return dict(review=result.token, warning=camera_review.warning(result))
+        if result.probe_ok is False:
+            flash(t('credential_check_failed') + ' ' + result.name, 'danger')
+            anchor = 'overview'
         else:
-            connected = True
-            if format_changed and camera['enabled'] and (supervisor := state.get('supervisor')):
-                supervisor.wake.set()
-        if connected:
             flash('camera_settings_saved', 'info')
-        if getattr(g, 'managed_check', None):
-            return dict(saved=True, probe_ok=connected if stream and resume else None)
-        anchor = 'recording' if connected else 'overview'
+            anchor = 'recording'
         target = url_for('camera_view', camera_id=camera_id, _anchor=anchor)
         if ajax:
             return dict(saved=True, target=target)
