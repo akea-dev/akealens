@@ -631,6 +631,44 @@ class FederationTest(unittest.TestCase):
             self.assertEqual(self.viewer.post(url, data=form).status_code, 403)
             move.assert_called_once()
 
+    def test_federated_hold_requires_both_grants_for_every_renewal(self):
+        peer = self.pair()
+        controls = self.edge.extensions['akealens']['ptz']
+        controller = self.fed.config["site"]
+        edge = self.remote.config["in"][controller]
+        url = self.prefix + "/cameras/1/live/ptz"
+        started, done = threading.Event(), threading.Event()
+        motion = []
+
+        def send(action, code, client=None):
+            form = dict(action=action, token='d'*32, direction='up', csrf_token='test')
+            self.assertEqual((client or self.viewer).post(url, data=form).status_code, code)
+
+        def drive(ctx, direction, **kw):
+            started.set()
+            end = time.monotonic() + 3
+            while time.monotonic() < end and kw['sustain']() and kw['allowed']():
+                motion.append(direction)
+                kw['cancelled'].wait(.03)
+            done.set()
+
+        with patch("akealens.live.safe_context"), patch("akealens.live.move_camera", side_effect=drive) as move:
+            send("begin", 200)
+            self.assertTrue(started.wait(1))
+            send("keep", 200)
+            self.fed.db.save_role("user", "user", {peer["site"] + ".1": ["live"]})
+            send("keep", 403)
+            self.remote.change("in", controller, dict(edge, grants={"1": ["live"]}))
+            send("keep", 403, self.client)
+            self.assertTrue(done.wait(1.2))
+            self.assertTrue(controls.channel(1).lock.acquire(timeout=1))
+            controls.channel(1).lock.release()
+            self.assertIn('up', motion)
+            self.remote.change("in", controller, edge)
+            send("keep", 429, self.client)
+            send("begin", 429, self.client)
+            move.assert_called_once()
+
     def test_federated_home_needs_both_sites_even_for_a_linked_preset(self):
         peer = self.pair(("live", "ptz"))
         controller = self.fed.config["site"]

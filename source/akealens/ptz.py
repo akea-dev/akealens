@@ -25,6 +25,19 @@ def oriented_direction(direction, inverted=False):
     return {'up':'down','down':'up','left':'right','right':'left'}[direction] if inverted else direction
 
 
+def velocity_axis(data):
+    """Axis to reverse for velocity only, relative to the verified tap.
+
+    Both tested Tapos advertise generic spaces and report Reverse and EFlip
+    OFF. The Tapo image setting is independent of Akealens' user preference.
+    Do not apply a camera-specific correction to arbitrary ONVIF cameras.
+    """
+    model = str((data.get('info') or {}).get('model', '')).upper().removeprefix('TAPO ')
+    if model in ('C200', 'C210'):
+        return {'center': 'y', 'off': 'x'}.get(data.get('flip'))
+    return None
+
+
 def xml_reply(text):
     match = re.search(r'<(?:[\w.-]+:)?Envelope\b', text)
     if not match:
@@ -57,7 +70,7 @@ def discover(ctx, call):
 
 
 def move_camera(ctx, direction, call=soap, sleep=time.sleep, *, fine=False, hold=False,
-                cancelled=None, allowed=lambda: True):
+                cancelled=None, allowed=lambda: True, sustain=None, reverse_velocity=None):
     x, y = DIRECTIONS[direction]
     service, token, relative = discover(ctx, call)
     profile = f'<ProfileToken>{token}</ProfileToken>'
@@ -73,16 +86,42 @@ def move_camera(ctx, direction, call=soap, sleep=time.sleep, *, fine=False, hold
                 '</Translation></RelativeMove>')
         call(ctx, service, body, timeout=4)
         return
+    # Applies to a held direction AND the short fallback on a profile
+    # without relative translation. Never alter the relative step above.
+    if reverse_velocity == 'x':
+        x = -x
+    elif reverse_velocity == 'y':
+        y = -y
+    if sustain and fine:
+        # The tested devices quantize 0.25–0.35 to one usable low
+        # speed. 0.15 barely moves the C200. The outer ring uses 0.50.
+        x, y = x * .6, y * .6
     body = (f'<ContinuousMove {ns}>{profile}<Velocity>'
             f'<tt:PanTilt x="{x}" y="{y}"/></Velocity>'
             '<Timeout>PT1S</Timeout></ContinuousMove>')
+    if sustain and not sustain():
+        raise Released
     try:
-        call(ctx, service, body, timeout=4)
-        duration = .09 if fine else .35
-        if cancelled is None:
-            sleep(duration)
-        else:
-            cancelled.wait(duration)
+        if sustain is None:
+            call(ctx, service, body, timeout=4)
+            duration = .09 if fine else .35
+            if cancelled is None:
+                sleep(duration)
+            else:
+                cancelled.wait(duration)
+            return
+        # Renew the same bounded velocity before the device timer elapses.
+        # A missed renewal must never start a second ride on a late reply.
+        while True:
+            sent = time.monotonic()
+            call(ctx, service, body, timeout=.85)
+            wait = max(0, sent + .45 - time.monotonic())
+            if cancelled.wait(min(wait, sustain())):
+                break
+            if not allowed() or time.monotonic() - sent >= .9:
+                raise InterruptedError
+            if not sustain() or cancelled.is_set():
+                break
     finally:
         # Also send Stop even if the response to the move was lost.
         call(ctx, service, f'<Stop {ns}>{profile}<PanTilt>true</PanTilt><Zoom>false</Zoom></Stop>', timeout=4)

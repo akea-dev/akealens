@@ -10,14 +10,15 @@ import threading
 import time
 import uuid
 
-from .ptz import DIRECTIONS, Released, oriented_direction
+from .ptz import DIRECTIONS, Released, oriented_direction, velocity_axis
 from .ptz_position import Positioning, Unconfirmed, point, close
 
 log = logging.getLogger('akealens.ptz')
 ACTIONS = {'move': 'ptz', 'stop': 'ptz', 'probe': 'ptz', 'save': 'ptz_manage',
            'remove': 'ptz_manage', 'recall': 'ptz_recall', 'fixed': 'ptz_home',
            'home': 'ptz', 'configure': 'ptz_settings', 'patrol': 'ptz_patrol',
-           'state': 'live', 'set_home': 'ptz_home', 'rename': 'ptz_manage'}
+           'state': 'live', 'set_home': 'ptz_home', 'rename': 'ptz_manage',
+           'begin': 'ptz', 'keep': 'ptz'}
 MODES = ('camera', 'last', 'fixed', 'preset')
 
 
@@ -63,11 +64,24 @@ def preset_name(cfg, key, data):
 
 
 @dataclass
+class Hold:
+    # One camera worker owns the movement. Browser heartbeats only extend
+    # the lease, never initiate or reissue a movement command.
+    stop: threading.Event
+    until: float = field(default_factory=lambda: time.monotonic() + .85)
+    released: bool = False
+
+    def remaining(self):
+        return 0 if self.stop.is_set() else max(0, self.until - time.monotonic())
+
+
+@dataclass
 class Channel:
     lock: object = field(default_factory=threading.Lock)
     guard: object = field(default_factory=threading.Lock)
     cancellations: deque = field(default_factory=lambda: deque(maxlen=32))
     active: tuple = ()
+    hold: Hold | None = None
     automatic: threading.Event | None = None
     last_move: float = -100
     manual_until: float = 0
@@ -82,10 +96,18 @@ class Channel:
     feedback: list | None = None
     history: deque = field(default_factory=lambda: deque(maxlen=256))
 
-    def cancel(self, token):
+    def renew(self, token):
+        with self.guard:
+            if not self.active or token != self.active[0] or not self.hold or not self.hold.remaining():
+                raise Busy
+            self.hold.until = time.monotonic() + .85
+
+    def cancel(self, token, *, deliberate=False):
         with self.guard:
             self.cancellations.append(token)
             if self.active and self.active[0] == token:
+                if self.hold and self.hold.remaining():
+                    self.hold.released = deliberate
                 self.active[1].set()
 
 
@@ -154,6 +176,11 @@ class Controls:
         activity = getattr(getattr(worker, 'ctx', None), 'recording_activity', None)
         return activity.signals if activity else None
 
+    def device_check(self, camera):
+        from .camera_info import active_auth_method
+        checks = self.db.camera_checks(camera, self.db.talk_secret(camera['id']))
+        return checks.get(active_auth_method(checks))
+
     def tracking(self, cid):
         signals = self.signals(cid)
         if not signals:
@@ -165,12 +192,11 @@ class Controls:
             return False
         # Use fingerprint-valid observations only. Never open an additional
         # device session from a timer or while handling a movement command.
-        from .camera_info import active_auth_method, CHECK_MAX_AGE
+        from .camera_info import CHECK_MAX_AGE
         camera = self.db.camera_by_id(cid)
         if not camera:
             return True
-        checks = self.db.camera_checks(camera, self.db.talk_secret(cid))
-        observed = checks.get(active_auth_method(checks))
+        observed = self.device_check(camera)
         if observed and now - observed['at'] <= CHECK_MAX_AGE:
             tracking = observed['data'].get('tracking')
             if tracking in ('on', 'off'):
@@ -211,11 +237,18 @@ class Controls:
         token = data.get('token', '')
         if token and not re.fullmatch('[a-f0-9]{32}', token):
             raise ValueError
+        if action in ('begin', 'keep', 'stop') and not token:
+            raise ValueError
         if action == 'stop':
-            if not token:
-                raise ValueError
-            ch.cancel(token)
+            ch.cancel(token, deliberate=data.get('cancel') != '1' and allowed('ptz_home'))
             return {'ok': True}
+        if action == 'keep':
+            ch.renew(token)
+            return {'ok': True, 'running': True}
+        if action == 'begin':
+            if not manual or data.get('direction') not in DIRECTIONS:
+                raise ValueError
+            data = dict(data, action='move', hold='1')
         if action == 'state':
             if not any(allowed(key) for key in set(ACTIONS.values()) - {'live'}):
                 raise Denied
@@ -231,7 +264,7 @@ class Controls:
             # While an automatic stop is being probed, prefer the operator.
             # Do not queue behind another operator or overlap camera commands.
             with ch.guard:
-                if (not manual or action != 'move' or data.get('direction') not in DIRECTIONS
+                if (not manual or action not in ('move', 'begin') or data.get('direction') not in DIRECTIONS
                         or ch.automatic is None or ch.automatic.is_set()
                         or token and token in ch.cancellations):
                     raise Busy
@@ -243,6 +276,42 @@ class Controls:
             ch.active = (token, cancel)
             if token and token in ch.cancellations:
                 cancel.set()
+            if action == 'begin':
+                ch.hold = Hold(cancel)
+        if action == 'begin':
+            if cancel.is_set() or time.monotonic() - ch.last_move < .45:
+                self.finish(ch)
+                raise Busy
+            # The edge owns the lock until Stop and verified readback. No
+            # HTTP thread or Federation socket is occupied by the hold.
+            try:
+                threading.Thread(target=self.drive, args=(cam, data, allowed, ch, cancel),
+                                 name=f'ptz-hold-{cid}', daemon=True).start()
+            except RuntimeError:
+                self.finish(ch)
+                raise
+            return {'ok': True, 'running': True}
+        return self.locked(cam, data, allowed, ch, cancel, manual)
+
+    @staticmethod
+    def finish(ch):
+        with ch.guard:
+            if ch.hold:
+                ch.cancellations.append(ch.active[0])
+                ch.hold = None
+            ch.active = ()
+        ch.lock.release()
+
+    def drive(self, cam, data, allowed, ch, cancel):
+        try:
+            self.locked(cam, data, allowed, ch, cancel, True)
+        except Exception as exc:
+            log.warning('PTZ hold ended for camera %s (%s)', cam['id'], type(exc).__name__)
+
+    def locked(self, cam, data, allowed, ch, cancel, manual):
+        cid = cam['id']
+        action = data.get('action', 'move')
+        right = ACTIONS[action]
 
         def valid():
             current = self.db.camera_by_id(cid)
@@ -336,9 +405,7 @@ class Controls:
             ch.status = 'ptz_unconfirmed'
             raise
         finally:
-            with ch.guard:
-                ch.active = ()
-            ch.lock.release()
+            self.finish(ch)
 
     @staticmethod
     def arm(ch, cfg):
@@ -461,13 +528,18 @@ class Controls:
                     raise Unconfirmed
                 device = Positioning(ctx)
                 before = device.stable()
+            observed = self.device_check(cam)
+            axis = velocity_axis(observed['data']) if observed else None
             ch.feedback = None
             ch.last_move = time.monotonic()
             self.move(ctx, direction, fine=data.get('fine') == '1', hold=data.get('hold') == '1',
-                      cancelled=cancel, allowed=valid)
+                      cancelled=cancel, allowed=valid, reverse_velocity=axis,
+                      sustain=ch.hold.remaining if ch.hold else None)
             ch.history.append(time.time())
             ch.status = 'ptz_sent'
-            if update:
+            # A lost lease, cancelled gesture or revoked home grant cannot
+            # teach a new target. Only a normal release can commit a hold.
+            if update and (not ch.hold or ch.hold.released):
                 time.sleep(.4)
                 position = device.stable()
                 if close(before, position) or self.tracking(cid):
