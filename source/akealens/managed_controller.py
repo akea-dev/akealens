@@ -139,12 +139,17 @@ def register(app, fed):
             result = send(peer, receipt['cid'], 'status', ticket=receipt['ticket'])
         except FederationError:
             result = {}
-        if result.get('state') in ('completed', 'rejected'):
+        if result.get('state') in ('completed', 'rejected', 'unverified'):
             session.pop('site_receipt')
+            cid = result.get('created') or receipt['cid']
+            if result['operation'] == 'device':
+                verified = result['state'] == 'completed' and result.get('verified') is True
+                flash('camera_info_saved' if verified else 'camera_info_unverified',
+                      'success' if verified else 'warning')
+                return redirect(url_for('managed_camera', site=site, camera_id=cid, _anchor='features'), 303)
             ok = result['state'] == 'completed' and result.get('probe_ok',True)
             flash('files_done' if ok else 'files_failed', 'success' if ok else 'warning')
             fed.refresh(peer)
-            cid = result.get('created') or receipt['cid']
             if cid and result['operation'] != 'delete':
                 return redirect(url_for('managed_camera',site=site,camera_id=cid),303)
         return redirect(url_for('cameras_index'),303)
@@ -191,8 +196,12 @@ def register(app, fed):
                 result = send(peer, camera_id, 'status', ticket=ticket)
             except FederationError:
                 result = {}
+            device_edit = operation == 'device' and request.form.get('action') == 'apply'
+            if device_edit and result.get('state') == 'unverified':
+                return dict(error=t('camera_info_unverified'), verified=False), 409
             if result.get('state') != 'completed' or operation == 'device':
-                if operation not in ('device','status') and len(ticket) < 256:
+                pending_edit = device_edit and result.get('state') in (None, 'uncertain', 'unknown')
+                if (pending_edit or operation not in ('device','status')) and len(ticket) < 256:
                     # Keep only a signed receipt. No submitted fields, camera address or password.
                     session['site_receipt'] = dict(site=site,cid=camera_id,ticket=ticket,
                                                    expires=time.time()+1800)

@@ -310,6 +310,48 @@ class ManagedCredentials(unittest.TestCase):
                               checked=str(read['checked']), auth='camera', **{'set-led':'off'})
         self.assertEqual(result.status_code, 403)
 
+    def test_lost_unverified_device_receipt_never_replays_or_claims_success(self):
+        writes = []
+        def device(body, *, authorize=None):
+            result = dict(device_data(), led='on')
+            if authorize:
+                self.assertTrue(authorize())
+                writes.append(True)
+                result.update(message='camera_info_unverified', failed='led')
+            return result
+
+        post = self.a.post
+        def lost(peer, cid, op, body, **kw):
+            if full_outage and body.get('op') == 'status':
+                raise FederationError()
+            result = post(peer, cid, op, body, **kw)
+            if body.get('op') == 'device':
+                raise FederationError()
+            return result
+
+        self.b.state['tapo_control'] = device
+        for full_outage in (False, True):
+            url = self.fx.button(self.fx.page(), 'device')
+            read = self.fx.post(url, 'device', action='read', auth='camera').json
+            with patch.object(self.a, 'post', side_effect=lost):
+                result = self.fx.post(self.fx.button(read['html'], 'device'), 'device', action='apply',
+                                      checked=str(read['checked']), auth='camera', **{'set-led':'off'})
+            if full_outage:
+                self.assertEqual(result.status_code, 503)
+                receipt = self.fx.fx.prefix + '/manage/receipt'
+                self.assertIn(receipt, self.fx.page())
+                outcome = self.fx.post(receipt)
+                self.assertEqual(outcome.status_code, 303)
+                self.assertTrue(outcome.location.endswith('/1#features'))
+                page = self.fx.page()
+                self.assertIn(CATALOGS['en']['camera_info_unverified'], page.split('<main')[1].split('</main>')[0])
+                self.assertNotIn(receipt, page)
+            else:
+                self.assertEqual(result.status_code, 409)
+                self.assertFalse(result.json['verified'])
+                self.assertEqual(result.json['error'], CATALOGS['en']['camera_info_unverified'])
+        self.assertEqual(writes, [True, True])
+
     def test_browser_copy_confirmation_and_full_tapo_form(self):
         from playwright.sync_api import expect, sync_playwright
         from werkzeug.serving import make_server

@@ -182,8 +182,11 @@ each write before acting and retains a result record without submitted fields.
 A asks for the result after a lost response. If the site stays offline, reopen
 **Cameras** in the same session and use **Refresh** on the pending result within
 30 minutes. Closing the notice only dismisses it. Check the actual state before
-submitting a new change. A device request can still have an uncertain outcome.
-Read back settings or check restart recovery before any further action.
+submitting a new change. For **Apply to camera**, Refresh checks the recorded
+verification outcome without sending another device command. A result that
+could not be verified requires a fresh read. Other device requests can still
+have an uncertain outcome. Read back settings or check restart recovery before
+any further action.
 
 ### Local and remote controls
 
