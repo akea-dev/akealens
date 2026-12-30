@@ -128,7 +128,7 @@
         return reply;
       } finally { clearTimeout(timer); }
     };
-    function centerButton() {
+    function homeOrStop() {
       el('ptz-stop').hidden = !active?.holding;
       el('go-home').hidden = !!active?.holding || !model.ready;
     }
@@ -140,7 +140,7 @@
       model = cfg;
       const position = el('position');
       position.textContent = cfg.position ? cfg.position.map(x => Number(x).toFixed(3)).join(' / ') : '';
-      centerButton();
+      homeOrStop();
       el('temporary-label').hidden = cfg.mode !== 'last' || !can('ptz_home');
       el('tour').textContent = t(cfg.touring ? 'ptz_stop' : 'ptz_patrol');
       el('tour').hidden = !can('ptz_patrol') || !(cfg.touring || cfg.has_route);
@@ -191,7 +191,7 @@
       const job = active;
       clearTimeout(job.timer);
       active = null;
-      centerButton();
+      homeOrStop();
       if (job.token && (stop || job.holding)) {
         fetch(job.url, {method:'POST', keepalive:true, credentials:'same-origin',
           headers:{'X-CSRF-Token':root.dataset.csrf},body:new URLSearchParams({action:'stop',token:job.token})}).catch(()=>{});
@@ -205,7 +205,7 @@
         if (active !== job || job.run !== epoch || document.hidden || pad.hidden) return;
         const started = performance.now();
         job.holding = true; job.token = token();
-        centerButton();
+        homeOrStop();
         const ok = await command({action:'move',direction,token:job.token,hold:'1',
           temporary:Number(el('temporary').checked),fine:Number(el('fine').checked)});
         if (active !== job) return;
@@ -222,11 +222,11 @@
           temporary:Number(el('temporary').checked)});
       }
     }
-    for (const button of root.querySelectorAll('[data-nvr-ptz],[data-ptz-edge]')) {
-      const direction = button.dataset.nvrPtz || button.dataset.ptzEdge;
+    for (const button of edges.querySelectorAll('[data-ptz-edge]')) {
+      const direction = button.dataset.ptzEdge;
       button.onpointerdown = event => {
         if (event.button || !event.isPrimary || active) return;
-        if (button.dataset.ptzEdge) event.preventDefault();
+        event.preventDefault();
         button.setPointerCapture(event.pointerId);
         start(direction);
         if (active) active.pointerId = event.pointerId;
@@ -239,7 +239,7 @@
       button.oncontextmenu = event => event.preventDefault();
     }
     const keys = {ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'};
-    pad.onkeydown = event => {
+    edges.onkeydown = pad.onkeydown = event => {
       if (!keys[event.key] || event.target === zoom || !can('ptz')) return;
       event.preventDefault(); event.stopPropagation();
       if (!event.repeat) start(keys[event.key]);
@@ -285,7 +285,7 @@
       const w = video.clientWidth, h = video.clientHeight;
       const dx = Math.max(0, (w-h*ratio)/2);
       const dy = Math.max(0, (h-w/ratio)/2);
-      edges.style.inset = dy+'px '+dx+'px '+Math.max(dy,video.controls ? 44 : 0)+'px';
+      edges.style.inset = dy+'px '+dx+'px';
     }
     const observer = new ResizeObserver(fitEdges);
     video.addEventListener('resize',fitEdges);

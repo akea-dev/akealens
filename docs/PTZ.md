@@ -4,9 +4,9 @@ Open **Live View**, select a camera and press the four-arrow button. The control
 
 ## Moving and inspecting the view
 
-- Tap the directional pad or a translucent triangle near the edge of the picture. The touch targets extend beyond each triangle. The centre stays free for playback and dragging. With the controls focused, the arrow keys work too. Enable **Fine steps** for smaller adjustments.
-- Hold a direction to repeat bounded commands. Release to stop. The centre of the pad shows **Stop** during a hold. Loss of focus, pointer capture, visibility or fullscreen cancels the hold. A camera handling continuous movement receives a one-second timeout and an explicit Stop. A device that ignores its own timeout cannot be stopped over a broken connection.
-- The house in the centre appears when Akealens has a home target. It requests an immediate return. Without a target, the centre is empty at rest.
+- Tap a translucent triangle near an edge of the picture. The touch targets extend beyond each triangle. The centre stays free for playback and dragging. With the controls focused, the arrow keys work too. Enable **Fine steps** for smaller adjustments.
+- Hold a direction to repeat bounded commands. Release to stop. The action beside **Fine steps** changes to **Stop** during a hold. Loss of focus, pointer capture, visibility or fullscreen cancels the hold. A camera handling continuous movement receives a one-second timeout and an explicit Stop. A device that ignores its own timeout cannot be stopped over a broken connection.
+- The house beside **Fine steps** appears when Akealens has a home target. It requests an immediate return.
 - **Check position** reads the ONVIF pan and tilt coordinates. The values use the normalised ONVIF position range. Akealens requires two stable samples and verifies the destination after absolute moves. Missing coordinates or an unstable result leave the saved target unchanged. Check connectivity and tracking before retrying.
 - Digital zoom works in live video and recordings. Drag the magnified picture to reposition it. Press the multiplier to reset. On cameras without movement permissions, use the magnifier. Native video-only fullscreen on some mobile browsers cannot display HTML controls. Exit native fullscreen to use the panel.
 

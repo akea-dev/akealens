@@ -194,7 +194,7 @@ class FederationTest(unittest.TestCase):
             expect(page.locator("#nvr-ptz-pad")).to_be_visible()
             expect(page.locator("#nvr-ptz-settings")).to_be_hidden()
             with page.expect_response("**/live/ptz") as moved:
-                page.locator('[data-nvr-ptz="left"]').click()
+                page.locator('[data-ptz-edge="left"]').click()
             self.assertEqual(moved.value.status, 200)
             expect(page.locator("#nvr-ptz-state")).not_to_be_empty()
             page.keyboard.press("Escape")

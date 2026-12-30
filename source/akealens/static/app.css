@@ -992,7 +992,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
  .ptz-open .nvr-video-stage {width:100%;max-height:clamp(225px,calc(100dvh - 320px),65vh)}
  #nvr-ptz-pad:not([hidden]) {
   display:grid;align-items:start;column-gap:clamp(10px,1.6cqw,24px);row-gap:3px;
-  grid-template-columns:minmax(0,1fr) auto clamp(300px,43cqw,490px) 40px;
+  grid-template-columns:minmax(0,1fr) clamp(315px,46cqw,500px) 40px;
   grid-template-rows:auto auto 1fr;padding-top:8px
  }
  #nvr-ptz-pad .ptz-controls {display:contents}
@@ -1001,8 +1001,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
  #nvr-ptz-close {position:absolute;top:8px;right:0}
  #nvr-ptz-pad {position:relative}
  #nvr-ptz-state {grid-column:1;grid-row:2;text-align:left;line-height:1.15}
- #nvr-ptz-pad .ptz-directions {grid-column:2;grid-row:1/4}
- #nvr-ptz-pad .ptz-options {grid-column:3;grid-row:1/4;max-width:none}
+ #nvr-ptz-pad .ptz-options {grid-column:2;grid-row:1/4;max-width:none}
  #nvr-ptz-pad .ptz-options .ptz-line:not(:first-child) {gap:6px}
  #nvr-ptz-pad .ptz-options .btn {padding:5px 7px;font-size:.81rem}
  #nvr-views {grid-column:1;grid-row:3;min-width:0;align-items:stretch;padding:1px 1px 4px;scroll-snap-type:x proximity}
@@ -1023,25 +1022,19 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .ptz-line label,.ptz-top h2 {margin:0}
 .ptz-line .btn,#ptz-editor .btn {white-space:normal;overflow-wrap:anywhere;max-width:100%;margin:0}
 .ptz-line input[type=range] {accent-color:var(--accent);min-width:55px;width:80px;flex:1}
-.ptz-directions {display:grid;grid-template-areas:". up ." "left stop right" ". down .";gap:3px}
-.ptz-directions button.nvr-icon {width:46px;height:46px;touch-action:none;user-select:none;-webkit-touch-callout:none}
-.ptz-directions button:active {background:var(--accent);color:white}
-[data-nvr-ptz=up] {grid-area:up}
-[data-nvr-ptz=down] {grid-area:down}
-[data-nvr-ptz=right] {grid-area:right}
-[data-nvr-ptz=left] {grid-area:left}
-#nvr-ptz-stop,#nvr-go-home {grid-area:stop;color:var(--accent);background:var(--nvr-soft)}
+#nvr-ptz-stop,#nvr-go-home {width:44px;height:44px;color:var(--accent);background:var(--nvr-soft);touch-action:manipulation}
 #nvr-ptz-stop {color:var(--danger,#a12f43)}
 #nvr-ptz-pad .btn {min-height:40px}
-#nvr-ptz-edges {position:absolute;z-index:1;pointer-events:none;inset:0 0 44px}
+#nvr-ptz-edges {position:absolute;z-index:1;pointer-events:none;inset:0}
 .nvr-video-stage .ptz-edge {position:absolute;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;cursor:pointer;background:transparent;color:#fff;border:0;margin:0;padding:0;opacity:.65;filter:drop-shadow(0 1px 3px #000) drop-shadow(0 0 1px #000b)}
 .ptz-edge::before {content:"";width:clamp(23px,2.5vw,34px);aspect-ratio:1.5;background:currentColor;clip-path:polygon(50% 0,100% 100%,0 100%);transform:rotate(var(--angle,0deg))}
 .ptz-edge:is([data-ptz-edge=up],[data-ptz-edge=down]) {left:24%;width:52%;height:max(44px,29%)}
-.ptz-edge:is([data-ptz-edge=left],[data-ptz-edge=right]) {top:calc(50% - max(22px,25%) + min(22px,12%));width:max(44px,23%);height:max(44px,50%)}
+.ptz-edge:is([data-ptz-edge=left],[data-ptz-edge=right]) {top:calc(50% - max(22px,25%));width:max(44px,23%);height:max(44px,50%)}
 .ptz-edge[data-ptz-edge=up] {top:0;align-items:flex-start;padding-top:clamp(12px,2vh,22px)}
-.ptz-edge[data-ptz-edge=down] {bottom:0;--angle:180deg;align-items:flex-end;padding-bottom:10px}
+.ptz-edge[data-ptz-edge=down] {bottom:0;left:50%;transform:translateX(-50%);width:clamp(64px,100% - 244px,52%);--angle:180deg;align-items:flex-end;padding-bottom:clamp(10px,1.5cqw,18px)}
 .ptz-edge[data-ptz-edge=left] {left:0;--angle:-90deg;justify-content:flex-start;padding-left:clamp(8px,1vw,20px)}
 .ptz-edge[data-ptz-edge=right] {right:0;--angle:90deg;justify-content:flex-end;padding-right:clamp(8px,1vw,20px)}
+.nvr-video-stage .ptz-edge:focus-visible {outline:2px solid white;outline-offset:-3px;opacity:1}
 @media(hover:hover){.nvr-video-stage .ptz-edge:hover {opacity:.95}}
 .nvr-video-stage .ptz-edge:active {opacity:1;color:#6ff9ff}
 @media(max-width:380px) {
@@ -1071,6 +1064,10 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
  .ptz-open .nvr-player-card:fullscreen #nvr-ptz-pad {grid-column:2;grid-row:1/7;overflow:auto;max-height:calc(100dvh - 24px)}
 }
 @media(max-width:480px){
+ #nvr-ptz-pad .ptz-top {flex-wrap:nowrap}
+ #nvr-ptz-pad .ptz-top strong {min-width:0;font-size:.82rem;overflow-wrap:anywhere}
+ #nvr-position {flex:none;font-size:.76rem}
+ #nvr-ptz-close {flex:none}
  .ptz-controls {gap:8px}
  .ptz-options {max-width:100%}
  .ptz-line {justify-content:center}

@@ -440,10 +440,15 @@ with sync_playwright() as p:
  before_ptz=page.evaluate('[peers.length,testOffers.length,hlsStarts,document.querySelector("#nvr-video").muted,document.querySelector("#nvr-quality").value]')
  page.locator('#nvr-ptz-toggle').click();assert page.locator('#nvr-ptz-pad').is_visible()
  assert not page.locator('.nvr-integrated-timeline').is_visible()
- page.locator('[data-nvr-ptz=left]').click()
- page.wait_for_function("""window.ptzRequests.length===1 && window.ptzRequests[0]==="left" && !document.querySelector('[data-nvr-ptz=left]').disabled""")
+ page.locator('[data-ptz-edge=left]').click()
+ page.wait_for_function("""window.ptzRequests.length===1 && window.ptzRequests[0]==="left" && !document.querySelector('[data-ptz-edge=left]').disabled""")
  edges=page.locator('#nvr-ptz-edges')
- assert edges.is_visible()
+ assert edges.is_visible() and page.locator('[data-nvr-ptz],.ptz-directions').count()==0
+ assert page.locator('[data-ptz-edge=down]').evaluate('''e=>{
+   const r=e.getBoundingClientRect(), v=document.querySelector('#nvr-video').getBoundingClientRect();
+   const icon=parseFloat(getComputedStyle(e).paddingBottom);
+   return icon<=18 && v.bottom-r.bottom<2 && document.elementFromPoint(r.x+r.width/2,r.bottom-icon-4)===e;
+ }''')
  assert not page.locator('#nvr-go-home').is_visible() and not page.locator('#nvr-ptz-stop').is_visible()
  for direction in ('up','down','left','right'):
   zone=page.locator(f'[data-ptz-edge="{direction}"]')
@@ -516,7 +521,7 @@ with sync_playwright() as p:
  }""")
  assert not page.locator('#nvr-ptz-toggle').is_visible()
  page.locator('#nvr-lens').click()
- assert not edges.is_visible() and not page.locator('.ptz-directions').is_visible()
+ assert not edges.is_visible() and not page.locator('#nvr-go-home').is_visible()
  page.locator('#nvr-magnify').press('ArrowRight')
  assert page.locator('#nvr-video').evaluate("e=>e.style.transform==='scale(1.25)'")
  page.locator('#nvr-lens').click()
