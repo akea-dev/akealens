@@ -17,9 +17,10 @@ from itsdangerous import BadSignature, TimestampSigner
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import HTTPException
 
-from . import camera_actions, camera_recording, camera_review
+from . import camera_actions, camera_connection, camera_recording, camera_review
 from .camera_recording import RECORDING_KEYS
 from .credential_ui import mode_for
+from .i18n import LANGUAGES
 from .security import assert_public_host, UnsafeHost
 
 log = logging.getLogger(__name__)
@@ -154,28 +155,38 @@ def register_edge(app, fed):
                 abort(400)
         if op == 'device' and review not in ('device', 'tracking'):
             review = 'device'
-        if op == 'connection':
-            review = 'camera'
 
         def guard():
             if fed.managed(peer) and payload['until'] >= time.time():
                 return fed._owner(peer)
 
-        if op in ('create', 'recording'):
+        if op in ('create', 'connection', 'recording'):
             if not guard():
                 abort(403)
             try:
                 if op == 'create':
                     return create_result(values, guard)
-                edit = camera_recording.save(fed.state, app.secret_key, cid, values, guard)
+                if op == 'connection':
+                    try:
+                        edit = camera_connection.save(fed.state, app.secret_key, cid, values, guard)
+                    except ValueError as err:
+                        return dict(http=400, form_error=form_error_key(err))
+                else:
+                    edit = camera_recording.save(fed.state, app.secret_key, cid, values, guard)
             except camera_actions.AccessDenied:
                 abort(403)
             except camera_actions.StaleEdit:
                 abort(409)
             except camera_recording.InvalidRecording:
                 abort(400)
-            except camera_recording.CameraNotFound:
+            except (camera_connection.CameraNotFound, camera_recording.CameraNotFound):
                 abort(404)
+            if isinstance(edit, camera_connection.Review):
+                language = payload.get('language')
+                if language not in LANGUAGES:
+                    # Older controllers used the delegating administrator's locale.
+                    language = db.preferences(peer['owner']).get('language') or 'de'
+                return dict(http=200, review=edit.token, warning=camera_review.connection_warning(edit, language))
             if isinstance(edit, camera_recording.Review):
                 return dict(http=200, review=edit.token, warning=camera_review.warning(edit, payload.get('language')))
             if edit.probe_ok is None:
@@ -189,7 +200,6 @@ def register_edge(app, fed):
             session['sid'] = payload['binding']
             g.managed_check = guard
             g.managed_id = cid
-            g.managed_language = payload.get('language')
             if not guard():
                 abort(403)
             response = app.make_response(app.view_functions[OPERATIONS[op]](**params))
@@ -290,7 +300,7 @@ def register_edge(app, fed):
                 # Older receipt readers interpret a present null as failure.
                 if result.get('probe_ok') is not None:
                     audit.update(probe_ok=result['probe_ok'])
-                elif op == 'recording' and result.get('probe_skipped') is True:
+                elif op in ('recording', 'connection') and result.get('probe_skipped') is True:
                     audit.update(probe_skipped=True)
                 if result.get('created'):
                     audit.update(created=result['created'])

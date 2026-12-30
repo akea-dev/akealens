@@ -18,11 +18,11 @@ def _labels(language):
     return label
 
 
-def connection_warning(name, disruptive, detach_profile, language=None):
+def connection_warning(preview, language=None):
     label = _labels(language)
-    warnings = [label('impact_camera')] if disruptive else []
-    if detach_profile is not None:
-        warnings.append(label('camera_detach', name=name, profile=detach_profile))
+    warnings = [label('impact_camera')] if preview.disruptive else []
+    if preview.detach_profile is not None:
+        warnings.append(label('camera_detach', name=preview.name, profile=preview.detach_profile))
     return '\n'.join(warnings)
 
 
