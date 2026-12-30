@@ -110,7 +110,7 @@ For unattended provisioning, the first startup can instead create an admin from 
 **Testing a 1.1.0 development build?** Aim a new PTZ camera at its intended Home before its first activation. The recording site can capture a verified fixed position when ONVIF absolute positioning is available. Check [Home and automatic return](PTZ.md#saved-positions-and-home) before allowing movement. Existing cameras retain their choices.
 
 1. Sign in over HTTPS with the new Akealens administrator account. Choose **Cameras → Add camera**. Enter a name, the camera's address and the local camera credentials created in the Tapo app. Pick the initial recording quality. Leave Tapo access and mounting options for later if you do not need them. Review any shared defaults shown before saving.
-2. Choose **Save camera** and review [camera permissions](#camera-permissions-and-default-credentials) before activation. On **Overview**, select **Test connection and enable recording**. A check in **Diagnostics** only updates the diagnostic results. The optional Tapo account password is separate from the local account.
+2. Choose **Save camera** and review [camera permissions](#camera-permissions-and-default-credentials) before activation. On **Overview**, select **Test connection and enable recording**. The RTSP/ONVIF connection check in **Diagnostics** only updates the diagnostic results. The optional Tapo account password is separate from the local account.
 3. Verify that the camera is enabled and appears in **Live & Archive**. If you want independent recording checks for the first event, enable **Recording integrity monitoring** in **Diagnostics → Diagnostic settings** before triggering motion.
 4. Walk through the camera's detection area, then let motion stop. Allow for post-roll, segment closure and indexing. Open the event and verify playback before and after the trigger. The ONVIF capability check alone cannot establish event delivery.
 5. Review [camera permissions](#camera-permissions-and-default-credentials), retention and free space before adding other accounts or cameras.
@@ -220,7 +220,7 @@ Use **Overview** to test a camera or deactivate it. Deactivation ends live sessi
 
 **Connection** controls the address and account assignments. **Recording** shows the recording stream, individual overrides and effective values. A global 24/7 policy preserves the individual settings for later use. **Camera features** includes orientation, talkback, [PTZ settings](PTZ.md) and [supported Tapo controls](TAPO-DEVICE.md). A saved password alone does not prove the speaker works. **Advanced** contains technical details and removal.
 
-For a Tapo API authentication error, check the password and the camera's lockout state. Diagnostics lets you retry manually after the displayed wait. RTSP recording, ONVIF and live viewing continue when their own camera connection is working.
+For a Tapo API authentication error, first check the [version-specific password behaviour](TROUBLESHOOTING.md#camera-diagnostics-and-recording-recovery) and the camera's lockout state. Diagnostics lets you retry manually after the displayed wait. RTSP recording, ONVIF and live viewing continue when their own camera connection is working.
 
 ### Camera edits and estimates
 
