@@ -322,6 +322,27 @@ class PTZControls(unittest.TestCase):
             self.tick(2)
         self.device.go.assert_not_called()
 
+    def test_hidden_local_event_is_preserved_across_unrelated_edits(self):
+        key = self.save('Gate', [.2, -.1])
+        self.send('configure', trigger='2', target=key, event='motion')
+        self.delegate('ptz', *PTZ_ACTIONS)
+        state = self.send('state', client=self.viewer, editor='1')
+        self.assertTrue(state['editor'] and state['hidden_rule'])
+        self.assertFalse(set(state).intersection(('event', 'trigger', 'target')))
+        self.assertTrue(state['presets'][key]['protected'])
+        before = self.config()
+        self.db._run('UPDATE cameras SET host=? WHERE id=2', ('changed.invalid',))
+        self.send('configure', client=self.viewer, editor='1', delay='53', reconnect='1')
+        for field in ('event', 'trigger', 'target', 'source_device'):
+            self.assertEqual(before[field], self.config()[field])
+        self.assertFalse(self.controls.valid_source(self.config()))
+        for keys in ({'trigger': '0'}, {'event': 'person'}, {'target': key}):
+            self.send('configure', client=self.viewer, editor='1', status=403, **keys)
+        self.send('save', client=self.viewer, editor='1', preset=key, name='Gate', status=403)
+        self.delegate('ptz', 'ptz_settings')
+        self.send('configure', client=self.viewer, editor='1', status=403, interval='30')
+        self.assertFalse(self.send('state', client=self.viewer)['editor'])
+
     def test_manual_override_discards_events_and_does_not_restart_schedule(self):
         key = self.save("Gate", [.2, -.1])
         self.send("configure", patrol=key, schedule="10:30", trigger="2", target=key)
@@ -430,6 +451,18 @@ class PTZControls(unittest.TestCase):
         self.db.save_camera_check(self.camera, None, "camera", False, dict(info=dict(model='C200'), flip='off'))
         self.send("move", direction="left")
         self.assertIsNone(self.move.call_args.kwargs["reverse_velocity"])
+
+    def test_failed_alternate_check_supersedes_native_rotation_and_tracking(self):
+        api = dict(info=dict(model='C210'), flip='center', tracking='off')
+        self.db.save_camera_check(self.camera, None, 'camera', True, api)
+        self.db._run("UPDATE camera_checks SET tested_at=990 WHERE kind='camera'")
+        self.db.save_camera_check(self.camera, self.db.talk_secret(1), 'tapo', False, {})
+        with patch.object(self.controls, 'signals', return_value=(False, True, 0, self.now)):
+            self.assertTrue(self.controls.tracking(1))
+        self.assertEqual(self.send('state', editor='1')['tracking']['status'], 'stale')
+        self.send('move', direction='up')
+        self.assertIsNone(self.move.call_args.kwargs['reverse_velocity'])
+        self.assertTrue(callable(self.move.call_args.kwargs['resolve_velocity']))
 
     def test_stream_only_owner_uses_mount_after_invalidated_or_stale_rotation(self):
         self.context.side_effect = None

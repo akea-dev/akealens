@@ -1,4 +1,5 @@
 {
+  "ptz_hidden_rule": "Die Ereignisquelle ist für dich nicht sichtbar. Die Regel bleibt beim Speichern unverändert.",
   "ptz_mount_hint": "C200/C210 ohne aktuelle Bilddaten – vor dem Halten Montage und Bilddrehung am Kamerastandort abgleichen.",
   "ptz_identity_failed": "Modell unbekannt. ONVIF-Geräteinformationen am Kamerastandort prüfen.",
   "ptz_pad": "Runde Steuerung",

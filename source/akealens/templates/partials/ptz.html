@@ -4,12 +4,17 @@
   </div>
   <div role="status" id="ptz-result"></div>
   <form id="ptz-options">
+    <div class="ptz-line ptz-context">
+      <strong id="ptz-camera"></strong>
+      <a id="ptz-device" hidden>{{ t('camera_features') }} ↗</a>
+    </div>
     <label>{{ t('ptz_home_mode') }}
       <select class="form-control" id="ptz-mode">
         {% for mode in ['camera','last','fixed','preset'] %}<option value="{{ mode }}">{{ t('ptz_' ~ mode) }}</option>{% endfor %}
       </select>
     </label>
     <p id="ptz-note">{{ t('ptz_camera_note') }}</p>
+    <button type="button" class="btn btn-neutral btn-sm" id="ptz-set-home" hidden>{{ t('ptz_set_home') }}</button>
     <label id="ptz-link-box" hidden>{{ t('ptz_preset') }}<select id="ptz-linked" class="form-control"></select></label>
     <div id="ptz-return-options" hidden>
       <label>{{ t('ptz_delay') }}<input id="ptz-delay" type="number" min="0" max="86400" class="form-control" required></label>
@@ -30,15 +35,16 @@
       <div id="ptz-tracking-error" role="status"></div>
     </section>
     <fieldset id="ptz-patrol-settings">
-      <legend>{{ t('ptz_patrol') }}</legend>
+      <legend>Akealens · {{ t('ptz_patrol') }}</legend>
       <strong>{{ t('ptz_sequence') }}</strong>
       <ol id="ptz-sequence" aria-live="polite" aria-label="{{ t('ptz_sequence') }}"></ol>
       <p class="ptz-conflict" id="ptz-conflict-patrol" role="status" hidden>{{ t('ptz_tracking_patrol') }}</p>
       <p id="ptz-route-hint">{{ t('ptz_route') }}</p>
       <div id="ptz-stops"></div>
+      <button type="button" class="btn btn-sm btn-neutral" id="ptz-add">{{ t('ptz_set_preset') }}</button>
       <div class="ptz-pair">
         <label>{{ t('ptz_interval') }}<input type="number" class="form-control" id="ptz-interval" min="10" max="3600" required></label>
-        <label>{{ t('ptz_schedule') }}<input type="time" class="form-control" id="ptz-schedule"></label>
+        <label>{{ t('ptz_schedule') }} <small id="ptz-timezone"></small><input type="time" class="form-control" id="ptz-schedule"></label>
       </div>
     </fieldset>
     <details id="ptz-events"><summary>{{ t('ptz_event') }}</summary>
@@ -51,6 +57,7 @@
       </div>
     </details>
     <p class="ptz-conflict" id="ptz-conflict-event" role="status" hidden>{{ t('ptz_tracking_event') }}</p>
+    <p class="ptz-conflict" id="ptz-hidden-rule" hidden>{{ t('ptz_hidden_rule') }}</p>
     <details><summary>{{ t('ptz_probe') }}</summary>
       <div class="ptz-line">
         <button type="button" class="btn btn-neutral btn-sm" id="ptz-probe">{{ t('ptz_probe') }}</button>

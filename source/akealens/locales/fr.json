@@ -1,4 +1,5 @@
 {
+  "ptz_hidden_rule": "La source de l’événement est masquée. La règle existante reste inchangée lors de l’enregistrement.",
   "ptz_mount_hint": "C200/C210 sans données de rotation récentes – avant un appui long, vérifiez le montage et la rotation sur le site de la caméra.",
   "ptz_identity_failed": "Modèle inconnu. Vérifiez les informations ONVIF sur le site de la caméra.",
   "ptz_pad": "Commande circulaire",

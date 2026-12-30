@@ -1,4 +1,5 @@
 {
+  "ptz_hidden_rule": "La sorgente dell’evento non è visibile. La regola esistente verrà mantenuta al salvataggio.",
   "ptz_mount_hint": "C200/C210 senza dati di rotazione recenti – prima di tenere premuto, verifica che montaggio e rotazione coincidano nel sito della telecamera.",
   "ptz_identity_failed": "Modello sconosciuto. Verifica i dati ONVIF nel sito della telecamera.",
   "ptz_pad": "Comando circolare",
