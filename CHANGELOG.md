@@ -1,5 +1,9 @@
 # Akealens 1.0.0 - Build 26Q4.1
 
+[Published image and source](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) · [First recording](docs/QUICKSTART.md) · [Everyday tasks](docs/EVERYDAY.md) · [Version guide](docs/CHOOSING.md#which-version-am-i-using)
+
+This entry describes changes since RC1. Earlier entries refer to their respective builds. Use the [current Stable guides](docs/README.md) for settings and installation.
+
 - [Upgrade from RC1](UPDATE.md) using a stopped snapshot. Schema 27 stays in place. Keep the previous image, keys and snapshot together for rollback.
 - Preserve separate motion episodes whose overlapping pre-roll crosses the same recording format change, including delayed publication and recovery.
 - Retry interrupted SMB retention after an index lock. Before removing a shorter-lived backup, verify that the required local original is intact. Check any previously inconsistent archive before discarding backups.

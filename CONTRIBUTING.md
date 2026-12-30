@@ -43,10 +43,10 @@ The compatibility baseline is [v1.0.0-rc.1](https://github.com/akea-dev/akealens
 
 ## Run tests
 
-On Linux with Python 3.12 and FFmpeg (including ffprobe), run these commands from the repository root in a dedicated development environment. Playwright may request permission to install system packages.
+To match the [regression workflow](.github/workflows/image-smoke.yml), use Linux, Python 3.15 and FFmpeg (including ffprobe). Run these commands from the repository root in a dedicated development environment. Playwright may request permission to install system packages.
 
 ```sh
-python3.12 -m venv .venv
+python3.15 -m venv .venv
 . .venv/bin/activate
 python -m pip install -c source/constraints.txt -r source/requirements.txt -r source/requirements-camera.txt playwright
 python -m playwright install --with-deps chromium
@@ -55,6 +55,12 @@ python tests/camera_wording.py
 ```
 
 The [validation guide](docs/VALIDATION.md#automated-tests) covers additional browser scenarios. For recorder timing changes, see the [RTSP variable frame rate lab](.github/workflows/vfr-lab.yml). For documentation changes, check the affected links and examples.
+
+## Document a feature
+
+Start with the [guide index](docs/README.md) and the [source map](docs/ARCHITECTURE.md#where-to-start-in-the-code). Use the labels and defaults from the target branch. Show one task with a visible result, then link to troubleshooting or implementation details. Keep old heading links working when moving material. Verify the linked files and images on that branch.
+
+For a screenshot, use the application with synthetic footage, fictional accounts and a clean browser profile. Identify the build and simulated data in the caption. Check the result on a phone and desktop. Link to the relevant section of the [screen tour](docs/TOUR.md). Keep earlier measurements with the revision, hardware, duration and workload that produced them.
 
 ## Open a pull request
 
