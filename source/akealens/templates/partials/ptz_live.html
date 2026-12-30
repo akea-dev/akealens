@@ -51,7 +51,8 @@
       <input type="range" min="1" max="5" step=".25" id="nvr-magnify" value="1">
       <button type="button" id="nvr-magnify-reset" class="btn btn-neutral btn-sm">1×</button>
       <button type="button" id="nvr-tour" class="btn btn-neutral btn-sm" hidden>{{ t('ptz_patrol') }}</button>
+      <button type="button" id="nvr-ptz-settings" class="btn btn-neutral btn-sm" aria-haspopup="dialog" aria-controls="ptz-editor" hidden>{{ t('ptz_settings') }}</button>
     </div>
     <div id="nvr-views" role="group" aria-label="{{ t('ptz_recall') }}"></div>
 </div>
-{% include 'partials/ptz_save.html' %}
+{% include 'partials/ptz.html' %}

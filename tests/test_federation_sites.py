@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 from akealens.app import create_app
@@ -24,6 +25,8 @@ from akealens.crypto import Vault
 from akealens.db import Database
 from akealens.federation_archive import _playlist, _recording_link
 from akealens.federation_transport import PATH, FederationError, destination, encode
+from akealens.ptz import move_camera
+from akealens.ptz_control import MANAGEMENT
 from session_fixture import authenticate_fixture
 from werkzeug.exceptions import BadGateway
 from werkzeug.serving import WSGIRequestHandler, make_server
@@ -334,6 +337,7 @@ class FederationTest(unittest.TestCase):
         self.enterContext(
             patch("akealens.federation_transport.socket.create_connection", side_effect=local)
         )
+        self.addCleanup(self.fed.state['ptz'].quit.set)
         self.client = self.browser(self.base, self.admin)
         self.viewer = self.browser(self.base, self.regular)
         self.issuer = self.browser(self.edge, self.owner)
@@ -646,6 +650,60 @@ class FederationTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         legacy.assert_called_once()
 
+    def test_stream_only_ptz_owner_resolves_orientation_for_matching_local_ids(self):
+        peer = self.pair(("live", "ptz"))
+        target = self.prefix + "/cameras/1/live/ptz"
+        controls = self.remote.state["ptz"]
+        ch = controls.channel(1)
+        self.fed.db.set_camera_status(1, ptz_inverted=1)
+        self.fed.db.save_camera_check(self.fed.db.camera_by_id(1), None, 'camera', True,
+                                      dict(info=dict(model='C200'), flip='center'))
+        self.enterContext(patch("akealens.live.safe_context", return_value=SimpleNamespace(onvif_netloc="owner.test")))
+        discovery = self.enterContext(patch("akealens.ptz.discover", return_value=("ptz", "p", "")))
+        moves, identities = [], []
+
+        def wire(ctx, url, body, timeout):
+            if 'GetDeviceInformation' in body:
+                identities.append(url)
+                return ('<Envelope><GetDeviceInformationResponse><Manufacturer>tp-link</Manufacturer>'
+                        f'<Model>Tapo {model}</Model></GetDeviceInformationResponse></Envelope>')
+            moves.append(ET.fromstring(body))
+            ch.active[1].set()
+
+        def control(*args, **kw):
+            return move_camera(*args, call=wire, **kw)
+
+        self.enterContext(patch("akealens.live.move_camera", side_effect=control))
+        for model, inverted in [('C210', 0), ('C200', 1)]:
+            self.remote.db.set_camera_status(1, ptz_inverted=inverted, onvif_port=2020 + inverted)
+            for kind, speed in [('legacy', .5), ('fine', .3), ('large', .5)]:
+                for index, arrow in enumerate(('right', 'up', 'left', 'down')):
+                    ch.last_move = 0
+                    moves.clear()
+                    # An old controller has no model metadata or PTZ capabilities.
+                    if kind == 'legacy':
+                        self.fed.post(peer, 1, 'ptz', dict(direction=arrow))
+                    else:
+                        form = dict(direction=arrow, csrf_token='test', action='begin', fine=int(kind == 'fine'),
+                                    token=f'{inverted}{int(kind == "fine")}{index}'.zfill(32),
+                                    ptz_inverted=str(1-inverted), reverse_velocity='y', flip='center')
+                        self.assertEqual(self.viewer.post(target, data=form).status_code, 200)
+                        self.assertTrue(ch.lock.acquire(timeout=1))
+                        ch.lock.release()
+                    self.assertEqual(len(moves), 2)
+                    self.assertTrue(moves[0].tag.endswith('ContinuousMove'))
+                    self.assertTrue(moves[1].tag.endswith('Stop'))
+                    axis = 'xy'[index % 2]
+                    self.assertEqual(float(moves[0].find('.//{*}PanTilt').get(axis)),
+                                     speed if index < 2 else -speed)
+        self.assertEqual(identities, ['http://owner.test/onvif/device_service'] * 2)
+        discovery.return_value = ("ptz", "p", "/TranslationGenericSpace")
+        moves.clear()
+        ch.last_move = 0
+        self.fed.post(peer, 1, 'ptz', dict(direction='right'))
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(float(moves[0].find('.//{*}PanTilt').get('x')), .12)
+
     def test_federated_hold_requires_both_grants_for_every_renewal(self):
         peer = self.pair()
         controls = self.edge.extensions['akealens']['ptz']
@@ -740,6 +798,175 @@ class FederationTest(unittest.TestCase):
                                                         csrf_token="test")).status_code, (302, 401, 403))
             device.return_value.go.assert_called_once()
 
+    def setup_editor(self):
+        peer = self.pair(("live", "ptz"))
+        for fed, name in ((self.remote, 'Edge entrance'), (self.fed, 'Private local camera')):
+            cam = fed.db.camera_by_id(1)
+            cid = fed.db.add_camera(0, name, "192.0.2.2", 554, 2020, "stream1",
+                                    cam["username_enc"], cam["password_enc"])
+            self.assertEqual(cid, 2)
+            fed.db.set_camera_status(cid, status='online', enabled=1)
+        controller = self.fed.config["site"]
+        edge = self.remote.config["in"][controller]
+        self.remote.change("in", controller, dict(edge, grants={"1": list(MANAGEMENT), "2": list(MANAGEMENT)}))
+        self.fed.refresh(peer)
+        self.fed.db.save_role("user", "user", {peer["site"] + "." + str(i): list(MANAGEMENT) for i in (1, 2)})
+        controls = self.remote.state["ptz"]
+        for i in (1, 2):
+            cam = self.remote.db.camera_by_id(i)
+            controls.store(cam, dict(controls.load(cam), presets={"gate": {"name": "Gate", "position": [.2, .3]}}))
+        return peer, controls
+
+    def test_remote_editor_checks_both_sites_preserves_hidden_rule_and_rejects_cycles(self):
+        peer, controls = self.setup_editor()
+        site, controller = peer["site"], self.fed.config["site"]
+        url = self.prefix + "/cameras/{}/live/ptz"
+        edge = self.remote.config["in"][controller]
+        cam = self.remote.db.camera_by_id(1)
+        self.remote.db._run("INSERT INTO application_meta VALUES (?,?)", ('ptz_preview:1:gate', 'image'))
+
+        def send(action='state', cid=1, code=200, **data):
+            data.setdefault('revision', str(controls.load(self.remote.db.camera_by_id(cid))['revision']))
+            result = self.viewer.post(url.format(cid), data=dict(action=action, csrf_token='test', editor='1', **data))
+            self.assertEqual(result.status_code, code, result.data)
+            return result.json
+
+        with patch("akealens.timeline.archive_zone", return_value="Europe/Zurich"):
+            state = send(previews='1')
+        self.assertEqual(state['timezone'], 'Europe/Zurich')
+        self.assertEqual(state['sources'], {'2': 'Edge entrance'})
+        self.assertEqual(state['presets']['gate']['preview'], 'image')
+        send('configure', mode='preset', linked='gate', patrol='gate', interval='17', schedule='09:05',
+             reconnect='1', delay='90', trigger='2', target='gate', event='motion')
+        before = controls.load(cam)
+        self.assertTrue(before['source_device'])
+        self.assertEqual(before['schedule'], '09:05')
+        self.assertFalse(self.fed.state['ptz'].load(self.fed.db.camera_by_id(1))['revision'])
+        send('configure', cid=2, trigger='1', target='gate', code=400)
+        send('configure', revision='1', delay='30', code=429)
+        for side in ('edge', 'controller'):
+            if side == 'edge':
+                # Even a controller whose cache still lists the source cannot see it.
+                self.remote.change('in', controller, dict(edge, grants={'1': list(MANAGEMENT)}))
+            else:
+                self.remote.change('in', controller, edge)
+                self.fed.db.save_role('user', 'user', {site + '.1': list(MANAGEMENT), site + '.2': []})
+            state = send(source_ids='[2]')
+            self.assertTrue(state['hidden_rule'])
+            self.assertFalse(state['sources'])
+            self.assertFalse({'trigger', 'target', 'event'} & set(state))
+            self.assertNotIn('Edge entrance', json.dumps(state))
+            send('configure', source_ids='[2]', trigger='2', target='gate', code=403)
+            send('configure', trigger='0', code=403)
+            send('configure', delay='60', schedule='07:15')
+            for field in ('trigger', 'target', 'event', 'source_device'):
+                self.assertEqual(controls.load(cam)[field], before[field])
+            send('save', preset='gate', name='Gate', code=403)
+        self.fed.db.save_role('user', 'user', {site + '.1': ['live', 'ptz', 'ptz_recall', 'ptz_patrol']})
+        send(code=403)
+        send('configure', delay='8', code=403)
+        self.assertEqual(controls.load(cam)['delay'], 60)
+
+    def test_browser_remote_editor_delegation_and_hidden_source(self):
+        import os
+        from playwright.sync_api import expect, sync_playwright
+
+        peer, controls = self.setup_editor()
+        site = peer['site']
+        cam = self.remote.db.camera_by_id(1)
+        self.enterContext(patch('akealens.live.safe_context'))
+        self.enterContext(patch('akealens.ptz_control.Positioning')).return_value.stable.return_value = [.2, .3]
+        server = make_server('127.0.0.1', 0, self.base, threaded=True, request_handler=Quiet)
+        threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        origin = f'http://127.0.0.1:{server.server_port}'
+        cookie = self.base.config['SESSION_COOKIE_NAME']
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'), args=['--no-sandbox'])
+            page = browser.new_page(has_touch=True, timezone_id='Asia/Bangkok')
+            page.set_default_timeout(6000)
+            page.context.add_cookies([dict(name=cookie, value=self.viewer.get_cookie(cookie).value, url=origin)])
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            # Neither node may contact a camera. Exercise the real editor endpoints.
+            page.route('**/webrtc*', lambda r: r.fulfill(status=503, json={}))
+            page.route('**/live/start', lambda r: r.fulfill(status=503, json={}))
+            page.goto(origin)
+            find = page.locator
+            find('#nvr-camera').select_option(site + '.1')
+            find('#nvr-live-stop').click()
+            find('#nvr-ptz-toggle').click()
+            find('#nvr-ptz-settings').click()
+            expect(find('#ptz-options')).to_be_visible()
+            expect(find('#ptz-device')).to_be_hidden()
+            expect(find('#ptz-refresh')).to_be_hidden()
+            expect(find('#ptz-camera')).to_contain_text('edge camera')
+            expect(find('#ptz-timezone')).to_have_text(self.fed.snapshots[site]['timezone'])
+            find('#ptz-mode').select_option('preset')
+            find('#ptz-linked').select_option('gate')
+            find('#ptz-delay').fill('17')
+            find('label:has(#ptz-reconnect)').click()
+            find('#ptz-stops label').click()
+            find('#ptz-interval').fill('29')
+            find('#ptz-schedule').fill('08:25')
+            find('#ptz-events summary').click()
+            expect(find('#ptz-trigger option')).to_have_text(['–', 'Edge entrance'])
+            find('#ptz-trigger').select_option('2')
+            find('#ptz-target').select_option('gate')
+            find('[data-command=configure]').click()
+            expect(find('#ptz-editor')).to_be_hidden()
+            cfg = controls.load(cam)
+            self.assertEqual((cfg['trigger'], cfg['target'], cfg['schedule'], cfg['interval']), (2, 'gate', '08:25', 29))
+            self.assertTrue(cfg['reconnect'])
+            self.fed.db.save_role('user', 'user', {site + '.1': list(MANAGEMENT), site + '.2': []})
+            page.set_viewport_size({'width': 360, 'height': 740})
+            find('#nvr-ptz-settings').tap()
+            expect(find('#ptz-hidden-rule')).to_be_visible()
+            expect(find('#ptz-events')).to_be_hidden()
+            expect(find('#ptz-trigger option')).to_have_text(['–'])
+            self.assertTrue(find('#ptz-editor').evaluate('el=>el.scrollWidth<=el.clientWidth+1'))
+            find('#ptz-delay').fill('24')
+            find('[data-command=configure]').tap()
+            expect(find('#ptz-editor')).to_be_hidden()
+            self.assertEqual((controls.load(cam)['delay'], controls.load(cam)['trigger']), (24, 2))
+            find('#nvr-ptz-settings').tap()
+            expect(find('#ptz-options')).to_be_visible()
+            self.fed.db.save_role('user', 'user', {site + '.1': ['live', 'ptz', 'ptz_recall', 'ptz_patrol']})
+            find('#ptz-delay').fill('37')
+            find('[data-command=configure]').tap()
+            expect(find('#ptz-result')).not_to_be_empty()
+            self.assertEqual(controls.load(cam)['delay'], 24)
+            self.assertFalse(errors, errors)
+            browser.close()
+
+    def test_remote_patrol_renewal_cannot_restart_or_survive_controller_revocation(self):
+        peer, controls = self.setup_editor()
+        target = self.prefix + '/cameras/1/live/ptz'
+        ch, cam = controls.channel(1), self.remote.db.camera_by_id(1)
+        controls.store(cam, dict(controls.load(cam), patrol=['gate']))
+        with patch("akealens.federation_ptz.renew_patrol") as worker:
+            result = self.viewer.post(target, data=dict(action='patrol', start='1', revision='2', csrf_token='test'))
+            self.assertEqual(result.status_code, 200)
+            self.assertNotIn('patrol_session', result.json)
+            self.assertTrue(ch.next_stop)
+            self.assertTrue(worker.called)
+            _, _, _, check, token, expires = worker.call_args.args
+        payload = dict(action='patrol_keep', rights=['ptz_patrol'], expires=expires,
+                       patrol_session=token)
+        self.assertTrue(self.fed.post(peer, 1, 'ptz_patrol', payload)['ok'])
+        self.assertTrue(check())
+        self.fed.db.save_role('user', 'user', {peer['site'] + '.1': ['live', 'ptz']})
+        self.assertFalse(check())
+        ch.patrol_allowed.until = time.monotonic() - 1
+        with self.assertRaises(FederationError):
+            self.fed.post(peer, 1, 'ptz_patrol', payload)
+        controls.tick(cam, controls.load(cam), ch)
+        self.assertFalse(ch.next_stop)
+        with self.assertRaises(FederationError):
+            self.fed.post(peer, 1, 'ptz_patrol', payload)
+        self.assertFalse(ch.next_stop)
+
     def test_edge_patrol_stops_after_controller_session_expiry(self):
         peer = self.pair(("live",))
         controller = self.fed.config["site"]
@@ -757,7 +984,7 @@ class FederationTest(unittest.TestCase):
             "action": "patrol", "start": "1", "revision": "1", "csrf_token": "test",
             "expires": str(expires + 1000)})
         self.assertEqual(response.status_code, 200)
-        with patch("akealens.federation_archive.time") as clock, patch("akealens.ptz_control.Positioning") as device:
+        with patch("akealens.federation_ptz.time") as clock, patch("akealens.ptz_control.Positioning") as device:
             clock.time.return_value = expires + 1
             controls.tick(cam, controls.load(cam), controls.channel(1))
             self.assertFalse(controls.channel(1).next_stop)

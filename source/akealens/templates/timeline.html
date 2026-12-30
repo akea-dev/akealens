@@ -23,6 +23,7 @@
               {% set prefix = '/federation/' ~ site %}
               {% set live_base = prefix ~ '/cameras/' ~ camera.id %}
               <option value="{{ site }}.{{ camera.id }}" data-site="{{ site }}" data-grants="{{ camera.grants|join(' ') }}"
+                {% if camera.managed and current_user().role == 'admin' %}data-managed="1"{% endif %}
                 data-files="{{ 1 if camera.files else 0 }}"
                 data-export-enabled="{{ 0 if camera.export_enabled is false else 1 }}"
                 data-export-hours="{{ camera.export_hours or '' }}"
@@ -176,6 +177,7 @@
 <script defer src="{{ url_for('static', filename='live-monitor.js') }}"></script>
 <script defer src="{{ url_for('static', filename='activity.js') }}"></script>
 <script defer src="{{ url_for('static', filename='ptz-controls.js') }}"></script>
+<script defer src="{{ url_for('static', filename='ptz-editor.js') }}"></script>
 <script defer src="{{ url_for('static', filename='timeline.js') }}"></script>
 {% if settings.daily_export_enabled or federation_active %}<script defer src="{{ url_for('static', filename='daily-export.js') }}"></script>{% endif %}
 {% if federation_active %}<script defer src="{{ url_for('static', filename='federation-cameras.js') }}" data-inventory="{{ url_for('federation_inventory') }}"></script>{% endif %}
