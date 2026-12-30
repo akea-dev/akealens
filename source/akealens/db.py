@@ -534,11 +534,12 @@ class Database(RoleStore, CredentialStore):
         return self._recording[camera_id]
 
     def save_recording_options(self, camera_id, changes, *, stream=None):
+        """Return whether a recording or stream change was committed."""
         with self._lock:
             previous = self.recording_options(camera_id)
             options = {k: v for k, v in {**previous, **changes}.items() if v is not None}
             if options == previous and stream is None:
-                return
+                return False
             # Pause for verification in the same transaction as both preferences.
             # A supervisor tick must never see a new format on the old stream.
             with self._conn:
@@ -562,6 +563,7 @@ class Database(RoleStore, CredentialStore):
                         (camera_id, options.get('motion_pre_seconds'), options.get('motion_post_seconds'),
                          options.get('motion_events'), options.get('native_audio')))
             self._recording[camera_id] = options
+            return True
 
     def _effective_cameras(self, sql, params=()):
         with self._lock:

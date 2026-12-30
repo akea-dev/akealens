@@ -33,6 +33,9 @@ OPERATIONS = {
 CAMERA_FIELDS = ('id', 'name', 'host', 'stream', 'port', 'onvif_port', 'ptz_inverted',
                  'manually_disabled', 'enabled', 'resume_after_check', 'status', 'recording')
 DEFAULTS = (*RECORDING_KEYS, 'native_audio')
+# Status replies keep the original protocol. Local write evidence stays on this site.
+PUBLIC_RECEIPT_FIELDS = ('at', 'actor', 'site', 'camera', 'operation', 'state', 'http',
+                         'probe_ok', 'probe_skipped', 'created', 'verified')
 
 
 def form_error_key(error):
@@ -124,7 +127,7 @@ def register_edge(app, fed):
             return dict(http=400, form_error=form_error_key(err))
         return dict(http=200, saved=True, created=created)
 
-    def invoke(peer, cid, op, payload):
+    def invoke(peer, cid, op, payload, *, audit=None):
         rows = payload['values']
         if (not isinstance(rows, list) or any(type(pair) is not list or len(pair) != 2
                 or any(type(s) is not str for s in pair) for pair in rows)):
@@ -163,17 +166,25 @@ def register_edge(app, fed):
         if op in ('create', 'connection', 'recording'):
             if not guard():
                 abort(403)
+
+            def settings_written():
+                audit['settings_written'] = True
+
             try:
                 if op == 'create':
                     return create_result(values, guard)
                 if op == 'connection':
                     try:
-                        edit = camera_connection.save(fed.state, app.secret_key, cid, values, guard)
+                        edit = camera_connection.save(fed.state, app.secret_key, cid, values, guard,
+                                                      on_write=settings_written)
                     except ValueError as err:
                         return dict(http=400, form_error=form_error_key(err))
                 else:
-                    edit = camera_recording.save(fed.state, app.secret_key, cid, values, guard)
+                    edit = camera_recording.save(fed.state, app.secret_key, cid, values, guard,
+                                                 on_write=settings_written)
             except camera_actions.AccessDenied:
+                if audit.get('settings_written'):
+                    audit['activation_blocked'] = True
                 abort(403)
             except camera_actions.StaleEdit:
                 abort(409)
@@ -240,7 +251,10 @@ def register_edge(app, fed):
                 f"{peer['auth']}:{payload['actor']}:{payload['binding']}:{cid}:{unique}".encode()).hexdigest()
             if op == 'status':
                 row = db._one("SELECT value FROM application_meta WHERE key=?", (key,))
-                return json.loads(row['value']) if row else {'state':'unknown'}
+                if not row:
+                    return {'state': 'unknown'}
+                receipt = json.loads(row['value'])
+                return {k: receipt[k] for k in PUBLIC_RECEIPT_FIELDS if k in receipt}
         lock = locks[cid % len(locks)]
         if not lock.acquire(blocking=False):
             abort(409)
@@ -284,8 +298,11 @@ def register_edge(app, fed):
                     abort(409)
                 db._run("DELETE FROM application_meta WHERE key GLOB 'managed-op:*' AND json_extract(value,'$.at')<?",
                         (now-86400,))
+            # Keep the reservation uncertain. Publish write evidence only with the final receipt.
+            if op in ('connection', 'recording'):
+                audit['settings_written'] = False
             try:
-                result = invoke(peer, cid, op, payload)
+                result = invoke(peer, cid, op, payload, audit=audit)
             except HTTPException as exc:
                 result = dict(http=exc.code)
             if 'review' in result:
