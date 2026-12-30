@@ -237,6 +237,7 @@ class ManagementTest(unittest.TestCase):
 
     def test_recording_success_unchanged_and_disabled(self):
         self.case.manage()
+        self.a.db.save_preferences(self.fx.admin, language='de')
         for stream, disabled, checks in [('stream2', False, 1), ('stream2', False, 0), ('stream1', True, 0)]:
             with self.subTest(stream=stream, disabled=disabled, checks=checks):
                 if disabled:
@@ -252,6 +253,8 @@ class ManagementTest(unittest.TestCase):
                                               headers={'X-Review':'camera'})
                 self.assertEqual(result.json['target'], self.root + '1#recording')
                 self.assertNotIn(CATALOGS['de']['camera_recheck'], self.page())
+                receipt = self.post(url.replace('/recording?', '/status?')).json
+                self.assertIs(receipt.get('probe_ok'), True if checks else None)
                 self.assertEqual(self.b.state['probe'].call_count, checks)
                 self.assertEqual(self.b.db.camera_by_id(1)['stream'], stream)
                 self.assertEqual(self.b.db.camera_by_id(1)['enabled'], not disabled)
