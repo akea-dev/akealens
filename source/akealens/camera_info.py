@@ -576,7 +576,8 @@ def register(app):
                     if (review != 'device' or not setup['restart_ticket']
                             or request.form.getlist('confirm') != ['yes']
                             or request.form.getlist('ticket') != [setup['restart_ticket']]
-                            or set(request.form) != {'action','confirm','ticket','checked','csrf_token'}):
+                            or set(request.form) != ({'action','confirm','ticket','checked'}
+                                | (set() if getattr(g, 'managed_check', None) else {'csrf_token'}))):
                         return dict(error=t('camera_edit_stale')), 409
                     change = dict(restart=True, expected_info=check['data']['info'])
                 elif action == 'apply':

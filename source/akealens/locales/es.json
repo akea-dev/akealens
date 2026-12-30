@@ -1492,5 +1492,6 @@
   "tapo_unresolved": "Recuperación sin confirmar. Revisa la grabación y la integridad.",
   "site_lan": "Introduce la dirección IPv4 privada del sitio de la cámara. Las credenciales y las pruebas se mantienen allí.",
   "site_impact": "Se eliminarán todas las grabaciones de esta cámara. Usuarios que perderán su última cámara local: {count}.",
-  "site_uncertain": "Resultado incierto. Comprueba el sitio antes de enviar otro comando."
+  "site_uncertain": "Resultado incierto. Comprueba el sitio antes de enviar otro comando.",
+  "site_roles_scope": "Antes de activar la cámara, revisa por separado los roles en {local} y {remote}."
 }

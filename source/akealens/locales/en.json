@@ -1492,5 +1492,6 @@
   "tapo_unresolved": "Recovery remains unconfirmed. Review the recorder and integrity diagnostics.",
   "site_lan": "Enter the private IPv4 address on the camera site. Credentials and connection tests stay there.",
   "site_impact": "All recordings of this camera will be deleted. Users losing their last local camera: {count}.",
-  "site_uncertain": "No confirmed result. Check the site before sending another command."
+  "site_uncertain": "No confirmed result. Check the site before sending another command.",
+  "site_roles_scope": "Review roles separately on {local} and {remote} before activating the camera."
 }

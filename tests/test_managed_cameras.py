@@ -119,3 +119,76 @@ class ManagementTest(unittest.TestCase):
             self.assertIn('Test model',read.json['html'])
             self.assertNotIn('action="/cameras/1',read.json['html'])
             self.assertEqual(self.post(url,'tracking',action='status').json['status'],'off')
+
+    def test_recording_and_review(self):
+        peer = self.case.manage()
+        page = self.page()
+        url = self.button(page,'recording')
+        revision = re.search(r'name="recording_version" value="([^"]+)"',page)[1]
+        fields = dict(motion_pre_seconds='15', stream='stream2', recording_version=revision)
+        result = self.post(url, **fields)
+        self.assertEqual(result.status_code,200)
+        self.assertIn(peer['name'],result.json['warning'])
+        self.assertEqual(self.b.db.camera_by_id(1)['stream'],'stream1')
+        edited = self.post(url, review='camera', **dict(fields, motion_pre_seconds='10'))
+        self.assertIn('review',edited.json)
+        fields['review'] = result.json['review']
+        saved = self.client.post(url, data=dict(csrf_token='test', **fields), headers={'X-Review':'camera'})
+        self.assertTrue(saved.json['saved'])
+        self.assertEqual(self.b.db.camera_by_id(1)['recording']['motion_pre_seconds'],15)
+        self.assertEqual(self.a.db.camera_by_id(1)['stream'],'stream1')
+
+    def test_managed_delete(self):
+        peer = self.case.manage()
+        page = self.page()
+        url = self.button(page,'disable').replace('/disable?', '/delete?')
+        self.assertEqual(self.post(url, confirm='yes').status_code,403)
+        self.a.change('out', self.case.edge, dict(peer, removals={'admin':{'1':['purge']}}))
+        page = self.page()
+        url = self.button(page,'delete')
+        self.assertEqual(self.post(url,confirm='yes',impact='invalid').status_code,409)
+        page = self.page()
+        url = self.button(page,'delete')
+        impact = re.search(r'name="impact" value="([^"]+)"',page)[1]
+        result = self.post(url,'',confirm='yes',impact=impact)
+        self.assertEqual(result.status_code,303)
+        self.assertIsNone(self.b.db.camera_by_id(1))
+        self.assertTrue(self.a.db.camera_by_id(1))
+        self.assertEqual(self.post(url.replace('/delete?', '/status?')).json['state'],'completed')
+
+    def test_restart_consent_and_lost_reply(self):
+        from test_tapo_controls import device_data
+        peer = self.case.manage()
+        calls = []
+        def control(payload, *, authorize=None):
+            if authorize is None:
+                return device_data()
+            self.assertTrue(authorize())
+            calls.append(True)
+            return {'error':'camera_info_timeout'}
+        with patch.dict(self.b.state, tapo_control=control):
+            read = self.post(self.button(self.page(),'device'),'device',action='read',auth='camera')
+            self.assertEqual(read.status_code,200)
+            page = read.json['html']
+            self.assertIn('data-camera-label="'+peer['name'],page)
+            url = self.button(page,'device')
+            checked = re.search(r'name="checked" value="([^"]+)"',page)[1]
+            ticket = re.search(r'data-restart="([^"]+)"',page)[1]
+            fields = dict(action='restart',checked=checked,ticket=ticket,confirm='yes')
+            self.assertEqual(self.post(url,'device',**dict(fields,confirm='no')).status_code,409)
+            url = self.button(self.page(),'device')
+            answer = self.post(url,'device',**fields)
+            self.assertEqual(answer.status_code,200)
+            self.assertEqual(self.post(url,'device',**fields).status_code,409)
+            self.assertEqual(calls,[True])
+
+    def test_revoke_during_probe(self):
+        self.case.manage()
+        self.post(self.button(self.page(),'disable'),'',confirm='yes')
+        def revoke(*args, **kwargs):
+            self.b.change('in',self.case.site,None)
+            return ProbeResult(True,True,True,'')
+        self.b.state['probe'] = revoke
+        response = self.post(self.button(self.page(),'test'),'',reactivate='yes')
+        self.assertEqual(response.status_code,403)
+        self.assertFalse(self.b.db.camera_by_id(1)['enabled'])

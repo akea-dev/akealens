@@ -519,6 +519,8 @@ def register(app):
             except Exception:
                 # Timeout, incomplete XML and denied access are all inconclusive.
                 supported = None
+            if getattr(g, 'managed_check', None) and not g.managed_check():
+                abort(403)
             if not db.save_camera_check(camera, None, 'ptz', supported is not None, {'supported': supported}):
                 abort(409)
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='features'), 303)

@@ -1492,5 +1492,6 @@
   "tapo_unresolved": "Wiederanlauf ungeklärt. Recorder und Integritätsdiagnose prüfen.",
   "site_lan": "Private IPv4-Adresse am Kamerastandort eingeben. Zugangsdaten und Verbindungstests bleiben dort.",
   "site_impact": "Alle Aufnahmen dieser Kamera werden gelöscht. Nutzer, die ihre letzte lokale Kamera verlieren: {count}.",
-  "site_uncertain": "Ergebnis unklar. Vor einem weiteren Befehl den Standort prüfen."
+  "site_uncertain": "Ergebnis unklar. Vor einem weiteren Befehl den Standort prüfen.",
+  "site_roles_scope": "Prüfe vor dem Aktivieren der Kamera die Rollen auf {local} und {remote} getrennt."
 }

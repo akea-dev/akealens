@@ -1492,5 +1492,6 @@
   "tapo_unresolved": "Ripresa non confermata. Controlla il registratore e la diagnostica di integrità.",
   "site_lan": "Inserisci l’indirizzo IPv4 privato della sede della telecamera. Credenziali e test restano in sede.",
   "site_impact": "Verranno eliminate tutte le registrazioni della telecamera. Utenti che perdono l’ultima telecamera locale: {count}.",
-  "site_uncertain": "Esito incerto. Controlla la sede prima di inviare altri comandi."
+  "site_uncertain": "Esito incerto. Controlla la sede prima di inviare altri comandi.",
+  "site_roles_scope": "Prima di attivare la telecamera, controlla separatamente i ruoli su {local} e {remote}."
 }

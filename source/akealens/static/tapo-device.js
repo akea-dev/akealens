@@ -130,7 +130,7 @@
         panel.querySelector('[data-restart-result]').textContent = message;
         return;
       }
-      if (!sweep && message !== t('camera_info_busy')) {
+      if (!sweep && message !== t('camera_info_busy') && panel.querySelector('[data-tapo]')) {
         panel.querySelector('.tapo-stamp').textContent = t('setup_stale') + ' · ' + message;
         panel.querySelector('.tapo-groups').disabled = true;
         panel.querySelector('[value=apply]').disabled = true;
@@ -145,13 +145,13 @@
       const result = await response.json();
       if (result.error) return failed(result.error);
       if (!response.ok) throw Error();
+      if (result.next_edit) form.setAttribute('action', result.next_edit);
       if (maintenance) {
         panel.querySelector('[data-recovery-panel]').hidden = false;
         panel.querySelector('[data-restart-result]').textContent = result.message;
         return;
       }
       if (sweep) {
-        if (result.next_edit) form.setAttribute('action', result.next_edit);
         panel.querySelector('[data-sweep-feedback]').textContent = result.message;
         return;
       }
@@ -193,7 +193,7 @@
     if (!button || button.disabled) return;
     const form = button.form;
     const direction = button.dataset.sweep;
-    if (direction !== 'stop' && !confirm(t('tapo_confirm_move'))) return;
+    if (direction !== 'stop' && !confirm([form.dataset.cameraLabel, t('tapo_confirm_move')].join('\n'))) return;
     const data = new FormData();
     data.set('csrf_token', form.elements.csrf_token.value);
     data.set('checked', form.elements.checked.value);

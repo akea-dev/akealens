@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import re
 import sqlite3
 
-from flask import abort, flash, g, redirect, render_template, request, url_for
+from flask import abort, flash, g, has_request_context, redirect, render_template, request, url_for
 
 from .credential_profiles import KINDS, same_secret
 from .crypto import VaultError
@@ -111,6 +111,8 @@ def check_connection(state, camera, *, activate=True, reactivate=False):
         result = ProbeResult(False, False, False, 'The stored camera credentials cannot be read.')
     except (ValueError, OSError):
         result = ProbeResult(False, False, False, 'The connection test failed.')
+    if has_request_context() and getattr(g, 'managed_check', None) and not g.managed_check():
+        abort(403)
     saved = db.save_camera_check(camera, None, 'stream', result.ok,
                                  {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
                                   'rtsp_diagnostic': result.rtsp_diagnostic, 'video': getattr(result, 'video', '')},

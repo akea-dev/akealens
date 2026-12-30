@@ -206,7 +206,7 @@ def register_edge(app, fed):
                     session['sid'] = payload['binding']
                     item = describe(app, fed, peer, cam)
                 item['tickets'] = {operation: signer.sign(f'{current}.{secrets.token_hex(16)}').decode()
-                                   for operation in OPERATIONS}
+                                   for operation in (*OPERATIONS, 'tracking')}
                 if cid and payload.get('purge') is True:
                     affected = db.users_losing_last_camera(cid)
                     item.update(impact=impact(cid, affected), affected=len(affected))
@@ -238,6 +238,8 @@ def register_edge(app, fed):
                 db._run("DELETE FROM application_meta WHERE key=?", (key,))
             else:
                 audit.update(state='completed' if result['http'] < 400 else 'rejected', http=result['http'])
+                if 'probe_ok' in result:
+                    audit.update(probe_ok=result['probe_ok'])
                 if result.get('created'):
                     audit.update(created=result['created'])
                 save()
