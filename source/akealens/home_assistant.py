@@ -24,7 +24,10 @@ from .live_source import diagnostics
 
 KEY = "home_assistant_v1"
 ROOT = "/api/ha/v1"
-SCOPES = ("control", "media", "ptz")
+from .roles import PTZ_ACTIONS
+from .ptz_control import ACTIONS as PTZ_COMMANDS
+
+SCOPES = ("control", "media", "ptz", *PTZ_ACTIONS)
 
 
 def _grant_changes(form, cameras, before):
@@ -54,7 +57,7 @@ def _generation(cid):
     return None if feed.get("writer_errors") else feed.get("copy_generation")
 
 
-def snapshot(state, camera):
+def snapshot(state, camera, *, width=960):
     gateway = state.get("gateway")
     if not gateway or not gateway.enabled or not camera["enabled"]:
         abort(503)
@@ -64,7 +67,7 @@ def snapshot(state, camera):
         # frame is converted to JPEG. Do not expose the gateway URL or token.
         profile = "hd" if camera["stream"] == "stream1" else "sd"
         name = gateway.source(ctx, camera["id"], profile, recorder_only=True)
-        query = urlencode({"src": name, "timeout": "5s", "width": 960})
+        query = urlencode({"src": name, "timeout": "5s", "width": width})
         with OPENER.open(Request(BASE + "/api/frame.jpeg?" + query), timeout=7) as res:
             jpg = res.read(2097153)
         if len(jpg) > 2097152 or not jpg.startswith(b"\xff\xd8") or not jpg.endswith(b"\xff\xd9"):
@@ -227,6 +230,11 @@ def register(app):
             elif row.get("latest"):
                 item = row["latest"]
                 item["id"] = signer.dumps([cfg["id"], row["id"], item["day"], item.pop("name")])
+            if "ptz_recall" in rights or "ptz_manage" in rights:
+                cfg_ptz = state["ptz"].load(db.camera_by_id(row["id"]))
+                row["presets"] = {key: value["name"] for key, value in cfg_ptz["presets"].items()}
+                row["ptz_recall"] = "ptz_recall" in rights
+                row["ptz_revision"] = cfg_ptz["revision"]
             gateway = state.get("gateway")
             feed = diagnostics(f"camera-{row['id']}") if row["enabled"] and "media" in rights else {}
             row.update(
@@ -295,6 +303,23 @@ def register(app):
     def ha_command(cid, operation):
         from .ha_monitor import set_mode, trigger
 
+        if operation == "position":
+            cfg, _ = grant(cid)
+            if request.mimetype != "application/json" or not 0 < (request.content_length or 0) <= 2048:
+                abort(400)
+            data = request.get_json()
+            if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+                abort(400)
+            action = data.get("action")
+            if action not in PTZ_COMMANDS:
+                abort(400)
+
+            def allowed(right, source=None):
+                return (source is None and config() == cfg and owner(cfg)
+                        and (right in cfg["grants"][str(cid)] or right == "live" and
+                             any(r.startswith("ptz") for r in cfg["grants"][str(cid)])))
+
+            return state["control_ptz"](db.camera_by_id(cid), data, allowed, manual=False)
         if operation not in ("mode", "trigger", "ptz", "webrtc"):
             abort(404)
         scope = {"ptz": "ptz", "webrtc": "media"}.get(operation, "control")
@@ -323,7 +348,8 @@ def register(app):
             if not camera or not camera["enabled"]:
                 abort(409)
             grant(cid, scope)
-            return state["perform_ptz"](camera, direction)
+            return state["perform_ptz"](camera, direction, lambda right, source=None:
+                right == "ptz" and config() == cfg and bool(owner(cfg)))
         with lock:
             grant(cid, "control")
             now = time.monotonic()

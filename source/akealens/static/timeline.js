@@ -11,7 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let clockFormat, dateFormat, lastCalendarSignature = '';
   let day = '', playbackPending = false, dragging = false;
   let mode = 'live', liveRun = 0, liveHls = null, liveController = null;
-  let liveActive = false, liveWanted = true, pendingDayPlay = false, ptzBusy = false;
+  let liveActive = false, liveWanted = true, pendingDayPlay = false;
   let peer = null, microphone = null, micPending = false, liveTransport = '', micRequest = 0, rtcLossTimer = null;
   let talkPeer = null, talkController = null, talkLossTimer = null;
   let rtcRetryTimer = null, attemptController = null, failures=0, retryAt=0, quotaUntil=0, lanRetryAt=0;
@@ -144,7 +144,7 @@ document.addEventListener('DOMContentLoaded', () => {
     trace('access confirmed');
   }
   const turnState = text => { $('turn-state').textContent=text; };
-  const ptzButtons = [...root.querySelectorAll('[data-nvr-ptz]')];
+
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   function placeholder(title, note) {
     $('empty-title').textContent=title; $('empty-note').textContent=note; $('empty').hidden=false;
@@ -155,7 +155,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function showMode(nextMode) {
     mode=nextMode;root.dataset.mode=mode;
-    $('ptz-pad').hidden=true;$('ptz-toggle').setAttribute('aria-expanded','false');
+    root.dispatchEvent(new Event('ptz-exit'));
     const live=mode==='live';
     $('mode-label').textContent=live?window.akealensT('LIVEANSICHT'):window.akealensT('ARCHIVWIEDERGABE');
     $('clock-label').textContent=live?window.akealensT('LIVE'):window.akealensT('WIEDERGABEZEIT');
@@ -200,6 +200,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if(mode==='live')$('time').textContent='--:--:--';
   });
   function stopLive() {
+    root.dispatchEvent(new Event('ptz-exit'));
     waitingForCamera=false;
     unwatch?.();unwatch=null;clearTimeout(firstPlayTimer);clearTimeout(retryTimer);clearTimeout(upgradeTimer);
     upgradeController?.abort();upgradeController=null;
@@ -357,7 +358,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const selected=selection();
     $('quality').value=selected.site?'sd':localQuality;
     $('talk').hidden=!permitted('talk');
-    $('ptz-toggle').hidden=!permitted('ptz');
+    root.dispatchEvent(new Event('ptz-rights'));
     $('download').dataset.restricted=permitted('export')?'0':'1';
     const panel=$('export')?.closest('.nvr-export');
     if(panel)panel.hidden=!permitted('export') || (!selected.site && panel.dataset.local==='0');
@@ -869,16 +870,6 @@ document.addEventListener('DOMContentLoaded', () => {
   $('live-stop').addEventListener('click',()=>{liveWanted=false;stopLive();placeholder(window.akealensT('Livebild beendet'),window.akealensT('Mit LIVE wieder starten.'));message(window.akealensT('Livebild beendet. Die Aufzeichnung läuft weiter.'));});
   video.addEventListener('playing',()=>{if(mode==='live'&&liveActive&&!microphone)message(window.akealensT('LIVE · Kalender oder Zeitachse wählen für Aufzeichnungen.'));});
   video.addEventListener('waiting',()=>{if(mode==='live'&&liveActive&&!microphone)message(window.akealensT('Livebild puffert …'));});
-  ptzButtons.forEach(button=>button.addEventListener('click',async()=>{
-    if(mode!=='live'||ptzBusy)return;
-    ptzBusy=true;ptzButtons.forEach(b=>b.disabled=true);
-    const camera=$('camera').value, endpoint=$('camera').selectedOptions[0].dataset.ptz;
-    const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),24000);
-    $('ptz-state').textContent=window.akealensT('Kamera wird bewegt …');
-    try{await livePost(endpoint,{direction:button.dataset.nvrPtz},ctrl.signal);if(mode==='live'&&$('camera').value===camera)$('ptz-state').textContent=window.akealensT('Bewegung gesendet.');}
-    catch(e){if(mode==='live'&&$('camera').value===camera)$('ptz-state').textContent=e.name==='AbortError'?window.akealensT('ONVIF antwortet nicht.'):e.message;}
-    finally{clearTimeout(timer);ptzBusy=false;ptzButtons.forEach(b=>b.disabled=false);}
-  }));
   window.addEventListener('pagehide',()=>{if(mode==='live')stopLive();});
   window.addEventListener('pageshow',e=>{if(e.persisted&&mode==='live'&&liveWanted&&!liveActive)startLive(false);});
   const time = t => clockFormat ? clockFormat.format(new Date(t * 1000)) : '--:--:--';
@@ -1126,6 +1117,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     ctx.restore();
     if(cursor >= viewStart && cursor <= end){const px=x(cursor);ctx.strokeStyle=color('--nvr-marker');ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(px,24);ctx.lineTo(px,72);ctx.stroke();ctx.fillStyle=color('--nvr-marker');ctx.beginPath();ctx.moveTo(px-5,72);ctx.lineTo(px+5,72);ctx.lineTo(px,79);ctx.fill();}
+    for(const at of data.camera.ptz_marks || [])if(at>=viewStart && at<=end){
+      ctx.fillStyle='#168593';ctx.fillText('PTZ',Math.min(width-25,x(at)),89);
+    }
     if(data.day===data.today && data.now>=viewStart && data.now<=end){ctx.fillStyle='#20a878';ctx.fillRect(x(data.now),26,2,5);}
     seek.max=Math.max(1,Math.floor(span()-1));seek.value=Math.round(clip(cursor-viewStart,0,Number(seek.max)));
     seek.setAttribute('aria-valuetext',time(viewStart+Number(seek.value)));
@@ -1556,5 +1550,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('keydown',e=>{if(actionDialog.open||document.getElementById('app-menu')?.open||e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|SELECT|BUTTON|A|VIDEO|TEXTAREA|SUMMARY)$/.test(e.target.tagName)||e.target.isContentEditable)return;if(e.key==='ArrowRight'){e.preventDefault();next();}else if(e.key==='ArrowLeft'){e.preventDefault();previous();}else if(e.code==='Space'&&(liveActive||video.getAttribute('src'))){e.preventDefault();if(video.paused)video.play().catch(()=>{});else video.pause();}});
   if(window.ResizeObserver)new ResizeObserver(draw).observe(canvas);else window.addEventListener('resize',draw);
   new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+  window.setupPTZ(root,livePost,permitted);
   cameraTools();updateOutages();setInterval(()=>refresh(),10000);startLive();
 });

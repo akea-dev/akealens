@@ -45,16 +45,11 @@
             <div class="nvr-floating-right">
               <div id="nvr-live-tools" class="nvr-overlay-group">
                 <button type="button" id="nvr-talk" disabled class="nvr-icon" aria-label="{{ t('Sprechen') }}" title="{{ t('Sprechen') }}" aria-pressed="false"><span class="mi" aria-hidden="true">mic_off</span></button><button type="button" id="nvr-ptz-toggle" class="nvr-icon" aria-label="{{ t('KAMERASTEUERUNG') }}" title="{{ t('KAMERASTEUERUNG') }}" aria-expanded="false" aria-controls="nvr-ptz-pad"><span class="mi" aria-hidden="true">open_with</span></button>
-                <div id="nvr-ptz-pad" class="nvr-ptz-pad" hidden aria-label="{{ t('Kamera schwenken und neigen') }}">
-                  <button type="button" class="nvr-icon" data-nvr-ptz="left" aria-label="{{ t('Nach links') }}" title="{{ t('Nach links') }}"><span class="mi" aria-hidden="true">arrow_back</span></button>
-                  <button type="button" class="nvr-icon" data-nvr-ptz="up" aria-label="{{ t('Nach oben') }}" title="{{ t('Nach oben') }}"><span class="mi" aria-hidden="true">arrow_upward</span></button>
-                  <button type="button" class="nvr-icon" data-nvr-ptz="down" aria-label="{{ t('Nach unten') }}" title="{{ t('Nach unten') }}"><span class="mi" aria-hidden="true">arrow_downward</span></button>
-                  <button type="button" class="nvr-icon" data-nvr-ptz="right" aria-label="{{ t('Nach rechts') }}" title="{{ t('Nach rechts') }}"><span class="mi" aria-hidden="true">arrow_forward</span></button>
-                </div>
               </div>
               <div id="nvr-archive-tools" class="nvr-overlay-group" hidden>
                 <button type="button" id="nvr-prev" class="nvr-icon" aria-label="{{ t('Vorherige Aufnahme') }}" title="{{ t('Vorherige Aufnahme') }}" ><span class="mi" aria-hidden="true">skip_previous</span></button><button type="button" id="nvr-next" class="nvr-icon" aria-label="{{ t('Nächste Aufnahme') }}" title="{{ t('Nächste Aufnahme') }}" ><span class="mi" aria-hidden="true">skip_next</span></button><a id="nvr-original" class="nvr-icon" aria-label="{{ t('download_mov') }}" title="{{ t('download_mov') }}" download hidden>MOV</a><a id="nvr-download" class="nvr-icon" aria-label="{{ t('Download') }}" title="{{ t('Download') }}" download hidden><span class="mi" aria-hidden="true">file_download</span></a>
               </div>
+              <button type="button" id="nvr-lens" class="nvr-icon" hidden aria-label="{{ t('ptz_zoom') }}" aria-expanded="false" aria-controls="nvr-ptz-pad"><span class="mi" aria-hidden="true">zoom_in</span></button>
               <button type="button" id="nvr-fullscreen" class="nvr-icon" aria-label="{{ t('Fullscreen') }}" title="{{ t('Fullscreen') }}" ><span class="mi" aria-hidden="true">fullscreen</span></button>
             </div>
           </div>
@@ -91,6 +86,37 @@
         <button type="button" class="btn btn-neutral btn-sm" id="nvr-save-report" hidden>{{ t("Download") }} JSON</button>
       </div>
       {% endif %}
+      <section id="nvr-ptz-pad" hidden aria-label="{{ t('Kamera schwenken und neigen') }}" tabindex="-1">
+        <div class="ptz-top"><strong>{{ t('KAMERASTEUERUNG') }}</strong>
+          <output id="nvr-position"></output>
+          <button type="button" id="nvr-ptz-close" class="nvr-icon" aria-label="{{ t('Close') }}"><span class="mi" aria-hidden="true">close</span></button>
+        </div>
+        <div class="ptz-controls">
+          <div class="ptz-directions" data-right-ptz="ptz">
+          {% for direction, label, icon in [('left','Nach links','arrow_back'),('up','Nach oben','arrow_upward'),('down','Nach unten','arrow_downward'),('right','Nach rechts','arrow_forward')] %}
+            <button type="button" class="nvr-icon" data-nvr-ptz="{{ direction }}" aria-label="{{ t(label) }}" title="{{ t(label) }}"><span class="mi" aria-hidden="true">{{ icon }}</span></button>
+          {% endfor %}
+            <button type="button" class="nvr-icon" id="nvr-ptz-stop" aria-label="{{ t('ptz_stop') }}"><span class="mi" aria-hidden="true">stop</span></button>
+          </div>
+          <div class="ptz-options">
+            <div class="ptz-line"><label for="nvr-magnify">{{ t('ptz_zoom') }}</label>
+              <input type="range" min="1" max="5" step=".25" id="nvr-magnify" value="1">
+              <button type="button" id="nvr-magnify-reset" class="btn btn-neutral btn-sm">1×</button>
+            </div>
+            <div class="ptz-line" data-right-ptz="ptz">
+              <label class="settings-check"><input type="checkbox" id="nvr-fine">{{ t('ptz_fine') }}</label>
+              <label id="nvr-temporary-label" class="settings-check" hidden><input type="checkbox" id="nvr-temporary">{{ t('ptz_temporary') }}</label>
+              <button type="button" id="nvr-go-home" hidden class="btn btn-neutral btn-sm">{{ t('ptz_return') }}</button>
+              <button type="button" id="nvr-probe" class="btn btn-neutral btn-sm">{{ t('ptz_probe') }}</button>
+            </div>
+            <div class="ptz-line"><button type="button" id="nvr-tour" data-right-ptz="ptz_patrol" class="btn btn-neutral btn-sm">{{ t('ptz_patrol') }}</button>
+              <button type="button" id="nvr-ptz-settings" class="btn btn-neutral btn-sm">{{ t('ptz_settings') }}</button>
+            </div>
+          </div>
+        </div>
+        <div id="nvr-views" class="ptz-line" data-right-ptz="ptz_recall"></div>
+      </section>
+      {% include 'partials/ptz.html' %}
       <section class="nvr-timeline-card nvr-integrated-timeline" data-archive-panel>
         <div class="nvr-panel-heading nvr-timeline-header">
           <div><h2 id="nvr-date-title">{{ t("Zeitachse") }}</h2></div>
@@ -171,6 +197,7 @@
 <script defer src="{{ url_for('static', filename='episode.js') }}"></script>
 <script defer src="{{ url_for('static', filename='live-monitor.js') }}"></script>
 <script defer src="{{ url_for('static', filename='activity.js') }}"></script>
+<script defer src="{{ url_for('static', filename='ptz-controls.js') }}"></script>
 <script defer src="{{ url_for('static', filename='timeline.js') }}"></script>
 {% if settings.daily_export_enabled or federation_active %}<script defer src="{{ url_for('static', filename='daily-export.js') }}"></script>{% endif %}
 {% if federation_active %}<script defer src="{{ url_for('static', filename='federation-cameras.js') }}" data-inventory="{{ url_for('federation_inventory') }}"></script>{% endif %}

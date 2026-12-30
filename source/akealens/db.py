@@ -813,6 +813,8 @@ class Database(RoleStore, CredentialStore):
             if not self._run("DELETE FROM cameras WHERE id = ?", (camera_id,)).rowcount:
                 return False
             self._run('DELETE FROM application_meta WHERE key=?', (f'event_rule:{camera_id}',))
+            self._run('DELETE FROM application_meta WHERE key=?', (f'ptz:{camera_id}',))
+            self._run('DELETE FROM application_meta WHERE key GLOB ?', (f'ptz_preview:{camera_id}:*',))
             self._recording.pop(camera_id, None)
             self._cancel_media_access(camera_id=camera_id)
             return True

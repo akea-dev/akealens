@@ -239,6 +239,11 @@
 <button class="btn btn-primary" type="submit">{{ t('Save') }} · {{ t('ptz_orientation') }}</button></form>
 {% endif %}
 </div>
+{% if camera.enabled and (observations is not defined or observations.ptz is not sameas false) %}
+<div class="card app-card"><button class="btn btn-neutral" id="edit-ptz" type="button" data-endpoint="{{ url_for('live_ptz',camera_id=camera.id) }}" data-csrf="{{ csrf_token() }}">{{ t('ptz_settings') }}</button></div>
+{% include 'partials/ptz.html' %}
+<script defer src="{{ url_for('static',filename='ptz-controls.js') }}"></script>
+{% endif %}
 <div class="card app-card" id="talk" tabindex="-1">
 <div class="setting-help-row"><h2 class="h5">{{ t('Gegensprechen') }}</h2>
   {{ info('camera_talkback', t('Gegensprechen'), t('help_credential_tapo')) }}</div>

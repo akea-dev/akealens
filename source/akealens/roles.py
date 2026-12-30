@@ -4,20 +4,21 @@ import json
 import re
 import uuid
 
-# Role defaults and ordinary remote policies have only the original five actions.
+# The original grants remain the defaults on upgrades and for new viewers.
 # Explicit remote mutations belong to a particular pairing, never to a backup.
 ACTIONS = ("live", "talk", "ptz", "archive", "export")
 LOCAL_DEFAULT = ACTIONS + ("delete",)
-LOCAL_ACTIONS = LOCAL_DEFAULT + ("purge",)
+PTZ_ACTIONS = ("ptz_home", "ptz_recall", "ptz_manage", "ptz_patrol", "ptz_settings")
+LOCAL_ACTIONS = LOCAL_DEFAULT + ("purge",) + PTZ_ACTIONS
 BUILTINS = ("user", "admin")
 
 
 def actions(requested, *, local=False):
-    allowed = set(requested).intersection(LOCAL_ACTIONS if local else ACTIONS)
+    allowed = set(requested).intersection(LOCAL_ACTIONS if local else ACTIONS + PTZ_ACTIONS)
     if "archive" not in allowed:
         allowed.difference_update(("export", "delete", "purge"))
     if "live" not in allowed:
-        allowed.difference_update(("talk", "ptz"))
+        allowed.difference_update(("talk", "ptz") + PTZ_ACTIONS)
     return sorted(allowed)
 
 
@@ -62,7 +63,7 @@ def validate_roles(conn, version):
 
 def grant(policy, role, site, cid):
     if role == "admin":
-        return LOCAL_ACTIONS if site == "local" else ACTIONS
+        return LOCAL_ACTIONS if site == "local" else ACTIONS + PTZ_ACTIONS
     default = LOCAL_DEFAULT if site == "local" else ACTIONS
     return policy.get(f"{site}.{cid}", default if role == "user" else ())
 

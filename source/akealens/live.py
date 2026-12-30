@@ -19,7 +19,8 @@ from pathlib import Path
 from flask import abort, g, jsonify, redirect, request, session, url_for
 
 from .cameras import safe_context
-from .ptz import move_camera, DIRECTIONS, oriented_direction
+from .ptz import move_camera
+from .ptz_control import Controls, ACTIONS, Denied, Busy, Unconfirmed
 
 log = logging.getLogger('akealens.live')
 IDLE = 35
@@ -306,8 +307,6 @@ def register(app):
     manager = LiveManager(limit=lambda: state['settings'].hls_max_cameras)
     state['live_manager'] = manager
     atexit.register(manager.close)
-    ptz_lock = threading.Lock()
-    last_move = 0.0
 
     def owned(camera_id, action='live'):
         camera = state['db'].camera_for_user(app.current_user()['id'], camera_id, action)
@@ -386,33 +385,41 @@ def register(app):
     @app.post('/cameras/<int:camera_id>/live/ptz')
     @app.login_required
     def live_ptz(camera_id):
-        camera = owned(camera_id, 'ptz')
+        data = request.form.to_dict()
+        camera = owned(camera_id, ACTIONS.get(data.get('action', 'move'), 'live'))
         if not camera['enabled']:
             abort(404)
-        return perform_ptz(camera, request.form.get('direction', ''))
+        uid, sid = app.current_user()['id'], session.get('sid')
 
-    def perform_ptz(camera, direction):
-        nonlocal last_move
-        camera_id = camera['id']
-        if direction not in DIRECTIONS:
-            return reply({'error': 'Ungültige Richtung.'}, 400)
-        if not ptz_lock.acquire(blocking=False):
-            return reply({'error': 'Kamera wird bereits gesteuert.'}, 429)
+        def permitted(right, source=None):
+            return bool(state['db'].camera_session_expiry(uid, source or camera_id, sid,
+                        'live' if right == 'source' else right))
+
+        return control(camera, data, permitted)
+
+    ptz = state['ptz'] = Controls(state, context, lambda *a, **kw: move_camera(*a, **kw))
+
+    def control(camera, data, allowed, *, manual=True):
         try:
-            if time.monotonic() - last_move < 0.6:
-                return reply({'error': 'Bitte kurz warten.'}, 429)
-            last_move = time.monotonic()
-            ctx = context(camera)
-            current = state['db'].camera_by_id(camera_id)
-            if not current or not current['enabled']:
-                return reply({'error': 'camera_offline'}, 409)
-            move_camera(ctx, oriented_direction(direction, camera.get("ptz_inverted")))
-            return reply({'ok': True})
+            result = ptz.execute(camera, data, allowed, manual=manual)
+            if data.get('action') == 'state' and allowed('ptz_settings'):
+                result['sources'] = {str(c['id']): c['name'] for c in state['db'].all_enabled_cameras()
+                                     if c['id'] != camera['id'] and allowed('source', c['id'])}
+            return reply(result)
+        except Denied:
+            return reply({'error': 'ptz_denied'}, 403)
+        except Busy:
+            return reply({'error': 'ptz_busy'}, 429)
+        except (KeyError, TypeError, ValueError):
+            return reply({'error': 'ptz_invalid'}, 400)
+        except (Unconfirmed, InterruptedError):
+            return reply({'error': 'ptz_unconfirmed'}, 409)
         except Exception as err:
-            log.warning('PTZ failed for camera %s: %s', camera_id, type(err).__name__)
-            return reply({'error': 'ONVIF-Steuerung fehlgeschlagen. Firmware bzw. PTZ-Unterstützung prüfen.'}, 502)
-        finally:
-            ptz_lock.release()
+            log.warning('PTZ failed for camera %s: %s', camera['id'], type(err).__name__)
+            return reply({'error': 'ptz_unconfirmed'}, 502)
 
-    # All entry points share the same lock, rate limit and bounded movement.
+    def perform_ptz(camera, direction, check=None):
+        return control(camera, {'direction': direction}, check or (lambda key: key == 'ptz'), manual=False)
+
+    state['control_ptz'] = control
     state['perform_ptz'] = perform_ptz

@@ -14,7 +14,7 @@ for (const matrix of document.querySelectorAll('[data-rights]')) {
     if (kind === 'site') scope = [...bulk.closest('[data-site-group]').querySelectorAll('[data-right]')];
     if (kind === 'function') scope = all.filter(box => box.value === bulk.value);
     // Only an individual camera checkbox may grant a remote archive change.
-    scope = scope.filter(box => !box.hasAttribute('data-individual'));
+    scope = scope.filter(box => !box.hasAttribute('data-individual') && !box.value.startsWith('ptz_'));
     // Require an explicit check in the permanent deletion column.
     if (kind !== 'function') scope = scope.filter(box => box.value !== 'purge');
     const editable = scope.filter(box => !box.disabled);
@@ -35,10 +35,13 @@ for (const matrix of document.querySelectorAll('[data-rights]')) {
       const row = rows.get(box.closest('[data-camera-row]'));
       box.checked = input.checked;
       if (box.checked) {
-        if (box === row.talk || box === row.ptz) row.live.checked = true;
+        if (box === row.talk || box === row.ptz || box.value.startsWith('ptz_')) row.live.checked = true;
         if (box === row.export || box === row.delete || box === row.purge) row.archive.checked = true;
       } else {
-        if (box === row.live) row.talk.checked = row.ptz.checked = false;
+        if (box === row.live) {
+          row.talk.checked = row.ptz.checked = false;
+          for (const child of Object.values(row)) if(child.value.startsWith('ptz_')) child.checked=false;
+        }
         if (box === row.archive) {
           for (const child of [row.export, row.delete, row.purge]) if (child) child.checked = false;
         }

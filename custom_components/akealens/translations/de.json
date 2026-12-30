@@ -83,6 +83,7 @@
       }
     },
     "select": {
+      "preset": {"name": "Kameraposition"},
       "mode": {
         "name": "Aufnahmemodus",
         "state": {

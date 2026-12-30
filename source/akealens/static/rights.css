@@ -17,3 +17,10 @@
   .rights-row { grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)) }
   .rights-row > :first-child { grid-column:1/-1 }
 }
+
+@media (min-width:900px) {
+  .rights-local .rights-row { grid-template-columns:repeat(6,minmax(0,1fr)) }
+  .rights-local .rights-row > :first-child { grid-column:1/-1 }
+  .rights-local .rights-row:not(.rights-head) span { display:block; font-size:.82rem }
+  .rights-local .rights-row .settings-check:not(:first-child) { flex-direction:row; text-align:left; justify-content:flex-start }
+}

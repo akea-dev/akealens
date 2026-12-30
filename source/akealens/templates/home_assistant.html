@@ -4,7 +4,7 @@
 {% block page_title %}Home Assistant{% endblock %}
 {% macro rights(key, selected) -%}
   {% if key in selected %}
-    {{ t('ha_monitor') }}{% for scope in selected[key] %} · {{ t('ha_' ~ scope) }}{% endfor %}
+    {{ t('ha_monitor') }}{% for scope in selected[key] %} · {{ t(scope if scope.startswith('ptz_') else 'ha_' ~ scope) }}{% endfor %}
   {% else %}{{ t('ha_inactive') }}{% endif %}
 {%- endmacro %}
 {% block content %}
@@ -75,7 +75,7 @@
             {% for scope in scopes %}
             <label class="settings-check">
               <input type="checkbox" name="{{ scope }}-{{ key }}" {% if scope in grants.get(key,[]) %}checked{% endif %}>
-              {{ t('ha_' ~ scope) }}
+              {{ t(scope if scope.startswith('ptz_') else 'ha_' ~ scope) }}
             </label>
             {% if scope=='control' %}<p class="settings-hint" data-policy-warning>{{ t('ha_motion_warning') }}</p>{% endif %}
             {% endfor %}
