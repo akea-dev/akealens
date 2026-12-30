@@ -504,7 +504,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .nvr-compact .nvr-floating #nvr-talk[aria-pressed=true]{background:#b32638;border-color:#fff;color:#fff}
 .nvr-compact .nvr-floating #nvr-ptz-toggle[aria-expanded=true]{background:#087e86}
 .nvr-compact .nvr-icon[aria-disabled="true"],.nvr-compact .nvr-icon:disabled{opacity:.45;cursor:default}
-.nvr-ptz-pad{position:absolute;top:46px;right:0;display:flex;gap:4px;padding:4px;border-radius:8px;background:#09131cbb;pointer-events:auto}
+
 .nvr-compact .nvr-compact-info{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;padding:4px 0 0}
 .nvr-compact .nvr-current{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;overflow-wrap:anywhere}
 .nvr-compact .nvr-clock{font-size:17px;line-height:1.4}.nvr-compact #nvr-playing{font-size:11px}
@@ -531,7 +531,7 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .nvr-compact .nvr-month{margin:0;gap:4px}.nvr-compact .nvr-month .btn,.nvr-compact #nvr-today{padding:5px 8px;min-height:34px}
 @media(max-width:1000px){.nvr-compact .nvr-layout{grid-template-columns:minmax(0,1fr) 250px}}
 @media(max-width:800px){.nvr-compact .nvr-layout{grid-template-columns:minmax(0,1fr);gap:6px}.nvr-compact .nvr-sidebar{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}.nvr-compact .nvr-sidebar .card{margin:0}.nvr-compact .nvr-video-stage{max-height:none}.nvr-compact .nvr-player-card{margin-bottom:0}.app-shell-header,.app-main{padding-inline:8px}}
-@media(pointer:coarse){.shell-icon,.nvr-compact .nvr-icon,.nvr-compact .nvr-floating .nvr-icon{min-width:44px;min-height:44px}.nvr-compact .nvr-zoom,.nvr-compact #nvr-pan-left,.nvr-compact #nvr-pan-right,.nvr-compact .nvr-export .btn,.nvr-compact .nvr-month .btn,.nvr-compact #nvr-today{min-height:44px;min-width:44px}.nvr-ptz-pad{top:50px}.nvr-compact .nvr-calendar button{min-height:40px}}
+@media(pointer:coarse){.shell-icon,.nvr-compact .nvr-icon,.nvr-compact .nvr-floating .nvr-icon{min-width:44px;min-height:44px}.nvr-compact .nvr-zoom,.nvr-compact #nvr-pan-left,.nvr-compact #nvr-pan-right,.nvr-compact .nvr-export .btn,.nvr-compact .nvr-month .btn,.nvr-compact #nvr-today{min-height:44px;min-width:44px}.nvr-compact .nvr-calendar button{min-height:40px}}
 @media(max-width:480px){.nvr-compact .card{padding:6px}.nvr-compact .nvr-floating{right:4px;top:4px}.nvr-compact .nvr-floating .mi{font-size:22px}.nvr-compact .nvr-status{font-size:10px}.nvr-compact .nvr-camera-bar{gap:4px}.nvr-compact .nvr-empty{gap:2px;padding:42px 5px 22px}.nvr-compact .nvr-empty .mi{font-size:24px}.nvr-compact .nvr-empty strong{font-size:13px}.nvr-compact .nvr-empty span:last-child{font-size:11px}.nvr-compact .nvr-compact-info{gap:2px}.nvr-compact .nvr-clock{font-size:15px}.nvr-compact .nvr-date-zoom{justify-content:flex-start}.nvr-compact .nvr-timeline-footer .nvr-legend{flex:1 1 150px}.nvr-compact .nvr-timeline-wrap canvas{height:92px}}
 @media(max-width:340px){.nvr-compact .nvr-floating .nvr-icon{min-width:44px;min-height:44px}.nvr-compact .nvr-player-controls{gap:2px}.nvr-compact .nvr-quality{font-size:11px}}
 
@@ -972,3 +972,109 @@ body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
 .settings-list .settings-origin { color:var(--muted); font-size:.875rem; line-height:1.4; }
 .settings-field[hidden] { display:none !important; }
 .settings-field h3 { overflow-wrap:anywhere; }
+
+/* The camera workspace takes the timeline's place. Video stays mounted. */
+.ptz-open .nvr-integrated-timeline {display:none}
+#nvr-ptz-pad {border-top:1px solid var(--line);padding-top:5px;outline:none}
+#nvr-ptz-state:not(:empty) {color:var(--muted);font-size:.86rem;text-align:center;padding:0 4px 5px;overflow-wrap:anywhere}
+#nvr-views {flex-wrap:nowrap;overflow:auto;padding:3px;justify-content:flex-start}
+#nvr-views .ptz-view {max-width:140px;flex:none;min-width:80px}
+#ptz-editor [data-ptz-close] {display:grid;place-items:center;margin:0 0 0 auto;width:40px;height:40px;background:var(--surface);border:1px solid var(--line);border-radius:8px;color:var(--ink)}
+#ptz-editor #ptz-heading {font-weight:650}
+#ptz-editor #ptz-result:empty {display:none}
+#ptz-editor #ptz-result:not(:empty) {position:sticky;top:0;background:var(--surface);padding:6px 0;z-index:1}
+#ptz-editor label:not(.settings-check):not([hidden]) {display:grid;grid-template-columns:minmax(0,1fr)}
+#ptz-editor label .form-control {width:100%}
+#ptz-editor details {border-top:1px solid var(--line)}
+#ptz-editor .ptz-line .form-control {flex-basis:160px}
+.ptz-open .nvr-player-card {container:ptz-player / inline-size}
+@container ptz-player (min-width:710px) {
+ .ptz-open .nvr-video-stage {width:100%;max-height:clamp(225px,calc(100dvh - 320px),65vh)}
+ #nvr-ptz-pad:not([hidden]) {
+  display:grid;align-items:start;column-gap:clamp(10px,1.6cqw,24px);row-gap:3px;
+  grid-template-columns:minmax(0,1fr) clamp(315px,46cqw,500px) 40px;
+  grid-template-rows:auto auto 1fr;padding-top:8px
+ }
+ #nvr-ptz-pad .ptz-controls {display:contents}
+ #nvr-ptz-pad .ptz-top {grid-column:1;grid-row:1;min-height:40px;padding-right:2px}
+ #nvr-ptz-pad .ptz-top output {font-size:.82rem}
+ #nvr-ptz-close {position:absolute;top:8px;right:0}
+ #nvr-ptz-pad {position:relative}
+ #nvr-ptz-state {grid-column:1;grid-row:2;text-align:left;line-height:1.15}
+ #nvr-ptz-pad .ptz-options {grid-column:2;grid-row:1/4;max-width:none}
+ #nvr-ptz-pad .ptz-options .ptz-line:not(:first-child) {gap:6px}
+ #nvr-ptz-pad .ptz-options .btn {padding:5px 7px;font-size:.81rem}
+ #nvr-views {grid-column:1;grid-row:3;min-width:0;align-items:stretch;padding:1px 1px 4px;scroll-snap-type:x proximity}
+ #nvr-views .ptz-view {padding:6px;font-size:.85rem;scroll-snap-align:start}
+ #nvr-views .ptz-view img {width:clamp(72px,8cqw,96px)}
+}
+@media (orientation:landscape) and (max-height:600px) {
+ /* Keep the entire picture and its touch targets below the camera header. */
+ .ptz-open .nvr-player-card:not(:fullscreen) .nvr-video-stage {width:100%;max-height:max(144px,100dvh - 112px)}
+ .ptz-open .nvr-player-card:fullscreen {container-type:normal}
+}
+.ptz-open .nvr-button-group:has(#nvr-report):not(:has(#nvr-save-report:not([hidden]))) {display:none}
+.ptz-top,.ptz-line,.ptz-controls {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ptz-top {justify-content:space-between;gap:4px}
+.ptz-top strong {font-size:.9rem}
+.ptz-top output {margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+.ptz-controls {gap:clamp(12px,4vw,42px);justify-content:center;padding:4px 0 8px}
+.ptz-options {min-width:0;flex:1 1 230px;max-width:32rem;display:grid;gap:7px}
+.ptz-line:empty {display:none}
+.ptz-line label,.ptz-top h2 {margin:0}
+.ptz-line .btn,#ptz-editor .btn {white-space:normal;overflow-wrap:anywhere;max-width:100%;margin:0}
+.ptz-line input[type=range] {accent-color:var(--accent);min-width:55px;width:80px;flex:1}
+#nvr-ptz-stop,#nvr-go-home {width:44px;height:44px;color:var(--accent);background:var(--nvr-soft);touch-action:manipulation}
+#nvr-ptz-stop {color:var(--danger,#a12f43)}
+#nvr-ptz-pad .btn {min-height:40px}
+#nvr-ptz-edges {position:absolute;z-index:1;pointer-events:none;inset:0}
+.nvr-video-stage .ptz-edge {position:absolute;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;cursor:pointer;background:transparent;color:#fff;border:0;margin:0;padding:0;opacity:.65;filter:drop-shadow(0 1px 3px #000) drop-shadow(0 0 1px #000b)}
+.ptz-edge::before {content:"";width:clamp(23px,2.5vw,34px);aspect-ratio:1.5;background:currentColor;clip-path:polygon(50% 0,100% 100%,0 100%);transform:rotate(var(--angle,0deg))}
+.ptz-edge:is([data-ptz-edge=up],[data-ptz-edge=down]) {left:24%;width:52%;height:max(44px,29%)}
+.ptz-edge:is([data-ptz-edge=left],[data-ptz-edge=right]) {top:calc(50% - max(22px,25%));width:max(44px,23%);height:max(44px,50%)}
+.ptz-edge[data-ptz-edge=up] {top:0;align-items:flex-start;padding-top:clamp(12px,2vh,22px)}
+.ptz-edge[data-ptz-edge=down] {bottom:0;left:50%;transform:translateX(-50%);width:clamp(64px,100% - 244px,52%);--angle:180deg;align-items:flex-end;padding-bottom:clamp(10px,1.5cqw,18px)}
+.ptz-edge[data-ptz-edge=left] {left:0;--angle:-90deg;justify-content:flex-start;padding-left:clamp(8px,1vw,20px)}
+.ptz-edge[data-ptz-edge=right] {right:0;--angle:90deg;justify-content:flex-end;padding-right:clamp(8px,1vw,20px)}
+.nvr-video-stage .ptz-edge:focus-visible {outline:2px solid white;outline-offset:-3px;opacity:1}
+@media(hover:hover){.nvr-video-stage .ptz-edge:hover {opacity:.95}}
+.nvr-video-stage .ptz-edge:active {opacity:1;color:#6ff9ff}
+@media(max-width:380px) {
+ .ptz-open .nvr-video-stage .nvr-floating {left:4px}
+ .ptz-open .nvr-video-stage #nvr-talk {position:absolute;left:0}
+ .ptz-open #nvr-unmute {left:50%;top:50%;transform:translate(-50%,-50%);max-width:48%}
+}
+.ptz-magnified {touch-action:none;cursor:grab}
+.ptz-magnified:active {cursor:grabbing}
+.ptz-view img {width:86px;aspect-ratio:16/9;border-radius:4px;object-fit:cover;display:block;margin:auto auto 5px}
+#ptz-editor fieldset {min-width:0;padding:12px 0;margin:0;border:0;border-top:1px solid var(--line)}
+#ptz-editor legend {font-size:1rem;color:var(--ink);font-weight:650;padding-right:8px}
+#ptz-editor label:not(.settings-check),#ptz-editor .ptz-line,#ptz-editor details {display:flex;flex-wrap:wrap;gap:6px;margin:.6rem 0}
+#ptz-editor details {display:block}
+#ptz-editor summary {cursor:pointer;font-weight:600;padding:8px 0;color:var(--accent)}
+#ptz-editor .form-control {flex:1 1 165px;min-width:0;max-width:100%;min-height:40px}
+#ptz-editor [hidden] {display:none}
+#ptz-result {color:var(--accent);font-size:.9rem;overflow-wrap:anywhere}
+#ptz-note,#ptz-editor details p {font-size:.9rem;color:var(--muted)}
+.nvr-page .nvr-player-card:fullscreen {overflow:auto;background:var(--surface);padding:8px}
+.nvr-player-card:fullscreen .nvr-video-stage {max-height:calc(100dvh - 120px);margin:auto}
+.nvr-player-card:fullscreen .nvr-integrated-timeline {display:none}
+.ptz-open .nvr-player-card:fullscreen .nvr-video-stage {max-height:calc(100dvh - 330px)}
+@media (orientation:landscape) and (max-height:600px){
+ .ptz-open .nvr-player-card:fullscreen {display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,34%);gap:6px;align-content:start}
+ .ptz-open .nvr-player-card:fullscreen .nvr-video-stage {max-height:calc(100dvh - 112px);width:100%}
+ .ptz-open .nvr-player-card:fullscreen #nvr-ptz-pad {grid-column:2;grid-row:1/7;overflow:auto;max-height:calc(100dvh - 24px)}
+}
+@media(max-width:480px){
+ #nvr-ptz-pad .ptz-top {flex-wrap:nowrap}
+ #nvr-ptz-pad .ptz-top strong {min-width:0;font-size:.82rem;overflow-wrap:anywhere}
+ #nvr-position {flex:none;font-size:.76rem}
+ #nvr-ptz-close {flex:none}
+ .ptz-controls {gap:8px}
+ .ptz-options {max-width:100%}
+ .ptz-line {justify-content:center}
+ .ptz-options .ptz-line {gap:6px}
+ #nvr-ptz-pad .ptz-line .btn {font-size:.82rem;padding:6px 10px}
+ #ptz-editor [data-command] {width:100%}
+ #nvr-ptz-pad .btn {min-height:44px}
+}

@@ -19,7 +19,7 @@ from akealens.config import Settings
 from akealens.crypto import Vault
 from akealens.db import Database
 from akealens.gateway import Gateway
-from akealens.home_assistant import KEY, ROOT
+from akealens.home_assistant import KEY, ROOT, SCOPES
 from akealens.supervisor import _signature
 from akealens_motion import EXTERNAL_TRIGGER
 from motion_policy import MotionPolicy
@@ -82,7 +82,7 @@ class HomeAssistantTest(unittest.TestCase):
         form = {"operation": operation, "csrf_token": "test",
                 "revision": self.revision(self.client),
                 **{f"{scope}-{cid}": "on" if f"{scope}-{cid}" in fields else "0"
-                   for scope in ("monitor", "control", "media", "ptz") for cid in (1, 2)}}
+                   for scope in ("monitor", *SCOPES) for cid in (1, 2)}}
         result = self.client.post(SETTINGS, data=form)
         approval = re.search(rb'name="approval" value="([^"]+)"', result.data)
         if approval:
@@ -133,8 +133,8 @@ class HomeAssistantTest(unittest.TestCase):
     def get(self, url=ROOT + "/state"):
         return self.api.get(url, headers=self.headers)
 
-    def command(self, name, **data):
-        return self.api.post(CAM + "/" + name, json=data, headers=self.headers)
+    def command(self, endpoint, **data):
+        return self.api.post(CAM + "/" + endpoint, json=data, headers=self.headers)
 
     def mock_gateway(self, *, recorder=True):
         gateway = self.state["gateway"] = Gateway()
@@ -186,6 +186,89 @@ class HomeAssistantTest(unittest.TestCase):
             self.assertEqual(self.command("ptz", direction="right").status_code, 429)
             self.db.set_camera_status(1, enabled=0)
             self.assertEqual(self.command("ptz", direction="left").status_code, 409)
+            move.assert_called_once()
+
+    def test_position_scopes_separate_recall_edit_and_home(self):
+        self.configure("monitor-1", "ptz-1")
+        self.assertNotIn("presets", self.get().json["cameras"][0])
+        self.assertEqual(self.command("position", action="save", name="Gate", revision="0").status_code, 403)
+        self.configure("monitor-1", "ptz_manage-1")
+        with patch("akealens.live.safe_context"), patch("akealens.ptz_control.Positioning") as device:
+            device.return_value.stable.return_value = [.6, -.2]
+            saved = self.command("position", action="save", name="Gate", revision="0")
+            self.assertEqual(saved.status_code, 200)
+            key = next(iter(saved.json["presets"]))
+            self.assertEqual(self.command("position", action="recall", preset=key).status_code, 403)
+            self.configure("monitor-1", "ptz_recall-1")
+            self.db._run("INSERT INTO application_meta VALUES (?,?)", (f"ptz_preview:1:{key}", "image"))
+            info = self.command("position", action="state", previews="1").json
+            self.assertNotIn("preview", info["presets"][key])
+            self.configure("monitor-1", "media-1", "ptz_recall-1")
+            info = self.command("position", action="state", previews="1").json
+            self.assertEqual(info["presets"][key]["preview"], "image")
+            self.configure("monitor-1", "ptz_recall-1")
+            row = self.get().json["cameras"][0]
+            self.assertTrue(row["ptz_recall"])
+            self.assertEqual(row["presets"], {key: "Gate"})
+            self.assertFalse(row["ptz"])
+            device.return_value.go.return_value = [.6, -.2]
+            self.assertEqual(self.command("position", action="recall", preset=key).status_code, 200)
+            self.assertEqual(device.return_value.go.call_args.args[0], [.6, -.2])
+            self.assertEqual(self.command("position", action="remove", preset=key, revision="1").status_code, 403)
+            self.assertEqual(self.command("position", action="fixed", revision="1").status_code, 403)
+            self.configure("monitor-1", "ptz_settings-1", "ptz_home-1")
+            linked = self.command("position", action="configure", mode="preset", linked=key, revision="1")
+            self.assertEqual(linked.status_code, 200)
+            self.configure("monitor-1", "ptz_manage-1", "ptz_settings-1")
+            for action in ("save", "remove"):
+                result = self.command("position", action=action, preset=key, name="Other", revision="2")
+                self.assertEqual(result.status_code, 403)
+            self.assertEqual(self.command("position", action="configure", mode="camera", revision="2").status_code, 403)
+            self.configure("monitor-1")
+            self.assertEqual(self.command("position", action="state").status_code, 403)
+            self.assertNotIn("presets", self.get().json["cameras"][0])
+            self.assertEqual(self.command("position", action="recall", preset=key).status_code, 403)
+            device.return_value.go.assert_called_once()
+            device.return_value.stable.assert_called_once()
+
+    def test_ha_automation_never_redefines_dynamic_home(self):
+        self.configure("monitor-1", "ptz-1", "ptz_home-1", "ptz_settings-1")
+        controls = self.state["ptz"]
+        camera = self.db.camera_by_id(1)
+        saved = [.2, .4]
+        controls.store(camera, dict(controls.load(camera), mode="last", last=saved))
+        with (patch("akealens.live.safe_context"), patch("akealens.live.move_camera") as move,
+              patch("akealens.ptz_control.Positioning") as position, patch("akealens.ptz_control.time") as clock):
+            clock.monotonic.return_value = 100
+            self.assertEqual(self.command("ptz", direction="left").status_code, 200)
+            clock.monotonic.return_value = 102
+            result = self.command("position", action="move", direction="right", temporary="0")
+            self.assertEqual(result.status_code, 200)
+            position.assert_not_called()
+            self.assertEqual(move.call_count, 2)
+        self.assertEqual(controls.load(camera)["last"], saved)
+
+    def test_ha_obeys_manual_priority_and_patrol_revocation(self):
+        self.configure("monitor-1", "ptz-1", "ptz_patrol-1")
+        controls = self.state["ptz"]
+        camera = self.db.camera_by_id(1)
+        controls.store(camera, dict(controls.load(camera), patrol=["gate"],
+                                    presets={"gate": {"name": "Gate", "position": [.1, .2]}}))
+        with (patch("akealens.live.safe_context"), patch("akealens.live.move_camera") as move,
+              patch("akealens.ptz_control.Positioning") as device, patch("akealens.ptz_control.time") as clock):
+            clock.monotonic.return_value = 100
+            response = self.client.post("/cameras/1/live/ptz", data=dict(direction="left", csrf_token="test"))
+            self.assertEqual(response.status_code, 200)
+            clock.monotonic.return_value = 102
+            self.assertEqual(self.command("ptz", direction="up").status_code, 429)
+            patrol = dict(action="patrol", start="1", revision="1")
+            self.assertEqual(self.command("position", **patrol).status_code, 429)
+            clock.monotonic.return_value = 116
+            self.assertEqual(self.command("position", **patrol).status_code, 200)
+            self.configure("monitor-1", "ptz-1")
+            controls.tick(camera, controls.load(camera), controls.channel(1))
+            self.assertFalse(controls.channel(1).next_stop)
+            device.assert_not_called()
             move.assert_called_once()
 
     def test_webrtc_media_scope_and_revocation(self):

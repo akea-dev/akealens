@@ -484,6 +484,9 @@ def register(app):
                 'recorder': supervisor.recorder_status(camera_id) if supervisor else None,
                 'archive_state': getattr(supervisor, 'archive_status', lambda cid: 'waiting')(camera_id),
                 'motion_state': supervisor.motion_state(camera_id) if supervisor else 'unknown'}
+        controls = state.get('ptz')
+        if controls and camera_id in controls.channels:
+            live['ptz_marks'] = [at for at in controls.channels[camera_id].history.copy() if start <= at < end]
         offline = getattr(supervisor, 'offline', None)
         live['offline_ids'] = [c['id'] for c in db.cameras_for_user(app.current_user()['id'])
                                if c['enabled'] and offline(c)] if offline else []

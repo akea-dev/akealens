@@ -153,6 +153,7 @@ def main(argv=None, environ=None, *, recovery=None):
     history.restore(app.extensions['akealens']['settings'])
     app.extensions["akealens"]["nas"].start()
     supervisor.start()
+    app.extensions["akealens"]["ptz"].start()
     app.extensions["akealens"]["start_timeline_recovery"]()
     from .gateway import Gateway
     gateway = Gateway(settings, turn=app.extensions["akealens"]["turn"])
@@ -176,6 +177,7 @@ def main(argv=None, environ=None, *, recovery=None):
     finally:
         budget = budget or StopBudget()
         supervisor._stop.set()
+        app.extensions["akealens"]["ptz"].quit.set()
         nas = app.extensions["akealens"]["nas"]
         transfer = nas.stop_for_restore() if restart.is_set() else None
         # Independent services can exit while cameras are still capturing.

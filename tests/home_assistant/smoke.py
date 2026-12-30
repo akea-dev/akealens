@@ -25,6 +25,7 @@ ANSWER = OFFER.replace("recvonly", "sendonly")
 CLIP = ".clip-4.signed"
 LABEL = "Front door"
 commands = []
+position_requests = []
 
 
 async def api(request):
@@ -49,10 +50,71 @@ async def api(request):
         assert request.headers["Range"] == "bytes=0-1"
         return web.Response(content_type="video/mp4", status=206, body=b"MP",
                             headers={"Content-Range": "bytes 0-1/3"})
+    if endpoint == "cameras/4/position" and request.method == "POST":
+        position_requests.append(await request.json())
+        if not CAMERA.get("ptz_recall"):
+            raise web.HTTPForbidden
+        return web.json_response({"ok": True})
     if request.method == "POST":
         commands.append((endpoint, await request.json()))
         return web.json_response({})
     raise web.HTTPNotFound
+
+
+async def check_presets(hass, entry):
+    entity = "select.gate_camera_preset"
+
+    async def refresh():
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+
+    async def recall(name):
+        await hass.services.async_call(
+            "select", "select_option", {"entity_id": entity, "option": name}, blocking=True,
+        )
+
+    # A move grant and visible preset names alone do not grant recall.
+    assert hass.states.get(entity) is None
+    CAMERA.update(ptz_recall=False, presets={"a1": "Driveway", "b2": "Garden"})
+    await refresh()
+    assert hass.states.get(entity) is None
+    CAMERA.update(ptz=False, ptz_recall=True)
+    await refresh()
+    assert hass.states.get("button.gate_pan_left").state == "unavailable"
+    assert hass.states.get("select.gate_recording_mode").state == "unavailable"
+    assert hass.states.get(entity).attributes["options"] == ["Driveway", "Garden"]
+    await recall("Garden")
+    assert position_requests == [{"action": "recall", "preset": "b2"}]
+    assert hass.states.get(entity).state == "unknown"
+
+    # A revoke can reach the server before the next coordinator poll.
+    CAMERA["ptz_recall"] = False
+    try:
+        await recall("Driveway")
+    except HomeAssistantError:
+        pass
+    else:
+        raise AssertionError("Server denied recall but Home Assistant reported success")
+    assert position_requests[-1] == {"action": "recall", "preset": "a1"}
+    await refresh()
+    assert hass.states.get(entity).state == "unavailable"
+    try:
+        await recall("Garden")
+    except HomeAssistantError:
+        pass
+    assert len(position_requests) == 2
+
+    # A new grant must use the current mapping, even when a name was reused.
+    CAMERA.update(ptz_recall=True, presets={"c3": "Garden"})
+    await refresh()
+    assert hass.states.get(entity).attributes["options"] == ["Garden"]
+    await recall("Garden")
+    assert position_requests[-1] == {"action": "recall", "preset": "c3"}
+    CAMERA.pop("ptz_recall")
+    CAMERA.pop("presets")
+    await refresh()
+    assert hass.states.get(entity).state == "unavailable"
+    assert len(position_requests) == 3
 
 
 async def check(hass, url):
@@ -129,6 +191,7 @@ async def check(hass, url):
         pass
     else:
         raise AssertionError("Recording action accepted on a movement button")
+    await check_presets(hass, entry)
     found = await hass.services.async_call(
         "akealens", "find_recording", {"entity_id": "camera.gate", "label": LABEL},
         blocking=True, return_response=True,

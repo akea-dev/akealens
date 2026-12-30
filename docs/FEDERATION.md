@@ -18,6 +18,8 @@ Provide private routing, for example through a VPN managed by the operator. Chec
 | Site A gateway | Site B private IPv4, UDP 8555 with return traffic | Direct WebRTC live audio/video and talkback |
 | Browser | Site A only | Existing [LAN live streaming](LIVE-STREAMING.md) or [external access](../TURN-SETUP.md) |
 
+For [PTZ controls](PTZ.md), update both sites to 1.1.0 and grant each additional action explicitly. The controller role and the edge share must both permit a home update. A directional grant alone keeps its original scope. Configure cross-camera event rules at the site that owns both cameras.
+
 There is no inter-site TURN server. Site B needs no public DNS record or inbound Internet port. Restrict the two private paths to the controller's VPN source. The edge address entered in Site A must also be Site B's advertised `GO2RTC_LAN_IP` and must reach the published UDP port on the same address. Configure the VPN to route that address. HTTPS success alone cannot test the UDP path. Leave go2rtc administration and RTSP on loopback. Camera listeners and camera callback port 8081 stay local.
 
 Use HTTPS for both admin interfaces and for the browser microphone. The receiving site must recognize the connection as HTTPS. A plain HTTP LAN installation needs an HTTPS endpoint, for example a [private Traefik router](TRAEFIK.md). Configure `TRUSTED_PROXY_IP` and `TRUSTED_PROXY_HOPS` for the actual proxy. Forward `POST /api/federation/v1` unchanged, including the Authorization header, original scheme and request length. Avoid browser login redirects, response buffering and body logging on that path. Do not expose backend port 8080.

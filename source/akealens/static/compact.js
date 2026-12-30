@@ -25,20 +25,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   const video = document.getElementById('nvr-video');
   if (!video) return;
-  const pad = document.getElementById('nvr-ptz-pad');
-  const ptz = document.getElementById('nvr-ptz-toggle');
-  ptz.addEventListener('click', () => {
-    pad.hidden = !pad.hidden;
-    ptz.setAttribute('aria-expanded', String(!pad.hidden));
-  });
-  document.addEventListener('click', e => {
-    if (!pad.hidden && !pad.contains(e.target) && !ptz.contains(e.target)) {
-      pad.hidden = true; ptz.setAttribute('aria-expanded', 'false');
-    }
-  });
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !pad.hidden) { pad.hidden = true; ptz.setAttribute('aria-expanded', 'false'); ptz.focus(); }
-  });
   if (window.matchMedia('(max-width: 800px)').matches) {
     document.getElementById('nvr-calendar-panel').open = false;
     document.getElementById('nvr-events-panel').open = false;
@@ -48,8 +34,10 @@ document.addEventListener('DOMContentLoaded', () => {
   fullscreen.addEventListener('click', async () => {
     state.textContent = '';
     try {
+      if (document.fullscreenElement) { await document.exitFullscreen(); return; }
       // iOS native media fullscreen preserves the established rotation behavior.
-      if (typeof video.webkitEnterFullscreen === 'function' && video.webkitSupportsFullscreen !== false) video.webkitEnterFullscreen();
+      if (video.closest('.nvr-player-card')?.requestFullscreen && document.fullscreenEnabled) await video.closest('.nvr-player-card').requestFullscreen();
+      else if (typeof video.webkitEnterFullscreen === 'function' && video.webkitSupportsFullscreen !== false) video.webkitEnterFullscreen();
       else if (typeof video.requestFullscreen === 'function') await video.requestFullscreen();
       else if (typeof video.webkitRequestFullscreen === 'function') video.webkitRequestFullscreen();
       else throw Error('fullscreen unavailable');

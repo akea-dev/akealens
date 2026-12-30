@@ -32,7 +32,11 @@ The integrations page shows the last successful status request since restart or 
 | Monitor | Server connectivity, storage issues, recording loss for selected cameras, camera connection, recorder connection, recording state, motion and person sensors where available. |
 | Control | Recording trigger button, `akealens.trigger_recording` with an optional label and a recording mode selector for motion or continuous recording. The site-wide continuous policy takes precedence. |
 | Media | Camera entity, snapshots, live video with audio, recording events, `akealens.find_recording` and **Media → Akealens → camera → day → recording**. |
-| PTZ | Pan left, pan right, tilt up and tilt down buttons for cameras with supported movement controls. Each press requests one bounded movement with a server-side stop. |
+| PTZ | Pan left, pan right, tilt up and tilt down buttons for cameras with supported movement controls. Each press requests one bounded movement. Continuous movement includes an explicit Stop. |
+| Recall presets | Adds a selector for the camera's named views. Choosing one recalls it. The selector has no persistent current value because the camera can move independently. |
+| Manage presets, Update home, Patrol, PTZ settings | Separate API grants for position management. Enable only those needed by the client. |
+
+In 1.1.0 the updated integration discovers presets without requiring recording control or directional movement. An automation never teaches a new last position. The API accepts JSON string values at `POST /api/ha/v1/cameras/{id}/position`. Request `{"action":"state"}` to obtain the current revision and permitted preset keys. Use `{"action":"recall","preset":"<key>"}` to recall a view. Previews require media permission as well as recall. Management requests must include the current revision as a string. See [camera controls](PTZ.md) for grant combinations and device limitations.
 
 **Recording rules** ([#96](https://github.com/akea-dev/akealens/issues/96)). In 1.0.0 and RC1, writing back `motion` could replace person-only or inherited settings. Check existing overrides after upgrading. In 1.1.0 the legacy command preserves the current event rule or resumes the previous one after continuous recording. Without a saved rule it resumes inheritance. The updated selector offers explicit all-motion, person-only, inherited and continuous choices. A global continuous override still takes priority.
 

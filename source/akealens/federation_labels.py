@@ -247,4 +247,6 @@ _MESSAGES = {
 
 
 def labels():
-    return _MESSAGES[language()]
+    from .roles import PTZ_ACTIONS
+    from .i18n import t
+    return dict(_MESSAGES[language()], **{key: t(key) for key in PTZ_ACTIONS})

@@ -77,6 +77,14 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(data['message'], 'camera_info_unverified')
         self.assertEqual(data['person']['sensitivity'], 80)
 
+    def test_motion_tracking_requires_verified_readback(self):
+        self.assertIsNone(self.run_control()['tracking'])
+        self.camera.settings['tracking'] = {'enabled': 'off'}
+        self.assertEqual(self.run_control(kind='tracking', value='on')['message'], 'camera_info_saved')
+        self.assertEqual(self.camera.writes, [('tracking', {'enabled': 'on'})])
+        self.camera.normalize = True
+        self.assertEqual(self.run_control(kind='tracking', value='off')['message'], 'camera_info_unverified')
+
     def test_invalid_worker_values_before_connection(self):
         for raw in (0, 65, 110, '90', True):
             with self.assertRaises(ValueError):
@@ -183,6 +191,24 @@ class RouteTests(unittest.TestCase):
 
     def post(self, **kwargs):
         return self.client.post(self.url, data=dict(csrf_token='test', **kwargs))
+
+    def test_tracking_is_explicit_admin_only_and_does_not_change_recording(self):
+        self.assertNotIn(b'control-tracking', self.post(action='read').data)
+        self.control.return_value.update(tracking='off')
+        self.assertIn(b'control-tracking', self.post(action='read').data)
+        self.control.reset_mock()
+        self.assertIn(b'control-tracking', self.client.get('/cameras/1').data)
+        self.assertEqual(self.viewer.post(self.url, data=dict(csrf_token='test',action='tracking',
+                                                               confirm='yes',value='on')).status_code,403)
+        self.assertEqual(self.post(action='tracking',value='invalid',confirm='yes').status_code,400)
+        with self.state['ptz'].channel(1).lock:
+            self.assertEqual(self.post(action='tracking',value='on',confirm='yes').status_code,409)
+        self.control.assert_not_called()
+        before = self.state['db'].recording_options(1)
+        self.control.return_value.update(tracking='on',message='camera_info_saved')
+        self.assertEqual(self.post(action='tracking',value='on',confirm='yes').status_code,200)
+        self.assertEqual(self.control.call_args.args[0]['kind'],'tracking')
+        self.assertEqual(self.state['db'].recording_options(1),before)
 
     def test_controls_in_camera_settings(self):
         page = self.client.get(self.url.removesuffix('/info'))

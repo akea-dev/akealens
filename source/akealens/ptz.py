@@ -15,6 +15,10 @@ SCHEMA = 'http://www.onvif.org/ver10/schema'
 DIRECTIONS = {'left': (0.5, 0), 'right': (-0.5, 0), 'up': (0, 0.5), 'down': (0, -0.5)}
 
 
+class Released(InterruptedError):
+    """The operator released a hold before any move reached the camera."""
+
+
 def oriented_direction(direction, inverted=False):
     if direction not in DIRECTIONS:
         raise ValueError('Invalid PTZ direction')
@@ -52,23 +56,33 @@ def discover(ctx, call):
     raise ValueError('No PTZ-enabled media profile')
 
 
-def move_camera(ctx, direction, call=soap, sleep=time.sleep):
+def move_camera(ctx, direction, call=soap, sleep=time.sleep, *, fine=False, hold=False,
+                cancelled=None, allowed=lambda: True):
     x, y = DIRECTIONS[direction]
     service, token, relative = discover(ctx, call)
     profile = f'<ProfileToken>{token}</ProfileToken>'
     ns = f'xmlns="{PTZ}" xmlns:tt="{SCHEMA}"'
-    if relative.endswith('/TranslationGenericSpace'):
+    if not allowed():
+        raise InterruptedError
+    if cancelled and cancelled.is_set():
+        raise Released
+    scale = .05 if fine else .24
+    if not hold and relative.endswith('/TranslationGenericSpace'):
         body = (f'<RelativeMove {ns}>{profile}<Translation>'
-                f'<tt:PanTilt x="{x * 0.24}" y="{y * 0.24}"/>'
+                f'<tt:PanTilt x="{x * scale}" y="{y * scale}"/>'
                 '</Translation></RelativeMove>')
         call(ctx, service, body, timeout=4)
         return
     body = (f'<ContinuousMove {ns}>{profile}<Velocity>'
             f'<tt:PanTilt x="{x}" y="{y}"/></Velocity>'
-            '<Timeout>PT0.5S</Timeout></ContinuousMove>')
+            '<Timeout>PT1S</Timeout></ContinuousMove>')
     try:
         call(ctx, service, body, timeout=4)
-        sleep(0.35)
+        duration = .09 if fine else .35
+        if cancelled is None:
+            sleep(duration)
+        else:
+            cancelled.wait(duration)
     finally:
         # Also send Stop even if the response to the move was lost.
         call(ctx, service, f'<Stop {ns}>{profile}<PanTilt>true</PanTilt><Zoom>false</Zoom></Stop>', timeout=4)

@@ -285,7 +285,7 @@ def _check_db(path, vault, *, imported=False):
             c.execute("DELETE FROM application_meta WHERE key IN ('federation_v1','home_assistant_v1')")
             # This is the private snapshot, never the running installation.
             c.execute("DELETE FROM nas_jobs WHERE status='delete'")
-            c.execute("DELETE FROM application_meta WHERE key GLOB 'restore_copy:*'")
+            c.execute("DELETE FROM application_meta WHERE key GLOB 'restore_copy:*' OR key GLOB 'ptz_preview:*'")
             if imported:
                 c.execute("UPDATE users SET auth_version=lower(hex(randomblob(16)))")
         if not imported:

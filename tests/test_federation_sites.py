@@ -186,9 +186,23 @@ class FederationTest(unittest.TestCase):
                     document.querySelector('#nvr-video').canPlayType('application/vnd.apple.mpegurl')"""):
                 page.wait_for_function("""()=>{const v=document.querySelector('#nvr-video');
                     return v.currentTime>0 && v.videoWidth>0;}""")
-            page.locator("#nvr-ptz-toggle").click()
-            page.locator('[data-nvr-ptz="left"]').click()
+            page.evaluate("""()=>{const v=document.querySelector('#nvr-video');
+                window.ptzPlayback=[v.src,v.srcObject,v.muted,v.volume];}""")
+            with page.expect_response("**/live/ptz") as opened:
+                page.locator("#nvr-ptz-toggle").click()
+            self.assertEqual(opened.value.status, 200)
+            expect(page.locator("#nvr-ptz-pad")).to_be_visible()
+            expect(page.locator("#nvr-ptz-settings")).to_be_hidden()
+            with page.expect_response("**/live/ptz") as moved:
+                page.locator('[data-ptz-edge="left"]').click()
+            self.assertEqual(moved.value.status, 200)
             expect(page.locator("#nvr-ptz-state")).not_to_be_empty()
+            page.keyboard.press("Escape")
+            expect(page.locator("#nvr-ptz-pad")).to_be_hidden()
+            self.assertTrue(page.evaluate("""()=>{const v=document.querySelector('#nvr-video');
+                return v===originalVideo && [v.src,v.srcObject,v.muted,v.volume].every((x,i)=>x===ptzPlayback[i]);}"""))
+            expect(camera).to_have_value(camera_value)
+            expect(page.locator("#nvr-quality")).to_have_value("hls")
             date = page.locator("#nvr-date")
             date.fill(self.day)
             page.wait_for_function(
@@ -616,6 +630,78 @@ class FederationTest(unittest.TestCase):
             self.assertTrue(self.fed.allowed(self.admin, peer["site"], 1, "ptz"))
             self.assertEqual(self.viewer.post(url, data=form).status_code, 403)
             move.assert_called_once()
+
+    def test_federated_home_needs_both_sites_even_for_a_linked_preset(self):
+        peer = self.pair(("live", "ptz"))
+        controller = self.fed.config["site"]
+        edge = self.remote.config["in"][controller]
+        key = peer["site"] + ".1"
+        scope = ["live", "ptz", "ptz_manage", "ptz_recall", "ptz_settings"]
+        self.remote.change("in", controller, dict(edge, grants={"1": [*scope, "ptz_home"]}))
+        self.fed.refresh(peer)
+        url = self.prefix + "/cameras/1/live/ptz"
+        controls = self.edge.extensions["akealens"]["ptz"]
+        cam = self.remote.db.camera_by_id(1)
+
+        def send(client, action, status=200, **data):
+            data.setdefault("revision", str(controls.load(cam)["revision"]))
+            result = client.post(url, data=dict(data, action=action, csrf_token="test"))
+            self.assertEqual(result.status_code, status, (action, result.get_json(silent=True)))
+            return result.get_json(silent=True)
+
+        with patch("akealens.live.safe_context"), patch("akealens.ptz_control.Positioning") as device:
+            device.return_value.stable.return_value = [.2, -.4]
+            send(self.viewer, "save", 403, name="Gate")
+            saved = send(self.client, "save", name="Gate")
+            preset = next(iter(saved["presets"]))
+            send(self.client, "configure", mode="preset", linked=preset)
+            self.fed.db.save_role("user", "user", {key: scope})
+            device.return_value.go.return_value = [.2, -.4]
+            send(self.viewer, "recall", preset=preset)
+            self.assertEqual(device.return_value.go.call_args.args[0], [.2, -.4])
+            send(self.viewer, "fixed", 403, rights="ptz_home")
+            send(self.viewer, "save", 403, name="New gate", preset=preset, rights="ptz_home")
+            send(self.viewer, "remove", 403, preset=preset)
+            send(self.viewer, "configure", 403, mode="camera")
+            self.fed.db.save_role("user", "user", {key: [*scope, "ptz_home"]})
+            # The edge must reject writes even before the controller's cached
+            # inventory reflects a revocation at the source.
+            self.remote.change("in", controller, dict(edge, grants={"1": scope}))
+            send(self.viewer, "save", 403, name="New gate", preset=preset)
+            send(self.client, "fixed", 403)
+            self.assertEqual(controls.load(cam)["presets"][preset]["position"], [.2, -.4])
+            device.return_value.stable.assert_called_once()
+            self.remote.change("in", controller, dict(edge, grants={"1": [*scope, "ptz_home"]}))
+            device.return_value.stable.return_value = [.3, .7]
+            send(self.viewer, "save", name="New gate", preset=preset)
+            self.assertEqual(controls.load(cam)["presets"][preset]["position"], [.3, .7])
+            self.fed.db.revoke_login_sessions(self.regular)
+            self.assertIn(self.viewer.post(url, data=dict(action="recall", preset=preset,
+                                                        csrf_token="test")).status_code, (302, 401, 403))
+            device.return_value.go.assert_called_once()
+
+    def test_edge_patrol_stops_after_controller_session_expiry(self):
+        peer = self.pair(("live",))
+        controller = self.fed.config["site"]
+        edge = self.remote.config["in"][controller]
+        self.remote.change("in", controller, dict(edge, grants={"1": ["live", "ptz_patrol"]}))
+        self.fed.refresh(peer)
+        controls = self.edge.extensions["akealens"]["ptz"]
+        cam = self.remote.db.camera_by_id(1)
+        controls.store(cam, dict(controls.load(cam), patrol=["gate"],
+                                 presets={"gate": {"name": "Gate", "position": [.2, .3]}}))
+        with self.client.session_transaction() as session:
+            sid = session["sid"]
+        expires = self.fed.db._one("SELECT expires FROM login_sessions WHERE id=?", (sid,))["expires"]
+        response = self.client.post(self.prefix + "/cameras/1/live/ptz", data={
+            "action": "patrol", "start": "1", "revision": "1", "csrf_token": "test",
+            "expires": str(expires + 1000)})
+        self.assertEqual(response.status_code, 200)
+        with patch("akealens.federation_archive.time") as clock, patch("akealens.ptz_control.Positioning") as device:
+            clock.time.return_value = expires + 1
+            controls.tick(cam, controls.load(cam), controls.channel(1))
+            self.assertFalse(controls.channel(1).next_stop)
+            device.assert_not_called()
 
     def test_live_only_status(self):
         self.pair(("live",))

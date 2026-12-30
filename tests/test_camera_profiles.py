@@ -121,7 +121,10 @@ class Profiles(unittest.TestCase):
                 self.assertIs(check['data']['supported'], expected)
                 self.assertEqual('name="ptz_inverted"' in self.admin.get(path).text, expected is not False)
                 self.assertTrue(self.status(cid)['ptz_inverted'])
+                self.assertEqual('data-fixed="1"' in self.admin.get('/').text, expected is False)
+                self.assertEqual(soap.call_count, 2)
             self.db._run("UPDATE camera_checks SET tested_at=0 WHERE kind='ptz'")
+            self.assertNotIn('data-fixed="1"', self.admin.get('/').text)
             self.assertIn('name="ptz_inverted"', self.admin.get(path).text)
             soap.side_effect = TimeoutError('private')
             self.assertEqual(self.post(endpoint).status_code, 303)
@@ -146,7 +149,8 @@ class Profiles(unittest.TestCase):
         counts = access_counts(self.db, cid)
         self.assertEqual(counts['total'], 3)
         self.assertEqual({key:n for key, _, n in counts['actions']},
-                         dict(live=3, archive=2, ptz=2, talk=2, export=2, delete=2, purge=1))
+                         dict(live=3, archive=2, ptz=2, talk=2, export=2, delete=2, purge=1,
+                              ptz_home=1, ptz_recall=1, ptz_manage=1, ptz_patrol=1, ptz_settings=1))
         self.db.save_role(role, 'Gate', {})
         self.assertEqual(access_counts(self.db, cid)['total'], 2)
         self.state['settings'].save(dict(motion_events='IsPeople'))
