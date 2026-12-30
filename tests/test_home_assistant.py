@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 from akealens.app import create_app
@@ -20,6 +20,7 @@ from akealens.crypto import Vault
 from akealens.db import Database
 from akealens.gateway import Gateway
 from akealens.home_assistant import KEY, ROOT, SCOPES
+from akealens.ptz import move_camera
 from akealens.supervisor import _signature
 from akealens_motion import EXTERNAL_TRIGGER
 from motion_policy import MotionPolicy
@@ -180,7 +181,10 @@ class HomeAssistantTest(unittest.TestCase):
         self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 403)
         self.assertEqual(self.command("mode", mode="motion").status_code, 403)
         self.assertEqual(self.command("ptz", direction="invalid").status_code, 400)
-        with patch("akealens.live.safe_context"), patch("akealens.live.move_camera") as move:
+        move = Mock()
+        with (patch("akealens.live.safe_context"),
+              patch("akealens.ptz.discover", return_value=("service", "profile", "/TranslationGenericSpace")),
+              patch("akealens.live.move_camera", side_effect=lambda *a, **kw: move_camera(*a, call=move, **kw))):
             self.assertEqual(self.command("ptz", direction="left").status_code, 200)
             move.assert_called_once()
             self.assertEqual(self.command("ptz", direction="right").status_code, 429)
@@ -254,7 +258,10 @@ class HomeAssistantTest(unittest.TestCase):
         camera = self.db.camera_by_id(1)
         controls.store(camera, dict(controls.load(camera), patrol=["gate"],
                                     presets={"gate": {"name": "Gate", "position": [.1, .2]}}))
-        with (patch("akealens.live.safe_context"), patch("akealens.live.move_camera") as move,
+        move = Mock()
+        with (patch("akealens.live.safe_context"),
+              patch("akealens.ptz.discover", return_value=("service", "profile", "/TranslationGenericSpace")),
+              patch("akealens.live.move_camera", side_effect=lambda *a, **kw: move_camera(*a, call=move, **kw)),
               patch("akealens.ptz_control.Positioning") as device, patch("akealens.ptz_control.time") as clock):
             clock.monotonic.return_value = 100
             response = self.client.post("/cameras/1/live/ptz", data=dict(direction="left", csrf_token="test"))
