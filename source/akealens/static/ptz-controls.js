@@ -319,9 +319,6 @@
       render({});
       (toggle.hidden ? lens : toggle).setAttribute('aria-expanded','true');
       pad.focus({preventScroll:true});
-      if (pad.getBoundingClientRect().top > innerHeight - 180) {
-        pad.scrollIntoView({block:'nearest'});
-      }
       if (!toggle.hidden) {
         try { render(await request({action:'state',previews:'1'},run)); }
         catch(err) { if(run===epoch) state.textContent=report(err); }

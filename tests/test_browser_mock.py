@@ -438,8 +438,14 @@ with sync_playwright() as p:
  page.wait_for_function("document.querySelector('#menu-open').getAttribute('aria-expanded')==='false'")
  assert not page.locator('#nvr-ptz-edges').is_visible()
  before_ptz=page.evaluate('[peers.length,testOffers.length,hlsStarts,document.querySelector("#nvr-video").muted,document.querySelector("#nvr-quality").value]')
+ # Opening the panel below a short landscape viewport must keep the video controls in view.
+ previous_viewport=page.viewport_size
+ page.set_viewport_size({'width':844,'height':390})
+ page.evaluate('window.scrollTo(0,0)')
  page.locator('#nvr-ptz-toggle').click();assert page.locator('#nvr-ptz-pad').is_visible()
  assert not page.locator('.nvr-integrated-timeline').is_visible()
+ assert page.locator('[data-ptz-edge=up]').evaluate('e=>e.getBoundingClientRect().top>=0')
+ page.set_viewport_size(previous_viewport)
  page.locator('[data-ptz-edge=left]').click()
  page.wait_for_function("""window.ptzRequests.length===1 && window.ptzRequests[0]==="left" && !document.querySelector('[data-ptz-edge=left]').disabled""")
  edges=page.locator('#nvr-ptz-edges')
