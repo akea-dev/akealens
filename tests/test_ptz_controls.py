@@ -161,6 +161,7 @@ class PTZControls(unittest.TestCase):
             saved = self.send("state")
             self.assertEqual(saved["patrol"], list(order))
             self.assertEqual(list(self.config()["presets"]), [a, b, c])
+            self.assertEqual(saved["preset_order"], [a, b, c])
             self.send("patrol", start="1")
             for key in (*order, c):
                 self.tick(11)

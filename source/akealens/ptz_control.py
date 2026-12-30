@@ -208,6 +208,9 @@ class Controls:
                       position=ch.feedback, ready=bool(home(cfg)), touring=bool(ch.next_stop), has_route=bool(cfg['patrol']),
                       remaining=max(0, int(ch.deadline-time.monotonic())) if ch.deadline else None)
         if any(allowed(k) for k in ('ptz_manage', 'ptz_recall', 'ptz_settings', 'ptz_home')):
+            # Flask and Federation may sort JSON object keys. The order of
+            # the saved views is independent of their random IDs and route.
+            result['preset_order'] = list(cfg['presets'])
             result['presets'] = {k: dict(name=v['name'], position=v['position'])
                                  for k, v in cfg['presets'].items()}
         if allowed('ptz_manage'):
