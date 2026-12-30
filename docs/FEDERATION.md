@@ -23,6 +23,8 @@ If A increases pre-roll from 5 to 10 seconds, an inheriting camera uses 10 secon
 
 B checks each request against its active manager, local constraints and the latest accepted revision for this pairing. It can reject an incompatible rotation interval while accepting unrelated changes. Adjust the interval to a multiple of B's segment length covering at least five segments. A retries after settings changes, inventory refresh and periodically while the service runs. An outage, delayed response or restart leaves B operating with its last saved configuration. Releasing the handover also keeps those values in place. Current per-camera exceptions remain intact.
 
+For a rejected clip length, **Effective settings** shows B's segment length and an example that fits both sites. Check any additional managed sites before changing the shared value. A retention rejection or a review of shorter retention shows B's free-space reserve, archive quota and, when applicable, NAS archive days. These limits remain editable only at B. Older versions may return only the rejection reason.
+
 ### Retention confirmation
 
 Review each managed site separately. A shorter retention period, including switching from unlimited retention to a positive limit, waits for **Review shorter retention** at A. Check B's current and proposed days, local disk use and estimated eligible recordings. Active NAS transfers can delay release of local space. Archive-mode NAS retention must exceed a positive local age. B rejects a retention extension when the local disk is at or below its reserve.

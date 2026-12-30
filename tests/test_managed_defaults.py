@@ -11,10 +11,26 @@ from unittest.mock import patch
 import test_federation_modes as modes
 from akealens.cameras import prefers_native_audio, recording_snapshot
 from akealens.federation_transport import FederationError
-from akealens.managed_defaults import ManagedDefaults, SHARED, selected
-from akealens.runtime_settings import RuntimeSettings
+from akealens.managed_defaults import ManagedDefaults, SHARED, _read_limits, compatible_clip, selected
+from akealens.runtime_settings import RuntimeSettings, rotation
 from akealens_motion import controller
 from camera_context import CameraContext
+
+
+class LimitsTest(unittest.TestCase):
+    def test_examples_fit_both_segment_sizes_even_near_the_cap(self):
+        for local in range(2, 31):
+            for remote in range(2, 31):
+                for requested in (10, 125, 1800):
+                    clip = compatible_clip(requested, local, remote)
+                    for segment in (local, remote):
+                        self.assertEqual(clip, rotation(segment, clip))
+
+    def test_hints_are_optional_and_restricted_to_numeric_limits(self):
+        self.assertEqual(_read_limits(None), {})
+        self.assertEqual(_read_limits(dict(buffer_segment_seconds=0, nas_days=True,
+                                           local_quota_gb="private", disk_min_free_gb=float("inf"))), {})
+        self.assertEqual(_read_limits(dict(host="private", nas_days=36500)), {"nas_days": 36500})
 
 
 class ManagedDefaultsTest(unittest.TestCase):
@@ -174,6 +190,7 @@ class ManagedDefaultsTest(unittest.TestCase):
                                                                  csrf_token="test")).status_code, 403)
 
     def test_invalid_payload_segment_constraints_and_reconciliation(self):
+        self.a.db.save_preferences(self.fx.admin, theme="light", language="en")
         peer = self.manage()
         target = selected(self.main.snapshot())
         for fields in (dict(native_audio="1"), dict(motion_events="invalid"), dict(motion_pre_seconds=300),
@@ -185,10 +202,22 @@ class ManagedDefaultsTest(unittest.TestCase):
         self.main.save(dict(buffer_segment_seconds=5, max_clip_seconds=125, motion_pre_seconds=8))
         result = self.a.defaults.exchange(peer)
         self.assertEqual(result["rejected"], {"max_clip_seconds": "clip_dependency"})
+        self.assertEqual(result["limits"], {"buffer_segment_seconds": 6})
+        self.assertEqual(self.a.defaults.status(peer)["compatible_clip"], 150)
+        self.assertIn("150 s works at both sites", self.fx.client.get("/settings/federation").text)
         self.assertEqual(self.edge_settings.motion_pre_seconds, 8)
         self.assertEqual(self.edge_settings.max_clip_seconds, 120)
+        self.main.save(dict(max_clip_seconds=150))
+        waiting = self.a.defaults.status(peer)
+        self.assertTrue(waiting["pending"])
+        self.assertNotIn("rejected", waiting)
+        self.assertNotIn("compatible_clip", waiting)
+        self.main.save(dict(max_clip_seconds=125))
         self.edge_settings.save(dict(buffer_segment_seconds=5))
-        self.assertEqual(self.a.defaults.exchange(peer)["rejected"], {})
+        recovered = self.a.defaults.exchange(peer)
+        self.assertEqual(recovered["rejected"], {})
+        self.assertNotIn("limits", recovered)
+        self.assertNotIn("compatible_clip", self.a.defaults.status(peer))
         self.assertEqual(self.edge_settings.max_clip_seconds, 125)
 
     def test_browser_default_symbols_on_both_sites(self):
@@ -197,6 +226,8 @@ class ManagedDefaultsTest(unittest.TestCase):
         from werkzeug.serving import make_server
 
         peer = self.manage()
+        self.main.save(dict(buffer_segment_seconds=5, max_clip_seconds=125))
+        self.a.defaults.exchange(peer)
         self.a.snapshots[peer["site"]]["valid"] = 0
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"),
@@ -223,6 +254,7 @@ class ManagedDefaultsTest(unittest.TestCase):
                         if path == "/settings/federation":
                             if label == "main":
                                 page.locator("[data-defaults] > summary").click()
+                                self.assertIn("150 s", page.locator("[data-defaults]").inner_text())
                         else:
                             keys = ("motion_pre_seconds", "motion_post_seconds", "motion_events") if path == "/settings" \
                                 else ("motion_sync_enabled", "native_audio", "motion_state_timeout", "max_clip_seconds")
@@ -239,6 +271,7 @@ class ManagedDefaultsTest(unittest.TestCase):
             browser.close()
 
     def test_retention_requires_fresh_review_on_controller(self):
+        self.a.db.save_preferences(self.fx.admin, theme="light", language="en")
         peer = self.manage()
         self.fx.clip.write_bytes(b"temporary")
         self.main.save(dict(local_keep_days=5, motion_pre_seconds=12))
@@ -251,6 +284,8 @@ class ManagedDefaultsTest(unittest.TestCase):
         def preview():
             result = self.fx.client.post(self.url, data=dict(csrf_token="test", operation="preview"))
             self.assertEqual(result.status_code, 200)
+            self.assertIn("Minimum free space (GiB)", result.text)
+            self.assertIn("Shared archive limit (GiB)", result.text)
             return re.search('name="ticket" value="([^"]+)"', result.text)[1]
 
         ticket = preview()
@@ -258,7 +293,7 @@ class ManagedDefaultsTest(unittest.TestCase):
         self.assertEqual(self.fx.client.post(self.url, data=post).status_code, 400)
         post["accept"] = "yes"
         self.assertEqual(self.fx.browser(self.fx.base, self.fx.admin).post(self.url, data=post).status_code, 403)
-        self.edge_settings.save({"disk_min_free_gb": 3})
+        self.edge_settings.save({"disk_min_free_gb": 3, "local_quota_gb": 41.5})
         self.assertEqual(self.fx.client.post(self.url, data=post).status_code, 303)
         self.assertEqual(self.edge_settings.local_keep_days, 30)
         post["ticket"] = preview()
@@ -270,6 +305,8 @@ class ManagedDefaultsTest(unittest.TestCase):
         with patch("akealens.managed_defaults._free_bytes", return_value=1):
             result = self.a.defaults.exchange(peer)
             self.assertEqual(result["rejected"], {"local_keep_days": "impact_space"})
+            self.assertEqual(result["limits"], {"disk_min_free_gb": 3, "local_quota_gb": 41.5})
+            self.assertIn("41.5", self.fx.client.get("/settings/federation").text)
             self.assertEqual(self.edge_settings.local_keep_days, 5)
         self.a.defaults.sync(peer)
         self.assertEqual(self.edge_settings.local_keep_days, 10)
@@ -277,4 +314,6 @@ class ManagedDefaultsTest(unittest.TestCase):
         self.main.save({"local_keep_days": 22})
         result = self.a.defaults.exchange(peer)
         self.assertEqual(result["rejected"], {"local_keep_days": "nas_days_error"})
+        self.assertEqual(result["limits"], {"disk_min_free_gb": 3, "local_quota_gb": 41.5, "nas_days": 20})
+        self.assertIn("NAS retention from recording date (days) 20", self.fx.client.get("/settings/federation").text)
         self.assertEqual(self.edge_settings.local_keep_days, 10)

@@ -23,12 +23,43 @@ SHARED = ("motion_events", "motion_pre_seconds", "motion_post_seconds", "motion_
           "motion_sync_enabled", "max_clip_seconds", "native_audio", "rec_enabled", "local_keep_days")
 EXCEPTIONS = ("motion_events", "motion_pre_seconds", "motion_post_seconds", "native_audio")
 KEEP = "local_keep_days"
+SEGMENT = "buffer_segment_seconds"
+STORAGE_LIMITS = ("disk_min_free_gb", "local_quota_gb")
 POLL = 60
 ERRORS = {"clip_dependency", "nas_days_error", "impact_incomplete", "settings_write_error", "impact_space"}
 
 
 def selected(values):
     return {key: values[key] for key in SHARED}
+
+
+def _storage_limits(settings, policy):
+    limits = {k: settings[k] for k in STORAGE_LIMITS}
+    if policy["mode"] == "archive":
+        limits["nas_days"] = policy["days"]
+    return limits
+
+
+def _read_limits(values):
+    """Optional numeric hints only. Never store arbitrary peer-provided fields."""
+    limits = {}
+    if isinstance(values, dict):
+        for key in (*STORAGE_LIMITS, SEGMENT):
+            value = values.get(key)
+            types = (int,) if key == SEGMENT else (int, float)
+            if type(value) in types and BY_KEY[key].low <= value <= BY_KEY[key].high:
+                limits[key] = value
+        days = values.get("nas_days")
+        if type(days) is int and 1 <= days <= 36500:
+            limits["nas_days"] = days
+    return limits
+
+
+def compatible_clip(requested, local, remote):
+    """Both sites require whole segments, at least five and at most 1800 seconds."""
+    step = math.lcm(local, remote)
+    minimum = max(requested, 5 * local, 5 * remote)
+    return min(math.ceil(minimum / step), 1800 // step) * step
 
 
 def checked(values):
@@ -113,8 +144,9 @@ class ManagedDefaults:
         result = self.fed.post(peer, 0, "defaults", data)
         if result["revision"] != record["revision"]:
             raise FederationError(409)
+        limits = _read_limits(result.get("limits"))
         if operation == "preview":
-            return result
+            return dict(result, limits=limits)
         actual = checked(result["applied"])
         rejected = result["rejected"]
         if not isinstance(rejected, dict) or any(k not in SHARED or v not in ERRORS for k, v in rejected.items()):
@@ -128,6 +160,10 @@ class ManagedDefaults:
                 raise FederationError(409)
             updated = dict(current, applied=actual, rejected=rejected, review=result.get("review") is True,
                            confirmed_revision=record["revision"])
+            if limits:
+                updated["limits"] = limits
+            else:
+                updated.pop("limits", None)
             if updated != current:
                 updated["confirmed"] = _stamp()
                 self._write("out", peer, updated)
@@ -168,11 +204,19 @@ class ManagedDefaults:
         last = self.last.get(peer["site"])
         if last and last[0] == _binding(peer):
             record["confirmed"] = last[1]
-        target = selected(self.settings.snapshot())
+        current = self.settings.snapshot()
+        target = selected(current)
+        unconfirmed = target != record.get("desired") or record["revision"] != record.get("confirmed_revision")
+        if unconfirmed:
+            # A previous rejection says nothing about the new request during an outage.
+            record.pop("rejected", None)
+            record.pop("limits", None)
+        segment = record.get("limits", {}).get(SEGMENT)
+        if segment and record.get("rejected", {}).get("max_clip_seconds") == "clip_dependency":
+            record["compatible_clip"] = compatible_clip(target["max_clip_seconds"], current[SEGMENT], segment)
         warming = max(0, math.ceil(self.warming.get(peer["site"], 0) - time.monotonic()))
-        return dict(record, target=target, warming=warming, pending=(target != record.get("desired")
-                    or record["revision"] != record.get("confirmed_revision")
-                    or peer["site"] in self.pending or "applied" not in record))
+        return dict(record, target=target, warming=warming,
+                    pending=unconfirmed or peer["site"] in self.pending or "applied" not in record)
 
     def _check_revision(self, peer, revision, desired, *, apply=False):
         if not self.fed.managed(peer):
@@ -210,7 +254,7 @@ class ManagedDefaults:
                 self.reviews.clear()
                 self.reviews[challenge] = (time.monotonic() + 300, signature)
                 return dict(revision=revision, previous=before[KEEP], days=desired[KEEP],
-                            preview=preview, token=challenge)
+                            preview=preview, token=challenge, limits=_storage_limits(before, policy))
             prior = self.reviews.pop(token, None)
             if not prior or prior[0] < time.monotonic() or prior[1] != signature:
                 abort(409)
@@ -240,6 +284,7 @@ class ManagedDefaults:
                 # or a subsequent release preserves the accepted values.
                 changes = {k: v for k, v in desired.items() if before[k] != v or k not in self.settings.overrides}
                 rejected = {}
+                limits = {}
                 review = False
                 if KEEP in changes:
                     policy = self.state["nas"].config
@@ -253,6 +298,8 @@ class ManagedDefaults:
                         free = _free_bytes(root if root.exists() else self.settings.data_dir)
                         if free is None or free <= max(1, before["disk_min_free_gb"]) * GB:
                             rejected[KEEP] = "impact_space"
+                    if rejected:
+                        limits = _storage_limits(before, policy)
                     if review or rejected:
                         changes.pop(KEEP)
                 try:
@@ -260,6 +307,7 @@ class ManagedDefaults:
                 except ValueError:
                     changes.pop("max_clip_seconds")
                     rejected["max_clip_seconds"] = "clip_dependency"
+                    limits[SEGMENT] = before[SEGMENT]
                 if changes:
                     self.settings.save(changes)
                     if self.settings.motion_pre_seconds > before["motion_pre_seconds"]:
@@ -269,9 +317,12 @@ class ManagedDefaults:
                     if supervisor := self.state.get("supervisor"):
                         supervisor.wake.set()
                     self.wake.set()
-                return dict(revision=revision, applied=selected(self.settings.snapshot()),
-                            warming=max(0, math.ceil(self.warm_until - time.monotonic())),
-                            rejected=rejected, review=review)
+                result = dict(revision=revision, applied=selected(self.settings.snapshot()),
+                              warming=max(0, math.ceil(self.warm_until - time.monotonic())),
+                              rejected=rejected, review=review)
+                if limits:
+                    result["limits"] = limits
+                return result
 
 
 def register(app, fed):

@@ -1495,6 +1495,7 @@
   "tapo_unresolved": "Ripresa non confermata. Controlla il registratore e la diagnostica di integrità.",
   "managed_confirmed": "Ultima conferma",
   "managed_rejected": "Alcuni valori rifiutati",
+  "managed_clip_example": "Una durata di {seconds} s è valida per entrambi i siti.",
   "managed_warming": "Riempimento del buffer · circa {seconds} s rimanenti",
   "managed_defaults_note": "Prima sono mostrati gli ultimi valori confermati. La freccia indica la modifica richiesta. Un preavvio più lungo richiede tempo per riempire il buffer.",
   "managed_review": "Verifica la riduzione della conservazione",

@@ -1495,6 +1495,7 @@
   "tapo_unresolved": "Wiederanlauf ungeklärt. Recorder und Integritätsdiagnose prüfen.",
   "managed_confirmed": "Zuletzt bestätigt",
   "managed_rejected": "Einzelne Werte abgelehnt",
+  "managed_clip_example": "Eine passende Cliplänge für beide Standorte ist {seconds} s.",
   "managed_warming": "Vorlauf im Aufbau · noch etwa {seconds} s",
   "managed_defaults_note": "Links stehen die zuletzt bestätigten Werte. Der Pfeil zeigt die gewünschte Änderung. Für einen längeren Vorlauf muss sich der Puffer erst füllen.",
   "managed_review": "Kürzere Aufbewahrung prüfen",
