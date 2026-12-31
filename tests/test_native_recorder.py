@@ -237,72 +237,6 @@ class NativeMedia(unittest.TestCase):
         for i, expected in enumerate((8.1, 8.0)):
             self.assertAlmostEqual(sum(float(streams[i]['duration']) for streams in durations), expected, delta=.1)
 
-    def test_receive_pre_roll_keeps_identical_frames_across_filename_phases_and_restart(self):
-        from akealens_motion import EXTERNAL_TRIGGER
-        from event_receipt import Receipt
-        from recorder.journal import restore
-
-        def frames(path):
-            output = run('ffmpeg', '-v', 'error', '-i', str(path), '-an', '-fps_mode', 'passthrough',
-                         '-f', 'framemd5', '-')
-            return [line.split(b',')[-1] for line in output.splitlines() if not line.startswith(b'#')]
-
-        for parts in (self.mov[:3], self.mp4[1:4]):
-            expected = [digest for path in parts for digest in frames(path)]
-            self.assertGreaterEqual(len(expected), 100)  # AAC has a shorter final fragment.
-            for shift, ram, restart in ((0, True, False), (1, False, False), (0, False, True)):
-                with self.subTest(format=parts[0].suffix, shift=shift, ram=ram, restart=restart):
-                    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-                    ctx = replace(self.ctx, data_dir=root, post=1, storage=LocalStorage(root/'archive', 'Test'))
-                    ctx.ensure_dirs()
-                    (root/'ram').mkdir()
-                    budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=ram), root/'ram', lambda _: True,
-                                          constraints=lambda: [('linux', 2**31, 2**30)])
-                    spool = SegmentSpool(ctx, budget)
-                    self.addCleanup(spool.close)
-                    ctx = replace(ctx, segment_spool=spool)
-                    clock = SegmentClock(spool, BASE, False)
-                    clock.header(f'Duration: N/A, start: {BASE}.830725, bitrate: N/A')
-                    for i, path in enumerate(parts):
-                        name = filename(shift + 2*i, path.suffix)
-                        spool.receive(name, [path.read_bytes()])
-                        clock.entry(f'{name},{2*i},{2*i+2}')
-                    self.assertEqual(len(spool.ram_files), 3 if ram else 0)
-                    if not ram:
-                        spool.persist([segments(ctx)[0][1]])  # Already protected by another event.
-                    stop = threading.Event()
-                    trigger = Receipt(BASE + 4.336274, 10)
-
-                    def pulse(timeout):
-                        stop.set()
-                        return trigger, EXTERNAL_TRIGGER, 'pulse'
-
-                    with patch.object(Receipt, 'now', return_value=trigger):
-                        controller(ctx, SimpleNamespace(get=pulse), stop)
-                    self.assertEqual(len(spool.durable), 3)
-                    self.assertFalse(spool.ram_files)
-                    journal = root/'motion-journal.json'
-                    (clip,), _ = restore(json.loads(journal.read_bytes()), BASE + 8)
-                    if restart:
-                        # Reopen from disk without any CSV clocks.
-                        spool.close()
-                        spool = SegmentSpool(ctx, budget)
-                        self.addCleanup(spool.close)
-                        ctx = replace(ctx, segment_spool=spool)
-                        spool.persist([path for _, path in event_segments(ctx, clip)])
-                    else:
-                        clip.predecessor = None  # Exercise live assembly independently of the journal.
-                    self.assertTrue(save_clip(ctx, clip))
-                    journal.unlink()
-                    self.assertTrue(save_pending(ctx))
-                    movie, = ctx.storage.root.rglob('*' + parts[0].suffix)
-                    self.assertEqual(frames(movie), expected)
-                    metadata = read_metadata(movie)
-                    if restart:
-                        self.assertNotEqual(metadata.get('clock'), 'receive')
-                    else:
-                        self.assertAlmostEqual(metadata['start'], BASE + .830725)
-
     def test_interruption_rejects_even_a_decodable_prefix(self):
         event = self.event(2, 6, pre=2, final=True)
         for i, path in enumerate(self.mov[:3]):
@@ -418,6 +352,72 @@ class NativeMedia(unittest.TestCase):
         self.assertEqual([p['part'] for p in json.loads(journal.read_text())['pending']], [0, 1])
         self.assertEqual(len(segments(self.ctx)), 3)
         self.assertFalse(list(self.ctx.storage.root.rglob('*.m??')))
+
+    def test_receive_pre_roll_keeps_identical_frames_across_filename_phases_and_restart(self):
+        from akealens_motion import EXTERNAL_TRIGGER
+        from event_receipt import Receipt
+        from recorder.journal import restore
+
+        def frames(path):
+            output = run('ffmpeg', '-v', 'error', '-i', str(path), '-an', '-fps_mode', 'passthrough',
+                         '-f', 'framemd5', '-')
+            return [line.split(b',')[-1] for line in output.splitlines() if not line.startswith(b'#')]
+
+        for parts in (self.mov[:3], self.mp4[1:4]):
+            expected = [digest for path in parts for digest in frames(path)]
+            self.assertGreaterEqual(len(expected), 100)  # AAC has a shorter final fragment.
+            for shift, ram, restart in ((0, True, False), (1, False, False), (0, False, True)):
+                with self.subTest(format=parts[0].suffix, shift=shift, ram=ram, restart=restart):
+                    root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                    ctx = replace(self.ctx, data_dir=root, post=1, storage=LocalStorage(root/'archive', 'Test'))
+                    ctx.ensure_dirs()
+                    (root/'ram').mkdir()
+                    budget = MemoryBudget(SimpleNamespace(ram_buffer_enabled=ram), root/'ram', lambda _: True,
+                                          constraints=lambda: [('linux', 2**31, 2**30)])
+                    spool = SegmentSpool(ctx, budget)
+                    self.addCleanup(spool.close)
+                    ctx = replace(ctx, segment_spool=spool)
+                    clock = SegmentClock(spool, BASE, False)
+                    clock.header(f'Duration: N/A, start: {BASE}.830725, bitrate: N/A')
+                    for i, path in enumerate(parts):
+                        name = filename(shift + 2*i, path.suffix)
+                        spool.receive(name, [path.read_bytes()])
+                        clock.entry(f'{name},{2*i},{2*i+2}')
+                    self.assertEqual(len(spool.ram_files), 3 if ram else 0)
+                    if not ram:
+                        spool.persist([segments(ctx)[0][1]])  # Already protected by another event.
+                    stop = threading.Event()
+                    trigger = Receipt(BASE + 4.336274, 10)
+
+                    def pulse(timeout):
+                        stop.set()
+                        return trigger, EXTERNAL_TRIGGER, 'pulse'
+
+                    with patch.object(Receipt, 'now', return_value=trigger):
+                        controller(ctx, SimpleNamespace(get=pulse), stop)
+                    self.assertEqual(len(spool.durable), 3)
+                    self.assertFalse(spool.ram_files)
+                    journal = root/'motion-journal.json'
+                    (clip,), _ = restore(json.loads(journal.read_bytes()), BASE + 8)
+                    if restart:
+                        # Reopen from disk without any CSV clocks.
+                        spool.close()
+                        spool = SegmentSpool(ctx, budget)
+                        self.addCleanup(spool.close)
+                        ctx = replace(ctx, segment_spool=spool)
+                        spool.persist([path for _, path in event_segments(ctx, clip)])
+                    else:
+                        clip.predecessor = None  # Exercise live assembly independently of the journal.
+                    self.assertTrue(save_clip(ctx, clip))
+                    journal.unlink()
+                    self.assertTrue(save_pending(ctx))
+                    movie, = ctx.storage.root.rglob('*' + parts[0].suffix)
+                    self.assertEqual(frames(movie), expected)
+                    metadata = read_metadata(movie)
+                    if restart:
+                        self.assertNotEqual(metadata.get('clock'), 'receive')
+                    else:
+                        self.assertAlmostEqual(metadata['start'], BASE + .830725)
 
     def test_audio_loss_and_return_inside_one_mp4_episode(self):
         # Reconnect with the microphone disabled, then restore it in the
