@@ -68,7 +68,9 @@ respond, the configured motion timeout still applies.
 
 In 1.1.0 development builds, **Callback capacity reached** in the application
 log means the ONVIF listener refused work. It allows 24 simultaneous requests
-and up to four per subscription. A busy listener tries to return HTTP 503.
+and up to four per subscription. The listener requests space for up to
+96 pending connections in the operating system to absorb short bursts.
+A busy listener tries to return HTTP 503.
 Some cameras may not retry, so a transition could be missing. Check for
 repeated reconnects and compare recorder activity with the camera's own
 events. The warning alone does not establish a gap in the video.

@@ -26,6 +26,12 @@ def message(state):
             '</Data></Message></NotificationMessage>').encode()
 
 
+class CallbackBurst(unittest.TestCase):
+    def test_tcp_backlog_accommodates_parallel_transitions(self):
+        self.assertEqual(webhook.CallbackServer.request_queue_size,
+                         webhook.MAX_CALLBACKS * webhook.PER_CAMERA)
+
+
 class CallbackAdmission(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {'ONVIF_WEBHOOK_PORT': '0',

@@ -22,7 +22,9 @@ class CallbackRoute:
 
 
 class CallbackServer(ThreadingHTTPServer):
-    request_queue_size = MAX_CALLBACKS
+    # Let the kernel accept a burst of four transitions per camera while
+    # handlers drain. TCP retries can otherwise reorder successive changes.
+    request_queue_size = MAX_CALLBACKS * PER_CAMERA
     allow_reuse_address = True
     daemon_threads = True
 
