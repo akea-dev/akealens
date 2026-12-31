@@ -12,7 +12,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'source'))
@@ -21,7 +21,7 @@ from akealens.export_core import ExportError, concat_files, remux, stream_signat
 from akealens.timeline import Indexer
 from recording_validation import _probe, validated_media
 from timeline_index import connect_index, indexed_media
-from timeline_metadata import write_metadata
+from timeline_metadata import metadata_path, write_metadata
 
 
 class RemuxProgress(unittest.TestCase):
@@ -188,6 +188,20 @@ class ExportIndex(unittest.TestCase):
         with closing(connect_index(self.index)) as db:
             self.assertEqual(indexed_media(db, one.key, one.identity, one.metadata).signature, stream_signature(one.path))
             self.assertIsNone(indexed_media(db, one.key, (one.identity[0] + 1, *one.identity[1:]), one.metadata))
+
+    def test_warm_export_uses_the_rechecked_sidecar_for_timing(self):
+        path = self.add(1).path
+        write_metadata(path, dict(version=1, start=100, motion=101, requested_end=103, segments=[[100, 3]]))
+        clip = Recording.select(path)
+        self.assertIsNotNone(self.manager.prepare(clip, self.root/'cold.mp4', self.day, self.index, lambda: None))
+        with (patch('timeline_metadata.metadata_path', wraps=metadata_path) as sidecar,
+              patch('akealens.daily_export.store_duration') as store):
+            result = self.manager.prepare(clip, self.root/'warm.mp4', self.day, self.index,
+                                          lambda: self.fail('unexpected validation'))
+        self.assertIsNotNone(result)
+        # Check the snapshot before and after staging, with no third read for interval calculation.
+        self.assertEqual(sidecar.call_args_list, [call(path), call(path)])
+        store.assert_not_called()
 
     def test_replacement_and_metadata_changes_do_not_reuse_old_proofs(self):
         one, two = self.add(1), self.add(2)

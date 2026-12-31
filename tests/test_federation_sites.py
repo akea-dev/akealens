@@ -873,8 +873,9 @@ class FederationTest(unittest.TestCase):
             self.assertEqual(result.status_code, code, result.data)
             return result.json
 
-        with patch("akealens.timeline.archive_zone", return_value="Europe/Zurich"):
+        with patch("akealens.live.archive_zone", return_value="Europe/Zurich") as zone:
             state = send(previews='1')
+        zone.assert_called_once_with()
         self.assertEqual(state['timezone'], 'Europe/Zurich')
         self.assertEqual(state['sources'], {'2': 'Edge entrance'})
         self.assertEqual(state['presets']['gate']['preview'], 'image')
@@ -1150,7 +1151,7 @@ class FederationTest(unittest.TestCase):
         from zoneinfo import ZoneInfo
 
         from akealens.cameras import camera_data_dir
-        from akealens.timeline import archive_zone
+        from akealens.archive_time import archive_zone
         from recording_validation import media_identity, validated_media
         from timeline_index import current_key, store_duration
         from timeline_metadata import write_metadata

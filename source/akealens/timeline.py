@@ -5,7 +5,6 @@ import uuid
 import logging
 import itertools
 import math
-import os
 import queue
 import re
 import sqlite3
@@ -14,13 +13,15 @@ import threading
 import time
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 from flask import abort, jsonify, request, Response, url_for
+from .archive_time import archive_zone, day_bounds, group_intervals, recording_intervals
+from .archive_time import clock_epoch  # noqa: F401 (kept for existing timeline imports)
 from .sequences import annotate, playback_groups, adjacent
-from coverage_map import align_rotation_edges, estimated_clock, groups, media_position
+from coverage_map import align_rotation_edges, groups, media_position
 from akealens_storage.base import VIDEO_SUFFIXES
 from timeline_metadata import metadata_path, archive_stat, archive_exists, file_key, read_metadata
 from timeline_index import (INVALID_RETRY_SECONDS, connect_index, current_key, indexed_media,
@@ -34,40 +35,11 @@ from .recordings import deletion_rows, is_deleted, recording_identity
 
 log = logging.getLogger('akealens.timeline')
 DETECTION_GAP_SECONDS = 30
-EVENT = re.compile(r'\bevent (\d{2})-(\d{2})-(\d{2})(?:_(\d{1,18}))?\.(?:mp4|mov)$')
-
-
-def archive_zone():
-    return os.getenv('TZ') or str(Path('/etc/localtime').resolve()).partition('/zoneinfo/')[2] or 'UTC'
-
-
-def day_bounds(day):
-    day = date.fromisoformat(day)
-    return (datetime.combine(day, datetime.min.time()).timestamp(),
-            datetime.combine(day + timedelta(days=1), datetime.min.time()).timestamp())
-
-
-def clock_epoch(day, hours, minutes, seconds=0):
-    return datetime.fromisoformat(f'{day}T{int(hours):02}:{int(minutes):02}:{int(seconds):02}').timestamp()
 
 
 def intervals(path, day, seconds, pre):
-    """Return (wall start, duration, offset in MP4, approximate, motion)."""
-    return _intervals(path, day, seconds, pre, read_metadata(path))
-
-
-def _intervals(path, day, seconds, pre, meta):
-    if meta and meta.get('segments'):
-        return [[left, right-left, offset, estimated_clock(meta), meta['motion']]
-                for left,right,offset,_,_ in groups(meta, seconds)]
-    if meta:
-        return [(meta['start'], seconds, 0, False, meta['motion'])]
-    m = EVENT.search(path.name)
-    if m:
-        motion = int(m[4]) / 1_000_000 if m[4] else clock_epoch(day, *m.groups()[:3])
-        return [(motion - pre, seconds, 0, True, motion)]
-    # Keep unrecognized files available without inventing a time range.
-    return []
+    """Read the sidecar for callers that have only a recording path."""
+    return recording_intervals(path, day, seconds, pre, read_metadata(path))
 
 
 def marker_kinds(record):
@@ -613,12 +585,11 @@ def register(app):
                         if mapped:
                             if metadata.get('episode_id'):
                                 mapped = playback_groups(mapped)
-                            ranges = [(left, right-left, offset, estimated_clock(metadata), metadata['motion'])
-                                      for left,right,offset,_,_ in mapped]
+                            ranges = group_intervals(metadata, mapped)
                             action.update(clock=metadata.get('clock', 'estimated'),
                                           gapped=len(mapped) > 1 or any(not adjacent(a, b) for a, b in metadata.get('gaps', ())))
                         else:
-                            ranges = _intervals(path, ds, seconds, pre, metadata)
+                            ranges = recording_intervals(path, ds, seconds, pre, metadata)
                         newest_end = max((ts + length for ts, length, *_ in ranges), default=observed_at)
                         if newest_end > observed_at + 120:
                             recheck_at = min(recheck_at, newest_end - 120)

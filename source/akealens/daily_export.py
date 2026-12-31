@@ -19,7 +19,7 @@ from .cameras import camera_data_dir
 from .compatible_playback import Playback
 from .media import video_response, NAME_RE
 from .storage import build, resolve
-from .timeline import intervals
+from .archive_time import recording_intervals
 from coverage_map import TICK, tolerance
 from join_evidence import JoinEvidence
 from .export_range import candidates, check_window, window, trim, source_ranges, report_coverage
@@ -197,7 +197,8 @@ class Exports:
                     return None
                 if media.seconds is None:
                     raise ValueError('invalid recording')
-                ranges = intervals(clip.path, day, media.seconds, self.settings.legacy_pre_seconds)
+                ranges = recording_intervals(clip.path, day, media.seconds,
+                                             self.settings.legacy_pre_seconds, clip.metadata)
                 if any(ts + length > time.time() + 120 for ts, length, *_ in ranges):
                     raise ValueError('recording extends into future')
             return media.signature, identity, media.seconds
