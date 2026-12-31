@@ -125,6 +125,15 @@ def video_clock(reader, movie, fragmented):
             for table in tables.values():
                 if struct.unpack_from('>I', reader.fields(table, 12), 8)[0]:
                     raise ValueError('hybrid video timing is unsupported')
+        else:
+            # Legacy non-fragmented segments have a sample count in stsz
+            # or stz2 instead of the fragment runs.
+            table = reader.children(media[b'minf'], b'stbl')[b'stbl']
+            sizes, = reader.children(table, b'stsz', b'stz2').values()
+            count, = struct.unpack_from('>I', reader.fields(sizes, 12), 8)
+            if not 0 < count <= reader.samples_left:
+                raise ValueError('invalid video sample count')
+            reader.samples_left -= count
         found = ident, scale, duration
     if found is None:
         raise ValueError('missing video track')
@@ -220,7 +229,7 @@ def run_timing(reader, box, base, previous_data_end, decode, duration, size, spa
             sample_size = sample[size_col] if size_col is not None else size
             if not length or not sample_size:
                 raise ValueError('empty video sample')
-            if flags & 0x800:
+            if flags & 0x800 and spans is not None:
                 start = decode + sample[-1]
                 spans.append((start, start + length))
             if reader.details is not None:
@@ -232,14 +241,14 @@ def run_timing(reader, box, base, previous_data_end, decode, duration, size, spa
                 reader.details(decode,length,sample_size,reader.scale,sync)
             decode += length
             data_end += sample_size
-    if not flags & 0x800:
+    if not flags & 0x800 and spans is not None:
         spans.append((first, decode))
     return decode, data_at, data_end
 
 
-def fragmented_spans(reader, fragments, payloads, ident, defaults):
+def fragmented_spans(reader, fragments, payloads, ident, defaults, *, collect=True):
     starts = [box.payload for box in payloads]
-    spans = []
+    spans = [] if collect else None
     last_decode_end = last_payload_end = 0
     for moof in fragments:
         for traf in reader.boxes(moof.payload, moof.end):
@@ -331,6 +340,48 @@ def segment_intervals(path):
     return list(profile.intervals) if profile else None
 
 
+def _boxes(reader, size):
+    movie = None
+    fragments, payloads = [], []
+    for box in reader.boxes(0, size):
+        if box.tag == b'moov':
+            if movie is not None:
+                raise ValueError('duplicate movie header')
+            movie = box
+        elif box.tag == b'moof':
+            fragments.append(box)
+        elif box.tag == b'mdat' and box.payload < box.end:
+            payloads.append(box)
+    if movie is None or not payloads:
+        raise ValueError('missing MP4 header or media data')
+    return movie, fragments, payloads
+
+
+def assembled_samples(path):
+    """Count only samples backed by complete mdat ranges, without decoding.
+
+    An output clip can span 30 minutes. Use separate bounded budgets for
+    these files and skip allocating presentation intervals per frame.
+    """
+    limit = 262144
+    try:
+        with path.open('rb', buffering=0) as stream:
+            stat = os.fstat(stream.fileno())
+            reader = Reader(stream)
+            reader.boxes_left = 131072
+            reader.bytes_left = 8 * 1024**2
+            reader.samples_left = limit
+            movie, fragments, payloads = _boxes(reader, stat.st_size)
+            ident, _, _, _, *defaults = video_clock(reader, movie, True)
+            fragmented_spans(reader, fragments, payloads, ident, defaults, collect=False)
+            if (identity(stat) != identity(os.fstat(stream.fileno()))
+                    or identity(stat) != identity(path.lstat()) or reader.samples_left == limit):
+                raise ValueError('incomplete or changed MP4 recording')
+            return limit - reader.samples_left
+    except (KeyError, struct.error) as error:
+        raise ValueError('invalid MP4 recording') from error
+
+
 def _profile(path, expected, details=None):
     """Return presentation-time ranges relative to the first video sample."""
     try:
@@ -339,19 +390,7 @@ def _profile(path, expected, details=None):
             if identity(stat) != expected:
                 return None
             reader = Reader(stream)
-            movie = None
-            fragments, payloads = [], []
-            for box in reader.boxes(0, stat.st_size):
-                if box.tag == b'moov':
-                    if movie is not None:
-                        return None
-                    movie = box
-                elif box.tag == b'moof':
-                    fragments.append(box)
-                elif box.tag == b'mdat' and box.payload < box.end:
-                    payloads.append(box)
-            if movie is None or not payloads:
-                return None
+            movie, fragments, payloads = _boxes(reader, stat.st_size)
             ident, scale, duration, has_audio, *defaults = video_clock(reader, movie, bool(fragments))
             reader.details, reader.scale = details, scale
             spans = (fragmented_spans(reader, fragments, payloads, ident, defaults)
@@ -375,7 +414,7 @@ def _profile(path, expected, details=None):
     if merged[-1][1] - origin > MAX_SEGMENT_SECONDS * scale:
         return None
     intervals = tuple(((start-origin)/scale, (end-start)/scale) for start,end in merged)
-    return Profile(intervals, MAX_SAMPLES - reader.samples_left if fragments else None,
+    return Profile(intervals, MAX_SAMPLES - reader.samples_left,
                    reader.longest/scale, (merged[-1][1]-origin)/scale,
                    None if reader.reordered or not reader.first_sample else reader.first_sample/scale,
                    None if reader.reordered or not reader.last_sample else reader.last_sample/scale,

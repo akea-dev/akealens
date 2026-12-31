@@ -328,16 +328,19 @@ class MotionTests(unittest.TestCase):
         clips,_=self.scenario([(1,'ismotion',True),(4,'ismotion',False),(6,'ismotion',True),(250,'ismotion',True),(320,'ismotion',False)],350)
         self.assertEqual(clips,[(1,301),(301,325)])
     def test_continuation_does_not_repeat_preroll(self):
+        from mp4_coverage import Profile
+        profile = Profile(((0, 5),), 100, .05, 5)
+        self.enterContext(patch('mp4_coverage.segment_profile', return_value=profile))
         with tempfile.TemporaryDirectory() as d:
             ctx=CameraContext(name='test',host='camera',data_dir=Path(d),pre=5,post=5,segment=5)
             files=[(t,Path(d)/f'{t}.mp4') for t in range(990,1030,5)]
             selections=[]
-            with patch('akealens_motion.segments',return_value=files),patch('akealens_motion.join',side_effect=lambda parts,target:selections.append(parts)):
+            with patch('akealens_motion.segments',return_value=files),patch('akealens_motion.join',side_effect=lambda parts,*args,**kw:selections.append(parts)):
                 save_clip(ctx,Event(1001,1011))
                 save_clip(ctx,Event(1011,1021,continuation=True))
             self.assertEqual([p.stem for p in selections[0]],['995','1000','1005','1010'])
             self.assertEqual([p.stem for p in selections[1]],['1015','1020'])
-            with patch('akealens_motion.segments',return_value=files),patch('akealens_motion.join',side_effect=lambda parts,target:selections.append(parts)):
+            with patch('akealens_motion.segments',return_value=files),patch('akealens_motion.join',side_effect=lambda parts,*args,**kw:selections.append(parts)):
                 save_clip(ctx,Event(1021,1023,continuation=True,episode_id='a'*32))
             self.assertEqual(len(selections), 2)  # crossing segment already belongs to part two
 
