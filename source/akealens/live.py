@@ -18,6 +18,7 @@ from pathlib import Path
 
 from flask import abort, g, jsonify, redirect, request, session, url_for
 
+from .archive_time import archive_zone
 from .cameras import safe_context
 from .ptz import move_camera, UnknownDirection
 from .ptz_control import Controls, ACTIONS, Denied, Busy, Unconfirmed
@@ -408,7 +409,6 @@ def register(app):
                 result['sources'] = {str(c['id']): c['name'] for c in state['db'].all_enabled_cameras()
                                      if c['id'] != camera['id'] and allowed('source', c['id'])}
                 if data.get('editor') == '1':
-                    from .timeline import archive_zone
                     from .camera_info import active_auth_method, CHECK_MAX_AGE
                     from .tapo_panel import tracking_status
                     result['timezone'] = archive_zone()

@@ -58,6 +58,47 @@ class PTZEditor(unittest.TestCase):
         self.find("#ptz-editor [data-command=configure]").click()
         expect(self.find("#ptz-editor")).to_be_hidden()
 
+    def test_first_set_home_updates_the_return_fields_even_after_saving_presets(self):
+        from unittest.mock import patch
+        from playwright.sync_api import expect
+
+        self.tracking = 'off'
+        self.open()
+        self.find('#ptz-mode').select_option('fixed')
+        self.find('#ptz-set-home').click()
+        with patch('akealens.live.safe_context'), patch('akealens.ptz_control.Positioning') as device:
+            device.return_value.stable.return_value = [.2, -.4]
+            self.find('#nvr-save-confirm').click()
+            expect(self.find('#nvr-save-position')).to_be_hidden()
+        cfg = self.config()
+        self.assertEqual((cfg['fixed'], cfg['delay'], cfg['reconnect']), ([.2, -.4], 60, True))
+        expect(self.find('#ptz-delay')).to_have_value('60')
+        expect(self.find('#ptz-reconnect')).to_be_checked()
+        self.save()
+        self.open()
+        expect(self.find('#ptz-delay')).to_have_value('60')
+        expect(self.find('#ptz-reconnect')).to_be_checked()
+        self.assertFalse(self.errors)
+
+    def test_first_set_home_keeps_a_draft_delay_until_save(self):
+        from unittest.mock import patch
+        from playwright.sync_api import expect
+
+        self.tracking = 'off'
+        self.open()
+        self.find('#ptz-mode').select_option('fixed')
+        self.find('#ptz-delay').fill('30')
+        self.find('#ptz-set-home').click()
+        with patch('akealens.live.safe_context'), patch('akealens.ptz_control.Positioning') as device:
+            device.return_value.stable.return_value = [.2, -.4]
+            self.find('#nvr-save-confirm').click()
+            expect(self.find('#nvr-save-position')).to_be_hidden()
+        self.assertEqual(self.config()['delay'], 60)
+        expect(self.find('#ptz-delay')).to_have_value('30')
+        expect(self.find('#ptz-reconnect')).to_be_checked()
+        self.save()
+        self.assertEqual(self.config()['delay'], 30)
+
     def test_unconfirmed_setup_and_explicit_home(self):
         from unittest.mock import patch
         from playwright.sync_api import expect

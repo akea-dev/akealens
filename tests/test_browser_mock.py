@@ -6,7 +6,7 @@ from unittest.mock import patch
 from test_i18n import environment, i18n, base
 from akealens import __version__, __build__
 from akealens.runtime_settings import FACTORY
-from akealens.timeline import visible_detections
+from akealens.archive_detections import visible_detections
 lang=os.environ.get('TEST_LANG','de')
 remote=os.environ.get('TEST_TURN')=='1'
 with patch.object(i18n,'language',return_value=lang):
@@ -132,6 +132,42 @@ window.fetch=async(url,opts={})=>{
  return new Response('',{status:404});
 };
 '''
+def check_short_recording_hits(page, mobile):
+ previews=[]
+ def preview_image(route):
+  previews.append(urlsplit(route.request.url).path)
+  route.fulfill(content_type='image/svg+xml',body='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="54"/>')
+ page.route('**/media/*.jpg',preview_image)
+ # On a 300px day track the first minute-long clip starts at x=20.5 and ends before x=21.
+ canvas=page.locator('#nvr-canvas')
+ canvas.evaluate("c=>c.style.width='316px'")
+ page.locator('.nvr-zoom[data-hours="24"]').evaluate('e=>e.click()')
+ activate=canvas.tap if mobile else canvas.click
+ point={'x':22,'y':45}
+ preview=page.locator('#nvr-preview')
+ if not mobile:
+  canvas.hover(position=point)
+  assert page.locator('#nvr-hover-note').evaluate("e=>e.textContent.startsWith(akealensT('Nächste Aufnahme: '))")
+  assert preview.is_hidden() and not preview.get_attribute('src')
+ activate(position=point)
+ assert page.locator('#nvr-video').get_attribute('src')=='/media/test-b.mp4'
+ assert page.locator('#nvr-seek').input_value()=='7200'
+
+ # The same point is inside the wider event bar. Move one pixel vertically to renew hover.
+ page.evaluate('window.testContinuous=false;testTimelinePoll()')
+ page.wait_for_function("document.querySelector('#nvr-detections').hidden")
+ if not mobile:
+  canvas.hover(position={'x':22,'y':44})
+  preview.wait_for(state='visible',timeout=3000)
+  assert preview.get_attribute('src')=='/media/test-a.jpg'
+ activate(position=point)
+ assert page.locator('#nvr-video').get_attribute('src')=='/media/test-a.mp4'
+ assert page.locator('#nvr-seek').input_value()=='3600'
+ canvas.evaluate("c=>c.style.removeProperty('width')")
+ page.unroute('**/media/*.jpg',preview_image)
+ assert previews==([] if mobile else ['/media/test-a.jpg']),previews
+ assert page.evaluate('recordingRequests.length')==0
+
 def check_export_selection(page):
  # Hold status responses independently of the server's one-running-job limit.
  page.evaluate("""()=>{
@@ -401,6 +437,7 @@ with sync_playwright() as p:
    const check=(v,msg)=>{if(!v)throw Error(msg)};
    const calls=testPlayCalls;
    preset(24);const day=Number(seek.max);
+   check(day===86399 && seek.getAttribute('aria-valuetext') && window.timelinePaint,'day scale');
    wheel(.25,-200);await next();
    check(Number(seek.max)<day && !document.querySelector('.nvr-zoom.active'),'intermediate zoom');
    for(let i=0;i<12;i++)wheel(.7,-500);
@@ -408,10 +445,14 @@ with sync_playwright() as p:
    preset(1);check(+seek.max===3599,'one hour');
    const capture=c.setPointerCapture;c.setPointerCapture=()=>{};
    const ptr=(type,id,f)=>c.dispatchEvent(new PointerEvent(type,{pointerType:'touch',pointerId:id,clientX:x(f)}));
-   ptr('pointerdown',2,.3);ptr('pointerdown',3,.7);ptr('pointermove',3,.9);
-   ptr('pointercancel',3,.9);ptr('pointerup',2,.3);c.click();await next();
+   for(const finish of ['pointerup','pointercancel']){
+     preset(1);
+     ptr('pointerdown',2,.3);ptr('pointerdown',3,.7);ptr('pointermove',3,.9);
+     ptr(finish,3,.9);ptr('pointerup',2,.3);c.click();await next();
+     check(Math.abs(+seek.max-2399)<35 && testPlayCalls===calls &&
+           document.querySelector('#timeline-app').dataset.mode==='live','pinch without seek');
+   }
    c.setPointerCapture=capture;
-   check(Math.abs(+seek.max-2399)<35 && testPlayCalls===calls,'pinch without seek');
    preset(.25);check(+seek.max===899,'quarter hour');preset(24);
    const v=document.querySelector('#nvr-video'),label=document.querySelector('#nvr-time');
    Object.defineProperties(v,{paused:{value:false,configurable:true},readyState:{value:4,configurable:true},
@@ -720,11 +761,23 @@ with sync_playwright() as p:
  assert page.locator('#nvr-events button:is(.motion,.person)').count()==1
  page.locator('#nvr-events .person').click()
  assert page.locator('#nvr-time').text_content()==page.locator('#nvr-events .person strong').text_content()
- page.evaluate('window.testContinuous=false;testTimelinePoll()')
- page.wait_for_function("document.querySelector('#nvr-detections').hidden")
+ assert page.locator('#nvr-download').get_attribute('href')=='/media/test-a.mp4?download=1'
+ check_short_recording_hits(page,mobile)
  # Choose a gap between the two test recordings and ensure the next clip is selected.
  page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-a.mp4?download=1'")
- page.locator('#nvr-seek').evaluate("e=>{e.value='5400';e.dispatchEvent(new Event('change'));}")
+ # The real range control must expose the same local time as the playhead.
+ page.locator('.nvr-zoom[data-hours="24"]').evaluate('e=>e.click()')
+ seek=page.locator('#nvr-seek')
+ seek.press('Home')
+ assert seek.input_value()=='3600'
+ seek.press('ArrowRight')
+ assert seek.input_value()=='3601'
+ assert seek.get_attribute('aria-valuetext')==page.locator('#nvr-time').text_content()
+ canvas=page.locator('#nvr-canvas')
+ width=canvas.bounding_box()['width']
+ position={'x':8+(width-16)*5400/86400,'y':45}
+ if mobile:canvas.tap(position=position)
+ else:canvas.click(position=position)
  page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-b.mp4?download=1'")
  assert page.locator('#nvr-video').get_attribute('src')=='/media/test-b.mp4'
  print('Archive gap selects next recording in the unified player')
@@ -1117,14 +1170,28 @@ with sync_playwright() as p:
  page.evaluate("window.growing=1;testTimelinePoll()")
  page.locator('[data-event-id=growing]').evaluate('e=>e.click()')
  assert page.locator('#nvr-download').get_attribute('aria-disabled')=='true'
+ assert page.locator('#nvr-download').get_attribute('href') is None
+ assert page.locator('#nvr-original').get_attribute('href') is None
  assert page.locator('#nvr-original').is_hidden()
  page.evaluate("""emitVideo('loadedmetadata');emitVideo('playing');
                 nativeVideo.currentTime=240;nativeVideo.ended=true;emitVideo('timeupdate');emitVideo('ended')""")
  assert page.evaluate("nativeVideo.src==='/media/a.mov'")
  page.evaluate("window.growing=2;testTimelinePoll()")
  page.wait_for_function("nativeVideo.src==='/media/c.mov'",timeout=3000)
+ assert page.locator('#nvr-original').get_attribute('href')=='/media/c.mov?download=1'
+ page.evaluate("""() => {
+   window.episodeRequests=[];
+   document.addEventListener('episode-export',e=>episodeRequests.push(e.detail));
+ }""")
+ page.locator('#nvr-download').press('Enter')
+ assert page.evaluate('episodeRequests')==[{'episode':'growing'}]
+ assert page.evaluate('exportRequest.episode')=='growing'
  page.locator('#nvr-live').evaluate('e=>e.click()')
  page.wait_for_function("!!nativeVideo.srcObject && document.querySelector('#nvr-transport').textContent.startsWith('WebRTC')")
+ for anchor in ('#nvr-download','#nvr-original'):
+  assert page.locator(anchor).is_hidden() and page.locator(anchor).get_attribute('href') is None
+  page.locator(anchor).evaluate('e=>e.click()')
+ assert page.evaluate('episodeRequests')==[{'episode':'growing'}]
  assert page.evaluate("""()=>{const count=testPlayCalls;emitVideo('loadedmetadata');emitVideo('ended');
                         return nativeVideo.src===null && count===testPlayCalls && !!nativeVideo.srcObject;}""")
  assert not errors,errors

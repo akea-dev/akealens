@@ -243,6 +243,9 @@
   {% if tab == 'recording' %}
     {% include 'recording_integrity.html' %}
   {% endif %}
+  {% if tab in ('health', 'performance') %}
+  <script src="{{ url_for('static', filename='status-refresh.js') }}" defer></script>
+  {% endif %}
   <script src="{{ url_for('static', filename='diagnostics.js') }}" defer></script>
   <script src="{{ url_for('static', filename='capacity.js') }}" defer></script>
 </section>

@@ -81,16 +81,28 @@ def valid_triggers(rows):
         and 0 < len(row[1]) <= 64 and row[1].isprintable() for row in rows)
 
 
+def _metadata_int(text):
+    # Version 1 needs at most 64-bit counters and ordinary epoch seconds.
+    # Let each field reject larger tokens as non-finite, like 1e999. This
+    # avoids both the decoder's integer limit and overflow in math.isfinite
+    # without discarding valid evidence alongside a bad optional field.
+    return int(text) if len(text.lstrip('-')) <= 19 else math.inf
+
+
 def read_metadata(path):
     try:
         p = metadata_path(path)
         if p.is_symlink() or p.stat().st_size > 65536:
             return None
-        raw = json.loads(p.read_text(encoding='utf-8'))
-        if raw.get('version') != 1:
+        text = p.read_text(encoding='utf-8')
+        try:
+            raw = json.loads(text, parse_int=_metadata_int)
+        except RecursionError:
+            return None
+        if not isinstance(raw, dict) or raw.get('version') != 1:
             return None
         for key in ('start', 'motion', 'requested_end'):
-            if not isinstance(raw.get(key), (int, float)) or not math.isfinite(raw[key]):
+            if type(raw.get(key)) not in (int, float) or not 0 <= raw[key] < 253402214400:
                 return None
         if not raw['start'] <= raw['requested_end'] or not raw['motion'] <= raw['requested_end']:
             return None

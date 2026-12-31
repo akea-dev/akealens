@@ -11,7 +11,7 @@ from timeline_metadata import archive_exists
 from .cameras import recording_snapshot
 from .health import ACTIONABLE, camera_health, recent
 from .supervisor import _signature
-from .timeline import archive_zone
+from .archive_time import archive_zone
 
 
 def _camera(state, cid):

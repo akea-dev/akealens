@@ -17,7 +17,7 @@ from .federation_transport import FederationError
 from .live import SEGMENT
 from .federation_ptz import register_ptz
 from .media import NAME_RE
-from .timeline import DETECTION_GAP_SECONDS, visible_detections
+from .archive_detections import DETECTION_GAP_SECONDS, visible_detections
 
 PREFIX = "/federation/<site>"
 LIVE = PREFIX + "/cameras/<int:camera_id>/live"

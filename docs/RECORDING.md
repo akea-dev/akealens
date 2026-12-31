@@ -77,6 +77,15 @@ motion notifications are logged separately when observed, and a valid active
 or inactive notification updates recording state. If the camera does not
 respond, the configured motion timeout still applies.
 
+In 1.1.0 development builds, **Callback capacity reached** in the application
+log means the ONVIF listener refused work. It allows 24 simultaneous requests
+and up to four per subscription. The listener requests space for up to
+96 pending connections in the operating system to absorb short bursts.
+A busy listener tries to return HTTP 503.
+Some cameras may not retry, so a transition could be missing. Check for
+repeated reconnects and compare recorder activity with the camera's own
+events. The warning alone does not establish a gap in the video.
+
 ## Continuous recording
 
 Under **Settings → General → Recording → Recording policy**, select **Continuous recording (24/7)** to record every enabled camera. Open the question mark beside the policy to see the estimated daily size and, when available, approximate local storage time. The deployment default is configurable with `MOTION_EVENTS=Continuous`. The factory setting remains **All motion**.
@@ -174,6 +183,16 @@ The service and capacity process share an admission lock. Live writers take prio
 The event journal records motion and its time window. Completed pre-roll and event segments are synced and atomically handed off on the persistent filesystem, including during long events and post-roll. The recorder assembles and validates closed footage for the archive worker to publish after journal acknowledgement. On restart the recorder reconciles interrupted handoffs and tries to recover unfinished events. Recoverable source segments remain available for retry, and repeated assembly failures are retained under `buffer/quarantine`. Incomplete disk writes are retained as `.incomplete` for inspection.
 
 ### Recovery after damage
+
+Before committing a new MP4, the recorder compares the video sample count
+in the output with the input sample tables. This check reads container
+headers and cannot detect every damaged frame. If a closed segment has no
+usable timing evidence, the recorder keeps hard links to the originals in
+`buffer/quarantine` before assembling the verified segments. Later video
+keeps its own time on the timeline and in exports. Check the storage log
+for **Unverified MP4 sources preserved** and review the retained files
+before any configured quarantine cleanup runs. A partially readable segment
+may contain additional frames that need manual recovery.
 
 A bad journal row no longer discards independent,
 qualified work. Conflicting file or episode identities, ambiguous qualification

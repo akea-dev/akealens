@@ -20,6 +20,7 @@ from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 from akealens.app import create_app
+from akealens.archive_detections import visible_detections
 from akealens.config import Settings
 from akealens.crypto import Vault
 from akealens.db import Database
@@ -696,6 +697,22 @@ class FederationTest(unittest.TestCase):
         self.assertEqual(len(moves), 1)
         self.assertEqual(float(moves[0].find('.//{*}PanTilt').get('x')), .12)
 
+    def test_first_federated_set_home_initializes_return_only_on_the_camera_site(self):
+        _, controls = self.setup_editor()
+        url = self.prefix + '/cameras/1/live/ptz'
+        camera = self.remote.db.camera_by_id(1)
+        local = self.fed.state['ptz']
+        before = local.load(self.fed.db.camera_by_id(1))
+        with patch('akealens.live.safe_context'), patch('akealens.ptz_control.Positioning') as device:
+            device.return_value.stable.return_value = [.25, -.2]
+            reply = self.viewer.post(url, data=dict(action='set_home', mode='camera', editor='1',
+                                                     revision=controls.load(camera)['revision'], csrf_token='test'))
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual((reply.json['delay'], reply.json['reconnect']), (60, True))
+        cfg = controls.load(camera)
+        self.assertEqual((cfg['fixed'], cfg['delay'], cfg['reconnect']), ([.25, -.2], 60, True))
+        self.assertEqual(local.load(self.fed.db.camera_by_id(1)), before)
+
     def test_control_only_fixed_return_runs_on_owner_after_disconnect(self):
         peer = self.pair(('live', 'ptz', 'ptz_recall', 'ptz_patrol'))
         url = self.prefix + '/cameras/1/live/ptz'
@@ -857,8 +874,9 @@ class FederationTest(unittest.TestCase):
             self.assertEqual(result.status_code, code, result.data)
             return result.json
 
-        with patch("akealens.timeline.archive_zone", return_value="Europe/Zurich"):
+        with patch("akealens.live.archive_zone", return_value="Europe/Zurich") as zone:
             state = send(previews='1')
+        zone.assert_called_once_with()
         self.assertEqual(state['timezone'], 'Europe/Zurich')
         self.assertEqual(state['sources'], {'2': 'Edge entrance'})
         self.assertEqual(state['presets']['gate']['preview'], 'image')
@@ -1134,7 +1152,7 @@ class FederationTest(unittest.TestCase):
         from zoneinfo import ZoneInfo
 
         from akealens.cameras import camera_data_dir
-        from akealens.timeline import archive_zone
+        from akealens.archive_time import archive_zone
         from recording_validation import media_identity, validated_media
         from timeline_index import current_key, store_duration
         from timeline_metadata import write_metadata
@@ -1240,8 +1258,15 @@ class FederationTest(unittest.TestCase):
             payload["detections"] = markers
             return payload
 
-        with patch.object(self.fed, "post", side_effect=legacy):
-            self.assertEqual(self.client.get(self.timeline).json["detections"], expected)
+        with patch("akealens.federation_archive.visible_detections", wraps=visible_detections) as project:
+            grouped = self.client.get(self.timeline).json
+            self.assertEqual(grouped["detections"], expected)
+            self.assertNotIn("detection_gap_seconds", grouped)
+            project.assert_not_called()
+            with patch.object(self.fed, "post", side_effect=legacy):
+                self.assertEqual(self.client.get(self.timeline).json["detections"], expected)
+            project.assert_called_once()
+            self.assertEqual(project.call_args.args[1], markers)
         self.assertFalse(reply.json["remote_access"])
         self.assertNotIn("action_url", event)
         self.assertTrue(event["url"].startswith(self.prefix + "/media/1/"))

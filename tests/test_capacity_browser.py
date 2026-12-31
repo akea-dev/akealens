@@ -39,10 +39,11 @@ class CapacityBrowser(unittest.TestCase):
                 if path == '/':
                     route.fulfill(content_type='text/html', body=(
                         '<section data-capacity data-fragment="' + fragment + '">' +
-                        render() + '</section><script src="/capacity.js"></script>'))
-                elif path == '/capacity.js':
+                        render() + '</section><script src="/status-refresh.js"></script>'
+                        '<script src="/capacity.js"></script>'))
+                elif path in ('/capacity.js', '/status-refresh.js'):
                     route.fulfill(content_type='application/javascript',
-                                  body=(base / 'static/capacity.js').read_text())
+                                  body=(base / 'static' / path[1:]).read_text())
                 elif path == fragment:
                     if failure['fragment']:
                         failure['fragment'] = False
@@ -59,6 +60,10 @@ class CapacityBrowser(unittest.TestCase):
                     if failure['post'] == 'http':
                         failure['post'] = None
                         route.fulfill(status=400)
+                        return
+                    if failure['post'] == 'redirect':
+                        failure['post'] = None
+                        route.fulfill(status=307, headers={'Location': action})
                         return
                     if 'name="action"\r\n\r\ncancel' in body:
                         state.update(active=False, run=None)
@@ -136,6 +141,12 @@ class CapacityBrowser(unittest.TestCase):
                     expect(cancel).to_be_visible()
                     expect(error).to_be_hidden()
                     self.assertEqual(len(requests), 7)
+                    # Following this redirect would re-submit the command.
+                    failure['post'] = 'redirect'
+                    cancel.click()
+                    expect(refresh_error).to_be_visible()
+                    expect(cancel).to_be_disabled()
+                    self.assertEqual(len(requests), 8)
                     self.assertEqual(errors, [])
                 finally:
                     browser.close()

@@ -5,6 +5,7 @@ import tempfile
 
 from akealens.quarantine import LOCK, preserve_recovery
 from durable_files import sync_dir
+from mp4_coverage import assembled_samples, segment_profile
 from recorder.native import layout
 from recording_validation import validated_media, verification_key
 from timeline_metadata import metadata_path, read_metadata
@@ -36,6 +37,17 @@ def same_content(parts, target, metadata):
         return False
     if target.suffix == '.mov' and metadata.get('native_content') != list(layout(target)[1:]):
         return False  # The archive worker also requires a consistent native receipt.
+    if target.suffix == '.mp4':
+        # Concat can skip the same input on both attempts, even with -xerror.
+        # A matching hash of two prefixes is not proof of complete recovery.
+        profiles = [segment_profile(path) for path in parts]
+        if not all(profiles) or len(metadata.get('segments', ())) != sum(len(p.intervals) for p in profiles):
+            return False
+        try:
+            if assembled_samples(target) != sum(p.samples for p in profiles):
+                return False
+        except ValueError:
+            return False
     # Restrict manifest entries to the recorder's closed segment basenames.
     # File names come from disk_segments and remain relative to this buffer.
     with tempfile.NamedTemporaryFile(dir=parts[0].parent, mode='w') as manifest:

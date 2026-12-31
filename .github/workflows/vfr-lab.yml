@@ -11,6 +11,7 @@ on:
       - 'source/*.py'
       - 'source/recorder/**'
       - 'source/akealens_storage/**'
+      - 'source/akealens/archive_time.py'
       - 'source/akealens/integrity*.py'
       - 'source/akealens/live_source.py'
       - 'source/akealens/stream_diagnostics.py'

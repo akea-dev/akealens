@@ -58,7 +58,8 @@ def observed(state, camera, setup, policy, cutoff):
 
 def check_ptz_profile(ctx):
     """Read ONVIF capabilities and media profiles. No move, state write or video request."""
-    from .ptz import DEVICE, MEDIA, endpoint, soap, xml_reply
+    from .onvif_transport import soap
+    from .ptz import DEVICE, MEDIA, endpoint, xml_reply
 
     service = f'http://{ctx.onvif_netloc}/onvif/device_service'
     caps = xml_reply(soap(ctx, service,

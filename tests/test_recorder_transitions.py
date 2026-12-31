@@ -93,22 +93,44 @@ class PendingRules(unittest.TestCase):
         self.first = Event(100, 110, episode_id='a' * 32, episode_start=100, pre=2, nominal=2)
         self.tail = replace(self.first, start=110, end=120, part=1, continuation=True, pre=0, final=True)
         self.other = Event(102, 109, final=True, episode_id='b' * 32, episode_start=102, pre=2, nominal=2)
-        self.work = PendingClips([self.first, self.tail, self.other], {})
+        self.work = PendingClips([self.first, self.tail, self.other], {}, Receipt(100, 0))
 
     def ready(self, now, closed=True):
-        return self.work.ready(now, 2, True, lambda _: closed)
+        return self.work.ready(Receipt(now, now-100), 2, True, lambda _: closed)
 
     def test_held_slot_retry_and_other_episode(self):
         # A busy worker never consumes a retry or moves the part behind its successor.
         self.assertEqual(self.ready(111), (self.first, 0))
         self.assertEqual(self.ready(112), (self.first, 0))
-        self.work.retry(self.first, 112)
+        self.work.retry(self.first, Receipt(112, 12))
         self.assertEqual(self.ready(124), (self.other, 0))
         self.assertIsNone(self.ready(135, False))
-        clips, retries = restart(None, self.work.clips, self.work.retries, 125)
-        self.work = PendingClips(clips, retries)
+        saved = self.work.journal_retries()
+        clips, retries = restart(None, self.work.clips, saved, 125)
+        self.work = PendingClips(clips, retries, Receipt(125, 25))
         self.assertEqual(self.ready(141), (self.other, 0))
         self.assertEqual(self.ready(142), (self.first, 1))
+
+    def test_live_retry_is_independent_of_wall_time_but_still_checks_for_missing_media(self):
+        work = PendingClips([self.tail], {}, Receipt(125, 1))
+        work.retry(self.tail, Receipt(125, 1))
+        self.assertIsNone(work.ready(Receipt(455, 30), 2, True, lambda _: True))
+        self.assertIsNone(work.ready(Receipt(55, 31), 2, True, lambda _: False))
+        self.assertEqual(work.ready(Receipt(55, 31), 2, True, lambda _: True), (self.tail, 1))
+        self.assertEqual(work.journal_retries(), {event_id(self.tail): (1, 155)})
+
+    def test_restart_rebases_remaining_retry_once_on_the_new_worker_clock(self):
+        self.first.interrupted = True
+        for epoch, delay in ((90, 0), (112, 12), (1000, 30)):
+            with self.subTest(epoch=epoch):
+                saved = {event_id(self.first): (1, epoch)}
+                clips, retries = restart(None, [self.first], saved, 90)
+                work = PendingClips(clips, retries, Receipt(100, 5))
+                self.assertEqual(work.journal_retries(), {event_id(self.first): (1, min(epoch, 130))})
+                self.assertIsNone(work.shutdown_tail(None, 60))
+                if delay:
+                    self.assertIsNone(work.ready(Receipt(500, 4+delay), 2, True, lambda _: False))
+                self.assertEqual(work.ready(Receipt(50, 5+delay), 2, True, lambda _: False), (clips[0], 1))
 
     def test_handoff_waits_for_durable_snapshot(self):
         before = snapshot(None, self.work.clips, [], {})
@@ -126,7 +148,7 @@ class PendingRules(unittest.TestCase):
         self.assertEqual(self.ready(170), (self.tail, 0))
 
     def test_tail_wait_and_shutdown_budget(self):
-        self.work = PendingClips([self.tail], {})
+        self.work = PendingClips([self.tail], {}, Receipt(100, 0))
         self.assertIsNone(self.ready(124))
         self.assertIsNone(self.ready(154, False))
         self.assertEqual(self.ready(155, False), (self.tail, 0))
@@ -144,12 +166,12 @@ class PendingRules(unittest.TestCase):
         self.assertEqual((self.tail.part, active.part), (2, 3))
         self.assertNotEqual(event_id(right), event_id(self.other))
         self.assertEqual(self.ready(150), (left, 0))
-        self.work.retry(left, 150)
+        self.work.retry(left, Receipt(150, 50))
         original = self.work.rename(left)
         self.assertNotEqual(str(event_id(left)), original)
         self.assertIn(event_id(left), self.work.retries)
         for now in (180, 210):
-            self.work.retry(left, now)
+            self.work.retry(left, Receipt(now, now-100))
         self.assertIsNone(self.work.shutdown_tail(None, 60))
         self.work.handoff(left, 'quarantined')
         self.assertEqual(self.work.committed(), [(str(event_id(left)), None)])

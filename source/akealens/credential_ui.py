@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import re
 import sqlite3
 
-from flask import abort, flash, g, has_request_context, redirect, render_template, request, url_for
+from flask import abort, flash, g, redirect, render_template, request, url_for
 
 from .credential_profiles import KINDS, same_secret
 from .crypto import VaultError
@@ -99,7 +99,7 @@ def revoke(state, ids):
             gateway.revoke(camera_id=cid)
 
 
-def check_connection(state, camera, *, activate=True, reactivate=False):
+def check_connection(state, camera, *, activate=True, reactivate=False, before_save=None):
     from .cameras import ProbeResult, safe_context
     from .security import UnsafeHost
 
@@ -118,21 +118,31 @@ def check_connection(state, camera, *, activate=True, reactivate=False):
     if (result.ok and activate and not camera['enabled'] and getattr(result, 'ptz_services', None)
             and db.needs_ptz_setup(camera['id'])):
         from .ptz_position import setup_home
+        # The preceding probe may have outlived the grant. Discovery is
+        # another camera request, and must also run outside shared locks.
+        if before_save:
+            before_save()
         ptz_setup = setup_home(ctx, result.ptz_services)
-    if has_request_context() and getattr(g, 'managed_check', None) and not g.managed_check():
-        abort(403)
-    saved = db.save_camera_check(camera, None, 'stream', result.ok,
-                                 {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
-                                  'rtsp_diagnostic': result.rtsp_diagnostic, 'video': getattr(result, 'video', '')},
-                                 activation_error=(result.detail or '') if activate else None,
-                                 reactivate=reactivate, ptz_setup=ptz_setup)
+    # Grant changes use the same lock. Keep the final check and activation
+    # together, after all camera I/O has finished.
+    with db._lock:
+        if before_save:
+            before_save()
+        saved = db.save_camera_check(camera, None, 'stream', result.ok,
+                                     {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
+                                      'rtsp_diagnostic': result.rtsp_diagnostic, 'video': getattr(result, 'video', '')},
+                                     activation_error=(result.detail or '') if activate else None,
+                                     reactivate=reactivate, ptz_setup=ptz_setup)
     if saved and result.ok and activate and supervisor and not camera['enabled']:
         supervisor.wake.set()
     return result, saved
 
 
-def reconnect(state, ids, *, invalidate=True):
-    """Bound parallel probes to two per change. No timers or periodic credential lookups."""
+def reconnect_results(state, ids, *, invalidate=True, before_save=None):
+    """Return (outcome, name) per camera. Use None when no check was saved.
+
+    Bound parallel probes to two per change. No timers or periodic credential lookups.
+    """
     db = state['db']
     if supervisor := state.get('supervisor'):
         supervisor.credentials_changed(ids)
@@ -147,17 +157,19 @@ def reconnect(state, ids, *, invalidate=True):
         with state['live_manager'].camera_lock(cid):
             camera = db.camera_by_id(cid)
             if not camera or not camera['resume_after_check'] or db.camera_deletion(cid):
-                return
-            result, saved = check_connection(state, camera)
-            if saved and not result.ok:
-                return camera['name']
+                return None, None
+            result, saved = check_connection(state, camera, before_save=before_save)
+            return result.ok if saved else None, camera['name']
 
     if len(ids) == 1:
-        names = [verify(ids[0])]
-    else:
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix='verify-camera') as pool:
-            names = list(pool.map(verify, ids))
-    failed = [name for name in names if name]
+        return [verify(ids[0])]
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix='verify-camera') as pool:
+        return list(pool.map(verify, ids))
+
+
+def reconnect(state, ids, *, invalidate=True):
+    results = reconnect_results(state, ids, invalidate=invalidate)
+    failed = [name for ok, name in results if ok is False]
     if failed:
         flash(t('credential_check_failed') + ' ' + ', '.join(failed)[:800], 'danger')
     return not failed

@@ -23,7 +23,7 @@ from .cameras import camera_data_dir
 from .federation_transport import FederationError
 from .media import NAME_RE
 from .recordings import deletion_rows, is_deleted, recording_actions, recording_identity
-from .timeline import archive_zone
+from .archive_time import archive_zone
 
 PAGE = 40
 BATCH = 16

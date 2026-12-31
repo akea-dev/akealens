@@ -4,7 +4,8 @@ import time
 
 from xml.sax.saxutils import escape
 
-from .ptz import discover, NoMotionProfile, profile_for_motion, PTZ, SCHEMA, soap, xml_reply
+from .onvif_transport import soap
+from .ptz import discover, NoMotionProfile, profile_for_motion, PTZ, SCHEMA, xml_reply
 
 
 class Unconfirmed(Exception):
@@ -72,10 +73,15 @@ class Positioning:
             raise
 
 
+def home_return_defaults():
+    """Return policy for a newly established fixed Home."""
+    return dict(delay=60, reconnect=True)
+
+
 def setup_home(ctx, services):
     """One read-only attempt before the camera can receive operator moves."""
     media, service = services
-    cfg = dict(mode='fixed', delay=60, reconnect=True, revision=1)
+    cfg = dict(mode='fixed', revision=1, **home_return_defaults())
     try:
         token, config = profile_for_motion(ctx, soap, media)
         # ONVIF spells this field "PantTilt". Some devices use "PanTilt".

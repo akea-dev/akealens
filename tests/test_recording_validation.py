@@ -80,7 +80,7 @@ class MediaValidation(unittest.TestCase):
 
     def test_rename_to_archive_starts_only_four_children(self):
         target = self.pending()
-        with patch('subprocess.run', wraps=subprocess.run) as run:
+        with patch('subprocess.Popen', wraps=subprocess.Popen) as run:
             join([self.sample], target)
             self.assertTrue(save_pending(self.ctx))
         self.assertEqual([call.args[0][0] for call in run.call_args_list],

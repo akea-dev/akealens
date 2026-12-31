@@ -6,11 +6,11 @@ from flask import abort, flash, jsonify, redirect, render_template, request, ses
 
 from . import managed_credentials
 from .camera_info import device_error
-from .camera_recording import RECORDING_KEYS
+from .recording_policy import RECORDING_KEYS
 from .crypto import VaultError
 from .federation_labels import labels
 from .federation_transport import FederationError
-from .i18n import t
+from .i18n import language, t
 from .managed_edge import OPERATIONS
 from .runtime_settings import BY_KEY
 
@@ -63,6 +63,8 @@ def register(app, fed):
 
         payload = dict(op=operation, admin=True, actor=uid, binding=binding,
                        until=time.time()+120, purge=guard(), **values)
+        if operation in ('recording', 'connection'):
+            payload['language'] = language()
         result = fed.post(peer, cid, 'manage', payload, before_send=before_send)
         guard()
         return result
@@ -125,6 +127,35 @@ def register(app, fed):
     def managed_camera(site, camera_id):
         return render_template('camera_view.html', **context(manager(site), camera_id))
 
+    def editor_target(peer, cid, operation, result):
+        # Older sites reported failed connection checks explicitly but
+        # acknowledged recording saves without a check outcome.
+        if (result.get('probe_ok') is True or result.get('probe_skipped') is True
+                or operation == 'connection' and 'probe_ok' not in result):
+            flash('camera_settings_saved', 'info')
+            anchor = operation
+        else:
+            anchor = 'overview'
+        return url_for('managed_camera', site=peer['site'], camera_id=cid, _anchor=anchor)
+
+    def test_receipt(result, cid):
+        """Accept only final evidence for this administrator's manual test."""
+        if (not isinstance(result, dict) or result.get('operation') != 'test'
+                or result.get('site') != fed.config['site'] or type(result.get('http')) is not int
+                or type(result.get('actor')) is not int or result['actor'] != app.current_user()['id']
+                or type(result.get('camera')) is not int or result['camera'] != cid):
+            return {}
+        if result.get('state') == 'rejected' and result['http'] in (400, 403, 404, 409):
+            return dict(operation='test', state='rejected', http=result['http'])
+        if (result.get('state') == 'completed' and result['http'] == 200
+                and type(result.get('probe_ok')) is bool and not result.get('probe_skipped')):
+            return dict(operation='test', state='completed', http=200, probe_ok=result['probe_ok'])
+        return {}
+
+    def flash_test(ok):
+        flash('Connection OK. Recording is enabled.' if ok else 'The connection test failed.',
+              'success' if ok else 'warning')
+
     @app.post('/federation/<site>/manage/receipt')
     @app.admin_required
     def managed_receipt(site):
@@ -139,14 +170,26 @@ def register(app, fed):
             result = send(peer, receipt['cid'], 'status', ticket=receipt['ticket'])
         except FederationError:
             result = {}
+        if receipt.get('operation') == 'test':
+            result = test_receipt(result, receipt['cid'])
         if result.get('state') in ('completed', 'rejected', 'unverified'):
             session.pop('site_receipt')
             cid = result.get('created') or receipt['cid']
+            if result['operation'] == 'test':
+                if result['state'] == 'completed':
+                    flash_test(result.get('probe_ok'))
+                    fed.refresh(peer)
+                else:
+                    flash('camera_edit_stale' if result.get('http') == 409 else 'camera_info_failed', 'warning')
+                return redirect(url_for('managed_camera', site=site, camera_id=cid, _anchor='overview'), 303)
             if result['operation'] == 'device':
                 verified = result['state'] == 'completed' and result.get('verified') is True
                 flash('camera_info_saved' if verified else 'camera_info_unverified',
                       'success' if verified else 'warning')
                 return redirect(url_for('managed_camera', site=site, camera_id=cid, _anchor='features'), 303)
+            if result['operation'] in ('recording', 'connection') and result['state'] == 'completed':
+                fed.refresh(peer)
+                return redirect(editor_target(peer, cid, result['operation'], result), 303)
             ok = result['state'] == 'completed' and result.get('probe_ok',True)
             flash('files_done' if ok else 'files_failed', 'success' if ok else 'warning')
             fed.refresh(peer)
@@ -188,6 +231,10 @@ def register(app, fed):
                 return jsonify(send(peer, camera_id, 'status', ticket=ticket))
             result = send(peer, camera_id, operation, ticket=ticket, review=review,
                           values=values, validate=validate)
+            if operation == 'test' and (not isinstance(result, dict) or type(result.get('http')) is not int
+                    or (result['http'] < 400 and (result['http'] != 200 or type(result.get('probe_ok')) is not bool))):
+                # An incomplete reply does not establish whether the test succeeded.
+                raise FederationError()
         except FederationError as error:
             if error.status < 500:
                 abort(error.status)
@@ -196,6 +243,8 @@ def register(app, fed):
                 result = send(peer, camera_id, 'status', ticket=ticket)
             except FederationError:
                 result = {}
+            if operation == 'test':
+                result = test_receipt(result, camera_id)
             device_edit = operation == 'device' and request.form.get('action') == 'apply'
             if (device_edit and result.get('operation') == 'device' and result.get('state') == 'completed'
                     and result.get('verified') is True):
@@ -204,16 +253,20 @@ def register(app, fed):
                 return dict(verified=True, read_required=True, message=t('camera_info_recovered'))
             if device_edit and result.get('state') == 'unverified':
                 return dict(error=t('camera_info_unverified'), verified=False), 409
-            if result.get('state') != 'completed' or operation == 'device':
+            # A recorded rejection is final. Only unresolved writes need a later status check.
+            rejected = (operation in ('create', 'recording', 'connection', 'test') and result.get('operation') == operation
+                        and result.get('state') == 'rejected' and result.get('http') in (400, 403, 404, 409))
+            if not rejected and (result.get('state') != 'completed' or operation == 'device'):
                 pending_edit = device_edit and result.get('state') in (None, 'uncertain', 'unknown')
                 if (pending_edit or operation not in ('device','status')) and len(ticket) < 256:
                     # Keep only a signed receipt. No submitted fields, camera address or password.
-                    session['site_receipt'] = dict(site=site,cid=camera_id,ticket=ticket,
+                    session['site_receipt'] = dict(site=site,cid=camera_id,ticket=ticket,operation=operation,
                                                    expires=time.time()+1800)
                     if not review:
                         return redirect(url_for('cameras_index'),303)
                 return dict(error=t('site_uncertain')), 503
-            result['saved'] = True
+            if not rejected:
+                result['saved'] = True
         status = result.pop('http', 502)
         if status >= 400:
             if operation in ('create', 'connection') and 'form_error' in result:
@@ -245,15 +298,16 @@ def register(app, fed):
             return result
         if operation == 'delete':
             return redirect(url_for('cameras_index'), 303)
+        if operation in ('recording', 'connection'):
+            target = editor_target(peer, cid, operation, result)
+            if review == 'camera':
+                return dict(saved=True, target=target)
+            return redirect(target, 303)
         if operation == 'test':
-            flash('Connection OK. Recording is enabled.' if result.get('probe_ok')
-                  else 'The connection test failed.', 'success' if result.get('probe_ok') else 'warning')
-        elif operation == 'connection' and result.get('probe_ok') is False:
-            flash('camera_recheck', 'warning')
+            flash_test(result['probe_ok'])
         elif operation not in ('check','device'):
             flash('camera_settings_saved', 'info')
-        anchor = {'connection':'connection','recording':'recording','device':'camera-controls',
-                  'check':'features','orientation':'features'}.get(operation, 'overview')
+        anchor = {'device':'camera-controls','check':'features','orientation':'features'}.get(operation, 'overview')
         target = url_for('managed_camera', site=site, camera_id=cid, _anchor=anchor)
         if review == 'camera':
             return dict(saved=True, target=target)

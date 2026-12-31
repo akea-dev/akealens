@@ -7,20 +7,20 @@ import hmac
 import json
 import logging
 import ipaddress
-import re
 import secrets
 import sqlite3
 import threading
 import time
-from urllib.parse import urlsplit
 
 from flask import abort, g, session, url_for
 from itsdangerous import BadSignature, TimestampSigner
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import HTTPException
 
-from .camera_recording import RECORDING_KEYS
+from . import camera_actions, camera_connection, camera_recording, camera_review
+from .recording_policy import RECORDING_KEYS, effective_recording
 from .credential_ui import mode_for
+from .i18n import LANGUAGES
 from .security import assert_public_host, UnsafeHost
 
 log = logging.getLogger(__name__)
@@ -33,15 +33,25 @@ OPERATIONS = {
 CAMERA_FIELDS = ('id', 'name', 'host', 'stream', 'port', 'onvif_port', 'ptz_inverted',
                  'manually_disabled', 'enabled', 'resume_after_check', 'status', 'recording')
 DEFAULTS = (*RECORDING_KEYS, 'native_audio')
+# Status replies keep the original protocol. Local write evidence stays on this site.
+PUBLIC_RECEIPT_FIELDS = ('at', 'actor', 'site', 'camera', 'operation', 'state', 'http',
+                         'probe_ok', 'probe_skipped', 'created', 'verified')
+
+
+def form_error_key(error):
+    # Only fixed keys may leave this site. Never include form or host data.
+    allowed = ('credential_profile_invalid', 'credential_defaults_missing',
+               'Give the camera a name of up to 60 characters.', 'Choose stream1 or stream2.',
+               'Enter the camera account username and password (created in the Tapo app).')
+    return str(error) if str(error) in allowed else 'settings_invalid'
 
 
 def stamp(app, fed, peer, cam, binding):
-    helpers = app.jinja_env.globals
     db = fed.db
-    values = [peer['auth'], binding, helpers['connection_version'](cam)]
+    values = [peer['auth'], binding, camera_actions.connection_version(app.secret_key, db, cam)]
     if cam:
-        values.extend([cam['id'], cam['ptz_inverted'], helpers['recording_version'](
-            cam, fed.state['settings'].snapshot())])
+        values.extend([cam['id'], cam['ptz_inverted'], camera_recording.version(
+            app.secret_key, cam, fed.state['settings'].snapshot())])
     else:
         values.append([row['id'] for row in db.permission_cameras()])
     return hmac.digest(app.secret_key.encode(), json.dumps(values).encode(), 'sha256').hex()
@@ -58,9 +68,7 @@ def describe(app, fed, peer, cam):
         return item
     cid = cam['id']
     _, defaults, pending, current = h['recording_form'](cam)
-    mode = defaults['motion_events']
-    if mode != 'Continuous':
-        mode = cam['recording'].get('motion_events', mode)
+    mode = effective_recording(defaults, cam['recording'])['motion_events']
     setup, observed = h['camera_observations'](cam, mode)
     # Projection only. Never serialize a camera row, profile row or settings snapshot.
     # The editor needs a single current API observation. The other account's
@@ -88,6 +96,8 @@ def describe(app, fed, peer, cam):
 
 
 def register_edge(app, fed):
+    from . import camera_checks
+
     db = fed.db
     signer = TimestampSigner(app.secret_key, salt='managed-edit-v1')
     locks = [threading.Lock() for _ in range(17)]
@@ -110,7 +120,14 @@ def register_edge(app, fed):
         except (ValueError, UnsafeHost):
             abort(400)
 
-    def invoke(peer, cid, op, payload):
+    def create_result(values, guard):
+        try:
+            created = camera_actions.create(fed.state, app.secret_key, values, guard)
+        except ValueError as err:
+            return dict(http=400, form_error=form_error_key(err))
+        return dict(http=200, saved=True, created=created)
+
+    def invoke(peer, cid, op, payload, *, audit=None):
         rows = payload['values']
         if (not isinstance(rows, list) or any(type(pair) is not list or len(pair) != 2
                 or any(type(s) is not str for s in pair) for pair in rows)):
@@ -120,7 +137,7 @@ def register_edge(app, fed):
             abort(400)
         if op in ('create', 'connection'):
             permitted(values.get('host', '').strip())
-        elif op in ('test', 'device', 'check'):
+        elif op == 'device':
             permitted(db.camera_by_id(cid)['host'])
         if op == 'delete':
             if payload.get('purge') is not True or values.get('confirm') != 'yes':
@@ -141,12 +158,73 @@ def register_edge(app, fed):
                 abort(400)
         if op == 'device' and review not in ('device', 'tracking'):
             review = 'device'
-        if op in ('create','connection','recording'):
-            review = 'camera'
 
         def guard():
             if fed.managed(peer) and payload['until'] >= time.time():
                 return fed._owner(peer)
+
+        if op in ('test', 'check', 'orientation'):
+            try:
+                if op == 'check':
+                    camera_checks.check_ptz(fed.state, cid, guard, validate_host=permitted)
+                    return dict(http=200)
+                if op == 'orientation':
+                    camera_checks.set_orientation(fed.state, cid, guard, values=values.getlist('ptz_inverted'))
+                    return dict(http=200, saved=True) if review == 'camera' else dict(http=200)
+                check = camera_checks.test_connection(
+                    fed.state, cid, guard, reactivate=values.getlist('reactivate') == ['yes'], validate_host=permitted)
+            except camera_checks.InvalidOrientation:
+                abort(400)
+            except camera_actions.AccessDenied:
+                abort(403)
+            except camera_checks.CameraNotFound:
+                abort(404)
+            except camera_actions.StaleEdit:
+                abort(409)
+            if not check:
+                abort(409)
+            return dict(http=200, saved=True, probe_ok=check.probe.ok)
+
+        if op in ('create', 'connection', 'recording'):
+            if not guard():
+                abort(403)
+
+            def settings_written():
+                audit['settings_written'] = True
+
+            try:
+                if op == 'create':
+                    return create_result(values, guard)
+                if op == 'connection':
+                    try:
+                        edit = camera_connection.save(fed.state, app.secret_key, cid, values, guard,
+                                                      on_write=settings_written)
+                    except ValueError as err:
+                        return dict(http=400, form_error=form_error_key(err))
+                else:
+                    edit = camera_recording.save(fed.state, app.secret_key, cid, values, guard,
+                                                 on_write=settings_written)
+            except camera_actions.AccessDenied:
+                if audit.get('settings_written'):
+                    audit['activation_blocked'] = True
+                abort(403)
+            except camera_actions.StaleEdit:
+                abort(409)
+            except camera_recording.InvalidRecording:
+                abort(400)
+            except (camera_connection.CameraNotFound, camera_recording.CameraNotFound):
+                abort(404)
+            if isinstance(edit, camera_connection.Review):
+                language = payload.get('language')
+                if language not in LANGUAGES:
+                    # Older controllers used the delegating administrator's locale.
+                    language = db.preferences(peer['owner']).get('language') or 'de'
+                return dict(http=200, review=edit.token, warning=camera_review.connection_warning(edit, language))
+            if isinstance(edit, camera_recording.Review):
+                return dict(http=200, review=edit.token, warning=camera_review.warning(edit, payload.get('language')))
+            if edit.probe_ok is None:
+                return dict(http=200, saved=True, probe_skipped=True)
+            return dict(http=200, saved=True, probe_ok=edit.probe_ok)
 
         params = {'camera_id':cid} if cid else {}
         path = url_for(OPERATIONS[op], **params)
@@ -164,9 +242,6 @@ def register_edge(app, fed):
                 clean = {k:result[k] for k in ('review','warning','saved','error','verified','status','at',
                          'device_result','device_error','form_error','auth','probe_ok','tracking','supported','enabled',
                          'message','checked','stale','recovery') if k in result}
-                if op == 'create' and result.get('saved'):
-                    target = urlsplit(result['target']).path
-                    clean['created'] = int(re.fullmatch(r'/cameras/(\d+)',target)[1])
                 clean['http'] = 200 if response.status_code in (302,303) else response.status_code
                 return clean
             finally:
@@ -198,7 +273,10 @@ def register_edge(app, fed):
                 f"{peer['auth']}:{payload['actor']}:{payload['binding']}:{cid}:{unique}".encode()).hexdigest()
             if op == 'status':
                 row = db._one("SELECT value FROM application_meta WHERE key=?", (key,))
-                return json.loads(row['value']) if row else {'state':'unknown'}
+                if not row:
+                    return {'state': 'unknown'}
+                receipt = json.loads(row['value'])
+                return {k: receipt[k] for k in PUBLIC_RECEIPT_FIELDS if k in receipt}
         lock = locks[cid % len(locks)]
         if not lock.acquire(blocking=False):
             abort(409)
@@ -242,8 +320,11 @@ def register_edge(app, fed):
                     abort(409)
                 db._run("DELETE FROM application_meta WHERE key GLOB 'managed-op:*' AND json_extract(value,'$.at')<?",
                         (now-86400,))
+            # Keep the reservation uncertain. Publish write evidence only with the final receipt.
+            if op in ('connection', 'recording'):
+                audit['settings_written'] = False
             try:
-                result = invoke(peer, cid, op, payload)
+                result = invoke(peer, cid, op, payload, audit=audit)
             except HTTPException as exc:
                 result = dict(http=exc.code)
             if 'review' in result:
@@ -255,8 +336,11 @@ def register_edge(app, fed):
                     audit['verified'] = result['verified']
                     if not result['verified']:
                         audit['state'] = 'unverified'
-                if 'probe_ok' in result:
+                # Older receipt readers interpret a present null as failure.
+                if result.get('probe_ok') is not None:
                     audit.update(probe_ok=result['probe_ok'])
+                elif op in ('recording', 'connection') and result.get('probe_skipped') is True:
+                    audit.update(probe_skipped=True)
                 if result.get('created'):
                     audit.update(created=result['created'])
                 save()

@@ -11,7 +11,7 @@ import time
 import uuid
 
 from .ptz import DIRECTIONS, Released, UnknownDirection, VelocityIdentity, oriented_direction, velocity_axis
-from .ptz_position import Positioning, Unconfirmed, point, close
+from .ptz_position import Positioning, Unconfirmed, point, close, home_return_defaults
 from .roles import PTZ_ACTIONS
 
 log = logging.getLogger('akealens.ptz')
@@ -150,7 +150,9 @@ class Controls:
             cfg = json.loads(row['value'])
             if cfg.get('device') == self.db.check_fingerprint(cam, None, 'ptz'):
                 return dict(initial(), **cfg)
-        return initial()
+        # Presets can be saved before Home. Remember that nobody chose the
+        # return policy yet. Older stored settings, including zero, win.
+        return dict(initial(), return_unset=True)
 
     def store(self, cam, cfg):
         cid = cam['id']
@@ -497,8 +499,6 @@ class Controls:
             if action in ('fixed', 'set_home'):
                 cfg['fixed'] = position
                 if action == 'set_home':
-                    # Change target and mode atomically. Timers and routes
-                    # remain separately permissioned camera settings.
                     cfg['mode'] = 'fixed'
             else:
                 key = key or uuid.uuid4().hex
@@ -507,6 +507,10 @@ class Controls:
         if (not valid() or linked and not allowed('ptz_home')
                 or rule_target and not allowed('source', cfg['trigger'])):
             raise Denied
+        if action == 'set_home' and cfg.pop('return_unset', False) and allowed('ptz_settings'):
+            # Only after verified readback and the final permission check.
+            # A Home-only grant cannot change the return policy.
+            cfg.update(home_return_defaults())
         if action in ('save', 'remove'):
             preview_key = f"ptz_preview:{cam['id']}:{key}"
             self.db._run('DELETE FROM application_meta WHERE key=?', (preview_key,))
@@ -541,6 +545,8 @@ class Controls:
             raise ValueError
         cfg.update(mode=mode, linked=linked, delay=delay, interval=interval,
                    reconnect=data.get('reconnect', str(int(cfg['reconnect']))) == '1')
+        if 'delay' in data or 'reconnect' in data:
+            cfg.pop('return_unset', None)
         patrol = data.get('patrol', ','.join(cfg['patrol'])).split(',')
         if patrol == ['']:
             patrol = []

@@ -153,6 +153,13 @@ a private IPv4 literal for camera connection changes and device checks. Configur
 other destinations locally. A receives profile names and opaque revisions from
 B. Stored usernames and passwords stay on B.
 
+With both sites updated, the confirmation dialog uses the administrator's
+language on A for connection changes, detaching a Tapo profile and recording
+changes. Check the site name before confirming. An older B can ignore the
+language requested by A and return a warning in its own language. If an older
+controller omits the language, B uses the delegating administrator's preference
+for connection warnings. Cancelling leaves the camera unchanged.
+
 ### Choosing the login for a managed camera
 
 In **Add a camera** or **Connection**, choose the local camera account for RTSP
@@ -207,11 +214,20 @@ identifies the site, camera, all its recordings and the number of users losing
 their last local camera. Review the consequences and confirm. A changed selection
 or a newly archived recording invalidates that preview.
 
+When you confirm an address, local account or stream change for an active
+camera, B saves the change and checks the connection. If the check fails,
+**Overview** shows that recording is paused. Correct the connection details
+or run the camera test again to resume recording. Renaming the camera alone
+leaves the stream running. Manually disabled cameras stay disabled.
+
 Changes use the camera site's connection and recording revisions. B reserves
 each write before acting and retains a result record without submitted fields.
-A asks for the result after a lost response. If the site stays offline, reopen
-**Cameras** in the same session and use **Refresh** on the pending result within
-30 minutes. Closing the notice only dismisses it. Check the actual state before
+A asks for the result after a lost response without repeating the save or
+camera test. Older versions of B can acknowledge a connection change without
+reporting whether a check ran. Check **Overview** to verify recording.
+If the site stays offline, reopen **Cameras** in the same session and use
+**Refresh** on the pending result within 30 minutes. Closing the notice only
+dismisses it. Check the actual state before
 submitting a new change. For **Apply to camera**, Refresh checks the recorded
 verification outcome without sending another device command. If the first
 status check confirms the change, Site A shows the confirmation and asks you

@@ -24,6 +24,7 @@ MESSAGES = {
     'go2rtc started (private API, WebRTC port 8555)': ('go2rtc', 'Gateway started'),
     'go2rtc stopped; restarting in 5 seconds': ('go2rtc', 'Gateway exited, retrying'),
     'rotation of the local videos failed': ('storage', 'Cleanup failed'),
+    'ONVIF callback capacity reached (%d rejected since startup)': ('ONVIF', 'Callback capacity reached'),
 }
 
 
@@ -42,7 +43,8 @@ EVENTS = {
     'ONVIF': {'Notification'},
     'recorder': {'Motion detected','Motion ended','Motion resumed','Motion expired',
                  'Recording started','Rotation','Episode ended','Episode discarded'},
-    'storage': {'Clip assembled','Clip saved','Clip uploaded','Publication failed','SMB operation failed'},
+    'storage': {'Clip assembled','Clip saved','Clip uploaded','Publication failed','SMB operation failed',
+                'Unverified MP4 sources preserved'},
 }
 PROPERTIES = {'ismotion':'IsMotion','motionalarm':'MotionAlarm','ispeople':'IsPeople'}
 DETAIL = re.compile(

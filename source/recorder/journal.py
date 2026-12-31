@@ -33,6 +33,7 @@ class Event:
     # from today's settings. Only 24/7 clips use the detections sentinel above.
     recording_mode: str | None = None
     people: list | None = None
+    predecessor: tuple[str, float] | None = None
 
 
 def event_id(event):
@@ -101,7 +102,7 @@ def restore(saved, now, *, damage=None, excluded=None):
     def recover(item):
         clip = Event(**item)
         # Only the separately matched evidence is authoritative.
-        clip.recording_mode = clip.people = None
+        clip.recording_mode = clip.people = clip.predecessor = None
         if (type(clip.qualified) is not bool or type(clip.slot) is not int or not 0 <= clip.slot < 1_000_000
                 or type(clip.part) is not int or not 0 <= clip.part < 2**63
                 or (clip.slot and (not clip.episode_id or type(clip.interrupted) is not bool))):
@@ -128,6 +129,13 @@ def restore(saved, now, *, damage=None, excluded=None):
                     and type(entry.get('part')) is int and entry['part'] == clip.part
                     and entry.get('mode') in ('motion', 'person')):
                 clip.recording_mode = entry['mode']
+                # Match only the adjacent segment by basename. The 120 s
+                # bound is the maximum CSV duration accepted by SegmentClock.
+                head = entry.get('predecessor')
+                if (clip.pre and isinstance(head, list) and len(head) == 2
+                        and isinstance(head[0], str) and re.fullmatch(r'[0-9]{8}_[0-9]{6}Z\.(?:mov|mp4)', head[0])
+                        and _timestamp(head[1]) and clip.start - clip.pre - 120 < head[1] <= clip.end):
+                    clip.predecessor = tuple(head)
                 if clip.recording_mode == 'motion' and valid_people(entry.get('people')):
                     clip.people = entry['people']
         if not clip.slot and clip.start in continuations:
@@ -219,6 +227,8 @@ def snapshot(event, pending, staged, retries, *, observed_at=None):
     for clip in clips:
         if clip.episode_id and clip.recording_mode in ('motion', 'person') and clip.detections is None:
             entry = dict(episode=clip.episode_id, part=clip.part, mode=clip.recording_mode)
+            if clip.predecessor and not clip.continuation:
+                entry['predecessor'] = list(clip.predecessor)
             if clip.people and clip.recording_mode == 'motion':
                 rows = clip.people
                 if clip is event and observed_at is not None and rows[-1][1] > observed_at:
