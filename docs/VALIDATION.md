@@ -59,6 +59,8 @@ PYTHONPATH=source:tests python -m unittest \
 
 For timed playback use [the episode tests](RECORDING-LABS.md#episode-and-range-validation). For an isolated two-site media test use `GO2RTC=/path/to/go2rtc bash tests/federation/run.sh` on a Linux host with user and network namespaces, iproute2, FFmpeg and Playwright Chromium. The fixture sends synthetic video and silent PCMA. Check [storage](SMB.md#checks) and [Home Assistant](HOME-ASSISTANT.md#integration-verification) procedures separately.
 
+Use `TZ=UTC python tests/measure_native_seek.py` to compare native MOV playback directly and through Federation in Chromium. The fixture assembles a synthetic recording and masks the two global segment indexes in a control run. Compare server requests, first picture, seeks and the frame interval at the automatic file change. New native recordings get the indexes during final assembly. Existing archives remain unchanged. On target hardware also measure the cost of FFmpeg's extra pass over the local staging file during capture.
+
 ## Settings edits
 
 The camera editor allows switching panels while a save is in flight. Inputs across the same editor remain unavailable until the next page loads. Cancellation and failure restore the previous enabled controls and keep any draft in the page. Run `test_camera_save_race` for delayed responses on desktop and touch with the real update handler.

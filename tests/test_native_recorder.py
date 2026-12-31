@@ -9,6 +9,7 @@ from pathlib import Path
 import queue
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ from akealens_motion import (Event, assembly_part, clip_target, controller, even
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
 from durable_files import sync_file
-from mp4_coverage import audio_boundary, segment_profile
+from mp4_coverage import Reader, audio_boundary, segment_profile
 from recorder import finalization
 from recorder.command import ffmpeg_cmd
 from recorder.audio import RecordingAudio, recorded_audio
@@ -236,6 +237,44 @@ class NativeMedia(unittest.TestCase):
                                     '-of', 'json', str(p)))['streams'] for p in archived]
         for i, expected in enumerate((8.1, 8.0)):
             self.assertAlmostEqual(sum(float(streams[i]['duration']) for streams in durations), expected, delta=.1)
+
+    def test_archive_index_points_to_fragments_and_keeps_packet_times(self):
+        # Compare with the previous fragmented MOV layout using identical input.
+        parts = self.mov[:4]
+        original = self.root / 'original.mov'
+        indexed = self.root / 'indexed.mov'
+        manifest = self.root / 'list.txt'
+        for i, path in enumerate(parts):
+            shutil.copyfile(path, self.root / f'{i}.mov')
+        manifest.write_text(''.join(f'file {i}.mov\nduration 2\n' for i in range(len(parts))))
+        run('ffmpeg', '-v', 'error', '-f', 'concat', '-auto_convert', '0', '-i', str(manifest),
+            '-c', 'copy', '-movflags', '+frag_keyframe+empty_moov+default_base_moof', str(original))
+        join(parts, indexed)
+        for stream in ('v', 'a'):
+            def timeline(path):
+                return run('ffprobe', '-v', 'error', '-show_packets', '-select_streams', stream,
+                           '-show_data_hash', 'sha256', '-show_entries',
+                           'packet=data_hash,pts,dts,duration,flags', '-of', 'csv', str(path))
+            self.assertEqual(timeline(original), timeline(indexed))
+
+        with indexed.open('rb') as source:
+            reader = Reader(source)
+            boxes = list(reader.boxes(0, indexed.stat().st_size))
+            fragments = [b.start for b in boxes if b.tag == b'moof']
+            indexes = [b for b in boxes if b.tag == b'sidx']
+            self.assertGreater(len(fragments), 2)
+            self.assertEqual(len(indexes), 2)
+            for box in indexes:
+                data = reader.fields(box)
+                self.assertEqual(data[0], 1)
+                offset, count = struct.unpack_from('>Q2xH', data, 20)
+                self.assertEqual(count, len(fragments))
+                # Each reference is relative to the end of its own sidx box.
+                start = box.end + offset
+                for i, expected in enumerate(fragments):
+                    self.assertEqual(start, expected)
+                    start += struct.unpack_from('>I', data, 32 + 12*i)[0]
+                self.assertEqual(start, next(b.start for b in boxes if b.tag == b'mfra'))
 
     def test_interruption_rejects_even_a_decodable_prefix(self):
         event = self.event(2, 6, pre=2, final=True)

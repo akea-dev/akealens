@@ -564,10 +564,16 @@ def join(parts, out, drain=None, *, expected=None):
         list_file.write_text(''.join(manifest), encoding='utf-8')
         # MOV already carries the H.264 decoder configuration. Inserting
         # Annex B headers at every file would change the stored packets.
+        # Native playback uses a file URL. Index its fragments in the seekable
+        # staging file so browsers need not probe every keyframe over HTTP.
+        # Leave capture segments and the MP4 episode stream single-pass.
+        flags = "+frag_keyframe+empty_moov+default_base_moof"
+        if native:
+            flags += "+global_sidx"
         command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
                    *(["-auto_convert", "0"] if native else []), "-i", str(list_file),
                    *(["-map", "0:v:0", "-map", "0:a:0?"] if native else []), "-c", "copy",
-                   "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+                   "-movflags", flags,
                    "-f", "mov" if native else "mp4", str(part)]
         run_assembly(command, drain)
         if native and layout(part)[1:] != expected:
