@@ -96,6 +96,8 @@ def describe(app, fed, peer, cam):
 
 
 def register_edge(app, fed):
+    from . import camera_checks
+
     db = fed.db
     signer = TimestampSigner(app.secret_key, salt='managed-edit-v1')
     locks = [threading.Lock() for _ in range(17)]
@@ -135,7 +137,7 @@ def register_edge(app, fed):
             abort(400)
         if op in ('create', 'connection'):
             permitted(values.get('host', '').strip())
-        elif op in ('test', 'device', 'check'):
+        elif op == 'device':
             permitted(db.camera_by_id(cid)['host'])
         if op == 'delete':
             if payload.get('purge') is not True or values.get('confirm') != 'yes':
@@ -160,6 +162,28 @@ def register_edge(app, fed):
         def guard():
             if fed.managed(peer) and payload['until'] >= time.time():
                 return fed._owner(peer)
+
+        if op in ('test', 'check', 'orientation'):
+            try:
+                if op == 'check':
+                    camera_checks.check_ptz(fed.state, cid, guard, validate_host=permitted)
+                    return dict(http=200)
+                if op == 'orientation':
+                    camera_checks.set_orientation(fed.state, cid, guard, values=values.getlist('ptz_inverted'))
+                    return dict(http=200, saved=True) if review == 'camera' else dict(http=200)
+                check = camera_checks.test_connection(
+                    fed.state, cid, guard, reactivate=values.getlist('reactivate') == ['yes'], validate_host=permitted)
+            except camera_checks.InvalidOrientation:
+                abort(400)
+            except camera_actions.AccessDenied:
+                abort(403)
+            except camera_checks.CameraNotFound:
+                abort(404)
+            except camera_actions.StaleEdit:
+                abort(409)
+            if not check:
+                abort(409)
+            return dict(http=200, saved=True, probe_ok=check.probe.ok)
 
         if op in ('create', 'connection', 'recording'):
             if not guard():
