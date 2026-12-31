@@ -1,18 +1,20 @@
 # Akealens on desktop and mobile
 
-[All guides](README.md) · [Install 1.0.0 Stable](QUICKSTART.md) · [Camera compatibility](../COMPATIBILITY.md)
+[1.1.0 development guides](README.md) · [Try the preview](INSTALLATION.md#try-110-in-isolation) · [Install 1.0.0 Stable](QUICKSTART.md) · [Camera compatibility](../COMPATIBILITY.md)
 
 These screenshots show the **unreleased 1.1.0 interface** with synthetic footage and sample data. The garden scene and device responses are simulated. The pet and vehicle options illustrate how support can vary with model, firmware and permissions. Check [tested camera capabilities](TAPO-DEVICE.md) for real device results. The [1.0.0 interface](https://github.com/akea-dev/akealens/blob/v1.0.0/README.md#interface) has a different set of controls.
 
+[Camera controls](#frame-a-view) · [Activity and export](#review-a-recording) · [Phone](#use-a-phone) · [Remote cameras](#manage-cameras-at-the-right-site) · [Access](#delegate-access) · [Integrity](#investigate-an-event)
+
 ## Frame a view
 
-Choose a camera in **Live & Archive**. Open the four-arrow control to move it. Tap the inner ring for a small step, hold the outer ring to request faster movement, or use the edges of the picture. The centre returns to a saved Home. [Check PTZ support and permissions](PTZ.md).
+Choose a camera in **Live & Archive**. Open the four-arrow control to move it. Tap the inner ring for a small step, hold the outer ring to request faster movement, or use the edges of the picture. The centre returns to a saved Home. Try [saving the garden and gate views](EVERYDAY.md#look-at-the-gate-and-return-to-the-garden). [Check PTZ support and permissions](PTZ.md).
 
 [![Live view with camera controls, dark theme](screenshots/guide/live-dark.webp)](screenshots/guide/live-dark.webp)
 
 ## Review a recording
 
-Select a day and use **Activity** to jump to a recording or detection. Here the one-hour timeline shows the two-minute recording selected for export. On a phone you can pinch the timeline to zoom. When [exporting a range](ARCHIVE.md#recording-duration-and-export), check the actual source times before sharing it.
+Select a day and use [Activity](ARCHIVE.md#recordings-and-detections-in-activity) to jump to a recording or detection. For example, check who used the gate without watching the whole afternoon. Here the one-hour timeline shows the two-minute recording selected for export. On a phone you can pinch the timeline to zoom. When [exporting a range](ARCHIVE.md#recording-duration-and-export), check the actual source times before sharing it.
 
 [![Activity, the archive timeline and a prepared two-minute export in the light theme](screenshots/guide/archive-light.webp)](screenshots/guide/archive-light.webp)
 
@@ -34,7 +36,7 @@ Use **Camera features → Device information** to read [native Tapo settings](TA
 
 ## Delegate access
 
-Review **Security → Roles** before sharing. PTZ Control allows movement while PTZ Management also changes saved positions and routes. Archive access includes downloads and exports on current grants. Review [older grants and deletion rights](INSTALLATION.md#camera-permissions-and-default-credentials) separately.
+To [share only the entrance](EVERYDAY.md#share-one-live-view), start with a new custom role. The example below shows a broader role for several cameras. Review **Security → Roles** before sharing. PTZ Control allows movement while PTZ Management also changes saved positions and routes. Archive access includes downloads and exports on current grants. Review [older grants and deletion rights](INSTALLATION.md#camera-permissions-and-default-credentials) separately.
 
 [![The Operators role has different permissions on five cameras across two sites](screenshots/guide/permissions-dark.webp)](screenshots/guide/permissions-dark.webp)
 

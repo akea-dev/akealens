@@ -1,17 +1,23 @@
-# Akealens documentation
+# Akealens guides · 1.1.0 development
 
-[Project overview](../README.md) · [Screen tour](TOUR.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Security reports](../SECURITY.md)
+<a name="akealens-documentation"></a>
 
-| Version | Use these instructions |
-| --- | --- |
-| **1.0.0 Stable**, build `26Q4.1` | [Published image and source](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) · [Guides at the release tag](https://github.com/akea-dev/akealens/tree/v1.0.0/docs) · [Upgrade from RC1](../UPDATE.md#before-upgrading-from-rc1-to-100) |
-| **1.1.0 in development** | This branch describes work toward [1.1.0](../CHANGELOG.md). The image templates still install 1.0.0. Record the exact Git commit when testing a development build, even if the footer still says 1.0.0. |
+[Project overview](../README.md) · [Screen tour](TOUR.md) · [Version differences](CHOOSING.md#which-version-am-i-using) · [Security reports](../SECURITY.md)
+
+**Building from `develop`?** [Try 1.1.0 in isolation](INSTALLATION.md#try-110-in-isolation). The release templates and [quick start](QUICKSTART.md) install **1.0.0 Stable**. Keep the Git commit for source builds because the footer can still show 1.0.0. [Published documentation](https://github.com/akea-dev/akealens/tree/v1.0.0/docs).
+
+## Start here
+
+- **Thinking about trying it?** [Check your camera, decide where detection should run and estimate storage](CHOOSING.md).
+- **Ready to install?** [Save and play your first motion clip](QUICKSTART.md).
+- **Already recording?** [Set up the front door and garden, share one view or pause a camera](EVERYDAY.md).
+- **Something missing?** [Follow a single event](TROUBLESHOOTING.md#follow-a-missing-event) or [find your symptom](TROUBLESHOOTING.md#first-checks).
 
 ## Set up a recorder
 
 | Task | Start here |
 | --- | --- |
-| Choose a camera and host | [Models and firmware tested](../COMPATIBILITY.md) · [Capacity and its limits](CAPACITY.md) |
+| Choose a camera and host | [Which setup fits?](CHOOSING.md) · [Models and firmware tested](../COMPATIBILITY.md) · [Capacity and its limits](CAPACITY.md) |
 | Make your first recording | [Trusted LAN with one Compose file](QUICKSTART.md) · [Optional settings](IMAGES.md#optional-settings) |
 | Serve the browser over HTTPS | [Traefik](TRAEFIK.md) · [Existing proxy and separate environment files](IMAGES.md#new-installation-without-git) |
 | Build your own image | [Source build, proxy, storage and activation](INSTALLATION.md#new-lan-installation) |
@@ -26,7 +32,7 @@
 | Find a moment, download or remove footage | [Activity and timeline](ARCHIVE.md) · [File View](ARCHIVE.md#file-view) · [Time-range exports](ARCHIVE.md#recording-duration-and-export) |
 | Watch live and use talkback | [WebRTC, HLS and stream selection](LIVE-STREAMING.md) · [Playback recovery](LIVE-STREAMING.md#playback-and-recovery) |
 | Adjust the view | [PTZ, Home, presets and patrols](PTZ.md) · [Native camera settings and limitations](TAPO-DEVICE.md) |
-| Manage access | [Users, roles and credentials](INSTALLATION.md#camera-permissions-and-default-credentials) · [PTZ grants](PTZ.md#grants) |
+| Manage access | [Share just one live view](EVERYDAY.md#share-one-live-view) · [Users, roles and credentials](INSTALLATION.md#camera-permissions-and-default-credentials) · [PTZ grants](PTZ.md#grants) |
 | Understand a setting | [Factory settings and overrides](INSTALLATION.md#factory-settings) · [Environment file](../akealens.env.example) · [Managed defaults](FEDERATION.md#managed-recording-defaults) |
 
 ## Operate and connect sites

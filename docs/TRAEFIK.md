@@ -1,10 +1,12 @@
 # Akealens behind an existing Traefik proxy
 
+[All guides](README.md) · [Other installations](IMAGES.md) · [Remote access](../TURN-SETUP.md)
+
 Use [compose.traefik.yaml](../compose.traefik.yaml) for a **new 1.0.0 installation** on the same Docker host as Traefik. You need Docker Compose v2, a shared Docker network, an HTTPS entry point, a certificate and a DNS name that points to Traefik. The example uses the Traefik file provider. No Docker socket is required in Akealens.
 
-For direct HTTP on a trusted LAN use [compose.lan.yaml](../compose.lan.yaml). For existing installations [back up the stopped service](../UPDATE.md) and keep your keys, data mount, network aliases and project name. Do not run a second instance on the same data directory.
+For 1.1.0 development work, use the [isolated source build](INSTALLATION.md#try-110-in-isolation).
 
-For [Federation](FEDERATION.md), allow the controller to POST to the edge at `/api/federation/v1` over HTTPS. Retain the Authorization header and set `TRUSTED_PROXY_IP` to the actual proxy address on the backend network. A LAN-only container with no proxy trust will reject requests even when TLS terminates successfully at Traefik. For [Home Assistant](HOME-ASSISTANT.md), limit service access to `/api/ha/v1/` and its subpaths. Do not expose the internal go2rtc API.
+For direct HTTP on a trusted LAN use [compose.lan.yaml](../compose.lan.yaml). For existing installations [back up the stopped service](../UPDATE.md) and keep your keys, data mount, network aliases and project name. Do not run a second instance on the same data directory.
 
 ## Which address goes where?
 
@@ -22,17 +24,18 @@ Run `docker network ls` and `docker network inspect traefik` on the Docker host.
 
 ## 2. Configure Akealens
 
-Download the [1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) template in a new directory.
+Check that the project name `akealens`, the storage path and the camera ports are free. Download the [1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) template in a new directory.
 
 ```sh
 umask 077
+mkdir akealens && cd akealens &&
 curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0/compose.traefik.yaml -o compose.yaml
 ```
 
 | Field | Enter |
 | --- | --- |
 | `x-lan-ip` | The Docker host's LAN address for ONVIF and WebRTC |
-| `ADMIN_PASSWORD` | A unique initial password. Replace `CHANGE_ME`. Write `$$` for a literal dollar sign. |
+| `ADMIN_PASSWORD` | Replace `CHANGE_ME` with a long, unique password. Follow [the quoting rules](QUICKSTART.md#3-change-two-values). |
 | `PUBLIC_URL` | The browser origin, for example `https://camera.example.com` |
 | `TRUSTED_PROXY_IP` | The reserved IP of Traefik on the shared network. The default is one trusted hop. |
 | `networks.proxy.name` | The exact existing network name if different from `traefik`. Keep `external: true`. |
@@ -70,6 +73,15 @@ docker compose config --quiet && docker compose up -d
 docker compose ps
 ```
 
-Sign in through your HTTPS hostname as `admin` or your chosen username. Remove both ADMIN entries, then run `docker compose up -d` again. Verify login, live video and motion recording. Protect the entire data directory including `installation.key` in backups.
+1. Once `docker compose ps` shows `healthy`, sign in through your HTTPS hostname as `admin` or your chosen username. Confirm the browser accepts the certificate.
+2. Remove both `ADMIN_` entries from the file and run `docker compose config --quiet && docker compose up -d` again. Sign back in to verify the saved account.
+3. [Add a camera and check playback](QUICKSTART.md#5-add-your-camera-and-check-the-first-recording). If live video works but motion clips never appear, [check the camera's callback path](INSTALLATION.md#camera-connectivity). Notifications go to the LAN address on TCP 8081, bypassing the HTTPS router.
+4. [Back up the stopped data directory](../UPDATE.md#updating-a-published-image) including `installation.key`. Keep your proxy configuration and certificates separately.
 
 If Traefik reports 502, check the shared network and service name. If login fails, confirm the URL and Traefik's actual source IP. Keep forwarded header trust restricted to the proxy.
+
+## Optional integrations
+
+For [Federation](FEDERATION.md), allow the controller to POST to the edge at `/api/federation/v1` over HTTPS. Retain the `Authorization` header and set `TRUSTED_PROXY_IP` to the actual proxy address on the backend network. A LAN-only container with no proxy trust will reject requests even when TLS terminates successfully at Traefik.
+
+For [Home Assistant](HOME-ASSISTANT.md), limit service access to `/api/ha/v1/` and its subpaths. Do not expose the internal go2rtc API.

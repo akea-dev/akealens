@@ -4,7 +4,7 @@
 
 ## 1.1.0 in development
 
-These changes are on the development line. The published image and Compose templates still install **[1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0)**. Test results below apply to the named revisions.
+These changes are on the development line. The published image and Compose templates still install **[1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0)**. For a quick comparison, see [what changes for a 1.0.0 user](docs/CHOOSING.md#which-version-am-i-using). [Try this branch on separate data](docs/INSTALLATION.md#try-110-in-isolation). Test results below apply to the named revisions.
 
 - **Camera control.** [PTZ controls](docs/PTZ.md) add fine and large steps, holds, Home, named views, patrols and event rules. The recording site resolves camera orientation and can save a verified fixed Home at first activation. Existing PTZ choices survive an upgrade. [Tapo settings](docs/TAPO-DEVICE.md) expose supported sound, alarm, detection and maintenance options with device readback.
 - **Access and remote sites.** [Roles](docs/INSTALLATION.md#camera-permissions-and-default-credentials) group PTZ Control, PTZ Management and Archive while preserving earlier restrictions. [Federation](docs/FEDERATION.md) adds two limited sharing modes and confirmed Managed Site administration. Administrators can explicitly copy selected camera credentials from the manager to one camera on a managed site. User and custom roles can set deletion methods for eligible local and remote cameras by column. The Administrator role still requires an explicit choice for each remote camera.

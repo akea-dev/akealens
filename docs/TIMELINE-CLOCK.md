@@ -1,5 +1,9 @@
 # Timeline timing and coverage
 
+[Find a clip](ARCHIVE.md) · [Check recording evidence](TROUBLESHOOTING.md#recording-integrity) · [Source map](ARCHITECTURE.md)
+
+For a visible gap, first check the selected day, archive time zone and available files. This guide explains how frame timing limits what the recorder can establish at a boundary.
+
 ## Interpreting evidence
 
 A segment filename identifies a buffer file. FFmpeg opens the file on a whole-second naming grid, which can differ from the presentation time of its first frame. For example, a clip spanning 100.8–220.2 s has 119.4 s of video. Anchoring that video at 100 s puts the end at 219.4 s. A second clip named at 220 s then appears to start 0.6 s too late.

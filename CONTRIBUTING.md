@@ -61,6 +61,12 @@ Start with the [guide index](docs/README.md). Keep the root README focused on a 
 
 Check relative links, anchors and executable examples against the same source revision. Preserve existing entry points where practical. For screenshots use isolated synthetic data, verify visible text and remove metadata. Never use real camera images, accounts, credentials, site details or addresses. Include a useful alt description, and check the operator flow with a regular user as well as an administrator.
 
+## Document a feature
+
+Start with the [guide index](docs/README.md) and the [source map](docs/ARCHITECTURE.md#where-to-start-in-the-code). Use the labels and defaults from the target branch. Show one task with a visible result, then link to troubleshooting or implementation details. Keep old heading links working when moving material. Verify the linked files and images on that branch.
+
+For a screenshot, use the application with synthetic footage, fictional accounts and a clean browser profile. Identify the build and simulated data in the caption. Check the result on a phone and desktop. Link to the relevant section of the [screen tour](docs/TOUR.md). Keep earlier measurements with the revision, hardware, duration and workload that produced them.
+
 ## Open a pull request
 
 Verify the base branch against the table above. Explain the problem, link any related issue, describe the change and list the checks you ran. Identify simulated scenarios, real hardware tests and anything still unverified. Mention any migration, restart or rollback steps.

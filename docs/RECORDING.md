@@ -1,28 +1,39 @@
 # Recording policies, audio and recovery
 
-[All guides](README.md) · [Storage and retention](SMB.md) · [Find or export footage](ARCHIVE.md) · [Investigate missing video](TROUBLESHOOTING.md)
+[1.1.0 development guides](README.md) · [Storage and retention](SMB.md) · [Find or export footage](ARCHIVE.md) · [Investigate missing video](TROUBLESHOOTING.md)
 
-Set the site policy under **Settings → Recording**. Then open **Cameras → select a camera → Recording** to review what applies to that camera. Start with a real event and verify playback before relying on a rule.
+**Start with All motion** on a new camera. Once you can play back a walk past the camera, decide what to keep. Akealens uses the camera’s motion and person reports. It does no image recognition of its own.
+
+Set the default in **Settings → General → Recording**. Check each exception under **Cameras → select a camera → Recording**. [Choose an audio format](#recording-audio) or [review what happens during a restart](#controlled-stops-and-recorder-changes).
 
 | Goal | Site policy | Individual camera |
 | --- | --- | --- |
-| Keep every reported motion event | All motion | Use the system default |
-| Keep only motion associated with people | People only, or All motion with an override | Check that both motion and person events arrive |
+| Save clips when the camera reports motion | All motion | Inherit the default |
+| Save only motion associated with people | All motion | Select **People only** for a camera that sends both alerts |
 | Record one camera continuously | Either event policy | Select Continuous recording (24/7) |
 | Record every enabled camera continuously | Continuous recording (24/7) | Event policies and timings are suspended and kept for later |
 
-**An event recorder still reads the camera stream while the scene is quiet.** It needs the rolling buffer to keep video before the trigger. Choose a lower recording quality if that stream is too expensive for your network. Selecting SD in a live player only changes that viewer's picture.
+**For a front door and a garden**, leave the site on **All motion**. Set the front door to **Continuous recording (24/7)** if you need to see what happened between alerts. Leave the garden on **All motion** or try **People only** if the camera reports people. With People only, a missed classification can mean a missing clip. Verify several expected events in [Live & Archive](ARCHIVE.md) before depending on it.
 
-Set pre-roll (0–120 s) and post-roll (0–600 s) independently. The defaults are 10 s and 25 s. Clear **System default** beside a duration to keep a fixed value, including zero or a number equal to today's default. Select it again to follow future changes. An active episode keeps its starting rule through post-roll and file rotation. Allow time for a longer buffer to fill.
+## How much will I see before and after an event?
+
+With the defaults, motion reported at 14:03:00 and ending at 14:03:08 targets a clip from 14:02:50 to 14:03:33. Further motion can extend the event. Segment boundaries affect the exact cut. If recording has just started, earlier video may be unavailable.
+
+**An event recorder still reads the camera stream while the scene is quiet.** It needs the rolling buffer to keep video before the trigger. Choose a lower recording quality if bandwidth is limited. Selecting SD in a live player only changes that viewer's picture.
+
+Set **Pre-roll** (0–120 s before motion) and **Post-roll** (0–600 s after motion) independently. The defaults are 10 s and 25 s. Clear **System default** beside a duration to keep a fixed value, including zero or a number equal to today's default. Select it again to follow future changes. An active episode keeps its starting rule through post-roll and file rotation. Allow time for a longer buffer to fill.
 
 On a [Managed Site](FEDERATION.md#managed-recording-defaults) in 1.1.0 development builds, check the defaults supplied by the manager as well as the camera's overrides. [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#motion-recording) uses local defaults.
 
 ## Motion recording
 
-**All motion** keeps every motion episode. **People only** captures the same
-motion and pre-roll while the camera classifies it. An associated person
-notification keeps the whole episode, including earlier clips and pre-roll.
-People only requires the camera to send both motion and person notifications.
+**All motion** saves clips in response to motion reports. **People only** captures the same
+motion and pre-roll while the camera classifies it. If the camera also reports a person,
+Akealens keeps the available footage, including earlier parts and pre-roll.
+For camera-triggered recording, People only requires the camera to send both motion and person notifications.
+
+An authorized [Home Assistant trigger](HOME-ASSISTANT.md#example-automation) can also request a clip, for example when a door sensor opens. This can save footage without a person report and leaves the camera’s policy in place.
+
 Existing `MOTION_EVENTS=IsMotion` and `MOTION_EVENTS=IsMotion,IsPeople` values
 and equivalent saved settings map to All motion. `MOTION_EVENTS=IsPeople`
 and equivalent saved settings map to People only.
@@ -77,7 +88,7 @@ events. The warning alone does not establish a gap in the video.
 
 ## Continuous recording
 
-Under **Settings → Recording → Recording policy**, select **Continuous recording (24/7)** to record every enabled camera. Open the question mark beside the policy to see the estimated daily size and, when available, approximate local storage time. The deployment default is configurable with `MOTION_EVENTS=Continuous`. The factory setting remains **All motion**.
+Under **Settings → General → Recording → Recording policy**, select **Continuous recording (24/7)** to record every enabled camera. Open the question mark beside the policy to see the estimated daily size and, when available, approximate local storage time. The deployment default is configurable with `MOTION_EVENTS=Continuous`. The factory setting remains **All motion**.
 
 - A global 24/7 policy temporarily takes precedence over event mode and timing. The retained rule is shown. Quality and format remain editable. Returning to a global motion policy restores the individual settings. To mix policies, use a motion policy globally and choose 24/7 under **Cameras → select a camera → Recording** for each continuous camera.
 - Pre-roll and post-roll are inactive during 24/7 recording. In motion modes each duration follows **System default** independently until you clear its checkbox. Changes apply between motion episodes, after any post-roll.
@@ -89,7 +100,7 @@ The preview uses indexed local clips from the last seven days, up to 24 entries 
 
 **Recording** estimates continuous growth in GiB per day. The combined figure includes the selected camera and other enabled continuous cameras. A recent archive sample may span earlier settings. Changing the proposed stream uses a 3 Mbit/s assumption until saved. Missing samples use the same assumption. These estimates do not predict how long NAS or local storage will retain footage and never change storage policy.
 
-In 1.1.0 development builds the first continuous part can be shorter when several cameras share the same rotation interval. Recording starts immediately. [Staggering file boundaries](RECORDER-LIFECYCLE.md#continuous-clip-timing) spreads some of the assembly work across time. Always check the archived timeline for actual coverage.
+The first continuous part can be shorter when several cameras share the same rotation interval. Recording starts immediately. [Staggering file boundaries](RECORDER-LIFECYCLE.md#continuous-clip-timing) spreads some of the assembly work across time. Always check the archived timeline for actual coverage.
 
 ## Recording audio
 
@@ -109,9 +120,9 @@ These settings control the format saved by Akealens. Sound in the player, microp
 
 Existing clips keep their original quality. Home Assistant uses the recording feed. The separate HD/SD selector belongs to the Akealens WebRTC player. Emergency HLS uses the other profile. When you change the stream on an active camera, confirm the pause for automatic verification. Recording resumes on success. If the check fails, review the connection settings and repeat the connection test. Recording stays paused until the test succeeds.
 
-In **1.1.0**, the Recording page saves these choices together. The server validates them before committing the change. Review a disruptive change once, even if you change both quality and format. The previous event keeps its timing until the event boundary. Unchanged effective settings do not restart a recorder. Select **System default** on each value you want to inherit. An explicit zero or a value equal to today’s default stays independent. **Use default mode and timing** leaves quality and format alone. Hiding timing by selecting 24/7 keeps the previously saved timing. When global 24/7 is active, Recording shows the saved rule and the pre-roll and post-roll values that apply when event recording resumes.
+The **Recording** page saves these choices together. The server validates them before committing the change. Review a disruptive change once, even if you change both quality and format. The previous event keeps its timing until the event boundary. Unchanged effective settings do not restart a recorder. Select **System default** on each value you want to inherit. An explicit zero or a value equal to today’s default stays independent. **Use default mode and timing** leaves quality and format alone. Hiding timing by selecting 24/7 keeps the previously saved timing. When global 24/7 is active, Recording shows the saved rule and the pre-roll and post-roll values that apply when event recording resumes.
 
-As an administrator, open **Settings → Advanced → Recording format**. The default is **Compatible** (MP4 with AAC). Choose **Prefer original audio** to prefer direct copy where supported. The optional deployment default is `NATIVE_AUDIO=0`. Review the change before applying it. Recorders whose effective preference changes drain and restart, which can briefly interrupt coverage. Check the first finalized recording after a change.
+As an administrator, open **Settings → Advanced settings → Recording Engine → Recording format**. The default is **Compatible** (MP4 with AAC). Choose **Prefer original audio** to prefer direct copy where supported. The optional deployment default is `NATIVE_AUDIO=0`. Review the change before applying it. Recorders whose effective preference changes drain and restart, which can briefly interrupt coverage. Check the first finalized recording after a change.
 
 New cameras inherit the system format. Choose an explicit format on a camera to keep it independent. Upgrades retain existing original-audio selections and the 24/7 switch leaves all audio choices intact.
 
@@ -119,15 +130,17 @@ New cameras inherit the system format. Choose an explicit format on a camera to 
 
 For original audio, a short probe on startup and reconnect checks for one H.264 video track, one mono 8 kHz G.711 A-law track and actual audio packets. It closes before the recorder connects. Unconfirmed or incompatible sources use the MP4 path for this connection. Akealens checks a closed segment at startup and periodically samples media headers for timed audio data. It does not decode every recording or measure audibility. Missing audio does not restart video. If the container rejects the codec or two sampled native segments have inconsistent audio, that recorder switches once to AAC. The saved preference remains in place and is retried when the camera worker starts again.
 
-Open **Diagnostics → System health** and expand a camera to see the sampled format, missing samples or a fallback reason. File View shows each file's extension. A format change may split an episode across files. Existing recordings remain in place.
+Open **Diagnostics → System Health** and expand a camera to see the sampled format, missing samples or a fallback reason. File View shows each file's extension. A format change may split an episode across files. Existing recordings remain in place.
 
 Use **MOV** to keep the original file. The MP4 download converts audio only. The browser tries direct HTTP playback when it can verify decoded audio. Otherwise it requests a compatible MP4. A player may pause at a file boundary or wait while audio is converted, especially on long clips or network storage. Akealens processes one conversion at a time at reduced priority. The temporary playback cache holds at most three files totalling 2 GiB and expires idle entries after five minutes on the next sweep. The playback conversion requires an input below 2 GiB, sufficient free space and completion within 180 seconds. Use the original download or a smaller range if a limit is reached. Archive permissions still apply.
 
-Compare [Pi audio measurements](measurements/native-audio.md) before changing retention estimates. Native audio can take more space, especially on low bitrate streams. Live playback uses [WebRTC with an HLS fallback](LIVE-STREAMING.md). Archive playback uses seekable HTTP responses.
+Compare [Pi audio measurements](measurements/native-audio.md) before changing retention estimates. These measurements apply to the tested setup. Native audio can take more space, especially on low bitrate streams. Live playback uses [WebRTC with an HLS fallback](LIVE-STREAMING.md). Archive playback uses seekable HTTP responses.
 
 ## Clip rotation
 
-In **Settings → Advanced → Recording Engine**, choose the buffer segment length and **Recording clip rotation interval (seconds)** together. The segment can be 2–30 seconds. The interval must span at least five nominal segments, in whole multiples up to 1800 seconds. For example, changing the segment from 5 to 7 seconds makes a 60-second interval invalid. Select **Use 63 s** or enter another multiple before saving.
+A two-minute rotation target does not cut off a longer event. Akealens can save it in several files and play the parts as a sequence. Change this interval only if you need different file sizes or publishing intervals.
+
+In **Settings → Advanced settings → Recording Engine**, choose the buffer segment length and **Recording clip rotation interval (seconds)** together. The segment can be 2–30 seconds. The interval must span at least five nominal segments, in whole multiples up to 1800 seconds. For example, changing the segment from 5 to 7 seconds makes a 60-second interval invalid. Select **Use 63 s** or enter another multiple before saving.
 
 The interval is a target. With 5-second segments, 5 seconds of pre-roll and a 30-second interval, the first MP4 can run for roughly 35–40 seconds. Files rotate on closed segment boundaries. Event end and post-roll determine the last part.
 
@@ -141,21 +154,25 @@ Changing only the rotation interval applies at the next part or new event. Chang
 
 ## Controlled stops and recorder changes
 
+Before changing a stream or restarting the service, allow active recordings to finish if possible. After the change, play the last clip from before the interruption and the first new one. [Check a suspected gap](TROUBLESHOOTING.md#follow-a-missing-event) against the camera’s reports.
+
 The supplied Compose service gives Akealens 60 seconds to stop. Keep this value in overrides and update tools. [Existing installations](../UPDATE.md) must recreate the service to adopt it. SIGTERM starts a shared 55-second budget. Idle workers finish promptly. Active workers keep accepting motion and post-roll for up to 30 seconds in parallel. A file rotation alone does not finish an episode. The remaining time lets FFmpeg close its upload and the controller protect the journal and selected segments before optional assembly. A subsequent start resumes pending work. Hung storage, SIGKILL and power loss can still lose open or volatile media.
 
 A settings save records the desired values immediately. Changing the buffer segment length drains and restarts the affected recorder workers. Motion policy, pre-roll, post-roll and timeout changes apply between events. Synchronization and disk reserve changes do not require a worker restart. Repeated edits use the latest valid settings without extending the wait. Rotation alone applies at the next part. Changing the RAM switch affects new writes without restarting the recorder. Account and appearance changes leave recorders running. Camera connection or credential changes, disable and deletion skip the natural wait. A writer that takes too long retains its files until it exits. Refresh Settings for the pending or delayed notice and inspect camera and storage health if it persists.
 
 ONVIF subscriptions belong to camera workers. A replacement subscribes again and accepts a confirmed active state, including an initialization notification. Some cameras only send changes. No motion is inferred across the gap. The observation and first completed segment can resume at different times. Keep the existing archive mount in place until all pending recordings have published. There is no live storage migration.
 
-**Recording Integrity** checks expected footage independently using receipt times, qualification and post-roll. A planned stop can still leave Partial or Missing footage. History identifies planned shutdown or recorder reconfiguration when a measured gap overlaps the interruption. This is timing evidence and cannot exclude a simultaneous stream or storage fault. Monitoring interruptions appear separately. During recovery, a recent check can show Pending while publication or indexing finishes. A stale check, unverified index after ten minutes, or outstanding staging after an hour can show Unknown and retry. An unconfirmed handoff means persistence could not be established. A confirmed checkpoint can still have missing media. Unknown remains appropriate for insufficient evidence. Disabling monitoring leaves recording enabled and stops audit collection.
+When enabled, [Recording Integrity](TROUBLESHOOTING.md#recording-integrity) checks expected footage independently using receipt times, qualification and post-roll. A planned stop can still leave Partial or Missing footage. History identifies planned shutdown or recorder reconfiguration when a measured gap overlaps the interruption. This is timing evidence and cannot exclude a simultaneous stream or storage fault. Monitoring interruptions appear separately. During recovery, a recent check can show Pending while publication or indexing finishes. A stale check, unverified index after ten minutes, or outstanding staging after an hour can show Unknown and retry. An unconfirmed handoff means persistence could not be established. A confirmed checkpoint can still have missing media. Unknown remains appropriate for insufficient evidence. Disabling monitoring leaves recording enabled and stops audit collection.
 
 Earlier simulated examples show a [pending recorder change](screenshots/recorder-pending.png) and a [four-second gap during reconfiguration](screenshots/recorder-interruption.png).
 
 ## Recording buffer and recovery
 
+The recorder allocates memory as it needs it. If it switches to disk, check the [capacity report](CAPACITY.md#memory-and-temporary-disk-use) for write load and archive delays. A disk fallback alone does not mean a recording failed.
+
 **Version matters.** [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#recording-buffer-and-recovery) uses a configurable RAM allowance (`RAM_BUFFER_MIB`, 250 MiB by default). The automatic allocation described below applies to **1.1.0 development builds**. [Read the upgrade notes](../UPDATE.md#recording-buffer-in-this-update) before changing versions.
 
-**Settings → Advanced → Recording Engine** enables RAM buffering by default. Set `RAM_BUFFER_ENABLED=0` to use disk throughout. The recorder, Quick Test and Full Benchmark allocate on demand. There is no buffer size or test allowance to configure.
+**Settings → Advanced settings → Recording Engine** enables RAM buffering by default. Set `RAM_BUFFER_ENABLED=0` to use disk throughout. The recorder, Quick Test and Full Benchmark allocate on demand. There is no buffer size or test allowance to configure.
 
 Linux usage is `1 − MemAvailable / MemTotal`. Akealens also checks usage against every visible finite cgroup memory limit, including ancestor limits and cgroup v2 `memory.high`. A write must fit in every scope. At 95% usage, or if a write would exceed 95%, the recorder switches to temporary disk storage. The same rule applies when starting on a busy host. Missing readings also cause fallback. After five monitored seconds below 90% in every scope, new segments can use RAM again. A sample at 90% or above interrupts recovery. A gap longer than two seconds restarts the observation period.
 

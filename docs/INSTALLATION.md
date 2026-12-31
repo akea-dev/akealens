@@ -2,7 +2,7 @@
 
 [All guides](README.md) · [First recording](QUICKSTART.md) · [Updates and rollback](../UPDATE.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
-The published release is **[1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0)**. The source-build example pins that tag. Operator notes on this branch also cover **1.1.0 in development**, including the revised roles, camera editor and Managed Site controls. If your menu differs, see the [1.0.0 operator guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md).
+The published release is **[1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0)**. The HTTPS source-build example pins that tag. Operator notes on this branch also cover **1.1.0 in development**, including the revised roles, camera editor and Managed Site controls. For the exact controls in the published image, see the [1.0.0 operator guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md).
 
 ## Choose your installation
 
@@ -14,7 +14,8 @@ The published release is **[1.0.0 Stable](https://github.com/akea-dev/akealens/r
 | Existing Traefik network | [Traefik template and HTTPS route](TRAEFIK.md) |
 | Published image with HTTPS proxy | [Docker Compose without Git](IMAGES.md#new-installation-without-git) |
 | Existing installation | [Update and restore](../UPDATE.md) |
-| Build from source with an HTTPS proxy | Follow the steps below |
+| Build Stable from source with an HTTPS proxy | [Use the release tag](#new-lan-installation) |
+| Test the 1.1.0 interface | [Build on a separate machine](#try-110-in-isolation) |
 
 ## Test an upgrade in isolation
 
@@ -22,23 +23,54 @@ Keep the test host, data and archive independent. Do not connect a second record
 
 For an upgrade test, follow the [restore checklist](../UPDATE.md#independent-restore-check) and keep the matching keys. Verify a reported motion event. For continuous recording, also inspect a quiet interval after publication. Recording Integrity checks reported motion windows.
 
+## Try 1.1.0 in isolation
+
+The published Compose templates install 1.0.0. To evaluate 1.1.0 on a trusted LAN, use a separate Linux machine or VM with Docker Engine, Compose v2 and Git. Give it an unused private address, its own storage and a test camera. The example uses unencrypted HTTP. Keep it on the private network. For talkback, use the HTTPS build below.
+
+1. Check that the test machine has no existing `akealens` project, `akealens:lab` image or `/srv/akealens` data. The supplied templates reuse the project name, ports and data path.
+2. Check out the code and record its exact commit alongside any test results. Different development builds can display the same version number.
+
+```sh
+umask 077
+git clone --branch develop https://github.com/akea-dev/akealens.git akealens-lab &&
+cd akealens-lab &&
+git rev-parse HEAD
+```
+
+3. In the new checkout, review the revision and build a separate image. Copy the LAN template to a private file **outside** the checkout to keep credentials out of Git.
+
+```sh
+docker build --build-arg REVISION="$(git rev-parse HEAD)" -t akealens:lab -f Dockerfile source &&
+mkdir ../akealens-lab-run && cd ../akealens-lab-run &&
+cp ../akealens-lab/compose.lan.yaml compose.yaml &&
+chmod 600 compose.yaml
+```
+
+4. In the copy, replace the entire `image` value with `akealens:lab`. [Set the LAN IP and password](QUICKSTART.md#3-change-two-values) for the test machine. Check that `docker compose config --images` prints `akealens:lab`. The image can still display 1.0.0 in the footer. Use the recorded commit to identify the test build.
+5. [Start the service and remove the initial password](QUICKSTART.md#4-start-akealens-and-sign-in). Use `http://<test-host-ip>:8080` and follow the [camera activation steps](#activate-a-camera) for this branch. Test both live video and a new recording.
+6. When finished, run `docker compose stop --timeout 60 akealens` from the lab deployment directory. Keep this data separate from Stable.
+
+To test an upgrade, follow the [isolated restore checklist](../UPDATE.md#testing-the-110-development-branch) with the matching keys and a copy of the original data.
+
 ## New LAN installation
 
-The project has been tested with Tapo C200 and C210 cameras. Confirm RTSP and ONVIF support on the specific hardware and firmware, and enable camera motion detection. See the [model and hardware checks](VALIDATION.md#physical-raspberry-pi-and-camera-acceptance).
+**Source build with an HTTPS reverse proxy.** For direct access over HTTP on a trusted LAN, use the [single-file setup](QUICKSTART.md).
+
+The project has been tested with Tapo C200 and C210 cameras. Check [your hardware revision and firmware](../COMPATIBILITY.md), confirm RTSP and ONVIF support and enable motion detection on the camera. Use the [hardware checks](VALIDATION.md#physical-raspberry-pi-and-camera-acceptance) to verify a new installation.
 
 For this source build you need Git, Python 3 for the key examples, Docker Engine and Compose v2 on 64-bit Linux, an HTTPS reverse proxy and a Tapo camera with a local camera account. Have a DNS name and a valid TLS server certificate ready for the proxy. Modern browsers require HTTPS for the microphone and for Akealens' persistent login.
 
 **Upgrading?** Work from the active deployment directory. Keep the existing ENV, keys, Compose overrides, proxy aliases and persistent paths. Follow the [update and rollback guide](../UPDATE.md) before starting the new image.
 
-This section builds the application from source. For the prebuilt image, follow [the image guide](IMAGES.md). To test development code, use a separate clone at a reviewed commit with its own isolated host, mounts, keys and test cameras. Record `git rev-parse HEAD` for reproducibility.
+The HTTPS example builds **Stable** from source. To test 1.1.0 over HTTPS on an isolated host, use `--branch develop` in the clone step, review the checkout and record `git rev-parse HEAD` before building. Use fresh local storage, keys and a test camera.
 
 ### 1. Clone and configure secrets
 
 ```sh
-git clone --branch v1.0.0 https://github.com/akea-dev/akealens.git
-cd akealens
 umask 077
-cp -n akealens.env.example akealens.env
+git clone --branch v1.0.0 https://github.com/akea-dev/akealens.git &&
+cd akealens &&
+cp -n akealens.env.example akealens.env &&
 chmod 600 akealens.env
 ```
 
@@ -94,28 +126,33 @@ Check the two addresses from step 1 before running Compose. Leaving `GO2RTC_LAN_
 | Akealens → camera | TCP 443, 8800 | Optional Tapo settings API and talkback |
 
 ```sh
-docker compose config --quiet
-docker compose build akealens
-docker compose up -d --no-build
+docker compose config --quiet && docker compose build akealens && docker compose up -d --no-build
 docker compose ps
+```
+
+Wait for `healthy`. If you set an initial administrator through the environment, skip the following command.
+
+```sh
 docker compose exec akealens python -m akealens create-admin
 ```
 
-The interactive command prompts for the Akealens username and password. On success, `create-admin` prints `Administrator <username> created.` to standard output and exits with status 0. A duplicate username or a password shorter than eight characters produces an error on standard error and exits with status 1.
+Enter a new Akealens username and a long, unique password when prompted. Akealens rejects a duplicate username or a password shorter than eight characters. On success you see `Administrator <username> created.`
 
 The container health check covers HTTP and SQLite. Camera reachability and recording have separate status in the UI.
 
 For unattended provisioning, the first startup can instead create an admin from `ADMIN_USERNAME` and `ADMIN_PASSWORD` when no users exist. Skip the interactive command in this case. Remove the bootstrap variables once the account exists and recreate the container to clear them from its environment.
 
+### Activate a camera
+
 **Testing a 1.1.0 development build?** Aim a new PTZ camera at its intended Home before its first activation. The recording site can capture a verified fixed position when ONVIF absolute positioning is available. Check [Home and automatic return](PTZ.md#saved-positions-and-home) before allowing movement. Existing cameras retain their choices.
 
-1. Sign in over HTTPS with the new Akealens administrator account. Choose **Cameras → Add camera**. Enter a name, the camera's address and the local camera credentials created in the Tapo app. Pick the initial recording quality. Leave Tapo access and mounting options for later if you do not need them. Review any shared defaults shown before saving.
+1. Sign in with the new Akealens administrator account. Choose **Cameras → Add camera**. On a controller, first check [which site owns the camera](FEDERATION.md). Enter a name, the camera's address and the local camera credentials created in the Tapo app. Pick the initial recording quality. Leave Tapo access and mounting options for later if you do not need them. Review any shared defaults shown before saving.
 2. Choose **Save camera** and review [camera permissions](#camera-permissions-and-default-credentials) before activation. On **Overview**, select **Test connection and enable recording**. The RTSP/ONVIF connection check in **Diagnostics** only updates the diagnostic results. The optional Tapo account password is separate from the local account.
 3. Verify that the camera is enabled and appears in **Live & Archive**. If you want independent recording checks for the first event, enable **Recording integrity monitoring** in **Diagnostics → Diagnostic settings** before triggering motion.
 4. Walk through the camera's detection area, then let motion stop. Allow for post-roll, segment closure and indexing. Open the event and verify playback before and after the trigger. The ONVIF capability check alone cannot establish event delivery.
 5. Review [camera permissions](#camera-permissions-and-default-credentials), retention and free space before adding other accounts or cameras.
 
-Under **My profile**, each user can choose language, theme, preferred camera, live quality, opening sound and timeline zoom. A browser may require a click before playing sound. Microphone access requires a separate action.
+Under **My profile**, each user can choose the language, theme, preferred camera, live quality, whether playback starts with sound and the initial timeline zoom. A browser may require a click before playing sound. Microphone access requires a separate action.
 
 ## Camera connectivity
 
@@ -125,7 +162,7 @@ Under **My profile**, each user can choose language, theme, preferred camera, li
 
 Read the arrows as connection attempts. For example, the recorder opens RTSP to the camera, then video flows back. The three RTSP rows show possible uses of the same port. The connection test also probes RTSP with FFprobe.
 
-**If live video works but events are missing**, check both directions. Akealens subscribes to the camera’s ONVIF service on TCP 2020. The camera then sends HTTP notifications to the private address advertised by `ONVIF_WEBHOOK_BASE_URL`. With the supplied [Compose configuration](../compose.yaml), that address is `http://<AKEALENS_BIND_IP>:8081`. Check that the camera can reach it across any VLAN or firewall. Trigger motion and verify that an event appears.
+**If live video works but events are missing**, check both directions. Akealens subscribes to the camera’s ONVIF service on TCP 2020. The camera then sends HTTP notifications to the private address advertised by `ONVIF_WEBHOOK_BASE_URL`. With the supplied [source-build configuration](../compose.yaml), that address is `http://<AKEALENS_BIND_IP>:8081`. The LAN and Traefik templates use `x-lan-ip` for the same purpose. Check that the camera can reach it across any VLAN or firewall. Trigger motion and verify that an event appears.
 
 Camera settings and talkback use separate local Tapo services. Availability depends on firmware and credentials. Optional ping history measures reachability independently of recording.
 
@@ -134,7 +171,6 @@ Camera settings and talkback use separate local Tapo services. Availability depe
 - Create or [restore a configuration backup](BACKUPS.md) as administrator. The published 1.0.0 release accepts backups from [schema 25 through 27](BACKUPS.md#compatible-configuration-backups). On a replacement host create a bootstrap administrator first and keep cameras isolated until review completes.
 - [Pair a remote site](FEDERATION.md) with a private HTTPS route and an explicit sharing policy. The [editable network diagram](diagrams/federation.drawio) includes the two-site test layout.
 - [Install the Home Assistant component](HOME-ASSISTANT.md) on Home Assistant. Start with a single monitored camera. Test the browser route to Akealens before granting live video.
-
 - [Choose recording rules](RECORDING.md) and [check playback](ARCHIVE.md) on every enabled camera. Set [retention and free-space limits](SMB.md#retention) before relying on the archive.
 - For a remote browser, plan [HTTPS and TURN](../TURN-SETUP.md). Preserve site networking and any [existing TURN allocation limits](../TURN-SETUP.md#updating-the-allocation-limit) unless you choose to update them.
 
@@ -179,7 +215,7 @@ Retention can permanently delete clips based on age, archive quota and free spac
 
 On 1.1.0 Managed Sites, check [which defaults come from the controller](FEDERATION.md#managed-recording-defaults). The storage quota, free-space reserve, network and time zone remain local.
 
-The authoritative field list is [runtime_settings.py](../source/akealens/runtime_settings.py). Change the field metadata there first. Update the commented ENV examples and the acceptance table in [test_factory_defaults.py](../tests/test_factory_defaults.py) together. These tests check type validation, the complete default snapshot and the deployment example. Recording Integrity uses INTEGRITY_DEFAULT in the same module and stores its explicit choice with SQLite audit epochs. NAS policy is configured per destination.
+Recording Integrity starts disabled and stores its setting in the database. Network storage policies apply per destination. Developers can check [runtime defaults](../source/akealens/runtime_settings.py) and [the matching tests](../tests/test_factory_defaults.py) when changing the deployment example.
 
 ## Camera permissions and default credentials
 
@@ -192,6 +228,14 @@ Open **Security → Users** to create an account or change its role. Every accou
 | Administrator | System administration and all available camera rights. Remote hiding and permanent deletion require individual grants. | All available rights except remote hiding and permanent deletion |
 | User | Existing rights are preserved. Administrators can restrict each camera or reset the role. | Live, Talkback, PTZ Control, Archive and local hiding, within any sharing site's limits |
 | Custom | A new role starts with no access | No rights until granted |
+
+### Share only the entrance live view
+
+1. Under **Security → Roles**, create a custom role such as *Entrance viewer*. Start with all permissions off.
+2. Grant live viewing for the entrance only. Check that talkback, camera movement, archive and deletion stay off. Review the other cameras and save.
+3. Assign the role under **Security → Users**. Sign in as that user to check the result. Keep in mind that live viewing includes sound when available.
+
+### Review individual rights
 
 Under **Security → Roles**, select or clear all cameras, a site, a camera or one function across cameras. The **?** button explains the permissions. A dash means only part of a group is selected. Unavailable rights are disabled. Talkback and [PTZ](PTZ.md#grants) require live video and sound. **PTZ Management** includes **PTZ Control**. Clear Control to turn off both. Only the PTZ column headers grant PTZ across cameras. They skip red cells, which mark earlier combinations or site limits. Open **?** in the row to review those rights, then select a checkbox or **×** for Off and save to change them. New cameras start with PTZ Control for User.
 
@@ -213,6 +257,8 @@ The checked boxes show each camera’s selected rights. A sharing site can withh
 Check **Affected accounts**, enter your administrator password and save. Changing an account's role signs it out. Changing a role's rights invalidates existing media grants and can interrupt active streams. Refresh an open tab to see newly available cameras. Reassign every account before deleting a custom role. The two built-in roles cannot be renamed or deleted. Keep at least one active local administrator.
 
 The upgrade from Beta 15 keeps existing role assignments. Older installations may already have custom roles named after the account and its number. Those roles preserve previous exclusions and site restrictions. Review them before switching accounts to **User**, which also receives future cameras automatically. The [sharing site](FEDERATION.md#access-and-playback) limits all remote rights, including administrator access.
+
+### Camera credentials and activation
 
 Under **Security → Credentials**, manage the local account used for RTSP and ONVIF separately from the optional Tapo password for device controls and talkback. Each type can have one default. New cameras inherit the recording site's configured defaults. For each camera choose the default, a named profile or individual values independently. Select no Tapo password to omit talkback credentials. Reassign cameras before removing a profile in use. Review the affected names before confirming a shared change. The encryption key must stay with the database.
 
@@ -240,7 +286,15 @@ For 1.1.0 see [camera controls](PTZ.md) for the Live View controls, home behavio
 
 ## Persistent paths
 
-Protect the **entire** `/data` mount. Keep `tapo.db`, `application-settings.json`, `capacity-result-*.json`, camera directories under `users/<namespace>/camera-<id>/` and the archive under `videos/<namespace>/camera-<id>/` or your configured archive mount. The camera ID and historical namespace remain stable. 1.0.0 uses the same database schema (27) as RC1. Upgrading from Beta 15 applies migrations 26 and 27 automatically. Back up the stopped installation before updating. Back up the entire data volume, the separate archive if present, both environment files, Compose overrides and any remote-access secrets together. Follow the [stopped snapshot procedure](../UPDATE.md#before-changing-the-running-service). Keep current and older deployment keys available for rollback.
+Protect the **entire** `/data` mount and any separate archive while the service is stopped. The example host path is `/srv/akealens`. Check your actual mounts before copying.
+
+| Location | What to keep together |
+| --- | --- |
+| `/data` | `tapo.db` and SQLite sidecars, settings such as `application-settings.json`, `capacity-result-*.json`, pending work and `installation.key` when generated |
+| `users/<namespace>/camera-<id>/` and `videos/<namespace>/camera-<id>/` under the data root | Camera working data and recordings. Preserve the original names and any configured external archive location. |
+| Deployment directory and external secrets | Compose files, overrides, any `.env` and `akealens.env`, original external keys, proxy and remote access configuration |
+
+Follow the [update and rollback guide](../UPDATE.md). Keep each image with its matching stopped snapshot and keys. A [configuration backup](BACKUPS.md) alone cannot recover footage.
 
 ## Troubleshooting
 
