@@ -68,6 +68,14 @@ def env_default(key, environ=None):
     return field.default if raw in (None, '') else validate(field, raw)
 
 
+def legacy_pre_seconds(settings):
+    """Use the startup estimate for untimed clips, independent of later recording edits."""
+    pre = getattr(settings, 'legacy_pre_seconds', None)
+    if pre is None:
+        pre = env_default('motion_pre_seconds')
+    return max(0, int(pre))
+
+
 RESTART_KEYS = ('go2rtc_enabled','go2rtc_lan_ip')
 RECORD_KEYS = ('buffer_segment_seconds',)
 

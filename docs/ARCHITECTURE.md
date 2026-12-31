@@ -36,6 +36,15 @@ The viewer can leave without stopping capture. The diagram omits access checks a
 5. The [timeline index](../source/timeline_index.py) and [recording metadata](../source/timeline_metadata.py) support the [browser timeline](../source/akealens/timeline.py). A playable file does not prove complete coverage. [Recording Integrity](../source/akealens/integrity.py) compares expected windows from received observations with saved timing evidence. See [clock uncertainty](TIMELINE-CLOCK.md).
 6. [Local retention](../source/akealens/retention.py) and optional [SMB work](../source/akealens/nas.py) affect availability over time. [Configuration backups](BACKUPS.md#coverage-and-limitations) carry the catalog and keys, excluding the actual video.
 
+### Historical recording times
+
+[Runtime settings](../source/akealens/runtime_settings.py) retain the startup pre-roll
+estimate for recordings without reliable timing metadata. The [timeline](../source/akealens/timeline.py)
+and [archive actions](../source/akealens/recordings.py) share `legacy_pre_seconds`.
+Changing a camera or system policy leaves old timestamps in place. The camera context
+reads environment defaults only for missing recording fields. See the
+[legacy recording tests](../tests/test_legacy_recording_settings.py) for both HTTP paths.
+
 ### Browser timeline
 
 [timeline.js](../source/akealens/static/timeline.js) owns the viewport, playback, gestures,
@@ -99,6 +108,20 @@ selection clears the previous links and handlers before offering an original, co
 MP4 or a single episode or sequence export. [daily-export.js](../source/akealens/static/daily-export.js)
 submits the request. The server owns the 30-second grouping rule and enforces permissions.
 The [Chromium tests](../tests/test_timeline_paint.py) load the download module without a player.
+
+### Resolving camera recording preferences
+
+[Recording policy](../source/akealens/recording_policy.py) applies camera overrides to
+one site snapshot. Inherited values follow future defaults. Explicit zero and disabled
+audio remain valid choices. Site-wide continuous recording suspends the camera's motion
+mode and timing overrides until event recording resumes. Its audio choice still applies.
+
+[Camera recording edits](../source/akealens/camera_recording.py) use the same effective
+audio change for confirmation and supervisor notification. The [camera snapshot reader](../source/akealens/cameras.py)
+reuses unchanged snapshots so the controller can adopt motion settings at its existing
+episode boundary. [Capacity profiles](../source/akealens/capacity.py) use zero pre-roll
+and post-roll for continuous workloads and keep the preferred and observed audio formats
+separate. See the [policy tests](../tests/test_recording_policy.py).
 
 ### Changing the camera editor
 

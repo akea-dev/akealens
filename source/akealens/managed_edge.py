@@ -18,7 +18,7 @@ from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import HTTPException
 
 from . import camera_actions, camera_connection, camera_recording, camera_review
-from .camera_recording import RECORDING_KEYS
+from .recording_policy import RECORDING_KEYS, effective_recording
 from .credential_ui import mode_for
 from .i18n import LANGUAGES
 from .security import assert_public_host, UnsafeHost
@@ -68,9 +68,7 @@ def describe(app, fed, peer, cam):
         return item
     cid = cam['id']
     _, defaults, pending, current = h['recording_form'](cam)
-    mode = defaults['motion_events']
-    if mode != 'Continuous':
-        mode = cam['recording'].get('motion_events', mode)
+    mode = effective_recording(defaults, cam['recording'])['motion_events']
     setup, observed = h['camera_observations'](cam, mode)
     # Projection only. Never serialize a camera row, profile row or settings snapshot.
     # The editor needs a single current API observation. The other account's
