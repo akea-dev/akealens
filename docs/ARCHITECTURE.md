@@ -90,6 +90,20 @@ MP4 or a single episode or sequence export. [daily-export.js](../source/akealens
 submits the request. The server owns the 30-second grouping rule and enforces permissions.
 The [Chromium tests](../tests/test_timeline_paint.py) load the download module without a player.
 
+### Resolving camera recording preferences
+
+[Recording policy](../source/akealens/recording_policy.py) applies camera overrides to
+one site snapshot. Inherited values follow future defaults. Explicit zero and disabled
+audio remain valid choices. Site-wide continuous recording suspends the camera's motion
+mode and timing overrides until event recording resumes. Its audio choice still applies.
+
+[Camera recording edits](../source/akealens/camera_recording.py) use the same effective
+audio change for confirmation and supervisor notification. The [camera snapshot reader](../source/akealens/cameras.py)
+reuses unchanged snapshots so the controller can adopt motion settings at its existing
+episode boundary. [Capacity profiles](../source/akealens/capacity.py) use zero pre-roll
+and post-roll for continuous workloads and keep the preferred and observed audio formats
+separate. See the [policy tests](../tests/test_recording_policy.py).
+
 ### Changing the camera editor
 
 The local routes and the managed endpoint call the same actions on the

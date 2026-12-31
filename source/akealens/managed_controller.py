@@ -6,7 +6,7 @@ from flask import abort, flash, jsonify, redirect, render_template, request, ses
 
 from . import managed_credentials
 from .camera_info import device_error
-from .camera_recording import RECORDING_KEYS
+from .recording_policy import RECORDING_KEYS
 from .crypto import VaultError
 from .federation_labels import labels
 from .federation_transport import FederationError

@@ -7,10 +7,10 @@ from itsdangerous import BadSignature, TimestampSigner
 
 from . import credential_ui
 from .camera_actions import STREAMS, StaleEdit, require_admin
+from .recording_policy import RECORDING_KEYS, audio_changed
 from .runtime_settings import BY_KEY, validate
 
 
-RECORDING_KEYS = ('motion_events', 'motion_pre_seconds', 'motion_post_seconds')
 POLICIES = {'IsMotion': 'recording_policy_all_motion', 'IsPeople': 'recording_policy_people_only',
             'Continuous': 'recording_policy_continuous'}
 
@@ -85,13 +85,11 @@ def parse(form, defaults, audio_only=False):
     return stream, changes
 
 
-def review(secret, revision, camera, defaults, stream, changes, approval):
+def review(secret, revision, camera, defaults, stream, changes, approval, *, format_changed):
     """Review only active interruptions, binding the answer to every submitted change."""
     quality = stream and stream != camera['stream']
     old = camera['recording']
-    new = {k: v for k, v in {**old, **changes}.items() if v is not None}
-    audio = old.get('native_audio', defaults['native_audio']) != new.get('native_audio', defaults['native_audio'])
-    if not camera['enabled'] or not (quality or audio):
+    if not camera['enabled'] or not (quality or format_changed):
         return None
     signer = TimestampSigner(secret, salt='camera-recording')
     digest = signer.get_signature(json.dumps([revision, stream, changes], sort_keys=True).encode())
@@ -126,12 +124,11 @@ def save(state, secret, camera_id, form, authorize, *, require_version=True, aud
             raise StaleEdit
         if stream == camera['stream']:
             stream = None
-        preview = review(secret, revision, camera, defaults, stream, changes, form.get('review'))
+        format_changed = audio_changed(defaults, camera['recording'], changes)
+        preview = review(secret, revision, camera, defaults, stream, changes, form.get('review'),
+                         format_changed=format_changed)
         if preview:
             return preview
-        previous = camera['recording'].get('native_audio', defaults['native_audio'])
-        target = changes.get('native_audio', previous)
-        format_changed = previous != (defaults['native_audio'] if target is None else target)
         written = db.save_recording_options(camera_id, changes, stream=stream)
         if written and on_write:
             on_write()

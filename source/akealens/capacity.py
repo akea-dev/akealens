@@ -20,7 +20,7 @@ from recorder import finalization
 from recording_buffer import RAM_PATH, is_tmpfs, memory_constraints
 
 from .capacity_metrics import CPU_REASONS, cgroup, cpu_capacity
-from .cameras import prefers_native_audio, recording_snapshot
+from .recording_policy import effective_recording
 
 
 log = logging.getLogger('akealens.benchmark')
@@ -173,9 +173,9 @@ class Benchmark:
         recording_audio = getattr(self.state.get('supervisor'), 'recording_audio', None)
 
         def profile(camera):
-            effective = recording_snapshot(settings, lambda: camera.get('recording'))()
+            effective = effective_recording(defaults, camera.get('recording'))
             mode = effective['motion_events']
-            preferred = 'native' if prefers_native_audio(camera, settings) else 'aac'
+            preferred = 'native' if effective['native_audio'] else 'aac'
             audio = recording_audio(camera['id'])['format'] if camera and recording_audio else 'pending'
             return dict(id=camera.get('id'), mode=mode,
                         audio=audio if audio in ('native', 'aac', 'missing') else preferred,
