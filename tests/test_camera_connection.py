@@ -234,6 +234,7 @@ class CameraConnection(unittest.TestCase):
         self.assertEqual(set(receipt), {'at', 'actor', 'site', 'camera', 'operation', 'state', 'http', 'probe_ok'})
         self.assertEqual((receipt['operation'], receipt['state']), ('connection', 'completed'))
         self.assertIs(receipt['probe_ok'], True)
+        self.assertEqual(self.fx.local_receipt(), dict(receipt, settings_written=True))
         page = self.fx.page()
         for secret in ('fixture-user', 'fixture-secret'):
             self.assertNotIn(secret, str((preview, receipt, page)))
@@ -268,6 +269,7 @@ class CameraConnection(unittest.TestCase):
                 receipt = self.status(url)
                 self.assertIs(receipt.get('probe_skipped'), True)
                 self.assertNotIn('probe_ok', receipt)
+                self.assertIs(self.fx.local_receipt()['settings_written'], bool(writes))
                 row = db.camera_by_id(1)
                 self.assertEqual((row['name'], row['host'], bool(row['manually_disabled'])), (name, host, disabled))
                 self.assertEqual((row['username_enc'], row['password_enc'], db.talk_secret(1)),
@@ -285,6 +287,7 @@ class CameraConnection(unittest.TestCase):
                 self.assertEqual(self.submit(url, fields).status_code, status)
             self.assertEqual(calls, ['connection', 'status'])
             self.assertEqual(self.status(url)['state'], 'rejected')
+            self.assertIs(self.fx.local_receipt()['settings_written'], False)
             with self.fx.client.session_transaction() as session:
                 self.assertNotIn('site_receipt', session)
         profile = self.follow_tapo()
@@ -316,10 +319,29 @@ class CameraConnection(unittest.TestCase):
             self.assertEqual(self.submit(url, fields).status_code, 403)
             write.assert_called_once()
             check.assert_not_called()
+        self.fx.assert_activation_blocked(url, 'connection')
         row = db.camera_by_id(1)
         self.assertEqual((row['host'], row['enabled'], row['resume_after_check']), (fields['host'], 0, 1))
         self.b.state['probe'].assert_called_once()
         self.a.state['probe'].assert_not_called()
+
+    def test_lost_reply_with_unfinished_receipt_does_not_repeat_write(self):
+        self.fx.case.manage()
+        db = self.b.db
+        url, fields = self.form()
+        fields['review'] = self.submit(url, fields).json['review']
+        # Simulate an interruption after the camera edit but before the final receipt is persisted.
+        db._run("""CREATE TEMP TRIGGER interrupt_receipt BEFORE UPDATE OF value ON application_meta
+                   WHEN OLD.key GLOB 'managed-op:*' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.lost_reply() as calls, patch.object(db, 'save_connection', wraps=db.save_connection) as write:
+            self.assertEqual(self.submit(url, fields).status_code, 503)
+            self.assertEqual(calls, ['connection', 'status'])
+            write.assert_called_once()
+        receipt = self.fx.local_receipt()
+        self.assertEqual(set(receipt), {'at', 'actor', 'site', 'camera', 'operation', 'state'})
+        self.assertEqual(receipt['state'], 'uncertain')
+        self.assertEqual(self.status(url), receipt)
+        self.b.state['probe'].assert_called_once()
 
     def test_revocation_cannot_interleave_between_authorization_and_activation(self):
         self.fx.case.manage()

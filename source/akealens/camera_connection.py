@@ -61,7 +61,7 @@ def _review(secret, db, camera, revision, form, data, disruptive):
     return Review(signer.sign(digest).decode(), camera['name'], disruptive, profile['name'] if profile else None)
 
 
-def save(state, secret, camera_id, form, authorize) -> Review | Saved:
+def save(state, secret, camera_id, form, authorize, *, on_write=None) -> Review | Saved:
     """Resolve the address outside shared locks, then review or commit one edit."""
     db, vault = state['db'], state['vault']
     camera, revision = _snapshot(db, secret, camera_id, form, authorize)
@@ -82,6 +82,8 @@ def save(state, secret, camera_id, form, authorize) -> Review | Saved:
                              for kind in KINDS)
             if connection_changed or talk_changed or reassigned or data['name'] != fresh['name']:
                 db.save_connection(camera_id, data, connection_changed)
+                if on_write:
+                    on_write()
         if access_changed or talk_changed:
             credential_ui.revoke(state, [camera_id])
 

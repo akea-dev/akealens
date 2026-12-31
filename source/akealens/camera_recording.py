@@ -107,7 +107,8 @@ def review(secret, revision, camera, defaults, stream, changes, approval):
                   (camera['stream'], stream) if quality else None, edits)
 
 
-def save(state, secret, camera_id, form, authorize, *, require_version=True, audio_only=False) -> Review | Saved:
+def save(state, secret, camera_id, form, authorize, *, require_version=True, audio_only=False,
+         on_write=None) -> Review | Saved:
     """Review or commit one recording edit. Authorize again before publishing a slow check."""
     db, settings = state['db'], state['settings']
     with state['camera_access_lock'], settings.lock, db._lock:
@@ -131,7 +132,9 @@ def save(state, secret, camera_id, form, authorize, *, require_version=True, aud
         previous = camera['recording'].get('native_audio', defaults['native_audio'])
         target = changes.get('native_audio', previous)
         format_changed = previous != (defaults['native_audio'] if target is None else target)
-        db.save_recording_options(camera_id, changes, stream=stream)
+        written = db.save_recording_options(camera_id, changes, stream=stream)
+        if written and on_write:
+            on_write()
 
     # Draining and probing must never hold the shared locks above.
     probe_ok = None

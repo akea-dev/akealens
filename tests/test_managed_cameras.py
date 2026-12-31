@@ -1,4 +1,5 @@
 """Management is site-bound, also when the two sites use identical numeric IDs."""
+import json
 import re
 from contextlib import contextmanager
 from unittest.mock import Mock, patch
@@ -33,6 +34,21 @@ class ManagementTest(unittest.TestCase):
 
     def post(self, url, review='camera', **fields):
         return self.client.post(url, data=dict(csrf_token='test', **fields), headers={'X-Review':review})
+
+    def local_receipt(self):
+        row = self.b.db._one("SELECT value FROM application_meta WHERE key GLOB 'managed-op:*' "
+                             "ORDER BY rowid DESC LIMIT 1")
+        self.assertIsNotNone(row)
+        return json.loads(row['value'])
+
+    def assert_activation_blocked(self, url, operation):
+        receipt = self.local_receipt()
+        self.assertEqual(set(receipt), {'at', 'actor', 'site', 'camera', 'operation', 'state', 'http',
+                                        'settings_written', 'activation_blocked'})
+        self.assertEqual((receipt['operation'], receipt['state'], receipt['http']), (operation, 'rejected', 403))
+        self.assertIs(receipt['settings_written'], True)
+        self.assertIs(receipt['activation_blocked'], True)
+        self.assertEqual(self.post(url.replace(f'/{operation}?', '/status?')).status_code, 403)
 
     def test_managed(self):
         self.case.manage()
@@ -223,7 +239,11 @@ class ManagementTest(unittest.TestCase):
             local.assert_not_called()
         self.assertTrue(saved.json['saved'])
         self.assertEqual(self.client.post(url, data=dict(csrf_token='test', **fields)).status_code, 409)
-        self.assertEqual(self.post(status).json['state'], 'completed')
+        receipt = self.post(status).json
+        self.assertEqual(receipt['state'], 'completed')
+        self.assertIs(receipt['probe_ok'], True)
+        self.assertNotIn('settings_written', receipt)
+        self.assertEqual(self.local_receipt(), dict(receipt, settings_written=True))
         self.assertEqual(self.b.db.camera_by_id(1)['recording']['motion_pre_seconds'],15)
         self.assertEqual(self.a.db.camera_by_id(1)['stream'],'stream1')
         self.b.state['probe'].assert_called_once()
@@ -234,7 +254,10 @@ class ManagementTest(unittest.TestCase):
         original = self.a.db.camera_by_id(1)
         url = self.button(self.page(), 'recording')
         self.assertEqual(self.post(url, motion_pre_seconds='9', recording_version='old').status_code, 409)
-        self.assertEqual(self.post(url.replace('/recording?', '/status?')).json['state'], 'rejected')
+        receipt = self.post(url.replace('/recording?', '/status?')).json
+        self.assertEqual(receipt['state'], 'rejected')
+        self.assertNotIn('settings_written', receipt)
+        self.assertEqual(self.local_receipt(), dict(receipt, settings_written=False))
         url, fields = self.recording_form()
         fields['review'] = self.post(url, **fields).json['review']
         self.b.db.save_recording_options(1, dict(motion_pre_seconds=13))
@@ -257,10 +280,13 @@ class ManagementTest(unittest.TestCase):
             return ProbeResult(True, True, True, '')
 
         self.b.state['probe'].side_effect = revoke
-        with patch.object(self.b.db, 'save_camera_check', wraps=self.b.db.save_camera_check) as check:
+        with patch.object(self.b.db, 'save_camera_check', wraps=self.b.db.save_camera_check) as check, \
+                patch.object(self.b.db, 'save_recording_options', wraps=self.b.db.save_recording_options) as write:
             result = self.client.post(url, data=dict(fields, csrf_token='test'), headers={'X-Review':'camera'})
             self.assertEqual(result.status_code, 403)
+            write.assert_called_once()
             check.assert_not_called()
+        self.assert_activation_blocked(url, 'recording')
         self.b.state['probe'].assert_called_once()
         row = self.b.db.camera_by_id(1)
         self.assertEqual((row['stream'], row['enabled'], row['resume_after_check']), ('stream2', 0, 1))
@@ -353,6 +379,10 @@ class ManagementTest(unittest.TestCase):
         receipt = self.post(url.replace('/recording?', '/status?')).json
         self.assertEqual(receipt['state'], 'completed')
         self.assertIs(receipt.get('probe_ok'), False)
+        self.assertEqual(self.local_receipt(), dict(receipt, settings_written=True))
+        # A legacy site stored only the public fields. Recovery must still work after an upgrade.
+        self.b.db._run("UPDATE application_meta SET value=? WHERE key GLOB 'managed-op:*'", (json.dumps(receipt),))
+        self.assertEqual(self.post(url.replace('/recording?', '/status?')).json, receipt)
         check = self.post(self.fx.prefix + '/manage/receipt')
         self.assertEqual(check.location, self.root + '1#overview')
         self.b.state['probe'].assert_called_once()
@@ -394,6 +424,7 @@ class ManagementTest(unittest.TestCase):
             with self.subTest(stream=stream, disabled=disabled, checks=checks):
                 if disabled:
                     self.assertTrue(self.b.db.deactivate(1))
+                stream_changed = self.b.db.camera_by_id(1)['stream'] != stream
                 self.b.state['probe'].reset_mock()
                 url, fields = self.recording_form(stream)
                 result = self.post(url, **fields)
@@ -404,6 +435,8 @@ class ManagementTest(unittest.TestCase):
                 self.assertNotIn(CATALOGS['de']['camera_recheck'], self.page())
                 receipt = self.post(url.replace('/recording?', '/status?')).json
                 self.assertIs(receipt.get('probe_ok'), True if checks else None)
+                self.assertIs(receipt.get('probe_skipped'), None if checks else True)
+                self.assertIs(self.local_receipt()['settings_written'], stream_changed)
                 self.assertEqual(self.b.state['probe'].call_count, checks)
                 self.assertEqual(self.b.db.camera_by_id(1)['stream'], stream)
                 self.assertEqual(self.b.db.camera_by_id(1)['enabled'], not disabled)
