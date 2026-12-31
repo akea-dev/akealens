@@ -1,5 +1,5 @@
 """Local archive: bounded background duration indexing and authenticated previews."""
-from .runtime_settings import env_default
+from .runtime_settings import legacy_pre_seconds
 from collections import OrderedDict
 import uuid
 import logging
@@ -542,7 +542,7 @@ def register(app):
         recheck_at = math.inf
         # Neighbouring days account for pre-roll/post-roll across midnight.
         day_list = [day, day - timedelta(days=1), day + timedelta(days=1)]
-        pre = max(0, int(getattr(settings, 'legacy_pre_seconds', env_default('motion_pre_seconds'))))
+        pre = legacy_pre_seconds(settings)
         if not any(storage._folder(d.isoformat()).is_dir() for d in day_list):
             return dict(days=days, events=[], unplaced=[], indexing=0, errors=0), recheck_at, True
         index.parent.mkdir(parents=True, exist_ok=True)
