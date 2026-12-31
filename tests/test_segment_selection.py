@@ -3,6 +3,7 @@ from itertools import product
 import math
 from pathlib import Path
 import sys
+from threading import Lock
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,33 @@ from akealens_motion import Event, event_segments
 
 
 class Selection(unittest.TestCase):
+    def test_received_pre_roll_is_shared_between_episodes_but_never_rotations(self):
+        files = [(at, Path(f'{at}.mov')) for at in range(96, 145, 6)]
+        clocks = {path.name: (at + .830725, at + 6.830725, 'receive', 'a'*16, i)
+                  for i, (at, path) in enumerate(files)}
+        spool = SimpleNamespace(lock=Lock(), clocks=clocks, durable=set(clocks))
+        ctx = SimpleNamespace(pre=10, segment=6, segment_spool=spool, buffer_dir=Path('.'))
+
+        def first(event, expected):
+            for durable in (False, True):
+                with self.subTest(event=event, durable=durable), \
+                        patch('akealens_motion.segment_intervals', return_value=[(0, 6)]) as probe:
+                    rows = event_segments(ctx, event, available=files, persistent_only=durable)
+                    self.assertEqual(rows[0][0], expected)
+                    self.assertLessEqual(probe.call_count, int(durable))
+
+        for offset, expected in [(-.1, 96), (0, 96), (.336274, 96), (.830725, 102), (.9, 102)]:
+            clip = Event(112 + offset, 137 + offset, episode_id='a'*32)
+            first(clip, expected)
+        shared = Event(112.336274, 137.336274, episode_id='b'*32)
+        first(shared, 96)
+        first(Event(102, 137, episode_id='a'*32, continuation=True, pre=0), 102)
+        # A real gap, an estimated clock and contradictory observations
+        # must not turn the earlier GOP into measured pre-roll.
+        for clock in [(96, 102, 'receive'), (96.8, 102.8, 'rtp'), (103, 109, 'receive'), None]:
+            clocks['96.mov'] = clock
+            first(shared, 102)
+
     def test_window_matches_linear_ownership_at_boundaries(self):
         ctx = SimpleNamespace(pre=3, segment=2)
         base = 1_700_000_000

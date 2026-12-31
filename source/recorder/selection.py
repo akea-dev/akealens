@@ -7,9 +7,10 @@ from operator import itemgetter
 _start = itemgetter(0)
 
 
-def select_segments(available, event, *, pre, segment, intervals=None):
+def select_segments(available, event, *, pre, segment, intervals=None, receive=None, remember=None):
     """Return owned segments in order. Only assembly checks actual predecessor coverage."""
-    first = event.start - (pre if event.pre is None else event.pre)
+    pre = pre if event.pre is None else event.pre
+    first = event.start - pre
     last = event.end
     if event.triggers and event.triggers[-1][0] == last:
         # Zero post-roll can place the trigger exactly on a new GOP.
@@ -26,14 +27,26 @@ def select_segments(available, event, *, pre, segment, intervals=None):
     right = bisect_left(available, last, key=_start)
 
     if event.episode_id and not event.continuation and left:
-        # Protect a long GOP just before pre-roll. If the nominal window
-        # already covers it, no extra media read is needed.
-        older = bisect_left(available, first, key=_start) - 1
-        if 0 <= older < left:
-            at, path = available[older]
-            if intervals is None or any(at + offset + duration > first
-                                        for offset, duration in intervals(path) or ()):
-                left = older
+        # A filename can round the first selected GOP down across the
+        # pre-roll boundary. Check its neighbour even in that case. Keep
+        # rotation ownership and the returned keys in filename time.
+        at, path = available[left - 1]
+        check = left == len(available) or available[left][0] >= first
+        if pre and receive:
+            clock = receive(available[left - 1:min(left + 1, right)])
+            if clock:
+                at = clock[0]
+                if clock[1] > first:
+                    check = True
+                    if remember:
+                        remember(event, (path.name, at))
+            elif event.predecessor and path.name == event.predecessor[0]:
+                # A restarted worker has no live CSV clock. Use the saved
+                # anchor only to check this file, never to time later GOPs.
+                at, check = event.predecessor[1], True
+        if check and (intervals is None or any(at + offset + duration > first
+                                               for offset, duration in intervals(path) or ())):
+            left -= 1
     elif not event.episode_id and event.continuation and left == right:
         # Only old journals without durable part ownership can rescue a
         # late segment spanning the split when no successor is available.
