@@ -211,10 +211,42 @@ class ManagementTest(unittest.TestCase):
             self.assertNotIn('action="/cameras/1',read.json['html'])
             self.assertEqual(self.post(url,'tracking',action='status').json['status'],'off')
 
-    def recording_form(self, stream='stream2', **options):
-        page = self.page()
+    def recording_form(self, stream='stream2', *, managed=True, **options):
+        page = self.page() if managed else self.client.get('/cameras/1').text
         revision = re.search(r'name="recording_version" value="([^"]+)"', page)[1]
-        return self.button(page, 'recording'), dict(stream=stream, recording_version=revision, **options)
+        url = self.button(page, 'recording') if managed else '/cameras/1/recording'
+        return url, dict(stream=stream, recording_version=revision, **options)
+
+    def test_continuous_audio_review_and_wake_match_the_running_policy(self):
+        from akealens.cameras import prefers_native_audio, recording_snapshot
+
+        self.a.state['settings'].save(dict(motion_events='Continuous', native_audio=True))
+        self.case.manage()
+        for site in (self.a, self.b):
+            settings = site.state['settings']
+            policy = recording_snapshot(settings, lambda: site.db.recording_options(1))
+            managed = site is self.b
+            for choice, stored, changed in [('1', 1, False), ('0', 0, True), ('inherit', None, True)]:
+                with self.subTest(managed=managed, choice=choice):
+                    url, fields = self.recording_form('stream1', managed=managed, native_audio=choice)
+                    before = site.db.recording_options(1).copy()
+                    supervisor = Mock()
+                    with patch.dict(site.state, supervisor=supervisor):
+                        result = self.post(url, **fields)
+                        self.assertEqual('review' in result.json, changed)
+                        if changed:
+                            supervisor.wake.set.assert_not_called()
+                            self.assertEqual(site.db.recording_options(1), before)
+                            result = self.client.post(url, headers={'X-Review': 'camera'},
+                                data=dict(fields, csrf_token='test', review=result.json['review']))
+                        self.assertTrue(result.json['saved'])
+                        self.assertEqual(supervisor.wake.set.call_count, int(changed))
+                    self.assertEqual(site.db.recording_options(1), {} if stored is None else {'native_audio': stored})
+                    self.assertEqual(policy()['motion_events'], 'Continuous')
+                    self.assertEqual(policy()['native_audio'], choice != '0')
+                    self.assertIs(prefers_native_audio(site.db.camera_by_id(1), settings), choice != '0')
+        self.a.state['probe'].assert_not_called()
+        self.b.state['probe'].assert_not_called()
 
     def test_recording_and_review(self):
         peer = self.case.manage()

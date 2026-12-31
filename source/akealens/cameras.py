@@ -1,6 +1,5 @@
 """Cameras of the multi-account mode: ports, the context handed to the workers, the connection test and the pages."""
 from .runtime_settings import BY_KEY, FACTORY, env_default
-from types import MappingProxyType
 import dataclasses
 import logging
 import re
@@ -16,7 +15,7 @@ from dataclasses import dataclass
 from camera_context import CameraContext
 
 from . import camera_actions, camera_connection, camera_review, credential_ui, camera_recording as recording_edit
-from .camera_recording import RECORDING_KEYS
+from .recording_policy import RECORDING_KEYS, effective_recording, native_audio
 from .crypto import VaultError
 from .security import UnsafeHost, checked_host
 
@@ -92,7 +91,8 @@ def remove_camera_files(settings, db, camera, supervisor, user_id):
 
 def prefers_native_audio(camera, settings):
     """Audio overrides apply even while 24/7 temporarily replaces motion policies."""
-    return bool(camera.get('recording', {}).get('native_audio', getattr(settings, 'native_audio', False)))
+    default = getattr(settings, 'native_audio', FACTORY['native_audio'])
+    return native_audio(default, camera.get('recording', {}).get('native_audio'))
 
 
 def recording_snapshot(settings, overrides):
@@ -102,12 +102,12 @@ def recording_snapshot(settings, overrides):
     def snapshot():
         nonlocal cached
         system, local = settings.snapshot(), overrides()
-        if not local or system.get('motion_events') == 'Continuous':
+        if not local:
             return system
         previous = cached
         if previous and previous[0] is system and previous[1] is local:
             return previous[2]
-        effective = MappingProxyType({**system, **local})
+        effective = effective_recording(system, local)
         cached = system, local, effective
         return effective
     return snapshot
@@ -141,7 +141,8 @@ def context_for(camera, vault, settings):
         motion_sync_enabled=values.get('motion_sync_enabled', FACTORY['motion_sync_enabled']),
         disk_min_free_gb=values.get("disk_min_free_gb", settings.disk_min_free_gb),
         live_video_copy=values.get("live_video_copy"),
-        native_audio=prefers_native_audio(camera, settings),
+        native_audio=(bool(values['native_audio']) if values.get('native_audio') is not None
+                      else prefers_native_audio(camera, settings)),
         recorder_copy=getattr(settings, "go2rtc_enabled", False),
         motion_events=frozenset(
             value.strip().lower()
@@ -373,7 +374,7 @@ def register(app):
     @app.template_global()
     def recording_form(camera):
         defaults = settings.snapshot()
-        desired = recording_snapshot(settings, lambda: camera.get('recording'))()
+        desired = effective_recording(defaults, camera.get('recording'))
         supervisor = state.get('supervisor')
         worker = getattr(supervisor, 'running', {}).get(camera['id'], {}).get('worker')
         slot = getattr(getattr(worker, 'ctx', None), 'policy_slot', None)

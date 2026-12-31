@@ -147,6 +147,15 @@ class CapacityTest(unittest.TestCase):
             self.assertEqual((cfg['cameras'][1]['preferred'], cfg['cameras'][1]['audio']), ('native', 'aac'))
             state['integrity'] = SimpleNamespace(enabled=True)
             self.assertNotEqual(changed, manager.workload()[0])
+            settings = state['settings']
+            settings.save(dict(motion_events='Continuous'))
+            with patch.object(settings, 'snapshot', wraps=settings.snapshot) as read:
+                _, continuous = manager.workload(include_resources=False)
+                read.assert_called_once_with()
+            profiles = continuous['cameras']
+            self.assertTrue(all((p['mode'], p['pre'], p['post']) == ('Continuous', 0, 0) for p in profiles))
+            self.assertEqual([(p['preferred'], p['audio']) for p in profiles],
+                             [('native', 'native'), ('native', 'aac'), ('aac', 'aac'), ('native', 'missing')])
 
     def test_stage_growth_uses_tightest_resource(self):
         def step(cpu, **metrics):
