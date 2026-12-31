@@ -145,3 +145,164 @@ class StatusRefresh(unittest.TestCase):
         self.page.evaluate('setHidden(true); setHidden(false)')
         self.page.clock.run_for(90000)
         self.assertEqual(self.paths(), [])
+
+    def capacity(self, running=True, quality='2k', at=100):
+        run = dict(profile='quick', quality=quality, stale=False, stages=[], real=1, simulated=1, stage=0)
+        if running:
+            run.update(status='running', phase='baseline')
+        else:
+            run.update(status='completed', ended=at, highest=3, recommended=2)
+        return dict(active=running, quality=quality, configured=1, enabled=1, run=run)
+
+    def fragment(self, **options):
+        return self.env.get_template('system_performance.html').render(capacity=self.capacity(**options))
+
+    def test_capacity_initially_hidden_and_inactive(self):
+        self.page.add_init_script("Object.defineProperty(document,'hidden',{configurable:true,value:true})")
+        self.open_view('performance', capacity=self.capacity())
+        for _ in range(3):
+            self.page.clock.run_for(3000)
+            if self.paths():
+                self.reply(-1, body=self.fragment())
+        self.assertEqual(self.paths(), [])
+        section = self.page.locator('[data-capacity]')
+        section.evaluate('node => node.hidden = true')
+        self.page.evaluate('setHidden(false)')
+        self.page.clock.run_for(30000)
+        self.assertEqual(self.paths(), [])
+        section.evaluate('node => node.hidden = false')
+        self.page.evaluate('setHidden(false); setHidden(false)')
+        self.assertEqual(self.paths(), ['/capacity_fragment'])
+        self.page.evaluate('setHidden(true); setHidden(false)')
+        self.assertTrue(self.page.evaluate('calls[0].signal.aborted'))
+        self.reply(1, body=self.fragment())
+        self.reply(0, 503)
+        self.assertTrue(self.page.locator('[data-capacity-refresh-error]').is_hidden())
+        self.page.clock.run_for(3000)
+        self.assertEqual(self.paths(), ['/capacity_fragment'] * 3)
+        self.reply(2, body=self.fragment(running=False))
+        self.page.evaluate('setHidden(true); setHidden(false)')
+        self.page.clock.run_for(60000)
+        self.assertEqual(self.paths(), ['/capacity_fragment'] * 3)
+
+    def test_capacity_stops_on_access_loss(self):
+        for status in (403, 401, 'login', 'redirect'):
+            for submit in (False, True):
+                with self.subTest(status=status, submit=submit):
+                    self.open_view('performance', capacity=self.capacity())
+                    if submit:
+                        self.page.evaluate("document.querySelector('[value=cancel]').click()")
+                    else:
+                        self.page.clock.run_for(3000)
+                    self.reply(0, status)
+                    self.page.evaluate('setHidden(true); setHidden(false)')
+                    self.page.clock.run_for(30000)
+                    self.assertEqual(self.paths(), ['/capacity_action' if submit else '/capacity_fragment'])
+                    self.assertNotIn(i18n.t('capacity_refresh_error'), self.page.inner_text('[data-capacity]'))
+                    self.assertTrue(self.page.locator('[value=cancel]').is_disabled())
+
+    def test_capacity_slow_poll_and_stale_success_after_failure(self):
+        self.open_view('performance', capacity=self.capacity())
+        cancel = self.page.locator('[value=cancel]')
+        cancel.focus()
+        self.page.clock.run_for(17999)
+        self.assertEqual(self.paths(), ['/capacity_fragment'])
+        self.assertFalse(self.page.evaluate('calls[0].signal.aborted'))
+        self.page.clock.run_for(3001)
+        self.reply(1, 503)
+        self.reply(0, body=self.fragment(running=False))
+        error = self.page.locator('[data-capacity-refresh-error]')
+        self.assertTrue(error.is_visible())
+        self.assertTrue(cancel.is_visible())
+        self.page.clock.run_for(3000)
+        self.reply(2, body=self.fragment())
+        self.assertTrue(error.is_hidden())
+        self.assertTrue(cancel.evaluate('node => node === document.activeElement'))
+        self.assertEqual(self.paths(), ['/capacity_fragment'] * 3)
+
+    def test_capacity_quality_timeout_and_recovery(self):
+        self.open_view('performance', capacity=self.capacity(running=False))
+        selector = self.page.locator('[data-capacity-form] select')
+        details = self.page.locator('[data-capacity-details=benchmark]')
+        details.evaluate('node => node.open = true')
+        selector.focus()
+        selector.select_option('1080p')
+        self.reply(0, body=None)
+        self.page.clock.run_for(15000)
+        error = self.page.locator('[data-capacity-refresh-error]')
+        self.assertTrue(error.is_visible())
+        self.page.clock.run_for(3000)
+        self.reply(1, 503)
+        self.assertEqual(self.page.locator('[data-capacity-result] time').get_attribute('data-local-time'), '100')
+        self.assertEqual(selector.input_value(), '1080p')
+        self.page.clock.run_for(3000)
+        self.assertEqual(self.paths(), ['/capacity_fragment'] * 3)
+        self.assertTrue(self.page.evaluate("calls.every(call => call.url.endsWith('?quality=1080p'))"))
+        self.reply(2, body=self.fragment(running=False, quality='1080p', at=200))
+        self.page.evaluate('html => calls[0].finish(html)', self.fragment(running=False))
+        self.assertEqual(self.page.locator('[data-capacity-result] time').get_attribute('data-local-time'), '200')
+        self.assertTrue(error.is_hidden())
+        self.assertTrue(details.evaluate('node => node.open'))
+        self.assertTrue(selector.evaluate('node => node === document.activeElement'))
+        self.assertEqual(selector.input_value(), '1080p')
+
+    def test_capacity_superseded_quality_and_focused_summary(self):
+        self.open_view('performance', capacity=self.capacity(running=False))
+        selector = self.page.locator('[data-capacity-form] select')
+        selector.select_option('1080p')
+        selector.select_option('2k')
+        self.assertTrue(self.page.evaluate('calls[0].signal.aborted'))
+        summary = self.page.locator('[data-capacity-details=benchmark] > summary')
+        summary.focus()
+        self.reply(1, body=self.fragment(running=False, at=200))
+        self.reply(0, 503)
+        self.assertTrue(summary.evaluate('node => node === document.activeElement'))
+        self.assertTrue(self.page.locator('[data-capacity-refresh-error]').is_hidden())
+        self.page.clock.run_for(60000)
+        self.assertEqual(self.paths(), ['/capacity_fragment'] * 2)
+
+    def test_capacity_lost_start_hidden_during_submission(self):
+        self.open_view('performance', capacity=self.capacity(running=False))
+        self.page.evaluate("""() => {
+          const button = document.querySelector('[value=quick]');
+          button.click();
+          button.form.requestSubmit(button);
+          setHidden(true);
+        }""")
+        self.reply(0, 'lost')
+        self.page.clock.run_for(30000)
+        self.assertEqual(self.paths(), ['/capacity_action'])
+        self.page.evaluate('setHidden(false); setHidden(false)')
+        # A second click must not start another test before the deferred read.
+        self.page.evaluate("document.querySelector('[value=quick]').click()")
+        self.assertEqual(self.paths(), ['/capacity_action', '/capacity_fragment'])
+        self.page.evaluate('setHidden(true); setHidden(false)')
+        self.reply(1, 403)
+        self.reply(2, body=self.fragment())
+        self.page.clock.run_for(2999)
+        self.assertEqual(self.paths(), ['/capacity_action', '/capacity_fragment', '/capacity_fragment'])
+        self.page.clock.run_for(1)
+        self.assertEqual(self.page.evaluate('calls.map(c => c.action || c.method)'), ['quick', 'GET', 'GET', 'GET'])
+        self.assertTrue(self.page.locator('[value=cancel]').is_enabled())
+
+    def test_capacity_cancel_timeout_cannot_replay_or_replace_new_action(self):
+        self.open_view('performance', capacity=self.capacity())
+        self.page.clock.run_for(3000)
+        self.page.evaluate("document.querySelector('[value=cancel]').click()")
+        self.assertTrue(self.page.evaluate('calls[0].signal.aborted'))
+        self.page.evaluate('setHidden(true); setHidden(false)')
+        self.page.clock.run_for(14999)
+        self.assertEqual(self.paths(), ['/capacity_fragment', '/capacity_action'])
+        self.page.clock.run_for(1)
+        self.reply(2, body=self.fragment(running=False))
+        self.page.evaluate("document.querySelector('[value=full]').click()")
+        self.reply(3, 202)
+        self.reply(4, body=self.fragment())
+        self.reply(1, 403)
+        self.reply(0, body=self.fragment(running=False))
+        self.assertTrue(self.page.locator('[data-capacity-action-error]').is_hidden())
+        self.assertTrue(self.page.locator('[data-capacity-pending]').is_hidden())
+        self.assertTrue(self.page.locator('[value=cancel]').is_enabled())
+        self.page.clock.run_for(3000)
+        self.assertEqual(self.page.evaluate('calls.map(c => c.action || c.method)'),
+                         ['GET', 'cancel', 'GET', 'full', 'GET', 'GET'])

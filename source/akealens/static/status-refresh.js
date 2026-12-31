@@ -77,6 +77,7 @@ window.akealensStatus = (() => {
     schedule();
 
     return {
+      get stopped() { return stopped; },
       pause() { paused = true; cancel(); },
       refresh() {
         cancel();
