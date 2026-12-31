@@ -1,6 +1,6 @@
 # Recording policies, audio and recovery
 
-[1.1.0 development guides](README.md) · [Storage and retention](SMB.md) · [Find or export footage](ARCHIVE.md) · [Investigate missing video](TROUBLESHOOTING.md)
+[1.1.0 RC1 guides](README.md) · [Storage and retention](SMB.md) · [Find or export footage](ARCHIVE.md) · [Investigate missing video](TROUBLESHOOTING.md)
 
 **Start with All motion** on a new camera. Once you can play back a walk past the camera, decide what to keep. Akealens uses the camera’s motion and person reports. It does no image recognition of its own.
 
@@ -23,7 +23,7 @@ With the defaults, motion reported at 14:03:00 and ending at 14:03:08 targets a 
 
 Set **Pre-roll** (0–120 s before motion) and **Post-roll** (0–600 s after motion) independently. The defaults are 10 s and 25 s. Clear **System default** beside a duration to keep a fixed value, including zero or a number equal to today's default. Select it again to follow future changes. An active episode keeps its starting rule through post-roll and file rotation. Allow time for a longer buffer to fill.
 
-On a [Managed Site](FEDERATION.md#managed-recording-defaults) in 1.1.0 development builds, check the defaults supplied by the manager as well as the camera's overrides. [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#motion-recording) uses local defaults.
+On a [Managed Site](FEDERATION.md#managed-recording-defaults) in 1.1.0 RC1, check the defaults supplied by the manager as well as the camera's overrides. [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#motion-recording) uses local defaults.
 
 ## Motion recording
 
@@ -77,7 +77,7 @@ motion notifications are logged separately when observed, and a valid active
 or inactive notification updates recording state. If the camera does not
 respond, the configured motion timeout still applies.
 
-In 1.1.0 development builds, **Callback capacity reached** in the application
+In 1.1.0 RC1, **Callback capacity reached** in the application
 log means the ONVIF listener refused work. It allows 24 simultaneous requests
 and up to four per subscription. The listener requests space for up to
 96 pending connections in the operating system to absorb short bursts.
@@ -116,7 +116,7 @@ These settings control the format saved by Akealens. Sound in the player, microp
 | Version | Where to save changes |
 | --- | --- |
 | [1.0.0 Stable](https://github.com/akea-dev/akealens/tree/v1.0.0) | Select the stream under **Connection**. Under **Recording**, save format separately from mode and event timing. |
-| 1.1.0 development | Choose quality during setup or change it later alongside format, mode and timing under **Recording**. |
+| 1.1.0 RC1 | Choose quality during setup or change it later alongside format, mode and timing under **Recording**. |
 
 Existing clips keep their original quality. Home Assistant uses the recording feed. The separate HD/SD selector belongs to the Akealens WebRTC player. Emergency HLS uses the other profile. When you change the stream on an active camera, confirm the pause for automatic verification. Recording resumes on success. If the check fails, review the connection settings and repeat the connection test. Recording stays paused until the test succeeds.
 
@@ -131,6 +131,8 @@ New cameras inherit the system format. Choose an explicit format on a camera to 
 For original audio, a short probe on startup and reconnect checks for one H.264 video track, one mono 8 kHz G.711 A-law track and actual audio packets. It closes before the recorder connects. Unconfirmed or incompatible sources use the MP4 path for this connection. Akealens checks a closed segment at startup and periodically samples media headers for timed audio data. It does not decode every recording or measure audibility. Missing audio does not restart video. If the container rejects the codec or two sampled native segments have inconsistent audio, that recorder switches once to AAC. The saved preference remains in place and is retried when the camera worker starts again.
 
 Open **Diagnostics → System Health** and expand a camera to see the sampled format, missing samples or a fallback reason. File View shows each file's extension. A format change may split an episode across files. Existing recordings remain in place.
+
+During final assembly, 1.1.0 RC1 writes a global segment index (`global_sidx`) to **new native MOV files only**. This can reduce seeking delays at file boundaries. Existing recordings stay untouched. [Real-camera measurements across Federation](https://github.com/akea-dev/akealens/issues/238) are pending.
 
 Use **MOV** to keep the original file. The MP4 download converts audio only. The browser tries direct HTTP playback when it can verify decoded audio. Otherwise it requests a compatible MP4. A player may pause at a file boundary or wait while audio is converted, especially on long clips or network storage. Akealens processes one conversion at a time at reduced priority. The temporary playback cache holds at most three files totalling 2 GiB and expires idle entries after five minutes on the next sweep. The playback conversion requires an input below 2 GiB, sufficient free space and completion within 180 seconds. Use the original download or a smaller range if a limit is reached. Archive permissions still apply.
 
@@ -170,7 +172,7 @@ Earlier simulated examples show a [pending recorder change](screenshots/recorder
 
 The recorder allocates memory as it needs it. If it switches to disk, check the [capacity report](CAPACITY.md#memory-and-temporary-disk-use) for write load and archive delays. A disk fallback alone does not mean a recording failed.
 
-**Version matters.** [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#recording-buffer-and-recovery) uses a configurable RAM allowance (`RAM_BUFFER_MIB`, 250 MiB by default). The automatic allocation described below applies to **1.1.0 development builds**. [Read the upgrade notes](../UPDATE.md#recording-buffer-in-this-update) before changing versions.
+**Version matters.** [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#recording-buffer-and-recovery) uses a configurable RAM allowance (`RAM_BUFFER_MIB`, 250 MiB by default). The automatic allocation described below applies to **1.1.0 RC1**. [Read the upgrade notes](../UPDATE.md#recording-buffer-in-this-update) before changing versions.
 
 **Settings → Advanced settings → Recording Engine** enables RAM buffering by default. Set `RAM_BUFFER_ENABLED=0` to use disk throughout. The recorder, Quick Test and Full Benchmark allocate on demand. There is no buffer size or test allowance to configure.
 

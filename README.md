@@ -4,21 +4,21 @@
 
 Your camera detects motion. Akealens records what happened before, during and after it. Watch live video or find a clip in your browser. Run it on a Raspberry Pi or home server with your own storage. Local recording works without a subscription or a dedicated GPU.
 
-**1.1.0 development preview** · [What changed](docs/CHOOSING.md#which-version-am-i-using) · [Install 1.0.0 Stable](docs/QUICKSTART.md) · [Check your camera](COMPATIBILITY.md) · [All guides](docs/README.md)
+**1.1.0 Release Candidate 1** · [Try RC1](https://github.com/akea-dev/akealens/blob/v1.1.0-rc.1/docs/QUICKSTART.md) · [Install 1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md) · [Compare versions](docs/CHOOSING.md#which-version-am-i-using) · [All guides](docs/README.md)
 
 <a name="interface"></a>
 [![Akealens showing the garden, a pan and tilt controller and three saved views](docs/screenshots/guide/live-dark.webp)](docs/TOUR.md)
 
-*1.1.0 with simulated footage. [Explore the desktop and mobile views](docs/TOUR.md). The published Docker image still runs 1.0.0.*
+*Early 1.1.0 interface with simulated footage. [Explore the desktop and mobile views](docs/TOUR.md). Some controls have changed since these images were taken.*
 
-## What you can do in the preview
+## What you can do in 1.1.0 RC1
 
 - **Look at the gate, then return to the garden.** On a supported camera, save named views, tap a thumbnail to move and set a Home position. [Choose when to return](docs/PTZ.md#saved-positions-and-home) or [plan a patrol](docs/PTZ.md#patrols-events-and-visibility).
 - **Find a visitor in an afternoon of video.** Open [Activity](docs/ARCHIVE.md#recordings-and-detections-in-activity) and jump from a detection to the recording. The list adapts to each clip's recording mode.
 - **Change a camera setting from the same browser.** Read supported [Tapo settings](docs/TAPO-DEVICE.md), adjust a detector or the speaker and check what the camera accepted. Available controls depend on model and firmware.
 - **Help manage another location.** With a confirmed [Managed Site](docs/FEDERATION.md#managing-cameras-on-another-site), an administrator can change cameras at a second recorder. The recording site keeps the original archive. Limited sharing is available too.
 
-[Try this branch in isolation](docs/INSTALLATION.md#try-110-in-isolation) · [Review the changes](CHANGELOG.md) · [See the 1.0.0 interface](https://github.com/akea-dev/akealens/blob/v1.0.0/README.md#interface)
+[Test RC1 in isolation](docs/INSTALLATION.md#try-110-in-isolation) · [Review the changes](CHANGELOG.md) · [See the 1.0.0 interface](https://github.com/akea-dev/akealens/blob/v1.0.0/README.md#interface)
 
 <a name="what-you-can-do-with-100"></a>
 
@@ -52,11 +52,13 @@ The [Camera capacity test](docs/CAPACITY.md) estimates how many cameras you can 
 
 <a name="quick-start"></a><a name="which-version-am-i-reading"></a>
 
-## Make your first recording with 1.0.0 Stable
+## Make your first recording with 1.1.0 RC1
+
+Use an isolated test host for [`v1.1.0-rc.1`](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1), build `26Q4.2-rc.1`. For a stable installation use the [1.0.0 guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md) and its [LAN template](https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0/compose.lan.yaml). For an existing recorder, first [test a stopped copy](UPDATE.md#independent-restore-check).
 
 For a new installation on a **trusted home network**, follow the [step-by-step setup](docs/QUICKSTART.md). The LAN template uses unencrypted HTTP. Keep the ports private. For HTTPS, see [Traefik](docs/TRAEFIK.md) or [other setups](docs/IMAGES.md).
 
-1. Save the [release template](https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0/compose.lan.yaml) as `compose.yaml` in a new private directory. Set `x-lan-ip` to the computer's private IPv4 address and replace the value of `ADMIN_PASSWORD` with a unique password. Check space under `/srv/akealens`.
+1. Save the [RC template](https://raw.githubusercontent.com/akea-dev/akealens/v1.1.0-rc.1/compose.lan.yaml) as `compose.yaml` in a new private directory. Set `x-lan-ip` to the computer's private IPv4 address and replace the value of `ADMIN_PASSWORD` with a unique password. Check space under `/srv/akealens`.
 2. Run `docker compose config --quiet && docker compose up -d` there. When `docker compose ps` shows **healthy**, visit `http://<host-ip>:8080` and sign in as `admin`. Remove both `ADMIN_` entries and run `docker compose up -d` again.
 3. Enable motion detection in the Tapo app. In **Cameras → Add camera**, enter a name, the camera's address and its local Camera Account. Save, review **Security → Roles**, then choose **Overview → Test connection and enable recording**.
 4. Let the buffer fill, walk past the camera, leave the scene quiet for a minute and play the clip in **Live & Archive**. [No recording?](docs/QUICKSTART.md#if-something-goes-wrong)
@@ -79,6 +81,6 @@ Keep recordings, credentials, network details and raw logs private. [Report secu
 
 Copyright © 2026 Akealens contributors. Akealens is free software under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`), without warranty to the extent permitted by law.
 
-Akealens is a modified version of [Tapo Uploader by Luigi Elle Balotta](https://github.com/LuigiElleBalotta/tapo-uploader). Changes in 2026 include local recording, camera control, storage and the web interface. The [original MIT notice](source/licenses/tapo-uploader-MIT.txt) and [third-party terms](THIRD_PARTY_NOTICES.md) remain in effect. See the [stable release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) for image digests and corresponding source and the [distribution guide](docs/DISTRIBUTION.md) for verification. No codec patent clearance is implied.
+Akealens is a modified version of [Tapo Uploader by Luigi Elle Balotta](https://github.com/LuigiElleBalotta/tapo-uploader). Changes in 2026 include local recording, camera control, storage and the web interface. The [original MIT notice](source/licenses/tapo-uploader-MIT.txt) and [third-party terms](THIRD_PARTY_NOTICES.md) remain in effect. See the [RC release](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1) or the [stable release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) for image digests and corresponding source. Follow the [distribution guide](docs/DISTRIBUTION.md) for verification. No codec patent clearance is implied.
 
 TP-Link and Tapo are third-party trademarks. Akealens is independent of TP-Link and is not endorsed by it.

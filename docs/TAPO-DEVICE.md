@@ -2,7 +2,7 @@
 
 [All guides](README.md) · [Device examples](TOUR.md#manage-cameras-at-the-right-site) · [Camera compatibility](../COMPATIBILITY.md#development-checks) · [Home and presets](PTZ.md)
 
-**Choose where to make the change.** Only the controls reported by the camera and supported by this development build are available. Model, hardware revision, firmware and the account used for the check can all matter.
+**Choose where to make the change.** Only the controls reported by the camera and supported by 1.1.0 RC1 are available. Model, hardware revision, firmware and the account used for the check can all matter.
 
 | Goal | Where to start |
 | --- | --- |

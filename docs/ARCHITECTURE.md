@@ -2,7 +2,7 @@
 
 [All guides](README.md) · [API and trust boundaries](API.md) · [Testing](VALIDATION.md) · [Change rules](../AGENTS.md)
 
-This map describes the **1.1.0 development tree**. For 1.0.0 use the [tagged source](https://github.com/akea-dev/akealens/tree/v1.0.0/source) and the [stable recorder notes](RECORDER-RC1.md). The [camera network diagram](INSTALLATION.md#camera-connectivity) shows who opens each connection. The diagram below follows the **data** once those connections exist.
+This map describes **1.1.0 RC1**. For 1.0.0 use the [tagged source](https://github.com/akea-dev/akealens/tree/v1.0.0/source) and the [stable recorder notes](RECORDER-RC1.md). The [camera network diagram](INSTALLATION.md#camera-connectivity) shows who opens each connection. The diagram below follows the **data** once those connections exist.
 
 ```mermaid
 flowchart TB

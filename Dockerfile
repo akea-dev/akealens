@@ -43,7 +43,7 @@ RUN --mount=type=bind,target=/build sh /build/make_benchmark_fixture.sh /app/ben
     && ffprobe -version \
     && /usr/local/bin/go2rtc -version
 ARG REVISION=local
-LABEL org.opencontainers.image.version="1.0.0" \
+LABEL org.opencontainers.image.version="1.1.0-rc.1" \
       org.opencontainers.image.revision="$REVISION" \
       org.opencontainers.image.source="https://github.com/akea-dev/akealens" \
       org.opencontainers.image.licenses="GPL-3.0-only"

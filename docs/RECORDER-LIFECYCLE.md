@@ -1,6 +1,6 @@
 # Recorder decisions and recovery
 
-[Architecture](ARCHITECTURE.md) · [Operator guide](RECORDING.md) · [Verification labs](RECORDING-LABS.md) · [RC1 background](RECORDER-RC1.md)
+[Architecture](ARCHITECTURE.md) · [Operator guide](RECORDING.md) · [Verification labs](RECORDING-LABS.md) · [1.0.0 RC1 background](RECORDER-RC1.md)
 
 In the 1.1.0 development tree two objects separate policy and pending work from the controller's queue, workers and clock. Neither starts a thread, probes media or writes files. For comparison, [the earlier controller](https://github.com/akea-dev/akealens/blob/aa2fb73/source/akealens_motion.py) held all of these decisions in the same loop.
 

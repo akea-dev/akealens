@@ -1,6 +1,6 @@
 # Find, export and remove recordings
 
-[1.1.0 development guides](README.md) · [Recording policies](RECORDING.md) · [Storage and retention](SMB.md) · [Permissions](INSTALLATION.md#camera-permissions-and-default-credentials)
+[1.1.0 RC1 guides](README.md) · [Recording policies](RECORDING.md) · [Storage and retention](SMB.md) · [Permissions](INSTALLATION.md#camera-permissions-and-default-credentials)
 
 **Looking for a delivery?** Start with the camera facing the door and the approximate time. You can review the video, keep a copy of an event or export a shorter interval.
 

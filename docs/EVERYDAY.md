@@ -1,4 +1,4 @@
-# Everyday tasks · 1.1.0 development
+# Everyday tasks · 1.1.0 RC1
 
 [All guides](README.md) · [First recording](QUICKSTART.md) · [Troubleshooting](TROUBLESHOOTING.md)
 

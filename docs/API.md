@@ -2,7 +2,7 @@
 
 [All guides](README.md) · [Architecture](ARCHITECTURE.md) · [Home Assistant](HOME-ASSISTANT.md) · [Federation](FEDERATION.md)
 
-This is a map of the integration paths in the 1.1.0 development tree. The [1.0.0 Home Assistant integration](https://github.com/akea-dev/akealens/tree/v1.0.0/custom_components/akealens) and [1.0.0 Federation guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/FEDERATION.md) describe the published feature set. Both generations use v1 paths. Check peer capabilities and use a matching component when upgrading.
+This is a map of the integration paths in 1.1.0 RC1. The [1.0.0 Home Assistant integration](https://github.com/akea-dev/akealens/tree/v1.0.0/custom_components/akealens) and [1.0.0 Federation guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/FEDERATION.md) describe the Stable feature set. Both generations use v1 paths. Check peer capabilities and use a matching component when upgrading.
 
 | Caller | Boundary | Authorization |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ The following paths are relative to `/api/ha/v1`. Use the local numeric `{id}` r
 ### Recording mode compatibility
 
 - **1.0.0** accepts `{"mode":"continuous"}` and `{"mode":"motion"}`. Writing back `motion` can replace a people-only or inherited setting. Avoid writing a status value back as a command.
-- **1.1.0 development** adds `inherit`, `all_motion` and `person`. The legacy `motion` command keeps the current event policy or restores the prior one after continuous mode. The site-wide continuous policy takes precedence. Read `rule` for the saved choice (`inherit`, `all_motion`, `person` or `continuous`) and `effective_rule` for the active policy (`IsMotion`, `IsPeople` or `Continuous`). The fields use different names even when the policies agree.
+- **1.1.0 RC1** adds `inherit`, `all_motion` and `person`. The legacy `motion` command keeps the current event policy or restores the prior one after continuous mode. The site-wide continuous policy takes precedence. Read `rule` for the saved choice (`inherit`, `all_motion`, `person` or `continuous`) and `effective_rule` for the active policy (`IsMotion`, `IsPeople` or `Continuous`). The fields use different names even when the policies agree.
 
 ### Position example for 1.1.0
 

@@ -4,7 +4,7 @@
 
 **Start with your exact model and hardware revision.** Check both in the Tapo app along with the firmware. The C200 v5.0 and C210 v3.0 have the most evidence here. Even cameras with the same model name can behave differently.
 
-This page includes [1.1.0 development checks](#development-checks). For the published release, use the [1.0.0 guide](https://github.com/akea-dev/akealens/blob/v1.0.0/COMPATIBILITY.md).
+This page includes [1.1.0 development checks](#development-checks). For Stable, use the [1.0.0 guide](https://github.com/akea-dev/akealens/blob/v1.0.0/COMPATIBILITY.md).
 
 | Camera | Status | Scope |
 | --- | --- | --- |

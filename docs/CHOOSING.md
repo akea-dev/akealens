@@ -53,9 +53,9 @@ Before buying another camera, run [Camera capacity](CAPACITY.md) with your usual
 
 ## Which version am I using?
 
-A published **[1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0)** installation and a build from this **1.1.0 development branch** can both show `1.0.0` and `26Q4.1` in the footer. Check the image you actually deployed. For a local build, keep the source commit. Downloading a release template from this branch still installs Stable.
+Check the footer and the image you deployed. [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md) shows `1.0.0` and `26Q4.1`. [1.1.0 RC1](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1) shows `1.1.0` and `26Q4.2-rc.1`. For a local build keep the source commit too. Early development builds shared the Stable version and build number.
 
-| Task | 1.0.0 Stable | 1.1.0 development |
+| Task | 1.0.0 Stable | 1.1.0 RC1 |
 | --- | --- | --- |
 | Find footage | Events and separate detection controls | [Activity](ARCHIVE.md#recordings-and-detections-in-activity) combines recordings and applicable detections |
 | Move a camera | Directional pan and tilt on supported models | [Saved views, Home, patrols and movement rules](PTZ.md) on compatible cameras |
@@ -64,4 +64,4 @@ A published **[1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v
 | Give someone access | Playback and export are separate. Custom roles may start with rights selected. | [New role defaults and groups](INSTALLATION.md#camera-permissions-and-default-credentials). Check older grants before expanding them. |
 | Automate recording | Motion and continuous modes. Selecting motion can replace a people-only rule. | [Additional policies](API.md#recording-mode-compatibility) and [preset recall](HOME-ASSISTANT.md) |
 
-Use the [published guides](https://github.com/akea-dev/akealens/tree/v1.0.0/docs) for a pinned release, or [try this branch on separate data](INSTALLATION.md#try-110-in-isolation). Keep the matching Home Assistant component with its recorder.
+Use the [published guides](https://github.com/akea-dev/akealens/tree/v1.0.0/docs) for a pinned release, or [try RC1 on separate data](INSTALLATION.md#try-110-in-isolation). Keep the matching Home Assistant component with its recorder.

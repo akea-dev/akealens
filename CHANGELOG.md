@@ -2,14 +2,16 @@
 
 [Published releases](https://github.com/akea-dev/akealens/releases) · [Update and rollback](UPDATE.md) · [Camera compatibility](COMPATIBILITY.md)
 
-## 1.1.0 in development
+## Akealens 1.1.0-rc.1 - Build 26Q4.2-rc.1
 
-These changes are on the development line. The published image and Compose templates still install **[1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0)**. For a quick comparison, see [what changes for a 1.0.0 user](docs/CHOOSING.md#which-version-am-i-using). [Try this branch on separate data](docs/INSTALLATION.md#try-110-in-isolation). Test results below apply to the named revisions.
+[Test the candidate](https://github.com/akea-dev/akealens/blob/v1.1.0-rc.1/docs/QUICKSTART.md) on separate data or [rehearse an upgrade](UPDATE.md#independent-restore-check) from `v1.0.0-rc.1` or `v1.0.0`. The Compose templates in this tag pin `v1.1.0-rc.1`. [1.0.0 remains Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md). Test results below apply to the named revisions.
 
 - **Camera control.** [PTZ controls](docs/PTZ.md) add fine and large steps, holds, Home, named views, patrols and event rules. The recording site resolves camera orientation and can save a verified fixed Home at first activation. Existing PTZ choices survive an upgrade. [Tapo settings](docs/TAPO-DEVICE.md) expose supported sound, alarm, detection and maintenance options with device readback.
 - **Access and remote sites.** [Roles](docs/INSTALLATION.md#camera-permissions-and-default-credentials) group PTZ Control, PTZ Management and Archive while preserving earlier restrictions. [Federation](docs/FEDERATION.md) adds two limited sharing modes and confirmed Managed Site administration. Administrators can explicitly copy selected camera credentials from the manager to one camera on a managed site. User and custom roles can set deletion methods for eligible local and remote cameras by column. The Administrator role still requires an explicit choice for each remote camera.
 - **Recording and storage.** [Recording options](docs/RECORDING.md) show effective values and individual exceptions. [Automatic RAM allocation](docs/RECORDING.md#recording-buffer-and-recovery), [staggered continuous rotation](docs/RECORDER-LIFECYCLE.md#continuous-clip-timing) and [SMB recovery checks](docs/SMB.md#recovery-checks-in-11) affect operation and capacity testing.
 - **Review and automation.** [Activity](docs/ARCHIVE.md#recordings-and-detections-in-activity) groups person and motion detections by type. [Home Assistant](docs/HOME-ASSISTANT.md) gains explicit recording policies and preset recall. [Live playback](docs/LIVE-STREAMING.md#playback-and-recovery) handles stale connections and shared fallbacks.
+- **Recording recovery.** The recorder accounts for damaged MP4 segments before releasing sources, preserves gaps and keeps later jobs moving. It uses receive times for pre-roll when available, limits concurrent ONVIF notifications and keeps cleanup and retries on schedule across clock changes.
+- **Archive playback.** Newly assembled native MOV recordings include a seek index. Existing files are unchanged. [Federation measurements on new camera recordings](https://github.com/akea-dev/akealens/issues/238) and [extended field tests](https://github.com/akea-dev/akealens/issues/52) remain open.
 - **Verification.** See [prior upgrade, media and buffer trials](docs/measurements/1.1.0-milestone-evidence.md) and the [measurement index](docs/VALIDATION.md#reading-the-evidence). Hardware and simulated results are listed separately.
 
 Earlier entries describe the behavior of the named build. For a matching guide, browse the corresponding tag.

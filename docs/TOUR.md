@@ -1,8 +1,8 @@
 # Akealens on desktop and mobile
 
-[1.1.0 development guides](README.md) · [Try the preview](INSTALLATION.md#try-110-in-isolation) · [Install 1.0.0 Stable](QUICKSTART.md) · [Camera compatibility](../COMPATIBILITY.md)
+[1.1.0 RC1 guides](README.md) · [Try RC1](INSTALLATION.md#try-110-in-isolation) · [Install 1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md) · [Camera compatibility](../COMPATIBILITY.md)
 
-These screenshots show the **unreleased 1.1.0 interface** with synthetic footage and sample data. The garden scene and device responses are simulated. The pet and vehicle options illustrate how support can vary with model, firmware and permissions. Check [tested camera capabilities](TAPO-DEVICE.md) for real device results. The [1.0.0 interface](https://github.com/akea-dev/akealens/blob/v1.0.0/README.md#interface) has a different set of controls.
+These screenshots show the **early 1.1.0 preview** with synthetic footage and sample data. Labels and layout can differ from RC1. The garden scene and device responses are simulated. The pet and vehicle options illustrate how support can vary with model, firmware and permissions. Check [tested camera capabilities](TAPO-DEVICE.md) for real device results. The [1.0.0 interface](https://github.com/akea-dev/akealens/blob/v1.0.0/README.md#interface) has a different set of controls.
 
 [Camera controls](#frame-a-view) · [Activity and export](#review-a-recording) · [Phone](#use-a-phone) · [Remote cameras](#manage-cameras-at-the-right-site) · [Access](#delegate-access) · [Integrity](#investigate-an-event)
 
