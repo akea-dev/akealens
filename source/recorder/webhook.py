@@ -1,6 +1,7 @@
 """Admission for the shared camera callback listener."""
 from http.server import ThreadingHTTPServer
 import logging
+import socket
 import threading
 import time
 
@@ -33,8 +34,7 @@ class CallbackServer(ThreadingHTTPServer):
         super().__init__(*args, **kwargs)
 
     def busy(self, request):
-        # Never echo a path, body, or peer address. Do not hold the accept
-        # loop waiting for a client to read the refusal.
+        # Never echo a path, body, or peer address.
         with self._lock:
             self.rejected += 1
             now = time.monotonic()
@@ -42,9 +42,21 @@ class CallbackServer(ThreadingHTTPServer):
                 self._next_warning = now + 30
                 log.warning("ONVIF callback capacity reached (%d rejected since startup)", self.rejected)
         try:
-            request.setblocking(False)
+            deadline = time.monotonic() + .05
+            request.settimeout(.05)
             request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n'
                             b'Connection: close\r\nContent-Length: 0\r\n\r\n')
+            # Closing with an unread POST can reset TCP before the camera
+            # sees the refusal. Half-close and discard in-flight bytes only
+            # within a short budget, including any client still writing.
+            request.shutdown(socket.SHUT_WR)
+            remaining = 262144 + 65536  # Event and header allowance.
+            while remaining and (left := deadline - time.monotonic()) > 0:
+                request.settimeout(left)
+                chunk = request.recv(min(remaining, 16384))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
         except OSError:
             pass
 

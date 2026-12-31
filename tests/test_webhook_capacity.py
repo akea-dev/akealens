@@ -8,6 +8,7 @@ from pathlib import Path
 import queue
 import sys
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -134,13 +135,18 @@ class CallbackAdmission(unittest.TestCase):
         audit = Mock()
         token, events = self.register(audit)
         with patch.object(ThreadingHTTPServer, 'process_request', side_effect=RuntimeError):
-            for _ in range(3):
-                # Refusal can precede the client's first write when a
-                # thread cannot start. Check the response at the socket.
-                request = Mock()
-                self.server.process_request(request, ('127.0.0.1', 0))
-                self.assertIn(b'503', request.sendall.call_args.args[0])
-                request.close.assert_called_once()
+            for size in (1024, 65536, 262144):
+                with closing(HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)) as conn:
+                    conn.putrequest('POST', '/onvif/notify/' + token)
+                    conn.putheader('Content-Length', str(size))
+                    conn.endheaders()
+                    # The listener can refuse before the body arrives.
+                    time.sleep(.005)
+                    conn.send(message('true').ljust(size))
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 503)
+                    self.assertEqual(response.getheader('Retry-After'), '1')
+                    response.read()
         self.assertEqual(self.post(token), 200)
         self.check_delivered(audit, events, [True])
 
