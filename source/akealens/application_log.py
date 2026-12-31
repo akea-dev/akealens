@@ -24,6 +24,7 @@ MESSAGES = {
     'go2rtc started (private API, WebRTC port 8555)': ('go2rtc', 'Gateway started'),
     'go2rtc stopped; restarting in 5 seconds': ('go2rtc', 'Gateway exited, retrying'),
     'rotation of the local videos failed': ('storage', 'Cleanup failed'),
+    'ONVIF callback capacity reached (%d rejected since startup)': ('ONVIF', 'Callback capacity reached'),
 }
 
 
