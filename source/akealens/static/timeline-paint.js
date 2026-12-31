@@ -1,7 +1,10 @@
 'use strict';
 
 window.timelinePaint = (() => {
-  const pad = 8, minHit = 2;
+  const pad = 8;
+
+  // Only event bars extend past their actual duration, both in paint and hit testing.
+  const minimumWidth = event => event.continuous ? 0 : 2;
 
   // Pointer coordinates retain fractional CSS pixels. Only the drawing
   // buffer uses the rounded clientWidth and the device pixel ratio.
@@ -16,10 +19,12 @@ window.timelinePaint = (() => {
   }
 
   function snapTime(canvas, t, seconds, events) {
-    const track = Math.max(1, canvas.getBoundingClientRect().width - 2 * pad);
-    const tolerance = seconds * minHit / track;
     if (events.some(e => e.start <= t && e.end > t)) return t;
-    const painted = events.find(e => e.end - e.start < tolerance && t >= e.start && t <= e.start + tolerance);
+    const secondsPerPixel = seconds / Math.max(1, canvas.getBoundingClientRect().width - 2 * pad);
+    const painted = events.find(e => {
+      const tolerance = minimumWidth(e) * secondsPerPixel;
+      return e.end - e.start < tolerance && t >= e.start && t <= e.start + tolerance;
+    });
     return painted ? painted.start : t;
   }
 
@@ -82,7 +87,7 @@ window.timelinePaint = (() => {
     for (const e of events) {
       if (e.end <= start || e.start >= end) continue;
       const left = x(Math.max(start, e.start)), edge = x(Math.min(end, e.end));
-      const right = Math.min(limit, e.continuous ? edge : Math.max(left + minHit, edge));
+      const right = Math.min(limit, Math.max(left + minimumWidth(e), edge));
       if (right <= left) continue;
       const prev = run?.e;
       const gap = run ? (left - run.edge) * dpr : Infinity;
