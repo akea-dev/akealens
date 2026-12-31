@@ -8,7 +8,7 @@ import queue
 import re
 import secrets
 import stat
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit
 import subprocess
 import math
@@ -25,6 +25,7 @@ from recorder.assembly import concat_entry, run_assembly
 from recorder.journal import Event, event_id, read_journal, restore, saved_id, snapshot
 from recorder.handoff import isolate, same_content
 from recorder.notifications import notification_items
+from recorder.webhook import CallbackRoute, CallbackServer
 from recorder.selection import select_segments
 from recorder.native import FormatBoundary, expected_content, layout
 from akealens.application_log import history, PROPERTIES
@@ -173,6 +174,16 @@ def _start_webhook_server():
                 if route is None:
                     self.reply(404)
                     return
+                if not route.slots.acquire(blocking=False):
+                    self.close_connection = True
+                    self.server.busy(self.connection)
+                    return
+                try:
+                    self.receive(route)
+                finally:
+                    route.slots.release()
+
+            def receive(self, route):
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
@@ -189,9 +200,8 @@ def _start_webhook_server():
                 except (OSError, ValueError):
                     self.reply(400, b"invalid ONVIF event")
                     return
-                ctx, events, states, guard, report = route
-                changes = 0
-                with guard:
+                ctx = route.ctx
+                with route.guard:
                     receipt = Receipt.now()
                     with _WEBHOOK_LOCK:
                         registered = _WEBHOOK_ROUTES.get(urlsplit(self.path).path) is route
@@ -204,7 +214,7 @@ def _start_webhook_server():
                         audit_detection(ctx, receipt, (('__parse_error__', None, '', ''),))
                         self.reply(400, b"invalid ONVIF event")
                         return
-                    changes = deliver_detection(ctx, receipt, found, events, states, report)
+                    changes = deliver_detection(ctx, receipt, found, route.events, route.states, route.report)
                 if changes:
                     log.info("onvif webhook: received %d state change(s)", changes)
                 body = (b'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
@@ -214,11 +224,7 @@ def _start_webhook_server():
             def do_HEAD(self):
                 self.reply(200) if self.path == "/healthz" else self.reply(404)
 
-        class Server(ThreadingHTTPServer):
-            daemon_threads = True
-            allow_reuse_address = True
-
-        _WEBHOOK_SERVER = Server(("0.0.0.0", port), Handler)
+        _WEBHOOK_SERVER = CallbackServer(("0.0.0.0", port), Handler)
         _WEBHOOK_SERVER.worker = threading.Thread(target=_WEBHOOK_SERVER.serve_forever,
                                                  name="onvif-webhook", daemon=True)
         _WEBHOOK_SERVER.worker.start()
@@ -238,7 +244,7 @@ def _register_webhook(ctx, events, report=_ignore):
     token = secrets.token_urlsafe(32)
     path = "/onvif/notify/" + token
     with _WEBHOOK_LOCK:
-        _WEBHOOK_ROUTES[path] = (ctx, events, {}, ctx.motion_ingress or threading.Lock(), report)
+        _WEBHOOK_ROUTES[path] = CallbackRoute(ctx, events, report)
     return token, base_url + path
 
 
@@ -248,7 +254,7 @@ def _unregister_webhook(token):
             route = _WEBHOOK_ROUTES.pop("/onvif/notify/" + token, None)
         if route is not None:
             # Let an accepted callback finish before enqueuing the disconnect reset.
-            with route[3]:
+            with route.guard:
                 pass
 
 
