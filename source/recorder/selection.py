@@ -32,21 +32,26 @@ def select_segments(available, event, *, pre, segment, intervals=None, receive=N
         # rotation ownership and the returned keys in filename time.
         at, path = available[left - 1]
         check = left == len(available) or available[left][0] >= first
+        overlap = False
         if pre and receive:
             clock = receive(available[left - 1:min(left + 1, right)])
             if clock:
                 at = clock[0]
                 if clock[1] > first:
-                    check = True
+                    overlap = True
                     if remember:
                         remember(event, (path.name, at))
             elif event.predecessor and path.name == event.predecessor[0]:
                 # A restarted worker has no live CSV clock. Use the saved
                 # anchor only to check this file, never to time later GOPs.
-                at, check = event.predecessor[1], True
-        if check and (intervals is None or any(at + offset + duration > first
-                                               for offset, duration in intervals(path) or ())):
-            left -= 1
+                at, overlap = event.predecessor[1], True
+        if check or overlap:
+            # An unreadable file can still contain requested frames. Leave
+            # its preservation to assembly if reception established overlap.
+            ranges = intervals(path) if intervals is not None else None
+            if (intervals is None or (overlap and ranges is None)
+                    or any(at + offset + duration > first for offset, duration in ranges or ())):
+                left -= 1
     elif not event.episode_id and event.continuation and left == right:
         # Only old journals without durable part ownership can rescue a
         # late segment spanning the split when no successor is available.

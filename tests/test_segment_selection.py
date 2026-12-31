@@ -10,9 +10,38 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from akealens_motion import Event, event_segments
+from recorder.journal import restore, snapshot
 
 
 class Selection(unittest.TestCase):
+    def test_unreadable_received_predecessor_reaches_assembly_before_and_after_restart(self):
+        files = [(96, Path('19700101_000136Z.mp4')), (102, Path('19700101_000142Z.mp4'))]
+        clocks = {path.name: (at + .830725, at + 6.830725, 'receive', 'a'*16, i)
+                  for i, (at, path) in enumerate(files)}
+        spool = SimpleNamespace(lock=Lock(), clocks=clocks, durable=set(clocks))
+        ctx = SimpleNamespace(pre=10, segment=6, segment_spool=spool, buffer_dir=Path('.'))
+        clip = Event(112.336274, 137.336274, episode_id='a'*32, episode_start=112.336274,
+                     pre=10, nominal=6, recording_mode='motion')
+
+        def remember(event, head):
+            event.predecessor = head
+
+        self.assertEqual(event_segments(ctx, clip, available=files, remember=remember), files)
+        saved = snapshot(None, [clip], [], {})
+        clip.predecessor = None  # Only live measurements are available for the first pass.
+        for restart in (False, True):
+            if restart:
+                clocks.clear()
+                (clip,), _ = restore(saved, 150)
+            for intervals, expected in ((None, files), ([(0, 5)], files[1:])):
+                with self.subTest(restart=restart, intervals=intervals), \
+                        patch('akealens_motion.segment_intervals', return_value=intervals):
+                    self.assertEqual(event_segments(ctx, clip, available=files, persistent_only=True), expected)
+        # An unrelated or absent journal hint cannot pull an unverified file into a clip.
+        clip.predecessor = ('19700101_000135Z.mp4', 95.9)
+        with patch('akealens_motion.segment_intervals', return_value=None):
+            self.assertEqual(event_segments(ctx, clip, available=files, persistent_only=True), files[1:])
+
     def test_received_pre_roll_is_shared_between_episodes_but_never_rotations(self):
         files = [(at, Path(f'{at}.mov')) for at in range(96, 145, 6)]
         clocks = {path.name: (at + .830725, at + 6.830725, 'receive', 'a'*16, i)
