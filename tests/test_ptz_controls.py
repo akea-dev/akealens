@@ -124,6 +124,53 @@ class PTZControls(unittest.TestCase):
         self.send("save", client=self.viewer, preset=key, name="Replacement", status=404)
         self.assertEqual(home(self.config()), target)
 
+    def test_first_manual_home_arms_return_for_other_operators(self):
+        self.device.stable.side_effect = Unconfirmed()
+        self.send("set_home", mode="camera", status=409)
+        self.assertEqual(self.config()["revision"], 0)
+        self.device.stable.side_effect = None
+        target = [.1, -.1]
+        self.device.stable.return_value = target
+        saved = self.send("set_home", mode="camera", delay="5", reconnect="0")
+        self.assertEqual((saved["mode"], saved["delay"], saved["reconnect"]), ("fixed", 60, True))
+        self.assertNotIn("return_unset", saved)
+        self.assertFalse(self.ch.deadline)
+        self.delegate("ptz")
+        self.send("move", direction="up", client=self.viewer)
+        self.assertEqual(self.ch.deadline, self.now + 60)
+        self.send("set_home", mode="fixed", client=self.viewer, status=404)
+        self.tick(59)
+        self.device.go.assert_not_called()
+        self.tick(1)
+        self.device.go.assert_called_once()
+        self.assertEqual(self.device.go.call_args.args[0], target)
+        self.assertEqual(home(self.config()), target)
+
+    def test_home_only_grant_cannot_enable_automatic_return(self):
+        self.delegate("ptz_home")
+        self.device.stable.return_value = [.1, -.1]
+        self.send("set_home", mode="camera", client=self.viewer, delay="60", reconnect="1")
+        cfg = self.config()
+        self.assertEqual((cfg["mode"], cfg["delay"], cfg["reconnect"]), ("fixed", 0, False))
+
+    def test_set_home_preserves_explicit_return_choices(self):
+        self.device.stable.return_value = [.1, -.1]
+        for delay in (0, 30):
+            self.send("configure", mode="camera", delay=str(delay), reconnect="0")
+            self.send("set_home", mode="camera")
+            cfg = self.config()
+            self.assertEqual((cfg["delay"], cfg["reconnect"]), (delay, False))
+
+    def test_set_home_keeps_legacy_zero_and_does_not_reapply_defaults(self):
+        self.device.stable.return_value = [.1, -.1]
+        legacy = self.config()
+        legacy.pop("return_unset", None)
+        self.controls.store(self.camera, legacy)
+        self.send("set_home", mode="camera")
+        self.send("set_home", mode="fixed")
+        cfg = self.config()
+        self.assertEqual((cfg["delay"], cfg["reconnect"]), (0, False))
+
     def test_set_home_is_atomic_and_does_not_require_configuration_rights(self):
         self.send("configure", mode="last", delay="60", reconnect="1")
         self.send("set_home", mode="last", client=self.viewer, status=404)
