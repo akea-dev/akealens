@@ -36,6 +36,15 @@ The viewer can leave without stopping capture. The diagram omits access checks a
 5. The [timeline index](../source/timeline_index.py) and [recording metadata](../source/timeline_metadata.py) support the [browser timeline](../source/akealens/timeline.py). A playable file does not prove complete coverage. [Recording Integrity](../source/akealens/integrity.py) compares expected windows from received observations with saved timing evidence. See [clock uncertainty](TIMELINE-CLOCK.md).
 6. [Local retention](../source/akealens/retention.py) and optional [SMB work](../source/akealens/nas.py) affect availability over time. [Configuration backups](BACKUPS.md#coverage-and-limitations) carry the catalog and keys, excluding the actual video.
 
+### Historical recording times
+
+[Runtime settings](../source/akealens/runtime_settings.py) retain the startup pre-roll
+estimate for recordings without reliable timing metadata. The [timeline](../source/akealens/timeline.py)
+and [archive actions](../source/akealens/recordings.py) share `legacy_pre_seconds`.
+Changing a camera or system policy leaves old timestamps in place. The camera context
+reads environment defaults only for missing recording fields. See the
+[legacy recording tests](../tests/test_legacy_recording_settings.py) for both HTTP paths.
+
 ### Browser timeline
 
 [timeline.js](../source/akealens/static/timeline.js) owns the viewport, playback, gestures,

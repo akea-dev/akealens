@@ -117,6 +117,11 @@ def context_for(camera, vault, settings):
     """The CameraContext the recording code needs, built from a database row (secrets decrypted here only)."""
     snapshot = recording_snapshot(settings, lambda: camera.get('recording'))
     values = snapshot() if hasattr(settings, "snapshot") else camera.get('recording', {})
+
+    def recording_value(key):
+        # Startup may have accepted a legacy value outside today's edit limits.
+        return values[key] if key in values else env_default(key)
+
     return CameraContext(
         name=f"camera-{camera['id']}",
         host=camera["host"],
@@ -127,11 +132,11 @@ def context_for(camera, vault, settings):
         onvif_host=camera["host"],
         onvif_port=camera["onvif_port"],
         data_dir=camera_data_dir(settings, camera),
-        pre=int(values.get("motion_pre_seconds", env_default('motion_pre_seconds'))),
-        post=int(values.get("motion_post_seconds", env_default('motion_post_seconds'))),
+        pre=int(recording_value('motion_pre_seconds')),
+        post=int(recording_value('motion_post_seconds')),
         rotation_default=values.get('max_clip_seconds'),
         rotation_settings=snapshot if 'max_clip_seconds' in values else None,
-        segment=int(values.get("buffer_segment_seconds", env_default('buffer_segment_seconds'))),
+        segment=int(recording_value('buffer_segment_seconds')),
         motion_state_timeout=values.get('motion_state_timeout', FACTORY['motion_state_timeout']),
         motion_sync_enabled=values.get('motion_sync_enabled', FACTORY['motion_sync_enabled']),
         disk_min_free_gb=values.get("disk_min_free_gb", settings.disk_min_free_gb),
@@ -140,7 +145,7 @@ def context_for(camera, vault, settings):
         recorder_copy=getattr(settings, "go2rtc_enabled", False),
         motion_events=frozenset(
             value.strip().lower()
-            for value in values.get("motion_events", env_default('motion_events')).split(",")
+            for value in recording_value('motion_events').split(",")
             if value.strip()
         ),
     )

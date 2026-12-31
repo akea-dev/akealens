@@ -15,6 +15,7 @@ from akealens_storage.base import ARCHIVE_NAME_SLOTS, PENDING_NAME, sidecar_name
 from timeline_index import connect_index, current_key, discard_media
 from timeline_metadata import archive_exists, file_key, metadata_path, read_metadata
 from .cameras import camera_data_dir
+from .runtime_settings import legacy_pre_seconds
 from .storage import build, resolve
 from .integrity import mark_removal, restore_removal
 
@@ -156,9 +157,8 @@ def action_scope(camera, index, files, settings):
     """Resolve the entire episode even when playback only shows part of a day."""
     from datetime import datetime
     from .timeline import _intervals
-    from .runtime_settings import env_default
 
-    pre = max(0, int(getattr(settings, 'legacy_pre_seconds', env_default('motion_pre_seconds'))))
+    pre = legacy_pre_seconds(settings)
     bounds = []
     with closing(connect_index(index)) as cache:
         for day, path, key in files:
