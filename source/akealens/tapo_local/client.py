@@ -74,28 +74,72 @@ class Camera:
         check_rpc(result, setting=True)
         return result.get('result', result)
 
+    def _audio(self, method, item):
+        # Preserve both historic forms. Only an explicit setting rejection permits
+        # a different envelope. A partial success is not permission to retry.
+        full = ['speaker', 'microphone', 'record_audio']
+        for nested in (True, False):
+            for many in (False, True):
+                alias = method if nested else (method, 'plain')
+                if many and alias in self.cache:
+                    return self.cache[alias]
+                params = {'audio_config': {'name': full if many else [item]}}
+                if nested:
+                    params['method'] = 'get'
+                try:
+                    reply = self.call(method, params)
+                except SettingRejected:
+                    if many and not nested:
+                        raise
+                    continue
+                if many:
+                    self.cache[alias] = reply
+                return reply
+
+    def _alarm(self, method, section, item):
+        try:
+            return self.call('getAlertConfig', {section: {'name': [item, 'capability']}})
+        except SettingRejected:
+            try:
+                return self.call('getAlertConfig', {section: {'name': [item]}})
+            except SettingRejected:
+                return self.call(method, {section: {'name': [item]}})
+
+    def _detector(self, spec):
+        # Only this camera's primary input. Never infer another lens from the
+        # selected RTSP quality or an unrelated AI/tracking advertisement.
+        section = spec.section
+        params = {section: {'name': [spec.item]}}
+        try:
+            reply = self.call(spec.getter, params)
+        except SettingRejected:
+            params[section]['chn_id'] = [1]
+            reply = self.call(spec.getter, params)
+            block = reply[section]['detection_chn']['1']
+            return {section: {spec.item: block}, 'channel': 1}
+        return reply
+
     def read(self, spec):
         method, section, item = spec.getter, spec.section, spec.item
-        if section == 'audio_config':
-            # Some firmware rejects the entire compound query if record_audio is unavailable.
-            # Probe each settings block separately, and reuse it for its individual controls.
-            key = (method, item)
-            params = {'method': 'get', section: {'name': [item]}}
-        else:
-            key = method
-            params = {section: {'name': 'common' if item == 'common' else [item]}}
+        key = (method, item) if section == 'audio_config' else method
         if key not in self.cache:
             try:
-                self.cache[key] = self.call(method, params)
-            except SettingRejected:
-                if section != 'audio_config':
-                    raise
-                # Other firmware accepts only the original multi-block query.
-                if method not in self.cache:
-                    self.cache[method] = self.call(method, {'method': 'get', section: {
-                        'name': ['speaker', 'microphone', 'record_audio']}})
-                self.cache[key] = self.cache[method]
-        return self.cache[key][section][item]
+                if section == 'audio_config':
+                    reply = self._audio(method, item)
+                elif section == 'msg_alarm':
+                    reply = self._alarm(method, section, item)
+                elif section in ('pet_detection', 'vehicle_detection'):
+                    reply = self._detector(spec)
+                else:
+                    reply = self.call(method, {section: {'name': 'common' if item == 'common' else [item]}})
+                self.cache[key] = reply
+            except SettingRejected as error:
+                self.cache[key] = type(error)
+                raise
+        reply = self.cache[key]
+        if isinstance(reply, type) and issubclass(reply, SettingRejected):
+            raise reply()
+        return reply[section][item]
 
     def night_modes(self):
         try:
@@ -108,6 +152,9 @@ class Camera:
 
     def write(self, spec, fields):
         params = {spec.section: {spec.item: fields}}
+        if spec.section in ('pet_detection', 'vehicle_detection') and (
+                self.cache.get(spec.getter, {}).get('channel') == 1):
+            params = {spec.section: {'chn_id': [1], 'detection_chn': {'1': fields}}}
         # Firmware may couple detection, image and audio settings. Invalidate
         # all entries, including audio aliases, before writing and verifying.
         self.cache.clear()
@@ -117,7 +164,7 @@ class Camera:
         elif self.klap and spec.section == 'led':
             self.call('set_led_off', {'led_off': int(fields['enabled'] == 'off')})
         else:
-            if spec.section == 'audio_config':
+            if spec.section == 'audio_config' and spec.item != 'record_audio':
                 params['method'] = 'set'
             if spec.field == 'volume':
                 params[spec.section][spec.item] = {'volume': int(fields['volume'])}

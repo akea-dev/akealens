@@ -20,8 +20,6 @@ Use [HTTPS](docs/TRAEFIK.md) for browser sessions. Keep camera callbacks, unpubl
 
 Review [camera grants](docs/INSTALLATION.md#camera-permissions-and-default-credentials), [site sharing](docs/FEDERATION.md) and [Home Assistant scopes](docs/HOME-ASSISTANT.md#what-each-permission-provides) separately. Restrict access to the data mount, NAS and [backups](docs/BACKUPS.md). Copies can contain credentials and keys. Test restoration on an isolated system before an upgrade.
 
-<a name="pre-releases"></a>
-
 ## Versions and verification
 
 The published [1.0.0 release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) and development branch can differ. Include the affected version or exact commit in a private report.

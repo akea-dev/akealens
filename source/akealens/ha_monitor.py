@@ -11,7 +11,7 @@ from timeline_metadata import archive_exists
 from .cameras import recording_snapshot
 from .health import ACTIONABLE, camera_health, recent
 from .supervisor import _signature
-from .timeline import archive_zone
+from .archive_time import archive_zone
 
 
 def _camera(state, cid):
@@ -21,17 +21,30 @@ def _camera(state, cid):
         return camera
 
 
+RULES = {'inherit': None, 'person': 'IsPeople', 'all_motion': 'IsMotion', 'continuous': 'Continuous'}
+
+
 def set_mode(state, camera_id, mode):
-    if mode not in ('motion', 'continuous'):
+    if mode != 'motion' and mode not in RULES:
         raise ValueError
-    settings = state['settings']
-    with settings.lock:
+    settings, db = state['settings'], state['db']
+    with settings.lock, db._lock:
         camera = _camera(state, camera_id)
         if settings.snapshot()['motion_events'] == 'Continuous' or not camera or camera.get('manually_disabled'):
             return False
-        # The controller adopts new settings at idle, like the camera form.
-        state['db'].save_recording_options(camera_id, {'motion_events':
-                                                       'Continuous' if mode == 'continuous' else 'IsMotion'})
+        if mode == 'motion':
+            # Older clients only know motion and continuous. A read/write
+            # echo must never broaden the current event policy.
+            if db.recording_options(camera_id).get('motion_events') != 'Continuous':
+                return True
+            row = db._one('SELECT value FROM application_meta WHERE key=?', (f'event_rule:{camera_id}',))
+            value = row['value'] if row else 'inherit'
+            if value not in ('inherit', 'IsPeople', 'IsMotion'):
+                raise ValueError
+            rule = None if value == 'inherit' else value
+        else:
+            rule = RULES[mode]
+        db.save_recording_options(camera_id, {'motion_events': rule})
     return True
 
 
@@ -124,5 +137,8 @@ def monitor(state, camera_ids):
         cameras.append(dict(id=cid, name=camera['name'], enabled=bool(camera['enabled']),
                             online=online, recording=recording,
                             recorder_ok=healthy, motion=motion, person=person, motion_at=motion_at,
-                            person_at=person_at, mode=mode, timezone=zone, latest=latest))
+                            person_at=person_at, mode=mode, timezone=zone, latest=latest,
+                            rule=next(k for k, v in RULES.items()
+                                      if v == db.recording_options(cid).get('motion_events')),
+                            effective_rule=policy['motion_events']))
     return dict(cameras=cameras, storage_issue=storage, recording_loss=loss)

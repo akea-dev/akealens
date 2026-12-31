@@ -34,9 +34,11 @@ FIELDS = (
     Field('motion_events','MOTION_EVENTS','events', 'IsMotion',category='settings_category_recording'),
     Field('motion_pre_seconds','MOTION_PRE_SECONDS','int',10,0,120,category='settings_category_recording'),
     Field('motion_post_seconds','MOTION_POST_SECONDS','int',25,0,600,category='settings_category_recording'),
-    Field('local_keep_days','LOCAL_KEEP_DAYS','int',30,0,3650,category='settings_category_retention'),
-    Field('local_quota_gb','LOCAL_QUOTA_GB','float',0,0,1000000,category='settings_category_retention'),
+    Field('local_keep_days','LOCAL_KEEP_DAYS','int',30,0,3650,'storage',category='settings_category_retention'),
+    Field('local_quota_gb','LOCAL_QUOTA_GB','float',0,0,1000000,'storage',category='settings_category_retention'),
     Field('daily_export_enabled','DAILY_EXPORT_ENABLED','bool',True,category='settings_category_export'),
+    Field('max_export_hours','MAX_EXPORT_HOURS','int',24,1,24,category='settings_category_export'),
+    Field('daily_export_retention_minutes','DAILY_EXPORT_RETENTION_MINUTES','int',180,30,1440,category='settings_category_export'),
     Field('motion_state_timeout','MOTION_STATE_TIMEOUT','int',300,30,3600,'advanced',category='settings_category_recording_engine'),
     Field('motion_sync_enabled','MOTION_SYNC_ENABLED','bool',True,group='advanced',category='settings_category_recording_engine'),
     Field('native_audio','NATIVE_AUDIO','bool',False,group='advanced',category='settings_category_recording_engine'),
@@ -44,18 +46,15 @@ FIELDS = (
     Field('max_clip_seconds','MAX_CLIP_SECONDS','int',120,10,1800,'advanced',category='settings_category_recording_engine'),
     Field('ping_history','PING_HISTORY','bool',True,group='tools',category='settings_category_recording_engine'),
     Field('ram_buffer_enabled','RAM_BUFFER_ENABLED','bool',True,group='advanced',category='settings_category_recording_engine'),
-    Field('ram_buffer_mib','RAM_BUFFER_MIB','int',250,16,4096,'advanced',category='settings_category_recording_engine'),
     Field('hls_max_cameras','HLS_MAX_CAMERAS','int',8,1,8,'advanced',category='settings_category_live'),
     Field('hls_profile','HLS_PROFILE','profile','HD',group='advanced',category='settings_category_live'),
     Field('live_video_copy','LIVE_VIDEO_COPY','bool',True,group='advanced',category='settings_category_live'),
     Field('go2rtc_enabled','GO2RTC_ENABLED','bool',True,group='advanced',category='settings_category_live'),
     Field('go2rtc_lan_ip','GO2RTC_LAN_IP','ip','',group='advanced',category='settings_category_live'),
-    Field('turn_enabled','TURN_ENABLED','bool',False,group='advanced',category='settings_category_remote'),
-    Field('turn_tls_enabled','TURN_TLS_ENABLED','bool',False,group='advanced',category='settings_category_remote'),
-    Field('turn_ttl_seconds','TURN_TTL_SECONDS','int',3600,600,3600,'advanced',category='settings_category_remote'),
-    Field('disk_min_free_gb','DISK_MIN_FREE_GB','float',2,0,1000000,'advanced',category='settings_category_storage_protection'),
-    Field('max_export_hours','MAX_EXPORT_HOURS','int',24,1,24,'advanced',category='settings_category_export'),
-    Field('daily_export_retention_minutes','DAILY_EXPORT_RETENTION_MINUTES','int',180,30,1440,'advanced',category='settings_category_export'),
+    Field('turn_enabled','TURN_ENABLED','bool',False,group='remote',category='settings_category_remote'),
+    Field('turn_tls_enabled','TURN_TLS_ENABLED','bool',False,group='remote',category='settings_category_remote'),
+    Field('turn_ttl_seconds','TURN_TTL_SECONDS','int',3600,600,3600,'remote',category='settings_category_remote'),
+    Field('disk_min_free_gb','DISK_MIN_FREE_GB','float',2,0,1000000,'storage',category='settings_category_storage_protection'),
 )
 BY_KEY = {f.key:f for f in FIELDS}
 FACTORY = MappingProxyType({f.key:f.default for f in FIELDS})
@@ -67,6 +66,14 @@ def env_default(key, environ=None):
     field = BY_KEY[key]
     raw = (os.environ if environ is None else environ).get(field.env)
     return field.default if raw in (None, '') else validate(field, raw)
+
+
+def legacy_pre_seconds(settings):
+    """Use the startup estimate for untimed clips, independent of later recording edits."""
+    pre = getattr(settings, 'legacy_pre_seconds', None)
+    if pre is None:
+        pre = env_default('motion_pre_seconds')
+    return max(0, int(pre))
 
 
 RESTART_KEYS = ('go2rtc_enabled','go2rtc_lan_ip')
@@ -143,7 +150,7 @@ class RuntimeSettings:
                     continue
                 # Preserve legacy ENV on startup if numeric and not negative; otherwise use a safe default.
                 # Editable bounds apply to new overrides, not historical configuration.
-                if f.kind in ('int','float') and f.key not in ('hls_max_cameras','log_capacity','log_mode','turn_ttl_seconds','daily_export_retention_minutes','ram_buffer_mib'):
+                if f.kind in ('int','float') and f.key not in ('hls_max_cameras','log_capacity','log_mode','turn_ttl_seconds','daily_export_retention_minutes'):
                     try:
                         v = int(raw) if f.kind == 'int' else float(raw)
                         if v >= f.low and v < float('inf'): defaults[f.key] = v; continue

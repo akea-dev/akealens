@@ -83,11 +83,15 @@
       }
     },
     "select": {
+      "preset": {"name": "Camera preset"},
       "mode": {
         "name": "Recording mode",
         "state": {
+          "inherit": "Use global rule",
+          "person": "People only",
+          "all_motion": "All motion",
           "continuous": "Continuous",
-          "motion": "Motion"
+          "motion": "Resume event rule"
         }
       }
     }

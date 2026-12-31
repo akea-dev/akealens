@@ -13,13 +13,13 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from flask import abort, jsonify, request, url_for
+from flask import abort, jsonify, request, session, url_for
 
 from .cameras import camera_data_dir
 from .compatible_playback import Playback
 from .media import video_response, NAME_RE
 from .storage import build, resolve
-from .timeline import intervals
+from .archive_time import recording_intervals
 from coverage_map import TICK, tolerance
 from join_evidence import JoinEvidence
 from .export_range import candidates, check_window, window, trim, source_ranges, report_coverage
@@ -197,7 +197,8 @@ class Exports:
                     return None
                 if media.seconds is None:
                     raise ValueError('invalid recording')
-                ranges = intervals(clip.path, day, media.seconds, self.settings.legacy_pre_seconds)
+                ranges = recording_intervals(clip.path, day, media.seconds,
+                                             self.settings.legacy_pre_seconds, clip.metadata)
                 if any(ts + length > time.time() + 120 for ts, length, *_ in ranges):
                     raise ValueError('recording extends into future')
             return media.signature, identity, media.seconds
@@ -370,9 +371,15 @@ def register(app):
             abort(404)
         return camera
 
+    def job_owner():
+        # A delegated request has no browser cookies. Its auth_version already
+        # binds the originating viewer session and current pairing.
+        user = app.current_user()
+        return user['id'], user['auth_version'], session.get('sid')
+
     def owned(jid):
         job = manager.jobs.get(jid) if JOB_NAME.fullmatch(jid) else None
-        if not job or job.get('invalidated') or job['uid'] != (app.current_user()['id'], app.current_user()['auth_version']):
+        if not settings.daily_export_enabled or not job or job.get('invalidated') or job['uid'] != job_owner():
             abort(404)
         camera_for(job['cid'])
         return job
@@ -515,8 +522,7 @@ def register(app):
             return reply({'error':'recording_no_valid_export'},400)
         label = episode or (token and token[:32]) or f'{int(start)}-{int(end)}'
         try:
-            jid = manager.start((app.current_user()['id'], app.current_user()['auth_version']), camera_id,
-                                label, clips, index)
+            jid = manager.start(job_owner(), camera_id, label, clips, index)
         except (ExportError, OSError) as exc:
             return reply({'error': str(exc) if isinstance(exc, ExportError) else 'Exportverzeichnis nicht verfügbar.'}, 409)
         return reply({'status_url': url_for('export_status', jid=jid)}, 202)

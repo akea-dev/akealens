@@ -1,8 +1,10 @@
-# Akealens guides · 1.0.0 Stable
+# Akealens guides · 1.1.0 RC1
+
+<a name="akealens-documentation"></a>
 
 [Project overview](../README.md) · [Screen tour](TOUR.md) · [Version differences](CHOOSING.md#which-version-am-i-using) · [Security reports](../SECURITY.md)
 
-These guides match [1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0), build `26Q4.1`. For new features under development, see the [1.1.0 guides](https://github.com/akea-dev/akealens/blob/develop/docs/README.md).
+[Install 1.1.0 RC1](https://github.com/akea-dev/akealens/blob/v1.1.0-rc.1/docs/QUICKSTART.md) on an isolated host or [rehearse an upgrade](../UPDATE.md#independent-restore-check). The templates in this tag use `v1.1.0-rc.1`. For Stable, use the [1.0.0 installation guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md).
 
 ## Start here
 
@@ -27,11 +29,11 @@ These guides match [1.0.0 Stable](https://github.com/akea-dev/akealens/releases/
 | Task | Guide |
 | --- | --- |
 | Decide when and what to save | [Motion, people and 24/7](RECORDING.md) · [Audio formats](RECORDING.md#recording-audio) · [Clip rotation](RECORDING.md#clip-rotation) |
-| Find a moment, download or remove footage | [Events and timeline](ARCHIVE.md) · [File View](ARCHIVE.md#file-view) · [Time-range exports](ARCHIVE.md#recording-duration-and-export) |
+| Find a moment, download or remove footage | [Activity and timeline](ARCHIVE.md) · [File View](ARCHIVE.md#file-view) · [Time-range exports](ARCHIVE.md#recording-duration-and-export) |
 | Watch live and use talkback | [WebRTC, HLS and stream selection](LIVE-STREAMING.md) · [Playback recovery](LIVE-STREAMING.md#playback-and-recovery) |
-| Adjust a camera | [Tapo settings and sensitivity](TAPO-DEVICE.md) · [Camera setup and orientation](INSTALLATION.md#camera-permissions-and-default-credentials) |
-| Manage access | [Share just one live view](EVERYDAY.md#share-one-live-view) · [Users, roles and credentials](INSTALLATION.md#camera-permissions-and-default-credentials) |
-| Understand a setting | [Factory settings and overrides](INSTALLATION.md#factory-settings) · [Environment file](../akealens.env.example) |
+| Adjust the view | [PTZ, Home, presets and patrols](PTZ.md) · [Native camera settings and limitations](TAPO-DEVICE.md) |
+| Manage access | [Share just one live view](EVERYDAY.md#share-one-live-view) · [Users, roles and credentials](INSTALLATION.md#camera-permissions-and-default-credentials) · [PTZ grants](PTZ.md#grants) |
+| Understand a setting | [Factory settings and overrides](INSTALLATION.md#factory-settings) · [Environment file](../akealens.env.example) · [Managed defaults](FEDERATION.md#managed-recording-defaults) |
 
 ## Operate and connect sites
 
@@ -39,13 +41,13 @@ These guides match [1.0.0 Stable](https://github.com/akea-dev/akealens/releases/
 | --- | --- |
 | Keep or transfer media | [Storage modes and retention](SMB.md) · [Buffer and journal recovery](RECORDING.md#recording-buffer-and-recovery) |
 | Protect configuration and recordings | [Download or schedule a configuration backup](BACKUPS.md) · [Test a complete restore](../UPDATE.md#independent-restore-check) |
-| View another site | [Federation](FEDERATION.md) · [Pair two recorders](FEDERATION.md#pair-two-installations) |
+| View or manage another site | [Federation modes, pairing and recovery](FEDERATION.md) · [Remote camera administration](FEDERATION.md#managing-cameras-on-another-site) |
 | Connect automation | [Home Assistant setup and examples](HOME-ASSISTANT.md) · [API routes and access](API.md) |
 | Investigate a gap or warning | [Troubleshooting by symptom](TROUBLESHOOTING.md) · [Recording Integrity](TROUBLESHOOTING.md#recording-integrity) · [Incident collection](RECORDER-DIAGNOSTICS.md#observe-for-48-hours) |
 
 ## Build, test and release
 
-- [Architecture and source map](ARCHITECTURE.md) connects features to code, state and tests. The [recorder lifecycle](RECORDER-RC1.md) and [timeline clock](TIMELINE-CLOCK.md) explain recovery and timing.
+- [Architecture and source map](ARCHITECTURE.md) connects features to code, state and tests. The [recorder lifecycle](RECORDER-LIFECYCLE.md) and [timeline clock](TIMELINE-CLOCK.md) explain recovery and timing.
 - [Contributing](../CONTRIBUTING.md) covers development dependencies and regression commands. Read [AGENTS.md](../AGENTS.md) for change rules and [branch synchronization](BRANCHES.md) for the stable boundary.
-- [Validation](VALIDATION.md) separates [recording labs](VALIDATION.md#opt-in-rtsp-recording-lab), field acceptance and [previous measurements](VALIDATION.md#reading-the-evidence). [Pi 4 measurements](CHOOSING.md#what-has-been-measured) describe two specific workloads. Recheck on the target hardware.
+- [Validation](VALIDATION.md) separates [repeatable recording labs](RECORDING-LABS.md), field acceptance and [previous measurements](VALIDATION.md#reading-the-evidence). [Pi 4 comparisons](PI4-CAPACITY.md) use controlled workloads. Recheck on the target hardware.
 - [Release and distribution](DISTRIBUTION.md) covers native images, inventories, corresponding source and approval. See [licensing](../LICENSE), [third-party notices](../THIRD_PARTY_NOTICES.md) and the [changelog](../CHANGELOG.md).

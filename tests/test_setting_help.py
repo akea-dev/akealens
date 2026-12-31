@@ -21,11 +21,15 @@ with sync_playwright() as playwright:
         with patch.object(i18n,'language',return_value=lang):
             env=environment(lang)
             pages=[]
-            for group in ('normal','advanced'):
+            for group in ('normal','advanced','remote'):
                 fields=[f for f in FIELDS if f.group==group]
-                pages.append(('settings.html',dict(group=group,fields=fields,values=values,defaults=values,load_error=False,restart_pending=False,infrastructure=[(k,'example') for k in infra]),set(f.key for f in fields)|{'settings_reset'}))
-            pages += [('camera_form.html',{}, {'camera_name','camera_host','camera_user','camera_password','camera_stream','credential_local','credential_tapo','talk_password'}),('camera_view.html',{}, {'camera_name','camera_host','camera_user','camera_password','camera_stream','credential_local','credential_tapo','talk_password','camera_delete','camera_test','camera_deactivate','camera_audio','motion_events','motion_pre_seconds','motion_post_seconds'}),('admin.html',{}, {'username','display_name','role','new_password','repeat_password','active','delete_account'}),('profile.html',{}, {'language','appearance','preferred_camera','preferred_quality','preferred_zoom','current_password','new_password','repeat_password'})]
+                pages.append(('settings.html',dict(group=group,fields=fields,values=values,defaults=values,load_error=False,restart_pending=False,infrastructure=[(k,'example') for k in infra]),set(f.key for f in fields)|{'settings_reset'}|({'turn_proxy'} if any(f.category=='settings_category_remote' for f in fields) else set())))
+            pages += [('camera_form.html',{}, {'camera_name','camera_host','camera_user','camera_password','camera_stream','credential_local','credential_tapo','talk_password'}),('camera_view.html',{}, {'camera_name','camera_host','camera_user','camera_password','camera_stream','credential_local','credential_tapo','talk_password','camera_delete','camera_test','camera_deactivate','camera_audio','motion_events','motion_pre_seconds','motion_post_seconds'}),('admin.html',{}, {'username','display_name','role','new_password','repeat_password','active','delete_account'}),('profile.html',{}, {'language','appearance','preferred_camera','preferred_quality','preferred_zoom','play_audio','active_sessions','current_password','new_password','repeat_password'})]
             for name,kwargs,keys in pages:
+                if name == 'camera_form.html':
+                    keys.update(('ptz_inverted', 'credential_first_local', 'credential_first_tapo'))
+                elif name == 'camera_view.html':
+                    keys.update(('ptz_inverted', 'camera_talkback', 'camera_api'))
                 if name=='profile.html':env.globals['current_user']=lambda:user
                 html=env.get_template(name).render(**common,**kwargs)
                 html=re.sub(r'<script\b[^>]*>.*?</script>|<link\b[^>]*>','',html,flags=re.S)
@@ -62,15 +66,21 @@ with sync_playwright() as playwright:
                 for key in sorted(keys):
                     trigger=page.locator(f'[data-help-key="{key}"]').first
                     assert trigger.get_attribute('type')=='button'
-                    assert trigger.get_attribute('data-help-text')==i18n.t('help_'+key)
-                    # Chinese conveys the same information in fewer characters.
-                    assert len(i18n.t('help_'+key)) > (20 if lang == 'zh-CN' else 45)
+                    core=trigger.get_attribute('data-help-text')
+                    extra=trigger.get_attribute('data-help-extra')
+                    expected='\n\n'.join(filter(None, (core, extra)))
+                    translated=i18n.CATALOGS[lang].get('help_'+key)
+                    if translated:
+                        assert translated in expected,(lang, name, key)
+                        # Chinese conveys the same information in fewer characters.
+                        assert len(translated) > (20 if lang == 'zh-CN' else 45)
+                    assert core and core.strip() and not core.startswith('help_'), (lang, name, key)
                     enclosing = trigger.evaluate('e=>e.closest(".manage-dialog")?.id || null')
                     if enclosing:
                         page.locator(f'[data-manage-open="{enclosing}"]').click()
                     trigger.tap()
                     assert page.locator('#setting-help-dialog').evaluate('e=>e.open'),(lang,name,key)
-                    assert page.locator('#setting-help-text').text_content()==i18n.t('help_'+key)
+                    assert page.locator('#setting-help-text').text_content()==expected
                     box=page.locator('#setting-help-dialog').bounding_box()
                     assert box['x']>=0 and box['x']+box['width']<=320.5,(lang,name,key,box)
                     page.locator('.setting-help-close').click()

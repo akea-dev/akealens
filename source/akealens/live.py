@@ -18,8 +18,10 @@ from pathlib import Path
 
 from flask import abort, g, jsonify, redirect, request, session, url_for
 
+from .archive_time import archive_zone
 from .cameras import safe_context
-from .ptz import move_camera, DIRECTIONS, oriented_direction
+from .ptz import move_camera, UnknownDirection
+from .ptz_control import Controls, ACTIONS, Denied, Busy, Unconfirmed
 
 log = logging.getLogger('akealens.live')
 IDLE = 35
@@ -165,16 +167,38 @@ class LiveManager:
                 with self.lock:
                     self._failed = {k:t for k,t in self._failed.items() if k[0] != cid}
 
+    def _ready_shared(self, camera_id, profile, source_tag, gateway):
+        # Called under the camera lock after a registration failure. A process
+        # still in its startup grace period need not have a playable playlist.
+        for selected in dict.fromkeys((profile, 'SD')):
+            stream = self._current((camera_id, selected, 'shared'))
+            if (not stream or stream.source_tag != source_tag or stream.generation is None
+                    or stream.generation is not gateway.proc):
+                continue
+            try:
+                with (stream.directory / 'index.m3u8').open('rb') as handle:
+                    playlist = handle.read(8192)
+            except OSError:
+                continue
+            if playlist.startswith(b'#EXTM3U') and playlist.count(b'#EXTINF:') >= 2:
+                stream.touched = self.clock()
+                return stream.token
+        return None
+
     def start(self, camera_id, ctx, profile=FACTORY['hls_profile'], *, gateway=None, shared_only=False):
         with self.camera_lock(camera_id):
             with self.lock:
                 cameras = {k[0] for k in self._streams}
                 if camera_id not in cameras and len(cameras) >= self.limit():
                     return None
-            source_tag = hmac.digest(self._key, ctx.rtsp_url().encode(), 'sha256')
+            # The key already includes the live profile. Changing only the
+            # recorder preference leaves the camera and its credentials intact.
+            endpoint = camera_source(ctx, 'SD').rtsp_url()
+            source_tag = hmac.digest(self._key, endpoint.encode(), 'sha256')
             for key in self.keys(camera_id):
                 old = self._current(key)
-                if old and old.source_tag != source_tag:
+                if old and (old.source_tag != source_tag or
+                            (old.route == 'emergency' and old.profile != emergency_profile(ctx))):
                     self._remove(old)
             with self.lock:
                 if self.closed.is_set():
@@ -195,6 +219,8 @@ class LiveManager:
                         generation = gateway.proc
                         restream = f'rtsp://127.0.0.1:8554/{name}'
                 except Exception:
+                    if token := self._ready_shared(camera_id, profile, source_tag, gateway):
+                        return token
                     log.info('Shared live source unavailable, trying opposite recording profile')
             if not restream:
                 if shared_only:
@@ -282,8 +308,6 @@ def register(app):
     manager = LiveManager(limit=lambda: state['settings'].hls_max_cameras)
     state['live_manager'] = manager
     atexit.register(manager.close)
-    ptz_lock = threading.Lock()
-    last_move = 0.0
 
     def owned(camera_id, action='live'):
         camera = state['db'].camera_for_user(app.current_user()['id'], camera_id, action)
@@ -362,33 +386,53 @@ def register(app):
     @app.post('/cameras/<int:camera_id>/live/ptz')
     @app.login_required
     def live_ptz(camera_id):
-        camera = owned(camera_id, 'ptz')
+        data = request.form.to_dict()
+        camera = owned(camera_id, ACTIONS.get(data.get('action', 'move'), 'live'))
         if not camera['enabled']:
             abort(404)
-        return perform_ptz(camera, request.form.get('direction', ''))
+        uid, sid = app.current_user()['id'], session.get('sid')
 
-    def perform_ptz(camera, direction):
-        nonlocal last_move
-        camera_id = camera['id']
-        if direction not in DIRECTIONS:
-            return reply({'error': 'Ungültige Richtung.'}, 400)
-        if not ptz_lock.acquire(blocking=False):
-            return reply({'error': 'Kamera wird bereits gesteuert.'}, 429)
+        def permitted(right, source=None):
+            # A source awaiting a new device check is absent from the editor's
+            # list, even though its owner has not manually disabled live access.
+            return bool(state['db'].camera_session_expiry(uid, source or camera_id, sid,
+                        'live' if right == 'source' else right, require_enabled=right == 'source'))
+
+        return control(camera, data, permitted)
+
+    ptz = state['ptz'] = Controls(state, context, lambda *a, **kw: move_camera(*a, **kw))
+
+    def control(camera, data, allowed, *, manual=True):
         try:
-            if time.monotonic() - last_move < 0.6:
-                return reply({'error': 'Bitte kurz warten.'}, 429)
-            last_move = time.monotonic()
-            ctx = context(camera)
-            current = state['db'].camera_by_id(camera_id)
-            if not current or not current['enabled']:
-                return reply({'error': 'camera_offline'}, 409)
-            move_camera(ctx, oriented_direction(direction, camera.get("ptz_inverted")))
-            return reply({'ok': True})
+            result = ptz.execute(camera, data, allowed, manual=manual)
+            if data.get('action') == 'state' and allowed('ptz_settings'):
+                result['sources'] = {str(c['id']): c['name'] for c in state['db'].all_enabled_cameras()
+                                     if c['id'] != camera['id'] and allowed('source', c['id'])}
+                if data.get('editor') == '1':
+                    from .camera_info import active_auth_method, CHECK_MAX_AGE
+                    from .tapo_panel import tracking_status
+                    result['timezone'] = archive_zone()
+                    stale = {}
+                    checks = state['db'].camera_checks(camera, state['db'].talk_secret(camera['id']), stale=stale)
+                    setup = dict(checks=checks, mode=active_auth_method(checks), stale=stale)
+                    result['tracking'] = tracking_status(setup, time.time() - CHECK_MAX_AGE)
+            return reply(result)
+        except Denied:
+            return reply({'error': 'ptz_denied'}, 403)
+        except Busy:
+            return reply({'error': 'ptz_busy'}, 429)
+        except (KeyError, TypeError, ValueError):
+            return reply({'error': 'ptz_invalid'}, 400)
+        except UnknownDirection:
+            return reply({'error': 'ptz_identity_failed'}, 409)
+        except (Unconfirmed, InterruptedError):
+            return reply({'error': 'ptz_unconfirmed'}, 409)
         except Exception as err:
-            log.warning('PTZ failed for camera %s: %s', camera_id, type(err).__name__)
-            return reply({'error': 'ONVIF-Steuerung fehlgeschlagen. Firmware bzw. PTZ-Unterstützung prüfen.'}, 502)
-        finally:
-            ptz_lock.release()
+            log.warning('PTZ failed for camera %s: %s', camera['id'], type(err).__name__)
+            return reply({'error': 'ptz_unconfirmed'}, 502)
 
-    # All entry points share the same lock, rate limit and bounded movement.
+    def perform_ptz(camera, direction, check=None):
+        return control(camera, {'direction': direction}, check or (lambda key: key == 'ptz'), manual=False)
+
+    state['control_ptz'] = control
     state['perform_ptz'] = perform_ptz

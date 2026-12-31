@@ -1,5 +1,5 @@
 """Audit received detections and reconcile them against validated archive coverage."""
-from .runtime_settings import INTEGRITY_DEFAULT
+from .runtime_settings import BY_KEY, INTEGRITY_DEFAULT
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
@@ -727,8 +727,9 @@ class RecordingIntegrity:
     @staticmethod
     def unindexed(archive, start, end, paths, inventory, index):
         """Check only relevant day folders, once per round, with bounded directory work."""
-        before = datetime.fromtimestamp(start - 900).date()
-        after = datetime.fromtimestamp(end + 900).date()
+        span = BY_KEY['max_clip_seconds'].high
+        before = datetime.fromtimestamp(start - span).date()
+        after = datetime.fromtimestamp(end + span).date()
         if (after-before).days > 2:
             return True
         for day in (before + timedelta(days=n) for n in range((after-before).days+1)):
@@ -752,7 +753,7 @@ class RecordingIntegrity:
                 named = re.fullmatch(r'Tapo (\d{4}-\d{2}-\d{2}) event (\d{2})-(\d{2})-(\d{2})', path.stem)
                 receipt = (int(stamp[1])/1e6 if stamp else datetime.fromisoformat(
                     f'{named[1]}T{named[2]}:{named[3]}:{named[4]}').timestamp() if named else None)
-                if receipt is None or not start-900 <= receipt <= end+900:
+                if receipt is None or not start-span <= receipt <= end+span:
                     continue
                 key = current_key(path) if index.is_file() else None
                 metadata = clip_metadata(path, inventory)

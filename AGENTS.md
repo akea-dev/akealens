@@ -37,12 +37,11 @@ Before starting, check the request, issue milestone, affected release lines and 
 
 | Work | Start from | PR base |
 |---|---|---|
-| 1.0.0 stabilization and 1.0.x maintenance | Current appropriate `main` revision | `main` |
-| Production hotfix | Compare the shipped tag with `main`. Isolate the fix if they differ. | `main` |
-| Features, refactoring and 1.1-only fixes | Current `develop` | `develop` |
+| Regular fixes (including shared bugs), features and refactoring | Current `develop` | `develop` |
+| Explicitly requested urgent stable hotfix | Compare the shipped tag with `main` and isolate the fix | `main` |
 | Forward integration of stable changes | `main` | `develop` |
 
-Fix shared bugs in the oldest affected supported line first, with a regression test. After every hotfix, verify both ancestry and the actual behavior on `develop`. Explicitly report any pending integration or validation. An urgent 1.0.x fix can ship independently.
+Include a regression test for each fix. A bug affecting the stable release also starts on `develop` unless an urgent stable hotfix was explicitly requested. After a hotfix, check the automatic sync PR, ancestry and actual behavior on `develop`. Report pending integration or validation explicitly.
 
 Review the meaning of changed interfaces, refactorings and database migrations even after a clean merge. Adapt the fix to the new architecture where needed. Preserve RC1 compatibility and verify upgrades from supported 1.0.x versions.
 

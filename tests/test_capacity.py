@@ -147,6 +147,15 @@ class CapacityTest(unittest.TestCase):
             self.assertEqual((cfg['cameras'][1]['preferred'], cfg['cameras'][1]['audio']), ('native', 'aac'))
             state['integrity'] = SimpleNamespace(enabled=True)
             self.assertNotEqual(changed, manager.workload()[0])
+            settings = state['settings']
+            settings.save(dict(motion_events='Continuous'))
+            with patch.object(settings, 'snapshot', wraps=settings.snapshot) as read:
+                _, continuous = manager.workload(include_resources=False)
+                read.assert_called_once_with()
+            profiles = continuous['cameras']
+            self.assertTrue(all((p['mode'], p['pre'], p['post']) == ('Continuous', 0, 0) for p in profiles))
+            self.assertEqual([(p['preferred'], p['audio']) for p in profiles],
+                             [('native', 'native'), ('native', 'aac'), ('aac', 'aac'), ('native', 'missing')])
 
     def test_stage_growth_uses_tightest_resource(self):
         def step(cpu, **metrics):
@@ -158,8 +167,8 @@ class CapacityTest(unittest.TestCase):
             self.assertEqual(step(20, **{metric: {'p95': 90 if metric != 'web_ms' else 350}}), 1)
         self.assertEqual(step(20, temperature={'p95': 72}, temperature_change=4), 1)
         self.assertEqual(growth_step(dict(simulated=8, metrics={}, steady_cpu={}), 1792), 1)
-        self.assertEqual(growth_step(dict(simulated=8, metrics={'free_memory_pct': 22},
-                                          steady_cpu={'cpu': {'p95': 20}}), 1792), 1)
+        self.assertEqual(growth_step(dict(simulated=8, metrics={'free_memory_pct': 4},
+                                          steady_cpu={'cpu': {'p95': 20}}), 1792), 4)
         self.assertEqual(growth_step(dict(simulated=8, metrics={'free_memory_pct': 75,
             'disks': {'archive': {'free_mib': 1950, 'latency_ms': 1}}},
             steady_cpu={'cpu': {'p95': 20}}), 1792), 1)
@@ -203,8 +212,8 @@ class CapacityTest(unittest.TestCase):
             self.assertEqual(checks.check(high), ['container_limits', 'cpu_throttle'])
             self.assertEqual(checks.tripped, [dict(seconds=6.0, samples=3,
                 thresholds={'container_limits': 95, 'cpu_throttle': 12}, peaks={'container_limits': 95, 'cpu_throttle': 14})])
-            self.assertEqual(checks.check(dict(high, free_memory_mib=120))[0], 'memory')
-            self.assertEqual(checks.check(dict(normal, memory_reserve_breached=True)), ['memory'])
+            self.assertEqual(checks.check(dict(normal, free_memory_mib=12, free_memory_pct=1)), [])
+            self.assertEqual(checks.check(dict(normal, memory_pressure=6)), ['memory'])
             self.assertEqual(checks.check(dict(normal, temperature=82)), ['temperature'])
 
     def test_cpu_guard_uses_consecutive_measured_intervals(self):
@@ -251,8 +260,8 @@ class CapacityTest(unittest.TestCase):
             ({'web_ms': 900}, True, 'unsafe', ['web', 'cpu']),
             ({'temperature': 82}, True, 'unsafe', ['temperature', 'cpu']),
             ({'thermal_throttle': True}, True, 'unsafe', ['temperature', 'cpu']),
-            ({'free_memory_mib': 100}, True, 'unsafe', ['memory', 'cpu']),
-            ({'memory_reserve_breached': True}, True, 'unsafe', ['memory', 'cpu']),
+            ({'free_memory_mib': 100}, True, 'cpu_protection', ['cpu']),
+            ({'memory_pressure': 6}, True, 'unsafe', ['memory', 'cpu']),
             ({'disks': {'archive': dict(free_mib=12, busy_pct=0, latency_ms=0, read_mib_s=0, write_mib_s=0)}},
              True, 'unsafe', ['storage_space', 'cpu']),
             ({'interval': 5}, True, 'technical', ['metrics_unavailable']),
@@ -439,7 +448,7 @@ class CapacityTest(unittest.TestCase):
             self.assertFalse(after.status('1080p')['run']['stale'])
             self.assertTrue(after.status('2k')['run']['legacy'])
             self.assertEqual(after.status('2k')['run']['recommended'], old_2k['recommended'])
-            state['settings'].save({'ram_buffer_mib': 32})
+            state['settings'].save({'ram_buffer_enabled': False})
             self.assertTrue(after.status('1080p')['run']['stale'])
             write_json(after.path, dict(run(), quality='2k'))
             make_work(path / WORK)
@@ -584,9 +593,10 @@ class CapacityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             (path/'application-settings.json').write_text(json.dumps(
-                {'version': 1, 'values': {'max_cameras_total': 1, 'ram_buffer_mib': 128}}))
+                {'version': 1, 'values': {'max_cameras_total': 1, 'ram_buffer_mib': 128, 'ram_buffer_enabled': False}}))
             state = self.state(path)
-            self.assertEqual(state['settings'].ram_buffer_mib, 128)
+            self.assertNotIn('ram_buffer_mib', state['settings'].snapshot())
+            self.assertFalse(state['settings'].ram_buffer_enabled)
             self.assertNotIn('max_cameras_total', state['settings'].snapshot())
             self.assertFalse(state['settings'].load_error)
 
@@ -628,6 +638,20 @@ class CapacityTest(unittest.TestCase):
             self.assertFalse(manager.thread.is_alive())
             self.assertEqual(manager.status('2k')['run']['reasons'], ['worker_error'])
             self.assertIsNone(manager.status('1080p')['run'])
+
+    def test_marker_inode_exhaustion_rolls_back_only_our_empty_directory(self):
+        import errno
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/WORK
+            with patch.object(Path, 'touch', side_effect=OSError(errno.ENOSPC, 'no inodes')):
+                with self.assertRaises(OSError) as error:
+                    make_work(path)
+            self.assertEqual(error.exception.errno, errno.ENOSPC)
+            self.assertFalse(path.exists())
+            make_work(path)
+            with self.assertRaises(FileExistsError):
+                make_work(path)
+            self.assertTrue(path.is_dir())
 
     def test_parallel_managers_share_the_file_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -682,7 +706,7 @@ class CapacityTest(unittest.TestCase):
                 path = source / 'result.json'
                 write_json(path, dict(run(), stages=[], real=real, profile=profile))
                 config = dict(result=str(path), source=tmp, archive=tmp, ram=tmp, ram_enabled=False,
-                              ram_mib=16, probe_web=False, parent=os.getpid(), rotation=120,
+                              probe_web=False, parent=os.getpid(), rotation=120,
                               reference=dict(mode='IsMotion', pre=0, post=5, audio='aac'),
                               segment=5, reserve=1.75, deadline=time.monotonic() + 600)
                 targets = []
@@ -711,7 +735,8 @@ class CapacityTest(unittest.TestCase):
                     if discard and recovery == ['cleanup']:
                         raise OSError('Cannot remove test segments')
 
-                with patch('akealens.capacity_worker.Metrics'), patch('akealens.capacity_worker.wait'), \
+                with patch('akealens.capacity_worker.Metrics', return_value=SimpleNamespace(cores=4)), \
+                        patch('akealens.capacity_worker.wait'), \
                         patch('akealens.capacity_worker.rtsp_server', return_value=(Mock(poll=lambda: None), 1234)), \
                         patch('akealens.capacity_worker.SegmentReceiver'), patch('akealens.capacity_worker.VirtualCamera'), \
                         patch('akealens.capacity_worker.run_stage', side_effect=stage), \
@@ -739,7 +764,7 @@ class CapacityTest(unittest.TestCase):
             path = Path(tmp) / 'result.json'
             write_json(path, dict(run(), real=2, stages=[]))
             config = dict(result=str(path), source=tmp, archive=tmp, ram=tmp, ram_enabled=False,
-                          ram_mib=16, parent=os.getppid(), probe_web=False, segment=5, rotation=120,
+                          parent=os.getppid(), probe_web=False, segment=5, rotation=120,
                           reference=dict(mode='IsMotion', pre=0, post=5, audio='aac'),
                           reserve=1.75, deadline=time.monotonic() + 1)
             with patch('akealens.capacity_worker.Metrics'), patch('akealens.capacity_worker.run_stage') as stage:

@@ -2,7 +2,9 @@
 
 [All guides](README.md) · [Other installations](IMAGES.md) · [Remote access](../TURN-SETUP.md)
 
-Use [compose.traefik.yaml](../compose.traefik.yaml) for a **new 1.0.0 installation** on the same Docker host as Traefik. You need Docker Compose v2, a shared Docker network, an HTTPS entry point, a certificate and a DNS name that points to Traefik. The example uses the Traefik file provider. No Docker socket is required in Akealens.
+Use [compose.traefik.yaml](../compose.traefik.yaml) for a **new 1.1.0 RC1 test installation** on the same Docker host as Traefik. You need Docker Compose v2, a shared Docker network, an HTTPS entry point, a certificate and a DNS name that points to Traefik. The example uses the Traefik file provider. No Docker socket is required in Akealens.
+
+For Stable, use the [1.0.0 Traefik guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/TRAEFIK.md). Keep the RC deployment isolated.
 
 For direct HTTP on a trusted LAN use [compose.lan.yaml](../compose.lan.yaml). For existing installations [back up the stopped service](../UPDATE.md) and keep your keys, data mount, network aliases and project name. Do not run a second instance on the same data directory.
 
@@ -22,12 +24,12 @@ Run `docker network ls` and `docker network inspect traefik` on the Docker host.
 
 ## 2. Configure Akealens
 
-Check that the project name `akealens`, the storage path and the camera ports are free. Download the [1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) template in a new directory.
+Check that the project name `akealens`, the storage path and the camera ports are free. Download the [1.1.0 RC1](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1) template in a new directory.
 
 ```sh
 umask 077
 mkdir akealens && cd akealens &&
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0/compose.traefik.yaml -o compose.yaml
+curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.1.0-rc.1/compose.traefik.yaml -o compose.yaml
 ```
 
 | Field | Enter |

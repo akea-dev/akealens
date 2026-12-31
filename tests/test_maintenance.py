@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from camera_context import CameraContext
-from akealens_motion import Event, controller, save_clip, soap_envelope
+from akealens.onvif_transport import soap_envelope
+from akealens_motion import Event, controller, save_clip
 from akealens_storage.local import LocalStorage
 
 class MaintenanceTests(unittest.TestCase):

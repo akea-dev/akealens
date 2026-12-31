@@ -10,7 +10,7 @@ import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'source'))
-from akealens.timeline import _intervals
+from akealens.archive_time import recording_intervals
 from akealens.integrity import measure, validated_ranges
 from akealens.export_range import source_ranges, report_coverage
 from akealens_motion import measured_segments, coverage_gaps, join
@@ -47,7 +47,7 @@ class ClockTests(unittest.TestCase):
 
     def test_filename_rounding_at_rotation(self):
         old = metadata([[100,119.4]])
-        self.assertAlmostEqual(220-sum(_intervals(None,'',119.4,0,old)[0][:2]), .6)
+        self.assertAlmostEqual(220-sum(recording_intervals(None,'',119.4,0,old)[0][:2]), .6)
         first = metadata([[100.8,119.4]], 'receive')
         second = metadata([[220.2,120]], 'receive')
         spans = validated_ranges(first,119.4)+validated_ranges(second,120)
@@ -62,13 +62,13 @@ class ClockTests(unittest.TestCase):
 
     def test_legacy_span_does_not_advance_media(self):
         m = metadata([[100,4.6],[105,4.6],[111,2.6]])
-        a,b = _intervals(None,'',11.8,0,m)
+        a,b = recording_intervals(None,'',11.8,0,m)
         self.assertAlmostEqual(b[0]-a[0]-a[1],1.4)
         self.assertAlmostEqual(b[2],9.2)
         self.assertAlmostEqual(media_position(groups(m,11.8)[0][4],106),5.6)
         self.assertAlmostEqual(source_ranges(None,11.8,0,m)[2][2],9.2)
         legacy = metadata([[100,4.8],[106,6]])
-        self.assertEqual(len(_intervals(None,'',10.8,0,legacy)),2)
+        self.assertEqual(len(recording_intervals(None,'',10.8,0,legacy)),2)
         self.assertNotIn('clock',legacy)
 
     def test_csv_timescale_noise_does_not_accumulate_as_missing_time(self):
@@ -80,7 +80,7 @@ class ClockTests(unittest.TestCase):
         m = metadata([[100,2],[102.4,2],[110,2]], 'receive')
         m['skips'] = [[1,.4]]
         self.assertEqual([r[2] for r in source_ranges(None,6.4,0,m)], [0,2.4,4.4])
-        self.assertEqual(len(_intervals(None,'',6.4,0,m)),3)
+        self.assertEqual(len(recording_intervals(None,'',6.4,0,m)),3)
         spans = validated_ranges(m,6.4)
         self.assertEqual(report_coverage(spans,100,112)['missing'],6)
         self.assertEqual(coverage_gaps(m['segments'], TICK),measure(100,112,spans,TICK)[1])
@@ -156,7 +156,7 @@ class ClockTests(unittest.TestCase):
             actual.extend(hashes(part))
             seconds = segment_profile(part).duration
             saved = read_metadata(part)
-            self.assertEqual(len(_intervals(part,'',seconds,0,saved)),1)
+            self.assertEqual(len(recording_intervals(part,'',seconds,0,saved)),1)
             spans += validated_ranges(saved,seconds)
             for at,n,offset,*_ in source_ranges(part,seconds,0,saved):
                 self.assertAlmostEqual(at-epoch, i*5+offset)

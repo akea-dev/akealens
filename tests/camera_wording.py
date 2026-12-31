@@ -5,11 +5,11 @@ from playwright.sync_api import expect
 from test_admin_overview import AdminOverview, CATALOGS, LANGUAGES, ProbeResult
 
 
-def check_help(page, catalog, key, title):
+def check_help(page, catalog, key, title, extra=''):
     trigger = page.locator(f'[data-help-key="{key}"]')
     trigger.tap()
     expect(page.locator('#setting-help-title')).to_have_text(catalog[title])
-    expect(page.locator('#setting-help-text')).to_have_text(catalog['help_' + key])
+    expect(page.locator('#setting-help-text')).to_have_text(catalog['help_' + key] + extra)
     assert page.locator('#setting-help-dialog').evaluate(
         'd => d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().right <= innerWidth + 1')
     page.locator('.setting-help-close').tap()
@@ -26,12 +26,13 @@ def check(fixture, page, origin, lang, width):
     page.goto(origin + '/cameras/new')
     expect(page.locator('label[for=stream]')).to_have_text(catalog['Video quality'])
     check_help(page, catalog, 'camera_stream', 'Video quality')
-    check_help(page, catalog, 'camera_host', 'Lokale IP-Adresse oder DNS-Name der Kamera')
+    check_help(page, catalog, 'camera_host', 'Lokale IP-Adresse oder DNS-Name der Kamera',
+               '\n\n' + catalog['network_ports'].format(rtsp=554, onvif=2020))
     page.goto(origin + '/settings?tab=advanced')
     expect(page.locator('label[for=native_audio]')).to_have_text(catalog['setting_native_audio'])
     check_help(page, catalog, 'native_audio', 'setting_native_audio')
     page.goto(origin + path)
-    facts = page.locator('#overview .compact-facts')
+    facts = page.locator('#summary [data-recording-preference]')
     expect(facts).to_contain_text(catalog['Video quality'])
     expect(facts).to_contain_text(catalog['preferred_recording_format'])
     page.locator('#tab-recording').tap()
@@ -44,7 +45,6 @@ def check(fixture, page, origin, lang, width):
     expect(notice).to_have_text(catalog['camera_audio_change'])
     page.select_option('#native_audio', 'inherit')
     expect(notice).to_be_hidden()
-    page.locator('#tab-connection').tap()
     check_help(page, catalog, 'camera_stream', 'Video quality')
     probe.assert_not_called()
     messages = []
@@ -59,8 +59,9 @@ def check(fixture, page, origin, lang, width):
             probe.return_value = ProbeResult(ok, ok, ok, 'ok' if ok else 'unavailable')
             page.select_option('#stream', stream)
             with page.expect_navigation():
-                page.locator('[data-connection-review] button[type=submit]').tap()
-            assert messages.pop() == catalog['impact_camera'] and not messages
+                page.locator('[data-recording-review] button[type=submit]').tap()
+            warning = messages.pop()
+            assert catalog['impact_camera'] in warning and catalog['Video quality'] in warning and stream in warning and not messages
             row = db.camera_by_id(cid)
             assert row['stream'] == stream and bool(row['enabled']) == ok
             assert bool(row['resume_after_check']) != ok

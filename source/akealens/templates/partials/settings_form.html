@@ -1,0 +1,74 @@
+{% from 'setting_help.html' import info, category_card, checkbox, save_actions, setting_name with context %}
+{% if manager_name and group != 'remote' %}<p class="settings-hint">{{ t('site_managed_by', name=manager_name) }}</p>{% endif %}
+  {% set details = {
+        'go2rtc_enabled': t('settings_hls_only'),
+        'motion_sync_enabled': t('hint_motion_sync_enabled'),
+        'turn_enabled': t('hint_turn_enabled'),
+        'turn_tls_enabled': t('hint_turn_tls_enabled'),
+        'daily_export_enabled': t('export_load'),
+        'max_clip_seconds': t('settings_clip_target') ~ '\n' ~ t('impact_rotate')
+      } %}
+  <form method="post" action="{{ url_for('settings_save') }}" class="settings-form">
+    <script defer src="{{ url_for('static', filename='settings-intent.js') }}"></script>
+    <input type="hidden" name="revision" value="{{ revision }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="tab" value="{{ group }}">
+    {% for category in fields|default([])|map(attribute='category')|unique %}
+    {% call category_card(category, load_error) %}
+      {% for field in fields|selectattr('category','equalto',category) %}
+      {% set extra = details.get(field.key, '') %}
+      {% if field.kind in ('int','float') %}
+        {% set limits = t('setting_range') ~ ' ' ~ field.low ~ '–' ~ field.high ~ ' · ' ~ t('setting_step') ~ ' ' ~ ('0.001' if field.kind=='float' else 1) %}
+        {% set extra = [extra, limits]|select|join('\n') %}
+      {% elif field.kind=='ip' %}{% set extra=t('private_ip_format') %}{% endif %}
+      <div class="settings-field" data-option="{{ field.key }}">
+        {% if field.kind == 'events' %}
+        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ setting_name(field.key) }}</label>{{ info(field.key, t('setting_'+field.key), extra=extra) }}</div>
+        <select class="form-control" id="{{ field.key }}" name="{{ field.key }}"{% if field.key in managed_keys %} disabled{% endif %}>
+          <option value="IsMotion" {% if values[field.key] == 'IsMotion' %}selected{% endif %}>{{ t('recording_policy_all_motion') }}</option>
+          <option value="IsPeople" {% if values[field.key] == 'IsPeople' %}selected{% endif %}>{{ t('recording_policy_people_only') }}</option>
+          <option value="Continuous" {% if values[field.key] == 'Continuous' %}selected{% endif %}>{{ t('recording_policy_continuous') }}</option>
+        </select>
+        <span data-continuous-hint hidden data-policy-impact="{{ t('impact_event') }}" data-summary="{{ t('continuous_global') }}"
+          {% if storage_forecast is defined %}data-forecast='{{ storage_forecast()|tojson }}'{% endif %}></span>
+        {% elif field.key == 'native_audio' %}
+        <div class="setting-help-row"><label class="settings-label" for="native_audio">{{ setting_name(field.key) }}</label>{{ info(field.key, t('setting_native_audio')) }}</div>
+        <select class="form-control" id="native_audio" name="native_audio"{% if field.key in managed_keys %} disabled{% endif %}>
+          <option value="0"{% if not values.native_audio %} selected{% endif %}>{{ t('audio_compatible') }}</option>
+          <option value="1"{% if values.native_audio %} selected{% endif %}>{{ t('audio_native') }}</option>
+        </select>
+        {% elif field.kind == 'profile' %}
+        <div class="setting-help-row"><label class="settings-label" for="hls_profile">{{ t('setting_hls_profile') }}</label>{{ info(field.key, t('setting_hls_profile')) }}</div>
+        <select class="form-control" id="hls_profile" name="hls_profile">
+          {% for profile in ('SD','HD') %}<option value="{{ profile }}" {% if values.hls_profile == profile %}selected{% endif %}>{{ profile }}</option>{% endfor %}
+        </select>
+        {% elif field.kind == 'bool' %}
+        {% if field.key == 'ping_history' %}<input type="hidden" name="ping_present" value="1">{% endif %}
+        {% if field.key == 'turn_tls_enabled' %}
+        {{ checkbox(field.key, values[field.key] and separate_turn_host, not separate_turn_host, extra=extra) }}
+        {% else %}
+        {{ checkbox(field.key, values[field.key], extra=extra) }}
+        {% endif %}
+        {% else %}
+        <div class="setting-help-row"><label class="settings-label" for="{{ field.key }}">{{ setting_name(field.key) }}</label>{{ info(field.key, t('setting_'+field.key), extra=extra) }}</div>
+        <input class="form-control" {% if field.kind!='ip' %}required{% endif %} id="{{ field.key }}" name="{{ field.key }}"{% if field.key in managed_keys %} disabled{% endif %} value="{{ values[field.key] }}" {% if field.kind == 'ip' %}type="text" inputmode="decimal" maxlength="15"{% else %}type="number" min="{{ field.low }}" max="{{ field.high }}" step="{{ '0.001' if field.kind=='float' else '1' }}"{% endif %}>
+        {% endif %}
+        {% if field.key == 'max_clip_seconds' %}
+        <small class="settings-hint" id="clip-count" role="status" hidden
+               data-range="{{ t('setting_range') }}" data-note="{{ t('settings_clip_target') }}&#10;{{ t('impact_rotate') }}"></small>
+        <button type="button" id="clip-suggest" class="btn btn-neutral btn-sm" hidden></button>
+        {% endif %}
+        <small class="text-muted settings-hint">{{ t('default') }}: {% if field.key == 'native_audio' %}{{ 'G.711' if defaults.native_audio else 'AAC' }}{% elif field.kind=='bool' %}{{ t('Aktiv' if defaults[field.key] else 'Deaktiviert') }}{% elif field.kind=='events' %}{{ t('recording_policy_continuous' if defaults[field.key] == 'Continuous' else 'recording_policy_people_only' if defaults[field.key] == 'IsPeople' else 'recording_policy_all_motion') }}{% else %}{{ defaults[field.key] if defaults[field.key] != '' else '–' }}{% endif %}
+        </small>
+        {% if field.key == 'ram_buffer_enabled' and buffer %}
+          <p class="settings-hint">{{ t('settings_current') }} · {{ (buffer.used / 1048576)|round(1) }} MiB
+          {% if buffer.reason %} · {{ t('capacity_buffer_reason_' ~ buffer.reason) }}{% endif %}
+          · {{ t('capacity_buffer_fallbacks') }} {{ buffer.fallbacks }}</p>
+        {% endif %}
+      </div>
+
+      {% endfor %}
+    {% endcall %}
+    {% endfor %}
+    {{ save_actions(load_error) }}
+  </form>

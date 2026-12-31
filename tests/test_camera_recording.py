@@ -128,11 +128,14 @@ class CameraRecording(unittest.TestCase):
             expect(audio).to_have_value('0')
             page.goto(origin + '/cameras/1#recording')
             expect(audio).to_have_value('inherit')
-            audio.select_option('0')
+            audio.select_option('1')
             expect(page.locator('[data-audio-change]')).to_be_visible()
-            with page.expect_response(lambda response: response.url.endswith('/cameras/1/audio')) as saved:
-                page.tap('form[action$="/audio"] button[type=submit]')
-            self.assertEqual(saved.value.status, 302)
+            audio.select_option('0')
+            expect(page.locator('[data-audio-change]')).to_be_hidden()
+            with page.expect_response(lambda response: response.url.endswith('/cameras/1/recording')) as saved:
+                page.tap('form[action$="/recording"] button[type=submit]')
+            self.assertEqual(saved.value.status, 200)
+            page.wait_for_load_state()
             expect(audio).to_have_value('0')
             self.assertEqual(self.db.recording_options(1)['native_audio'], 0)
             page.goto(origin + '/settings?tab=advanced')
@@ -201,6 +204,11 @@ class CameraRecording(unittest.TestCase):
         body = self.client.get('/cameras/1').get_data(as_text=True)
         self.assertNotIn('id="motion_events"', body)
         self.assertIn('data-recording-mode="Continuous"', body)
+        self.assertIn('href="/settings#settings_category_recording"', body)
+        self.assertIn('data-saved-policy', body)
+        self.assertRegex(body, r'data-saved-timing="motion_post_seconds" data-source="camera">[^<]*<dt>[^<]+</dt>\s*<dd>0 ·')
+        other = self.client.get('/cameras/2').text
+        self.assertRegex(other, r'data-saved-timing="motion_post_seconds" data-source="system">[^<]*<dt>[^<]+</dt>\s*<dd>25 ·')
         self.save(1, 409, motion_events='IsMotion')
         self.settings.save(dict(motion_events='IsMotion'))
         self.assertEqual(reader()['motion_events'], 'IsPeople')
@@ -239,15 +247,28 @@ class CameraRecording(unittest.TestCase):
                 content = page.locator('#setting-help-text')
                 text = content.text_content()
                 self.assertIn(CATALOGS[lang]['continuous_global'], text)
+                self.assertIn(CATALOGS[lang]['impact_event'], text)
+                policy = page.locator('[data-option=motion_events]')
+                for key in ('continuous_global', 'impact_event'):
+                    self.assertNotIn(CATALOGS[lang][key], policy.inner_text())
                 self.assertIn('21', text)
                 self.assertNotIn('private camera', text)
                 self.assertTrue(content.evaluate('e=>e.scrollWidth<=e.clientWidth'))
                 page.keyboard.press('Escape')
-                retention = page.locator('#local_keep_days')
-                if not retention.is_visible():
-                    page.locator('#settings_category_retention').tap()
-                retention.fill('7')
+                self.assertFalse(page.locator('#local_keep_days').count())
+                for mode in ('IsPeople', 'IsMotion'):
+                    page.select_option('#motion_events', mode)
+                    help_button.focus()
+                    page.keyboard.press('Enter')
+                    self.assertIn(CATALOGS[lang]['impact_event'], content.inner_text())
+                    self.assertNotIn(CATALOGS[lang]['continuous_global'], content.inner_text())
+                    self.assertNotIn(CATALOGS[lang]['impact_event'], policy.inner_text())
+                    page.keyboard.press('Escape')
+                forecast['age'] = 7
+                page.reload()
+                page.select_option('#motion_events', 'Continuous')
                 self.assertIn('7', help_button.get_attribute('data-help-text'))
+                forecast['age'] = 90
             for daily, free in [(14.5, None), (None, 100)]:
                 forecast.update(daily=daily, archive=free)
                 page.goto('http://localhost/settings')

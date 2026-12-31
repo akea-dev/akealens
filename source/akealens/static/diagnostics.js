@@ -1,6 +1,5 @@
 (() => {
   const health = document.querySelector('[data-diagnostics-health]');
-  if (!health) return;
   const historyPanel = document.getElementById('live-history');
   const preference = document.getElementById('advanced-diagnostics');
   if (preference?.dataset.enabled === '0') {
@@ -11,6 +10,7 @@
       channel.close();
     }
   }
+  if (!health) return;
   if (historyPanel) {
     try {
       const rows = JSON.parse(sessionStorage.getItem('live-path-' + historyPanel.dataset.viewer) || '[]');
@@ -24,9 +24,13 @@
   }
   const revealAnchor = () => {
     const id = location.hash.slice(1);
-    if ((id === 'system-performance' || id === 'advanced-diagnostics') && !health.hidden) {
+    if (id === 'advanced-diagnostics' && health.dataset.profileUrl) {
+      location.replace(health.dataset.profileUrl);
+      return;
+    }
+    if (id === 'system-performance' && !health.hidden) {
       const target = new URL(location.href);
-      target.searchParams.set('tab', id === 'advanced-diagnostics' ? 'tools' : 'performance');
+      target.searchParams.set('tab', 'performance');
       location.replace(target);
       return;
     }
@@ -38,13 +42,12 @@
   };
   revealAnchor();
   window.addEventListener('hashchange', revealAnchor);
-  if (health.hidden) return;
-  const refresh = async () => {
-    if (document.hidden) return;
-    try {
-      const response = await fetch(health.dataset.diagnosticsHealth, {cache: 'no-store'});
-      if (!response.ok || response.redirected) return;
-      const update = new DOMParser().parseFromString(await response.text(), 'text/html');
+  if (!health.querySelector('[data-health-live]')) return;
+  window.akealensStatus.watch(health, {
+    interval: 30000,
+    fixedRate: true,
+    url: () => health.dataset.diagnosticsHealth,
+    render(update) {
       for (const incoming of update.querySelectorAll('[data-health-live]')) {
         const current = health.querySelector(`[data-health-live="${CSS.escape(incoming.dataset.healthLive)}"]`);
         if (current && !current.contains(document.activeElement)) {
@@ -52,9 +55,6 @@
           window.akealensLocalTimes?.(current);
         }
       }
-    } catch {
-      // Retain the previous snapshot timestamp during network interruptions.
     }
-  };
-  window.setInterval(refresh, 30000);
+  });
 })();

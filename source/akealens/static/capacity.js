@@ -10,6 +10,7 @@
   }
   revealDetails();
   window.addEventListener('hashchange', revealDetails);
+  if (!section.querySelector('[data-capacity-result]')) return;
 
   function message(role, name) {
     const node = document.createElement('p');
@@ -28,88 +29,98 @@
     node.hidden = !text;
   }
 
-  let timer;
-  let revision = 0;
-  let submitting = false;
-  let retry = false;
-  function schedule() {
-    clearTimeout(timer);
-    if (!submitting && (retry || section.querySelector('[data-running="yes"]'))) {
-      timer = setTimeout(refresh, 3000);
-    }
-  }
-
-  async function refresh() {
-    const request = ++revision;
-    clearTimeout(timer);
+  function fragmentUrl() {
     const oldResult = section.querySelector('[data-capacity-result]');
     const quality = oldResult.querySelector('select[name="quality"]')?.value || oldResult.dataset.quality;
     const url = new URL(section.dataset.fragment, location.href);
     if (quality) url.searchParams.set('quality', quality);
-    try {
-      const response = await fetch(url, {
-        cache: 'no-store', signal: AbortSignal.timeout(15000)
-      });
-      if (!response.ok || response.redirected) throw new Error('capacity fragment response');
-      const documentFragment = new DOMParser().parseFromString(await response.text(), 'text/html');
-      if (request !== revision) return;
-      const result = documentFragment.querySelector('[data-capacity-result]');
-      const old = section.querySelector('[data-capacity-result]');
-      if (!result || !old) throw new Error('capacity fragment missing');
-      const focused = section.contains(document.activeElement) && document.activeElement;
-      const focusedAction = focused instanceof HTMLButtonElement && focused.value;
-      // Keep the opt-in across a resolution change, never apply it to another run.
-      const sizing = result.querySelector('input[name="size_ram"]');
-      if (sizing && !sizing.disabled && !submitting) sizing.checked = !!old.querySelector('input[name="size_ram"]:checked');
-      result.querySelectorAll('[data-capacity-details]').forEach(detail => {
-        const previous = old.querySelector('[data-capacity-details="' + detail.dataset.capacityDetails + '"]');
-        if (previous) detail.open = previous.open;
-      });
-      old.replaceWith(result);
-      window.akealensLocalTimes?.(result);
-      if (focused instanceof HTMLSelectElement) result.querySelector('select[name="quality"]')?.focus();
-      if (focused instanceof HTMLInputElement && focused.name === 'size_ram') sizing?.focus();
-      if (focusedAction) result.querySelector('button[value="' + CSS.escape(focusedAction) + '"]')?.focus();
-      const overview = document.querySelector('[data-capacity-overview]');
-      if (overview) overview.textContent = result.dataset.overview;
-      retry = false;
-      show(refreshError);
-    } catch {
-      if (request !== revision) return;
-      retry = true;
-      show(refreshError, window.akealensT('capacity_refresh_error'));
-    } finally {
-      if (request === revision) schedule();
-    }
+    return url;
   }
 
+  function focusSelector(old) {
+    const active = document.activeElement;
+    if (!old.contains(active)) return;
+    if (active.matches('select')) return 'select[name="quality"]';
+    if (active.matches('summary')) {
+      const key = active.parentElement.dataset.capacityDetails;
+      return '[data-capacity-details="' + CSS.escape(key) + '"] > summary';
+    }
+    if (active.matches('[data-help-key]')) return '[data-help-key="' + CSS.escape(active.dataset.helpKey) + '"]';
+    if (active.matches('a')) return 'a[href="' + CSS.escape(active.getAttribute('href')) + '"]';
+    if (active.matches('button')) return 'button[value="' + CSS.escape(active.value) + '"]';
+  }
+
+  // A hidden tab may defer the first read after a POST. Keep the form locked
+  // until that read succeeds or reports a failure, even across tab switches.
+  let lockedControls = null;
+  function finishSubmission() {
+    if (!lockedControls) return;
+    for (const control of lockedControls) {
+      if (control.isConnected) control.disabled = false;
+    }
+    lockedControls = null;
+    show(pending);
+  }
+
+  function render(fragment) {
+    const result = fragment.querySelector('[data-capacity-result]');
+    const old = section.querySelector('[data-capacity-result]');
+    if (!result || !old) throw new Error('capacity fragment missing');
+    const focused = focusSelector(old);
+    result.querySelectorAll('[data-capacity-details]').forEach(detail => {
+      const previous = old.querySelector('[data-capacity-details="' + detail.dataset.capacityDetails + '"]');
+      if (previous) detail.open = previous.open;
+    });
+    old.replaceWith(result);
+    window.akealensLocalTimes?.(result);
+    if (focused) result.querySelector(focused)?.focus({preventScroll: true});
+    const overview = document.querySelector('[data-capacity-overview]');
+    if (overview) overview.textContent = result.dataset.overview;
+    show(refreshError);
+    finishSubmission();
+  }
+
+  const status = window.akealensStatus.watch(section, {
+    interval: 3000,
+    running: () => section.querySelector('[data-running="yes"]'),
+    url: fragmentUrl,
+    render,
+    onError() {
+      show(refreshError, window.akealensT('capacity_refresh_error'));
+      finishSubmission();
+    },
+    onDenied(response) {
+      finishSubmission();
+      show(refreshError, response.status === 403
+        ? window.akealensT('Aktualisierung fehlgeschlagen') + ' (HTTP 403)'
+        : window.akealensT('Sitzung abgelaufen. Bitte neu anmelden.'));
+      for (const control of section.querySelectorAll('[data-capacity-form] :is(button, select)')) {
+        control.disabled = true;
+      }
+    }
+  });
+
   section.addEventListener('change', event => {
-    if (event.target.matches('[data-capacity-form] select[name="quality"]')) refresh();
+    if (!lockedControls && event.target.matches('[data-capacity-form] select[name="quality"]')) status.refresh();
   });
 
   section.addEventListener('submit', async event => {
     const form = event.target.closest('[data-capacity-form]');
-    if (!form || !event.submitter) return;
+    if (!form) return;
     event.preventDefault();
-    if (submitting) return;
-    submitting = true;
-    ++revision; // discard an in-flight poll from before this action
-    clearTimeout(timer);
+    if (!event.submitter || lockedControls || status.stopped) return;
+    status.pause();
     show(actionError);
     show(pending, window.akealensT('capacity_submitting'));
-    const controls = Array.from(form.querySelectorAll('button, select, input[type=checkbox]'), control => [control, control.disabled]);
+    lockedControls = form.querySelectorAll('button:enabled, select:enabled, input[type=checkbox]:enabled');
     try {
       const payload = new FormData(form, event.submitter);
-      controls.forEach(([control]) => { control.disabled = true; });
+      for (const control of lockedControls) control.disabled = true;
       // Named submit controls ("action") shadow the native form.action property.
-      const response = await fetch(form.getAttribute('action'), {
-        method: 'POST', headers: { Accept: 'application/json' }, body: payload,
-        signal: AbortSignal.timeout(15000)
+      const {response, denied} = await window.akealensStatus.request(form.getAttribute('action'), {
+        method: 'POST', headers: { Accept: 'application/json' }, body: payload
       });
-      if (response.redirected) {
-        window.location.assign(response.url);
-        return;
-      }
+      if (denied) return status.stop(response);
       if (!response.ok) {
         show(actionError, window.akealensT('capacity_action_error') + ' (HTTP ' + response.status + ')');
       }
@@ -118,13 +129,7 @@
     } finally {
       // Never automatically repeat a POST: the server may already have accepted it.
       // Reconcile with the actual run state, including after an ambiguous failure.
-      await refresh();
-      controls.forEach(([control, disabled]) => { if (control.isConnected) control.disabled = disabled; });
-      show(pending);
-      submitting = false;
-      schedule();
+      if (!status.stopped) status.refresh();
     }
   });
-
-  schedule();
 })();

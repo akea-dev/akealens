@@ -83,11 +83,15 @@
       }
     },
     "select": {
+      "preset": {"name": "Kameraposition"},
       "mode": {
         "name": "Aufnahmemodus",
         "state": {
+          "inherit": "Globale Regel",
+          "person": "Nur Personen",
+          "all_motion": "Alle Bewegungen",
           "continuous": "Daueraufnahme",
-          "motion": "Bewegung"
+          "motion": "Vorherige Ereignisregel"
         }
       }
     }

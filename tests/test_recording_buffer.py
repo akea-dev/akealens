@@ -14,7 +14,7 @@ import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 from akealens_motion import controller, save_pending, segments
@@ -30,9 +30,9 @@ class RecordingBufferTest(unittest.TestCase):
         self.root = Path(root)
         ram_root = '/dev/shm' if os.path.isdir('/dev/shm') else root
         self.ram = Path(self.enterContext(tempfile.TemporaryDirectory(dir=ram_root)))
-        self.settings = SimpleNamespace(ram_buffer_enabled=True, ram_buffer_mib=2)
+        self.settings = SimpleNamespace(ram_buffer_enabled=True)
         self.budget = MemoryBudget(self.settings, self.ram, lambda _: True,
-                                   memory=lambda: (2**30, 2**30))
+                                   constraints=lambda: [('linux', 2**31, 2**30)])
 
     def setup_camera(self, name):
         root = self.root / name
@@ -146,6 +146,7 @@ class RecordingBufferTest(unittest.TestCase):
         second, b = self.setup_camera('b')
         streams = [self.observe_stream(x) for x in (a, b)]
         name = '20261212_110000Z.mp4'
+        self.budget.constraints = lambda: [('linux', 100*MIB, 7*MIB-self.budget.used)]
         gate = threading.Barrier(2)
         chunk = b'x' * (64 * 1024)
 
@@ -201,6 +202,7 @@ class RecordingBufferTest(unittest.TestCase):
 
     def test_scan_fallback_resync_and_disk_spill(self):
         ctx, spool = self.setup_camera('spill')
+        self.budget.constraints = lambda: [('linux', 100*MIB, 7*MIB)]
         with patch('recorder.changes.ctypes.CDLL', side_effect=OSError), patch(
                 'recording_buffer.disk_segments', wraps=disk_segments) as scan:
             self.assertFalse(segments(ctx))
@@ -247,7 +249,7 @@ class RecordingBufferTest(unittest.TestCase):
         program = """
 import os, sys
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from durable_files import sync_file
 from recording_buffer import copy_complete
 def crash(part, _):
@@ -269,8 +271,9 @@ with patch('recording_buffer.publish', side_effect=crash):
     def test_unavailable_tmpfs_and_disk_reserve(self):
         ctx, spool = self.setup_camera('a')
         self.budget.mounted = lambda _: False
+        spool._anonymous = Mock(side_effect=OSError)
         spool.receive('20261212_110000Z.mp4', [b'video'])
-        self.assertEqual(spool.reason, 'mount_unavailable')
+        self.assertEqual(spool.reason, 'allocation_failed')
         with patch.object(spool, 'reserve_available', return_value=False):
             with self.assertRaises(OSError):
                 spool.receive('20261212_110010Z.mp4', [b'video'])

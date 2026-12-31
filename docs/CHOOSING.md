@@ -39,19 +39,29 @@ New installations default to 30 days of retention and a 2 GiB free-space reserve
 
 ## What has been measured?
 
-The [29 December field check](https://github.com/akea-dev/akealens/issues/52#issuecomment-8185141006) used the [1.0.0 release revision](https://github.com/akea-dev/akealens/tree/v1.0.0), two separate 4 GB Raspberry Pi 4 hosts and USB storage. The comparison covered **102 minutes**. These are application CPU medians across all cores. Peaks and whole-host load can be higher.
+The [1.1.0 Pi 4 development run](measurements/1.1.0-milestone-evidence.md#raspberry-pi-4-arm64-measurements) at `9185621` combined two physical feeds with simulated 1440p streams at 20 fps and 4 Mbit/s. It used motion recording, native G.711 audio and integrity monitoring.
 
-| Recorder | Workload | Median CPU | What was checked |
-| --- | --- | ---: | --- |
-| First Pi | C200 and C210 on motion, native A-law audio in MOV | 2.41% | All four reported C200 motion windows had readable video. The C210 reported no motion. |
-| Second Pi | The C210 recorded continuously, MP4 with AAC conversion | 4.40% | 51 continuous files overlapped the measurement window. |
+| Physical + simulated | Mean host CPU | Longest archive delay | Result |
+| --- | ---: | ---: | --- |
+| 2 + 6 | 25.22% | 30.59 s | Passed |
+| 2 + 10 | 33.12% | 33.09 s | Passed |
+| 2 + 11 | 36.78% | 40.96 s | CPU and publication limits exceeded |
 
-This was a short, quiet run. The two workloads used different settings. The results do not establish long-term reliability, peak load or gap-free footage. See the [field notes](https://github.com/akea-dev/akealens/issues/52#issuecomment-8185141006) for timing uncertainty, restarts and outstanding checks.
+The simulated streams ran locally, bypassing camera Wi-Fi and real network paths. The result describes a short test on one machine. Do not size a physical deployment from the passing row. For the [published 1.0.0 field check](https://github.com/akea-dev/akealens/issues/52#issuecomment-8185141006), the hardware, inputs and CPU metric differed.
 
 Before buying another camera, run [Camera capacity](CAPACITY.md) with your usual workloads. Check a real recording afterwards. A benchmark cannot reproduce every Wi-Fi problem or busy night.
 
 ## Which version am I using?
 
-These guides cover **1.0.0 Stable**, build `26Q4.1`. The [published release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) identifies the image and source. For a local build, record the Git commit as well as the footer version.
+Check the footer and the image you deployed. [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md) shows `1.0.0` and `26Q4.1`. [1.1.0 RC1](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1) shows `1.1.0` and `26Q4.2-rc.1`. For a local build keep the source commit too. Early development builds shared the Stable version and build number.
 
-On Stable, use **Events** to review clips and the directional controls to pan or tilt a supported camera. Named views, automated Home return, the combined Activity list and Managed Site administration belong to the [1.1.0 development branch](https://github.com/akea-dev/akealens/tree/develop). A Stable installation does not gain those controls by downloading a new Compose file.
+| Task | 1.0.0 Stable | 1.1.0 RC1 |
+| --- | --- | --- |
+| Find footage | Events and separate detection controls | [Activity](ARCHIVE.md#recordings-and-detections-in-activity) combines recordings and applicable detections |
+| Move a camera | Directional pan and tilt on supported models | [Saved views, Home, patrols and movement rules](PTZ.md) on compatible cameras |
+| Change Tapo settings | A limited set of camera controls | [More device controls](TAPO-DEVICE.md) with model-specific checks and readback |
+| Connect two recorders | Share selected views and actions. Administration and deletion stay local. | [Limited sharing and Managed Site](FEDERATION.md#choose-a-pairing-mode) with separate remote permissions |
+| Give someone access | Playback and export are separate. Custom roles may start with rights selected. | [New role defaults and groups](INSTALLATION.md#camera-permissions-and-default-credentials). Check older grants before expanding them. |
+| Automate recording | Motion and continuous modes. Selecting motion can replace a people-only rule. | [Additional policies](API.md#recording-mode-compatibility) and [preset recall](HOME-ASSISTANT.md) |
+
+Use the [published guides](https://github.com/akea-dev/akealens/tree/v1.0.0/docs) for a pinned release, or [try RC1 on separate data](INSTALLATION.md#try-110-in-isolation). Keep the matching Home Assistant component with its recorder.

@@ -1,11 +1,8 @@
 """Cameras of the multi-account mode: ports, the context handed to the workers, the connection test and the pages."""
-from .runtime_settings import BY_KEY, FACTORY, env_default, validate
-from types import MappingProxyType
+from .runtime_settings import BY_KEY, FACTORY, env_default
 import dataclasses
-import hmac
-import json
-from itsdangerous import BadSignature, TimestampSigner
 import logging
+import re
 import shutil
 import socket
 import subprocess
@@ -17,13 +14,12 @@ from dataclasses import dataclass
 
 from camera_context import CameraContext
 
-from . import credential_ui
-from .credential_profiles import same_account, same_secret
+from . import camera_actions, camera_connection, camera_review, credential_ui, camera_recording as recording_edit
+from .recording_policy import RECORDING_KEYS, effective_recording, native_audio
 from .crypto import VaultError
-from .security import UnsafeHost, assert_public_host, checked_host
+from .security import UnsafeHost, checked_host
 
 log = logging.getLogger("akealens.web")
-STREAMS = ("stream1", "stream2")
 
 
 def camera_data_dir(settings, camera):
@@ -86,14 +82,17 @@ def remove_camera_files(settings, db, camera, supervisor, user_id):
         db.nas.wake.set()
     if not db.delete_camera(user_id, cid):
         raise OSError("camera deletion could not be finalized")
-
-
-RECORDING_KEYS = ('motion_events', 'motion_pre_seconds', 'motion_post_seconds')
+    if supervisor:
+        try:
+            supervisor.forget_deleted_buffer(work / CameraContext.buffer_name)
+        except OSError:
+            log.exception("could not purge temporary segments for deleted camera %s", cid)
 
 
 def prefers_native_audio(camera, settings):
     """Audio overrides apply even while 24/7 temporarily replaces motion policies."""
-    return bool(camera.get('recording', {}).get('native_audio', getattr(settings, 'native_audio', False)))
+    default = getattr(settings, 'native_audio', FACTORY['native_audio'])
+    return native_audio(default, camera.get('recording', {}).get('native_audio'))
 
 
 def recording_snapshot(settings, overrides):
@@ -103,12 +102,12 @@ def recording_snapshot(settings, overrides):
     def snapshot():
         nonlocal cached
         system, local = settings.snapshot(), overrides()
-        if not local or system.get('motion_events') == 'Continuous':
+        if not local:
             return system
         previous = cached
         if previous and previous[0] is system and previous[1] is local:
             return previous[2]
-        effective = MappingProxyType({**system, **local})
+        effective = effective_recording(system, local)
         cached = system, local, effective
         return effective
     return snapshot
@@ -118,6 +117,11 @@ def context_for(camera, vault, settings):
     """The CameraContext the recording code needs, built from a database row (secrets decrypted here only)."""
     snapshot = recording_snapshot(settings, lambda: camera.get('recording'))
     values = snapshot() if hasattr(settings, "snapshot") else camera.get('recording', {})
+
+    def recording_value(key):
+        # Startup may have accepted a legacy value outside today's edit limits.
+        return values[key] if key in values else env_default(key)
+
     return CameraContext(
         name=f"camera-{camera['id']}",
         host=camera["host"],
@@ -128,20 +132,21 @@ def context_for(camera, vault, settings):
         onvif_host=camera["host"],
         onvif_port=camera["onvif_port"],
         data_dir=camera_data_dir(settings, camera),
-        pre=int(values.get("motion_pre_seconds", env_default('motion_pre_seconds'))),
-        post=int(values.get("motion_post_seconds", env_default('motion_post_seconds'))),
+        pre=int(recording_value('motion_pre_seconds')),
+        post=int(recording_value('motion_post_seconds')),
         rotation_default=values.get('max_clip_seconds'),
         rotation_settings=snapshot if 'max_clip_seconds' in values else None,
-        segment=int(values.get("buffer_segment_seconds", env_default('buffer_segment_seconds'))),
+        segment=int(recording_value('buffer_segment_seconds')),
         motion_state_timeout=values.get('motion_state_timeout', FACTORY['motion_state_timeout']),
         motion_sync_enabled=values.get('motion_sync_enabled', FACTORY['motion_sync_enabled']),
         disk_min_free_gb=values.get("disk_min_free_gb", settings.disk_min_free_gb),
         live_video_copy=values.get("live_video_copy"),
-        native_audio=prefers_native_audio(camera, settings),
+        native_audio=(bool(values['native_audio']) if values.get('native_audio') is not None
+                      else prefers_native_audio(camera, settings)),
         recorder_copy=getattr(settings, "go2rtc_enabled", False),
         motion_events=frozenset(
             value.strip().lower()
-            for value in values.get("motion_events", env_default('motion_events')).split(",")
+            for value in recording_value('motion_events').split(",")
             if value.strip()
         ),
     )
@@ -161,6 +166,8 @@ class ProbeResult:
     onvif: bool
     detail: str
     rtsp_diagnostic: str = ''
+    video: str = ''
+    ptz_services: tuple | None = dataclasses.field(default=None, repr=False)
 
     @property
     def ok(self):
@@ -171,7 +178,7 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
     """Check, one stage at a time, that the server can reach the camera: the RTSP port, the video stream, ONVIF."""
     notes = []
     tcp = rtsp = onvif_ok = False
-    diagnostic = ''
+    diagnostic = video = ''
     try:
         with connect((ctx.host, ctx.port), timeout=5):
             tcp = True
@@ -182,10 +189,19 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
         diagnostic = 'setup_rtsp_recorder_verified'
     elif tcp:
         try:
-            done = runner(["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+            done = runner(["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height",
                            "-of", "default=nw=1", ctx.rtsp_url()],
                           capture_output=True, text=True, errors="replace", timeout=25)
             rtsp = done.returncode == 0 and "codec_name" in done.stdout
+            if rtsp:
+                # Reuse this explicit check. Record only bounded, typed properties.
+                fields = dict(line.split('=', 1) for line in done.stdout.splitlines() if '=' in line)
+                codec = fields.get('codec_name', '')
+                size = (fields.get('width', ''), fields.get('height', ''))
+                if re.fullmatch('[a-z0-9_]{1,16}', codec):
+                    video = codec
+                    if all(re.fullmatch('[1-9][0-9]{0,4}', item) for item in size):
+                        video += f' · {size[0]} × {size[1]}'
             if not rtsp:
                 # Never forward raw subprocess output: it may contain credentials.
                 error = (done.stderr or '').lower()
@@ -198,11 +214,13 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
             notes.append("Reading the video stream timed out.")
         except OSError as err:
             notes.append(f"ffprobe could not run on the server ({type(err).__name__}).")
+    services = None
     if onvif is None:
-        import akealens_motion
+        from .onvif_transport import soap
         def onvif(context):
+            nonlocal services
             device = f"http://{context.onvif_netloc}/onvif/device_service"
-            reply = akealens_motion.soap(
+            reply = soap(
                 context, device,
                 '<GetCapabilities xmlns="http://www.onvif.org/ver10/device/wsdl">'
                 '<Category>All</Category></GetCapabilities>',
@@ -210,17 +228,26 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
             )
             if "Events" not in reply:
                 raise RuntimeError("ONVIF events capability not found")
+            # Reuse the explicit test. Service paths stay on the validated address.
+            from .ptz import endpoint, xml_reply
+            from xml.etree.ElementTree import ParseError
+            try:
+                caps = xml_reply(reply)
+                services = endpoint(context, caps, 'Media'), endpoint(context, caps, 'PTZ')
+            except (ValueError, ParseError):
+                pass
     try:
         onvif(ctx)
         onvif_ok = True
     except Exception:
         notes.append("setup_onvif_error")
     detail = "; ".join(notes) if notes else (diagnostic or "RTSP and ONVIF capability reachable; event delivery is not tested.")
-    return ProbeResult(tcp, rtsp, onvif_ok, ctx.scrub(detail), diagnostic)
+    return ProbeResult(tcp, rtsp, onvif_ok, ctx.scrub(detail), diagnostic, video, services)
 
 
 def register(app):
     from flask import abort, flash, redirect, render_template, request, url_for
+    from . import camera_checks
     from .i18n import t, host_detail
     state = app.extensions["akealens"]
     settings, db, vault = state["settings"], state["db"], state["vault"]
@@ -257,23 +284,14 @@ def register(app):
             abort(404)
         return camera
 
-    def read_form(camera=None):
-        form = request.form
-        name, host = form.get("name", "").strip(), form.get("host", "").strip()
-        stream = form.get("stream", "stream1")
-        if not 1 <= len(name) <= 60:
-            return None, "Give the camera a name of up to 60 characters."
-        if stream not in STREAMS:
-            return None, "Choose stream1 or stream2."
-        try:
-            if not camera or camera['host'] != host:
-                assert_public_host(host, settings.allow_private_hosts, state["resolver"])
-            credentials = credential_ui.assignments(db, vault, form, camera)
-        except UnsafeHost as err:
-            return None, t("address_not_allowed", detail=host_detail(str(err)))
-        except ValueError as err:
-            return None, str(err)
-        return dict(credentials, name=name, host=host, stream=stream), None
+    @app.template_global()
+    def connection_version(camera=None):
+        return camera_actions.connection_version(app.secret_key, db, camera)
+
+    def form_error(err):
+        if isinstance(err, UnsafeHost):
+            return t("address_not_allowed", detail=host_detail(str(err)))
+        return str(err)
 
     def form_page(error=None, status=200, camera=None):
         return render_template("camera_form.html", error=error, camera=camera), status
@@ -301,25 +319,16 @@ def register(app):
     @app.post("/cameras/new")
     @app.admin_required
     def camera_create():
-        data, error = read_form()
-        if error:
-            return form_page(error, 400)
-        rtsp_port, onvif_port = 554, 2020  # local Tapo connection, no WAN port forwarding
         try:
-            with state['camera_access_lock']:
-                if (app.current_user(refresh=True) or {}).get('role') != 'admin':
-                    abort(403)
-                camera_id = db.add_camera(0, data["name"], data["host"], rtsp_port, onvif_port, data["stream"],
-                                          data["username_enc"], data["password_enc"],
-                                          inherit_local=data['local_mode'] == 'default',
-                                          inherit_tapo=data['tapo_mode'] == 'default',
-                                          tapo_secret=data['tapo_secret'], local_profile=data['local_profile'],
-                                          tapo_profile=data['tapo_profile'],
-                                          save_local_default=request.form.get('save_local_default') == '1',
-                                          save_tapo_default=request.form.get('save_tapo_default') == '1')
+            camera_id = camera_actions.create(state, app.secret_key, request.form, lambda: app.current_user(refresh=True))
+        except camera_actions.AccessDenied:
+            abort(403)
+        except camera_actions.StaleEdit:
+            abort(409)
         except ValueError as err:
-            return form_page(str(err), 400)
-        db.set_camera_status(camera_id, ptz_inverted=int(request.form.get("ptz_inverted") == "1"))
+            return form_page(form_error(err), 400)
+        if request.headers.get('X-Review') == 'camera':
+            return dict(saved=True, target=url_for('camera_view', camera_id=camera_id))
         return redirect(url_for("camera_view",camera_id=camera_id))
 
     @app.get("/cameras/<int:camera_id>")
@@ -332,63 +341,29 @@ def register(app):
     @app.post("/cameras/<int:camera_id>")
     @app.admin_required
     def camera_update(camera_id):
-        camera = owned(camera_id)
-        data, error = read_form(camera)
-        if error:
-            return render_template("camera_view.html", camera=camera, result=None, error=error, configured=bool(db.talk_secret(camera_id))), 400
-        connection_changed = (any(data[k] != camera[k] for k in ('host', 'stream'))
-                              or not same_account(vault, data, camera))
-        old_tapo = db.talk_secret(camera_id)
-        talk_changed = not same_secret(vault, old_tapo, data['tapo_secret'])
-        if connection_changed and camera['enabled']:
-            # Bind both assignments and their effective profile versions to
-            # this preview. Never send a saved credential to the browser.
-            signer = TimestampSigner(app.secret_key, salt='connection-change')
-            form = {k: v for k, v in request.form.items() if k not in ('csrf_token', 'review')}
-            try:
-                tokens = [db.profile(kind, data[f'{kind}_mode'] == 'default', data[f'{kind}_profile'])
-                          for kind in ('local', 'tapo')]
-            except ValueError:
-                abort(409)
-            plan = json.dumps([camera_id, camera['host'], camera['stream'], camera['username_enc'],
-                               camera['password_enc'], old_tapo, form, tokens], sort_keys=True).encode()
-            digest = signer.get_signature(plan)
-            try:
-                approved = hmac.compare_digest(signer.unsign(request.form.get('review',''), max_age=300), digest)
-            except BadSignature:
-                approved = False
-            if not approved:
-                if request.headers.get('X-Review') == 'camera':
-                    return dict(review=signer.sign(digest).decode(), warning=t('impact_camera'))
-                return render_template("camera_view.html", camera=camera, result=None, error='impact_camera',
-                                       configured=bool(old_tapo)), 409
-        with state['camera_access_lock']:
-            if (app.current_user(refresh=True) or {}).get('role') != 'admin':
-                abort(403)
-            fresh = owned(camera_id)
-            fields = ('name', 'host', 'stream', 'username_enc', 'password_enc', 'enabled',
-                      'manually_disabled', 'inherit_local', 'inherit_tapo', 'local_profile', 'tapo_profile')
-            if (any(camera[k] != fresh[k] for k in fields) or db.camera_deletion(camera_id)
-                    or old_tapo != db.talk_secret(camera_id)):
-                abort(409)
-            for kind in ('local', 'tapo'):
-                try:
-                    p = db.profile(kind, data[f'{kind}_mode'] == 'default', data[f'{kind}_profile'])
-                except ValueError:
-                    abort(409)
-                if p and (p['password_enc'] != data['password_enc' if kind == 'local' else 'tapo_secret']
-                          or kind == 'local' and p['username_enc'] != data['username_enc']):
-                    abort(409)
-            if (connection_changed or talk_changed or data['name'] != camera['name']
-                    or any(camera[f'{kind}_profile'] != data[f'{kind}_profile']
-                           or bool(camera[f'inherit_{kind}']) != (data[f'{kind}_mode'] == 'default')
-                           for kind in ('local', 'tapo'))):
-                db.save_connection(camera_id, data, connection_changed)
-            if connection_changed or talk_changed:
-                credential_ui.revoke(state, [camera_id])
-        if not connection_changed or credential_ui.reconnect(state, [camera_id]):
-            flash("camera_settings_saved", "info")
-        if request.headers.get('X-Review') == 'camera':
+        ajax = request.headers.get('X-Review') == 'camera'
+        try:
+            result = camera_connection.save(state, app.secret_key, camera_id, request.form,
+                                            lambda: app.current_user(refresh=True))
+        except camera_actions.AccessDenied:
+            abort(403)
+        except camera_actions.StaleEdit:
+            abort(409)
+        except camera_connection.CameraNotFound:
+            abort(404)
+        except ValueError as err:
+            return render_template("camera_view.html", camera=owned(camera_id), result=None, error=form_error(err),
+                                   configured=bool(db.talk_secret(camera_id))), 400
+        if isinstance(result, camera_connection.Review):
+            if ajax:
+                return dict(review=result.token, warning=camera_review.connection_warning(result))
+            return render_template("camera_view.html", camera=owned(camera_id), result=None, error='impact_camera',
+                                   configured=bool(db.talk_secret(camera_id))), 409
+        if result.probe_ok is False:
+            target = url_for('camera_view', camera_id=camera_id, _anchor='overview')
+            return dict(saved=True, target=target) if ajax else redirect(target)
+        flash("camera_settings_saved", "info")
+        if ajax:
             return dict(saved=True)
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='connection'))
 
@@ -400,7 +375,7 @@ def register(app):
     @app.template_global()
     def recording_form(camera):
         defaults = settings.snapshot()
-        desired = recording_snapshot(settings, lambda: camera.get('recording'))()
+        desired = effective_recording(defaults, camera.get('recording'))
         supervisor = state.get('supervisor')
         worker = getattr(supervisor, 'running', {}).get(camera['id'], {}).get('worker')
         slot = getattr(getattr(worker, 'ctx', None), 'policy_slot', None)
@@ -414,52 +389,67 @@ def register(app):
                             if mode.lower() in active.motion_events), current)
         return [BY_KEY[k] for k in RECORDING_KEYS], defaults, pending, current
 
+    @app.template_global()
+    def recording_version(camera, defaults):
+        return recording_edit.version(app.secret_key, camera, defaults)
+
     @app.post("/cameras/<int:camera_id>/recording")
+    @app.post("/cameras/<int:camera_id>/audio", endpoint='camera_audio')
     @app.admin_required
     def camera_recording(camera_id):
-        owned(camera_id)
-        if settings.snapshot()['motion_events'] == 'Continuous':
+        ajax = request.headers.get('X-Review') == 'camera'
+        try:
+            result = recording_edit.save(state, app.secret_key, camera_id, request.form,
+                                         lambda: app.current_user(refresh=True), require_version=ajax,
+                                         audio_only=request.endpoint == 'camera_audio')
+        except camera_actions.AccessDenied:
+            abort(403)
+        except camera_actions.StaleEdit:
             abort(409)
-        changes = {}
-        for key in RECORDING_KEYS:
-            if key != 'motion_events' and request.form.get('inherit_' + key) == '1':
-                changes[key] = None
-                continue
-            if key not in request.form:
-                continue
-            raw = request.form[key]
-            if len(request.form.getlist(key)) != 1 or (
-                    key == 'motion_events' and raw not in ('', 'IsMotion', 'IsPeople', 'Continuous')):
-                abort(400)
-            try:
-                changes[key] = validate(BY_KEY[key], raw) if raw else None
-            except ValueError:
-                abort(400)
-        if not changes:
+        except recording_edit.CameraNotFound:
+            abort(404)
+        except recording_edit.InvalidRecording:
             abort(400)
-        db.save_recording_options(camera_id, changes)
-        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='recording'))
+        if isinstance(result, recording_edit.Review):
+            if not ajax:
+                abort(409)
+            return dict(review=result.token, warning=camera_review.warning(result))
+        if result.probe_ok is False:
+            flash(t('credential_check_failed') + ' ' + result.name, 'danger')
+            anchor = 'overview'
+        else:
+            flash('camera_settings_saved', 'info')
+            anchor = 'recording'
+        target = url_for('camera_view', camera_id=camera_id, _anchor=anchor)
+        if ajax:
+            return dict(saved=True, target=target)
+        return redirect(target)
 
-    @app.post("/cameras/<int:camera_id>/audio")
-    @app.admin_required
-    def camera_audio(camera_id):
-        camera = owned(camera_id)
-        values = request.form.getlist('native_audio')
-        if values not in (['inherit'], ['0'], ['1']):
+    def run_check(action, camera_id, **options):
+        try:
+            return action(state, camera_id, lambda: app.current_user(refresh=True), **options)
+        except camera_checks.InvalidOrientation:
             abort(400)
-        choice = None if values == ['inherit'] else int(values[0])
-        if choice != camera['recording'].get('native_audio'):
-            db.save_recording_options(camera_id, {'native_audio': choice})
-            if supervisor := state.get('supervisor'):
-                supervisor.wake.set()
-        flash('camera_settings_saved', 'info')
-        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='recording'))
+        except camera_actions.AccessDenied:
+            abort(403)
+        except camera_checks.CameraNotFound:
+            abort(404)
+        except camera_actions.StaleEdit:
+            abort(409)
+
+    @app.post("/cameras/<int:camera_id>/check-ptz")
+    @app.admin_required
+    def camera_check_ptz(camera_id):
+        run_check(camera_checks.check_ptz, camera_id)
+        return redirect(url_for('camera_view', camera_id=camera_id, _anchor='features'), 303)
 
     @app.post("/cameras/<int:camera_id>/orientation")
     @app.admin_required
     def camera_orientation(camera_id):
-        owned(camera_id)
-        db.set_camera_status(camera_id, ptz_inverted=int(request.form.get('ptz_inverted') == '1'))
+        run_check(camera_checks.set_orientation, camera_id, values=request.form.getlist('ptz_inverted'))
+        if request.headers.get('X-Review') == 'camera':
+            flash('camera_settings_saved', 'info')
+            return dict(saved=True, target=url_for('camera_view', camera_id=camera_id, _anchor='features'))
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='features'))
 
     @app.get("/cameras/<int:camera_id>/guide")
@@ -489,24 +479,17 @@ def register(app):
     @app.post("/cameras/<int:camera_id>/test")
     @app.admin_required
     def camera_test(camera_id):
-        with state['live_manager'].camera_lock(camera_id):
-            camera = owned(camera_id)
-            setup = request.form.get('setup') == '1'
-            reactivate = request.form.get('reactivate') == 'yes' and not setup
-            if db.camera_deletion(camera_id) or (camera['manually_disabled'] and not reactivate):
-                abort(409)
-            result, saved = credential_ui.check_connection(state, camera, activate=not setup, reactivate=reactivate)
-        if request.form.get('setup') == '1':
-            if not saved:
+        setup = request.form.get('setup') == '1'
+        check = run_check(camera_checks.test_connection, camera_id, setup=setup,
+                          reactivate=request.form.getlist('reactivate') == ['yes'])
+        if setup:
+            if not check:
                 flash('setup_changed', 'warning')
             return redirect(url_for('setup_checks', _anchor=f'camera-{camera_id}'), code=303)
-        current = owned(camera_id)
-        check = db.camera_checks(current, None).get('stream') if saved else None
-        if not check or check['ok'] != result.ok or (result.ok and not current['enabled']):
-            return render_template("camera_view.html", camera=current, result=None, error='setup_changed',
+        if not check:
+            return render_template("camera_view.html", camera=owned(camera_id), result=None, error='setup_changed',
                                    configured=bool(db.talk_secret(camera_id))), 409
-        return render_template("camera_view.html", camera=current, result=result,
-                               tested_at=check['at'] if check else None,
+        return render_template("camera_view.html", camera=check.camera, result=check.probe, tested_at=check.tested_at,
                                configured=bool(db.talk_secret(camera_id)))
 
     @app.post("/cameras/<int:camera_id>/delete")

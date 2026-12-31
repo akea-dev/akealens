@@ -4,6 +4,8 @@
 
 **Start with your exact model and hardware revision.** Check both in the Tapo app along with the firmware. The C200 v5.0 and C210 v3.0 have the most evidence here. Even cameras with the same model name can behave differently.
 
+This page includes [1.1.0 development checks](#development-checks). For Stable, use the [1.0.0 guide](https://github.com/akea-dev/akealens/blob/v1.0.0/COMPATIBILITY.md).
+
 | Camera | Status | Scope |
 | --- | --- | --- |
 | C200 v5.0, C210 v3.0 | **Tested on hardware** | See [results by feature](#project-tests). Audio, movement and events each need their own check. |
@@ -51,6 +53,19 @@ Two Raspberry Pi 4 recorders running 64-bit Linux used [Akealens 1.0.0 RC1](http
 - **29 December 2026.** ONVIF identified the revisions and firmware above. FFprobe found H.264 and G.711 A-law in motion MOV files from both cameras at the listed resolutions. A second recorder simultaneously saved C210 continuous video with AAC in MP4. The [RC1 comparison](https://github.com/akea-dev/akealens/issues/52#issuecomment-8177047732) also verified H.264 and AAC in two shared HLS segments per camera. These samples establish the stream formats. See [field validation](https://github.com/akea-dev/akealens/issues/52) for ongoing coverage checks.
 
 In a separate C200 test with unspecified firmware, motion sensitivity read back as 80 after requests for 90 or 100. Verify the saved value on your own camera. For C210, check separate motion episodes and person notifications independently. See the [physical test procedure](docs/VALIDATION.md#physical-raspberry-pi-and-camera-acceptance) and [motion policy checks](docs/VALIDATION.md#motion-policy-on-tapo-c200-and-c210).
+
+## Development checks
+
+The following trials apply to the C200 v5.0 and C210 v3.0 on the firmware revisions listed above. They cover individual 1.1.0 development changes. Recheck your installation after a camera firmware update.
+
+| Function | What the evidence supports |
+| --- | --- |
+| PTZ movement | [Direction and hold checks](docs/measurements/ptz-171.md) compare ONVIF coordinates with image displacement on two mountings. [Current operation](docs/PTZ.md) includes owner-side model checks and limitations. |
+| Native patrol | [Physical trials](docs/TAPO-DEVICE.md#physical-verification) exercised individual horizontal and vertical sweeps. The camera's patrol status could remain idle during a sweep. Akealens routes are separate. |
+| Microphone and speaker | [On-device readback](docs/TAPO-DEVICE.md#additional-device-control-checks) confirmed a one-step level change and restoration on each camera. Audible talkback requires a listener. |
+| Pet and vehicle detection | Both cameras rejected the tested direct and primary-channel reads. Positive control tests used simulated responses. A model name or a detection listed as an alarm source is insufficient. |
+| Fixed Home | [Timed return](https://github.com/akea-dev/akealens/issues/200#issuecomment-8229064095) reached the saved coordinates on both devices. The C200 picture was slightly offset. The reconnect test used a simulated recovery signal and real movement. |
+| Native tracking | The [C210 followed a person](https://github.com/akea-dev/akealens/issues/84#issuecomment-8229213531) and returned to the new view after a manual pan in either interface. The same trial remains open for the C200. See [how this differs from Home](docs/PTZ.md#tapo-motion-tracking) and the [field procedure](docs/VALIDATION.md#ptz-and-native-settings). |
 
 ## Manufacturer specifications
 

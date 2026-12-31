@@ -64,6 +64,101 @@ class NetworkStorage(unittest.TestCase):
         self.nas.configure(dict(self.cfg, **options), True)
         self.op.return_value = self.hash
 
+    def test_paused_camera_cleanup_stays_local(self):
+        from akealens import backup
+        from akealens.cameras import remove_camera_files
+        self.enable(mode='backup')
+        path = self.clip()
+        self.assertTrue(self.nas.step())
+        obj = self.nas.row(path)['object']
+        self.enable(mode='local')
+        other = self.root / 'untouched.mp4'
+        other.write_bytes(self.data)
+        remove_camera_files(self.settings, self.db, self.db.camera_by_id(self.cid), None, self.admin_id)
+        self.assertEqual(self.nas.row(path)['status'], 'delete')
+        archive = self.root / 'clean'
+        backup.create_backup(self.settings, archive, 'test')
+        restored = self.restore_backup(archive)
+        self.assertIsNone(restored.row(path))
+        self.assertFalse(restored.step())
+        self.enable(mode='backup')
+        self.assertTrue(self.nas.step())
+        self.op.assert_called_with(self.nas.credentials(self.nas.config), 'remove', key=obj)
+        self.assertIsNone(self.nas.row(path))
+        self.assertEqual(other.read_bytes(), self.data)
+
+    def test_restored_inode_requires_full_local_and_remote_match(self):
+        import os
+        import shutil
+        from akealens import backup
+        self.enable(mode='backup')
+        path, other = self.clip(), self.clip(1)
+        self.assertTrue(self.nas.step())
+        self.assertTrue(self.nas.step())
+        original = self.nas.row(path)
+        archive = self.root / 'config'
+        backup.create_backup(self.settings, archive, 'test')
+        dst = self.restore_backup(archive)
+        replacement = path.with_suffix('.tmp')
+        shutil.copy2(path, replacement)
+        replacement.replace(path)
+        modified = path.stat().st_mtime_ns
+        self.assertNotEqual(path.stat().st_ino, self.original_inode(original))
+        path.write_bytes(self.data[:-1] + b'!')
+        os.utime(path, ns=(modified, modified))
+        with self.assertRaisesRegex(OSError, 'nas_invalid'):
+            dst.reader(path)
+        self.assertEqual(dst.row(path), original)
+        self.assertTrue(path.exists())
+        path.write_bytes(self.data)
+        os.utime(path, ns=(modified, modified))
+        with patch('akealens.nas.operation', side_effect=OSError('nas_invalid')):
+            with self.assertRaisesRegex(OSError, 'nas_invalid'):
+                dst.reader(path)
+        self.assertEqual(dst.row(path), original)
+        with patch('akealens.nas.download', return_value=(block for block in [self.data])):
+            dst.stage(path, self.root/'restaged', lambda: 0)
+        self.assertEqual((self.root/'restaged').read_bytes(), self.data)
+        self.assertEqual(self.original_inode(dst.row(path)), path.stat().st_ino)
+        backup.create_backup(dst.settings, self.root/'next', '')
+        self.assertEqual(other.read_bytes(), self.data)
+        # The normal timeline scan validates local media on the new filesystem.
+        for clip in (path, other):
+            index = dst.index(self.cid, self.admin_id)
+            index.parent.mkdir(exist_ok=True, parents=True)
+            self.assertTrue(store_duration(index, clip, current_key(clip), Media(10, ()),
+                                           None, media_identity(clip.stat())))
+        dst.configure(self.cfg, True)
+        for _ in range(2):
+            self.assertTrue(dst.step())
+        self.assertFalse(path.exists())
+        self.assertEqual(dst.row(path)['status'], 'remote')
+
+    @staticmethod
+    def original_inode(row):
+        import json
+        return json.loads(row['identity'])[1]
+
+    def test_connection_refusal_is_offline_and_pauses_all_uploads(self):
+        from akealens import smb_io
+        self.enable(mode='backup')
+        first, second = self.clip(1), self.clip()
+        cfg = dict(self.cfg, host='192.168.1.2')
+        with patch('socket.create_connection', side_effect=ConnectionRefusedError()):
+            with self.assertRaises(ConnectionError):
+                smb_io.execute(cfg, 'upload')
+        with self.assertRaises(ValueError):
+            smb_io.execute(dict(cfg, host='127.0.0.1'), 'upload')
+        with self.assertRaises(PermissionError):
+            smb_io.execute(dict(cfg, user=''), 'upload')
+        self.op.side_effect = OSError('nas_offline')
+        with patch('akealens.nas.time.time', return_value=100):
+            self.assertFalse(self.nas.step())
+        self.assertEqual(self.nas.backoff, 130)
+        self.assertEqual(self.nas.row(first)['retry'], 115)
+        self.assertEqual(self.nas.row(second)['attempts'], 0)
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+
     def test_release_marker(self):
         from akealens import __version__
 
@@ -93,7 +188,8 @@ class NetworkStorage(unittest.TestCase):
         self.op.assert_not_called()
         self.admin.post(url, data=dict(self.cfg, action='test'))
         self.assertFalse(self.nas.active)
-        self.admin.post(url, data=self.cfg)
+        self.admin.post(url, data=dict(self.cfg, action='save', confirm='1',
+                                       revision=self.nas.snapshot()['revision']))
         self.assertTrue(self.nas.active)
         html = self.admin.get('/settings/storage').get_data(as_text=True)
         self.assertIn('nas.home', html)
@@ -123,7 +219,7 @@ class NetworkStorage(unittest.TestCase):
         ctx = CameraContext("camera-1", "offline", data_dir=self.settings.data_dir / "spool",
                             disk_min_free_gb=1)
         ctx.ensure_dirs()
-        budget = MemoryBudget(self.settings, ctx.data_dir / "ram", lambda _: False)
+        budget = MemoryBudget(self.settings, ctx.data_dir / "ram", lambda _: False, constraints=lambda: ())
         spool = SegmentSpool(ctx, budget)
         self.addCleanup(spool.close)
         name = "20260101_000000Z.mp4"
@@ -138,6 +234,7 @@ class NetworkStorage(unittest.TestCase):
         self.assertEqual(self.nas.row(clip)["attempts"], 1)
         self.assertEqual(clip.read_bytes(), self.data)
         self.assertEqual(spool.completed, 1)
+        self.assertEqual(spool.reason, "memory_unknown")
         self.assertEqual((ctx.buffer_dir / name).read_bytes(), b"firstlast")
 
     def test_outage_restart_guard_and_verification(self):
@@ -722,11 +819,11 @@ class NetworkStorage(unittest.TestCase):
                 page.context.add_cookies(
                     [dict(name='session', value=self.admin.get_cookie('session').value, url=origin)]
                 )
-                page.goto(origin + '/settings/storage')
+                page.goto(origin + '/settings/storage?tab=settings')
                 form = page.locator('#nas-form')
                 expect(form.locator('[name=host]')).to_be_hidden()
                 option = form.locator('[name=overflow]')
-                help_text = form.locator('#nas-overflow-help')
+                help_text = form.locator('[data-help-key=nas_overflow]')
                 for lang in (*[code for code in fixture.LANGUAGES if code != 'en'], 'en'):
                     self.db.save_preferences(self.admin_id, language=lang)
                     page.reload()
@@ -740,7 +837,11 @@ class NetworkStorage(unittest.TestCase):
                             continue
                         label = catalog['nas_overflow_' + mode]
                         expect(form.get_by_role('checkbox', name=label, exact=True)).to_be_visible()
-                        expect(help_text.locator('span:visible')).to_have_text(catalog['nas_overflow_' + mode + '_help'])
+                        self.assertNotIn(catalog['nas_overflow_' + mode + '_help'], form.inner_text())
+                        help_text.click()
+                        expect(page.locator('#setting-help-text')).to_have_text(catalog['nas_overflow_' + mode + '_help'])
+                        expect(page.locator('#setting-help-title')).to_have_text(label)
+                        page.keyboard.press('Escape')
                         if mode == 'backup' and not option.is_checked():
                             option.check()
                         expect(option).to_be_checked()
@@ -750,6 +851,8 @@ class NetworkStorage(unittest.TestCase):
                 form.locator('button[value=test]').click()
                 expect(form.locator('output')).to_contain_text('SMB 2.1 · Signed but unencrypted')
                 self.assertFalse(self.nas.active)
+                expect(form.locator('[name=confirm]')).to_be_visible()
+                form.locator('[name=confirm]').check()
                 form.locator('button[value=save]').click()
                 expect(form.locator('[name=password]')).to_have_value('')
                 self.assertEqual(self.nas.config['mode'], 'backup')

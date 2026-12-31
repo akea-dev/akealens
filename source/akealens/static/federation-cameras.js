@@ -15,7 +15,7 @@
     const previous = new Map(Array.from(select.querySelectorAll('option[data-site]'),
       option => [option.value, option]));
     const current = select.selectedOptions[0];
-    let changed = false;
+    let changed = false, toolsChanged = false;
     for (const camera of cameras) {
       const {site, id} = camera;
       const key = site + '.' + id;
@@ -41,9 +41,27 @@
       }
       previous.delete(key);
       const grants = camera.grants.join(' ');
-      if (current === option && grants !== option.dataset.grants) changed = true;
+      const files = camera.files ? '1' : '0';
+      const exportEnabled = camera.exportEnabled === false ? '0' : '1';
+      const exportHours = String(camera.exportHours || '');
+      if (current === option && (option.dataset.exportEnabled !== exportEnabled ||
+          option.dataset.exportHours !== exportHours)) changed = true;
+      option.dataset.exportEnabled = exportEnabled;
+      option.dataset.exportHours = exportHours;
+      const managed = camera.managed ? '1' : '0';
+      const enabled = camera.enabled ? '1' : '0';
+      if (current === option && (enabled !== option.dataset.enabled || managed !== (option.dataset.managed || '0'))) {
+        changed = true;
+      }
+      if (current === option && (grants !== option.dataset.grants || option.dataset.files !== files)) {
+        const playback = value => value.split(' ').filter(k => k !== 'delete' && k !== 'purge').sort().join(' ');
+        if (playback(grants) !== playback(option.dataset.grants)) changed = true;
+        else toolsChanged = true;
+      }
+      option.dataset.files = files;
       option.dataset.grants = grants;
-      option.dataset.enabled = camera.enabled ? '1' : '0';
+      option.dataset.enabled = enabled;
+      option.dataset.managed = managed;
       option.textContent = camera.siteName + ' · ' + camera.name;
     }
     for (const option of previous.values()) {
@@ -58,6 +76,7 @@
     }
     for (const group of groups.values()) if (!group.children.length) group.remove();
     if (changed) select.dispatchEvent(new Event('change'));
+    else if (toolsChanged) select.dispatchEvent(new Event('archive-rights'));
   }
 
   async function poll() {

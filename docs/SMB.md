@@ -1,10 +1,8 @@
 # Local storage and SMB
 
-<a name="smb-storage-for-akealens-beta"></a>
+[1.1.0 RC1 guides](README.md) · [Recording estimates](RECORDING.md#continuous-recording) · [Archive access](ARCHIVE.md) · [Configuration backups](BACKUPS.md)
 
-[1.0.0 Stable guides](README.md) · [Recording estimates](RECORDING.md#continuous-recording) · [Archive access](ARCHIVE.md) · [Configuration backups](BACKUPS.md)
-
-This guide describes local and network video storage in 1.0.0 Stable.
+For 1.0.0 use the [tagged storage guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/SMB.md). This page describes the 1.1.0 RC1 interface. On a [Managed Site](FEDERATION.md#retention-confirmation), check retention changes on the controller. The NAS, free-space reserve and quota remain local.
 
 ## Where should I keep the video?
 
@@ -33,14 +31,15 @@ For local-only storage, three independent settings can cause cleanup. Age remove
 
 1. Back up the entire persistent data directory, any separate local video volume and matching encryption key together. Use an isolated trial installation first. Configure snapshots or another backup on the NAS.
 2. Create a private share and an account limited to that location. Allow listing, creation, reading, renaming and deletion. Create any optional subfolder beforehand. Prefer SMB 3 encryption. Use a trusted private LAN and protect the admin UI with HTTPS.
-3. Open **Storage → Network storage · SMB** from the main menu and choose a mode. Enter a private IPv4 address or a hostname resolving only to RFC1918 IPv4, the share name, optional folder (use / between components), user or `DOMAIN\user` and password. Direct TCP 445 only. No DFS, public addresses, SMB1, NTLMv1 or guest access.
+3. Open **Storage → Settings → Network storage · SMB** from the main menu and choose a mode. Enter a private IPv4 address or a hostname resolving only to RFC1918 IPv4, the share name, optional folder (use / between components), user or `DOMAIN\user` and password. Direct TCP 445 only. No DFS, public addresses, SMB1, NTLMv1 or guest access.
    The client negotiates the highest common dialect (2.0.2, 2.1, 3.0, 3.0.2 or 3.1.1) once per connection. SMB 3 encryption is used whenever negotiated. Authenticated encryption provides integrity without a separate signature. Otherwise signing is mandatory, but video is visible on the network. Use only a trusted LAN. Enable Require encryption to reject unencrypted sessions before file access. Existing targets retain their encryption setting. New targets can require encryption. No retry with older dialects on errors. Connection details describe the last test or capacity session. Leave both credential fields blank to keep them on the same destination. The app stores an encrypted credential pair with its existing key.
 4. Test the connection. This creates a unique temporary file, renames, reads and deletes it. Saving repeats the test. Use a dedicated directory and keep the same server and share identity over its lifetime.
-5. Check **Storage** and **Diagnostics → System Health**. Review pending bytes, failures, last success, space reported by the share when available, and local reserve. Archive includes local videos waiting for their due date. The local overview counts physical files on the local disk.
+5. Confirm the impact of enabling storage, changing destination or mode, shortening remote retention or enabling early transfer or removal. Recheck the destination and days after editing. Disabling pauses pending work and preserves saved credentials. An older form cannot replace a newer policy.
+6. Check **Storage** and **Diagnostics → System Health**. Review pending bytes, failures, last success, space reported by the share when available, and local reserve. Archive includes local videos waiting for their due date. The local overview counts physical files on the local disk.
 
 ## Retention
 
-For local age and shared quota, open **Settings → General → Retention & Storage**. Review the free-space reserve under **Settings → Advanced settings → Storage Protection**. Set a positive local age before choosing **Archive**. The **Storage** page shows usage and the SMB form.
+**Storage** opens the usage and transfer overview. **Storage → Settings** groups local age, the shared quota and free-space reserve. Review the estimate before applying local changes. The estimate can be incomplete while media are being indexed or when free space is unavailable. Reset here restores exactly these three limits including their installation defaults. General and Advanced no longer edit or reset storage limits. Old bookmarks for those controls open the selected field in Storage. The SMB form has its own save action. Save local days before choosing Archive. Updating either form can make a previous review stale.
 
 | Mode | Local recording | NAS |
 | --- | --- | --- |
@@ -80,3 +79,9 @@ At a combined continuous video rate of 6 Mbit/s, a four-hour outage adds about *
 Run `python -m unittest discover -s tests` with the [test dependencies](../CONTRIBUTING.md#run-tests). On Linux, run `bash tests/image/nas_matrix.sh` for all five dialects, highest common negotiation and SMB1 rejection, or `bash tests/image/nas_smoke.sh` for the mixed server with Docker, FFmpeg and the application Python environment. It creates a temporary internal Docker network without host ports or data mounts. It exercises actual signed or encrypted Samba I/O, duplicate publication, playback, staging and deletion.
 
 Before unattended use, test the target appliance with a non-production share. Check a recording during disconnect and recovery, full disk and wrong credentials, reboot midway through transfer, simultaneous playback and export, and oldest-first pressure relief. Measure recorder continuity, queue drain, CPU, RAM and write load over a full day on the intended Pi. Container CI and synthetic recordings do not measure these properties.
+
+## Recovery checks in 1.1
+
+A connection refusal pauses transfers for 30 seconds. Each failed upload also has a bounded exponential retry. Authentication and configuration errors remain separate. Pending remote deletions belong to the original installation. Resume SMB there to finish cleanup.
+
+Configuration backups exclude videos. Restore the original media, modification times and sidecars separately. For an imported backup copy with a new inode, Akealens checks the complete local SHA-256 digest against the journal and reconciles the full SMB object before rebinding the receipt. Leave local media in place on failure. Allow the normal index scan to validate it before switching to Primary.

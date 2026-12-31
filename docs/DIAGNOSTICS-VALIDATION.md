@@ -1,4 +1,6 @@
-# Diagnostics validation for #176
+# Historical diagnostics validation
+
+The issue numbers here, including #176, refer to the earlier development repository. They do not identify the current Tapo or Federation changes. [Current test guide](VALIDATION.md).
 
 ## Scope and status
 

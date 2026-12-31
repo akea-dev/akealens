@@ -11,10 +11,13 @@ from zoneinfo import ZoneInfo
 
 from flask import Response, abort, g, request, session, url_for
 from werkzeug.test import EnvironBuilder
+from timeline_metadata import valid_detections
 
 from .federation_transport import FederationError
 from .live import SEGMENT
+from .federation_ptz import register_ptz
 from .media import NAME_RE
+from .archive_detections import DETECTION_GAP_SECONDS, visible_detections
 
 PREFIX = "/federation/<site>"
 LIVE = PREFIX + "/cameras/<int:camera_id>/live"
@@ -88,8 +91,9 @@ def register(app, fed):
     def delegate(peer, cid, action, view, **options):
         """Re-use only the named read/control views under a non-admin scope.
 
-        The nested context has no cookies or browser-provided identity. Access to
-        deleted recordings and administrative actions stays local to the edge.
+        The nested context has no cookies or browser-provided identity. Hidden
+        recordings and restoration stay at the source. The controller adds
+        links only for explicitly authorized actions.
         """
         owner = fed._owner(peer)
         if not owner:
@@ -104,7 +108,7 @@ def register(app, fed):
         owner["role"] = "user"
         download = options.pop("download", False)
         lease = Lease(cid, lambda: fed.edge_allowed(peer, cid, action) and (
-            not download or (state["settings"].daily_export_enabled and fed.edge_allowed(peer, cid, "export"))
+            not download or fed.edge_allowed(peer, cid, "export")
         ))
         if not lease.allowed():
             abort(403)
@@ -132,6 +136,8 @@ def register(app, fed):
             payload["camera"]["offline_ids"] = []
             payload["camera"].pop("grants", None)
             payload.pop("remote_access", None)
+            if payload.get("detections"):
+                payload["detection_gap_seconds"] = DETECTION_GAP_SECONDS
             for item in payload.get("events", []) + payload.get("unplaced", []):
                 item.pop("action_url", None)
             return payload
@@ -155,12 +161,6 @@ def register(app, fed):
                 query_string={"offset": data.get("offset", "0")},
             )
         abort(404)
-
-    @fed.handler("ptz")
-    def ptz(peer, cid, data):
-        return delegate(
-            peer, cid, "ptz", "live_ptz", method="POST", data={"direction": data.get("direction", "")}
-        )
 
     @fed.handler("hls")
     def hls(peer, cid, data):
@@ -337,12 +337,21 @@ def register(app, fed):
                 },
             )
             try:
+                # Older sources sent individual person markers. Use only the
+                # ranges they shared, never infer receipts inside an old group.
+                if payload.get("detections") and payload.pop("detection_gap_seconds", None) != DETECTION_GAP_SECONDS:
+                    if not valid_detections(payload["detections"]):
+                        abort(502)
+                    payload["detections"] = visible_detections(payload["events"], payload["detections"])
                 payload["camera"]["offline_ids"] = []
+                can_manage = any(fed.allowed(uid, site, camera_id, method)
+                                 for method in ("delete", "purge"))
                 for item in payload.get("events", []) + payload.get("unplaced", []):
                     item.pop("action_url", None)
-                    item["url"] = url_for(
-                        "federation_media", site=site, **_recording_link(item["url"], camera_id)
-                    )
+                    link = _recording_link(item["url"], camera_id)
+                    item["url"] = url_for("federation_media", site=site, **link)
+                    if can_manage and not item.get("deleted"):
+                        item["action_url"] = url_for("federation_recording", site=site, **link)
                     if item.get("preview"):
                         item["preview"] = url_for(
                             "federation_preview",
@@ -386,10 +395,7 @@ def register(app, fed):
             response.headers.set("Content-Disposition", "attachment", filename=filename)
         return response
 
-    @app.post(LIVE + "/ptz")
-    @app.login_required
-    def federation_ptz(site, camera_id):
-        return call(site, camera_id, "ptz", {"direction": request.form.get("direction")})
+    register_ptz(app, fed, access, LIVE + "/ptz")
 
     @app.post(LIVE + "/start")
     @app.login_required

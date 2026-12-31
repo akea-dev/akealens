@@ -4,6 +4,10 @@
 {% macro size(n) %}{{ '—' if n is none else (n|filesizeformat(true)) }}{% endmacro %}
 {% block content %}
 <section class="nvr-page settings-page">
+  {% if group == 'remote' %}
+    {% set integration_tab = 'remote' %}
+    {% include 'partials/integration_tabs.html' %}
+  {% endif %}
   <article class="card app-card settings-category">
     <h2>{{ t('impact_review') }}</h2>
     {% if stale %}<p role="alert">{{ t('impact_stale') }}</p>{% endif %}
@@ -33,6 +37,7 @@
     {% endif %}
     <form method="post" action="{{ url_for('settings_save') }}" class="settings-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="revision" value="{{ revision }}">
       <input type="hidden" name="review" value="{{ review }}">
       <input type="hidden" name="tab" value="{{ group }}">
       <input type="hidden" name="action" value="{{ action }}">

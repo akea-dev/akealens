@@ -1,11 +1,10 @@
 """Local archive: bounded background duration indexing and authenticated previews."""
-from .runtime_settings import env_default
+from .runtime_settings import legacy_pre_seconds
 from collections import OrderedDict
 import uuid
 import logging
 import itertools
 import math
-import os
 import queue
 import re
 import sqlite3
@@ -14,14 +13,17 @@ import threading
 import time
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 from flask import abort, jsonify, request, Response, url_for
+from .archive_detections import marker_kinds, visible_detections
+from .archive_detections import DETECTION_GAP_SECONDS  # noqa: F401 (kept for existing timeline imports)
+from .archive_time import archive_zone, day_bounds, group_intervals, recording_intervals
+from .archive_time import clock_epoch  # noqa: F401 (kept for existing timeline imports)
 from .sequences import annotate, playback_groups, adjacent
-from coverage_map import align_rotation_edges, estimated_clock, groups, media_position
-from motion_policy import Episode
+from coverage_map import align_rotation_edges, groups, media_position
 from akealens_storage.base import VIDEO_SUFFIXES
 from timeline_metadata import metadata_path, archive_stat, archive_exists, file_key, read_metadata
 from timeline_index import (INVALID_RETRY_SECONDS, connect_index, current_key, indexed_media,
@@ -34,79 +36,11 @@ from .storage import build, resolve
 from .recordings import deletion_rows, is_deleted, recording_identity
 
 log = logging.getLogger('akealens.timeline')
-MOTION_QUIET_SECONDS = 35
-EVENT = re.compile(r'\bevent (\d{2})-(\d{2})-(\d{2})(?:_(\d{1,18}))?\.(?:mp4|mov)$')
-
-
-def archive_zone():
-    return os.getenv('TZ') or str(Path('/etc/localtime').resolve()).partition('/zoneinfo/')[2] or 'UTC'
-
-
-def day_bounds(day):
-    day = date.fromisoformat(day)
-    return (datetime.combine(day, datetime.min.time()).timestamp(),
-            datetime.combine(day + timedelta(days=1), datetime.min.time()).timestamp())
-
-
-def clock_epoch(day, hours, minutes, seconds=0):
-    return datetime.fromisoformat(f'{day}T{int(hours):02}:{int(minutes):02}:{int(seconds):02}').timestamp()
 
 
 def intervals(path, day, seconds, pre):
-    """Return (wall start, duration, offset in MP4, approximate, motion)."""
-    return _intervals(path, day, seconds, pre, read_metadata(path))
-
-
-def _intervals(path, day, seconds, pre, meta):
-    if meta and meta.get('segments'):
-        return [[left, right-left, offset, estimated_clock(meta), meta['motion']]
-                for left,right,offset,_,_ in groups(meta, seconds)]
-    if meta:
-        return [(meta['start'], seconds, 0, False, meta['motion'])]
-    m = EVENT.search(path.name)
-    if m:
-        motion = int(m[4]) / 1_000_000 if m[4] else clock_epoch(day, *m.groups()[:3])
-        return [(motion - pre, seconds, 0, True, motion)]
-    # Keep unrecognized files available without inventing a time range.
-    return []
-
-
-def visible_detections(events, detections):
-    """Intersect local receipts with playable video, even across GOP/file edges."""
-    coverage = []
-    for event in events:
-        if not event.get('continuous') or event.get('deleted'):
-            continue
-        left, right = event['start'], event['end']
-        if coverage and left <= coverage[-1][1]:
-            coverage[-1][1] = max(right, coverage[-1][1])
-        else:
-            coverage.append([left, right])
-
-    result = []
-    for kind, post in (('motion', MOTION_QUIET_SECONDS), ('person', 0)):
-        cursor = 0
-        episode = None
-        for start, end in sorted((a, b) for a, b, k in detections if k == kind):
-            while cursor < len(coverage) and coverage[cursor][1] <= start:
-                cursor += 1
-            for index in range(cursor, len(coverage)):
-                left, right = coverage[index]
-                if left >= end:
-                    break
-                a, b = max(start, left), min(end, right)
-                # Never resume across a gap in playable video. The deadline
-                # controls grouping only; show the last actual stop in the UI.
-                if episode is None or episode.start < left or episode.elapsed(a):
-                    episode = Episode(a, qualified=True)
-                    result.append([a, b, kind])
-                if episode.stopped is None or b > episode.stopped:
-                    episode.stop(b, post)
-                    result[-1][1] = b
-                if b == right:
-                    # Later rows start no earlier and cannot extend this range.
-                    cursor = index + 1
-    return sorted(result)
+    """Read the sidecar for callers that have only a recording path."""
+    return recording_intervals(path, day, seconds, pre, read_metadata(path))
 
 
 class Indexer:
@@ -306,6 +240,7 @@ class Snapshot:
     signature: list
     zone: str
     expires: float
+    sampled_at: float
     recheck_at: float
     revision: str
     archive: dict
@@ -426,7 +361,7 @@ def register(app):
         with snapshot_lock:
             previous = entry = snapshots.get(cache_key)
             if (entry and entry.zone == archive_zone() and entry.signature == signature and entry.expires > time.monotonic()
-                    and entry.recheck_at > time.time()):
+                    and entry.sampled_at <= time.time() < entry.recheck_at):
                 snapshots.move_to_end(cache_key)
             else:
                 entry = None
@@ -452,7 +387,7 @@ def register(app):
                             and previous.zone == zone and previous.archive == archive):
                         revision = previous.revision
                     snapshots[cache_key] = Snapshot(tuple(folders[1:]), signature, zone, time.monotonic() + 120,
-                                                    recheck_at, revision, archive)
+                                                    time.time(), recheck_at, revision, archive)
                     if len(snapshots) > 16:
                         snapshots.popitem(last=False)
         else:
@@ -465,6 +400,9 @@ def register(app):
                 'recorder': supervisor.recorder_status(camera_id) if supervisor else None,
                 'archive_state': getattr(supervisor, 'archive_status', lambda cid: 'waiting')(camera_id),
                 'motion_state': supervisor.motion_state(camera_id) if supervisor else 'unknown'}
+        controls = state.get('ptz')
+        if controls and camera_id in controls.channels:
+            live['ptz_marks'] = [at for at in controls.channels[camera_id].history.copy() if start <= at < end]
         offline = getattr(supervisor, 'offline', None)
         live['offline_ids'] = [c['id'] for c in db.cameras_for_user(app.current_user()['id'])
                                if c['enabled'] and offline(c)] if offline else []
@@ -479,8 +417,6 @@ def register(app):
                             if e.get('mapping') else now-e['start'])
                 return dict(e, end=now, duration=duration)
             archive = dict(archive, events=[current(e) for e in archive['events'] if e['start'] < now])
-            if archive.get('detections'):
-                archive['detections'] = visible_detections(archive['events'], archive['detections'])
             revision = uuid.uuid4().hex
         provisional = []
         worker = getattr(supervisor, 'running', {}).get(camera_id, {}).get('worker')
@@ -522,7 +458,7 @@ def register(app):
         recheck_at = math.inf
         # Neighbouring days account for pre-roll/post-roll across midnight.
         day_list = [day, day - timedelta(days=1), day + timedelta(days=1)]
-        pre = max(0, int(getattr(settings, 'legacy_pre_seconds', env_default('motion_pre_seconds'))))
+        pre = legacy_pre_seconds(settings)
         if not any(storage._folder(d.isoformat()).is_dir() for d in day_list):
             return dict(days=days, events=[], unplaced=[], indexing=0, errors=0), recheck_at, True
         index.parent.mkdir(parents=True, exist_ok=True)
@@ -593,12 +529,11 @@ def register(app):
                         if mapped:
                             if metadata.get('episode_id'):
                                 mapped = playback_groups(mapped)
-                            ranges = [(left, right-left, offset, estimated_clock(metadata), metadata['motion'])
-                                      for left,right,offset,_,_ in mapped]
+                            ranges = group_intervals(metadata, mapped)
                             action.update(clock=metadata.get('clock', 'estimated'),
                                           gapped=len(mapped) > 1 or any(not adjacent(a, b) for a, b in metadata.get('gaps', ())))
                         else:
-                            ranges = _intervals(path, ds, seconds, pre, metadata)
+                            ranges = recording_intervals(path, ds, seconds, pre, metadata)
                         newest_end = max((ts + length for ts, length, *_ in ranges), default=observed_at)
                         if newest_end > observed_at + 120:
                             recheck_at = min(recheck_at, newest_end - 120)
@@ -617,10 +552,14 @@ def register(app):
                                 neighbour_ranges.popitem(last=False)
                         if not ranges and folder_day == day:
                             unplaced.append({'title': path.name, 'url': ref, 'reason': 'Keine eindeutigen Kapitelzeiten', **action})
-                        if metadata and metadata.get('continuous'):
-                            action['continuous'] = True
+                        if metadata:
+                            if metadata.get('continuous'):
+                                action['continuous'] = True
+                            elif metadata.get('recording_mode') in ('motion', 'person'):
+                                action['recording_mode'] = metadata['recording_mode']
                             if not deleted:
-                                detections.extend(metadata.get('detections', ()))
+                                kinds = marker_kinds(action)
+                                detections.extend(r for r in metadata.get('detections', ()) if r[2] in kinds)
                         for group_index, (ts, length, offset, approx, motion) in enumerate(ranges):
                             if length <= 0 or ts >= end or ts + length <= start:
                                 continue
@@ -656,7 +595,11 @@ def register(app):
             item.pop('_head', None)
         archive = dict(days=days, events=events, unplaced=unplaced, indexing=waiting, errors=errors)
         if detections:
-            archive['detections'] = visible_detections(events, detections)
+            # Project before grouping. Clipping a finished group during a pause
+            # would make a future detection appear to have already extended it.
+            archive['detections'] = visible_detections(events, detections, until=observed_at)
+            if end > observed_at and any(b > observed_at for _, b, _ in detections):
+                recheck_at = min(recheck_at, observed_at)
         if waiting:
             # Index completion invalidates this snapshot directly. Keep a
             # shorter fallback for queues that could not accept all the work.

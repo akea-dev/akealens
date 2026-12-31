@@ -1,6 +1,6 @@
 # Troubleshooting by symptom
 
-[1.0.0 Stable guides](README.md) · [First recording](QUICKSTART.md) · [Recorder diagnostics](RECORDER-DIAGNOSTICS.md) · [Backup and restore](BACKUPS.md)
+[1.1.0 RC1 guides](README.md) · [First recording](QUICKSTART.md) · [Recorder diagnostics](RECORDER-DIAGNOSTICS.md) · [Backup and restore](BACKUPS.md)
 
 Write down the camera name, recording site and local time before changing anything. Open **Diagnostics → System Health**. A healthy container confirms HTTP and database access. A live picture confirms the viewing path. To check the recorder, play a recent clip from the archive.
 
@@ -18,9 +18,9 @@ Write down the camera name, recording site and local time before changing anythi
 | A recording is missing or seems short | Compare the event time, archive time zone, camera permissions and deleted filter. Check pending work and [Recording Integrity](#recording-integrity) if it was active for the event. Monitoring cannot reconstruct observations from before it was enabled. |
 | The NAS is unavailable | Check staging space, queue and credentials in **Storage**. Keep the local catalog and key. Follow [SMB recovery](SMB.md#recovery-and-limitations). |
 | A diagnostic tab is missing | Sign in as administrator. Enable the relevant monitor in **Diagnostics → Diagnostic settings** and save. |
-| The camera moves in an unexpected direction | Check its orientation under **Cameras → select a camera → Camera features**. Verify the view with a small movement. |
-| Camera controls are unavailable | Check the camera state, current [role](INSTALLATION.md#camera-permissions-and-default-credentials) and any [source-site grants](FEDERATION.md#access-and-playback). |
-| A remote site disappears or times out | Check [Federation status and recovery](FEDERATION.md#operations-and-recovery). |
+| The camera moves in an unexpected direction | In 1.1.0 RC1, check [mounting, image rotation and model identification](PTZ.md#moving-and-inspecting-the-view) on the camera site. Check for active native tracking before moving it again. |
+| Camera controls are missing or read-only | Check the camera's state, current [role](INSTALLATION.md#camera-permissions-and-default-credentials), source-site share and a recent capability check. PTZ Management alone does not allow changing native settings. |
+| A remote site disappears or an operation times out | Check [Federation status and recovery](FEDERATION.md#operations-and-recovery). For a [managed write](FEDERATION.md#managing-cameras-on-another-site), refresh its pending result before considering another change. |
 | A download or export is unavailable | Check playback, permissions, free space and [export limits](ARCHIVE.md#format-and-resource-limits). For a remote camera, check both sites’ grants and the source settings. The job may have expired or lost authorization. |
 | Video works but audio is missing | Check browser permission and mute state, then compare the [actual recording format](RECORDING.md#verify-the-actual-format) with a recent file. Test talkback separately. |
 | An update lost camera credentials | Stop and verify the data mount and original keys. Do not regenerate keys or downgrade in place. See [recovery and rollback](../UPDATE.md#rollback). |
@@ -47,21 +47,21 @@ For a camera set to 24/7, check the timeline even if there is no marker. The vid
 
 ## Camera diagnostics and recording recovery
 
-**1.0.0 Stable saves a successfully tested Tapo password.** Leave the password field blank or unchanged to reuse the saved login. If you enter a password and the test succeeds, Akealens stores it as the individual credential for this camera. The camera stops inheriting the Tapo default or named profile.
+**Upgrading from 1.0.0?** In Stable, a successful test can change the saved password. Leave the password field blank or unchanged to reuse the saved login. If you enter a password and the test succeeds, Akealens stores it as the individual credential for this camera. The camera stops inheriting the Tapo default or named profile.
 
-The stored Tapo password is also used for talkback. [See a diagnostic example](screenshots/camera-diagnostics.webp).
+In **1.1.0 RC1**, **Test API authentication** tests a typed password once. This temporary test preserves the stored login, profile assignment and previous verification. To change the login, enter the password and choose **Test and use for this camera**. Review the camera and current source, then confirm. Only a successful check stores an encrypted individual password for API access and talkback. Future profile changes will no longer apply to this camera. Other cameras keep their assignments.
 
-Choose the authentication method supported by the firmware. The diagnostics show RTSP and ONVIF separately from Tapo authentication. API authentication does not verify talkback. See [Tapo settings](TAPO-DEVICE.md) to check supported controls, adjust sensitivity and read back the value.
+Choose the authentication method supported by the firmware. The diagnostics show RTSP and ONVIF separately from Tapo authentication. API authentication does not verify talkback. Camera settings show verified controls with live readback. Capabilities depend on model and firmware. Numeric motion sensitivity levels 1–10 map to 10–100 in the Tapo API. Baby cry detection uses presets. Test a readback after changing values.
 
 If live or recorded video stops, start with the camera's network status, RTSP write progress, archive status, port access and free disk space. Invalid pending recordings stay available for diagnosis. Optional `QUARANTINE_KEEP_DAYS` and `QUARANTINE_QUOTA_GB` apply to completed quarantined events only.
 
 The index samples both ends of each clip and checks metadata and timing. Damage in the middle of a clip may be detectable only during playback. Files without reliable timing are listed separately from timeline events. See [validation](VALIDATION.md) for sample coverage and physical checks.
 
-If a Tapo login fails, respect the displayed wait before retrying. Do not guess alternate passwords. The local account used for RTSP and ONVIF can keep recording while the optional camera API is unavailable.
+If a Tapo login fails, respect the displayed wait before retrying. Do not guess alternate passwords. The local account used for RTSP and ONVIF can keep recording while the optional camera API is unavailable. Check [native settings and limits](TAPO-DEVICE.md) before changing anything.
 
 ## Recording Integrity
 
-**Enable monitoring before an incident.** As an administrator, open **Diagnostics → Diagnostic settings**, enable **Recording integrity monitoring** and save. Walk in view of a camera, wait for the clip to finish, then select the date and camera under **Diagnostics → Recording Integrity**. Compare the result with [playback](ARCHIVE.md). The monitor starts off on new installations.
+**Enable monitoring before an incident.** As an administrator, open **Diagnostics → Diagnostic settings**, enable **Recording integrity monitoring** and save. Walk in view of a camera, wait for the clip to finish, then select the date and camera under **Diagnostics → Recording Integrity**. Compare the result with [playback](ARCHIVE.md). The monitor starts off on new installations. [See simulated results in 1.1.0](screenshots/guide/recorder-light.webp).
 
 Akealens checks the events it received. A camera that overlooks a visitor or fails to send an alert can leave no event to check. Even complete event coverage cannot establish uninterrupted 24/7 recording.
 

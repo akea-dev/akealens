@@ -11,6 +11,8 @@ import jinja2
 from jinja2 import nodes
 from test_i18n import base, i18n
 from akealens.runtime_settings import FIELDS
+from akealens.home_assistant import SCOPES
+from akealens.ptz_control import MODES
 from akealens.camera_controls import BABY_LEVELS, CONTROLS, VOLUME
 
 
@@ -20,14 +22,21 @@ class LocaleKeys(unittest.TestCase):
         direct = set()
         generated = {'setting_'+f.key for f in FIELDS} | {'hint_'+f.key for f in FIELDS}
         generated |= {'help_'+f.key for f in FIELDS}
+        generated |= {scope if scope.startswith('ptz_') else 'ha_' + scope for scope in SCOPES}
         # The shared checkbox macro also renders the SQLite-backed Integrity preference.
         generated |= {'setting_integrity_enabled', 'help_integrity_enabled'}
         generated |= {f.category for f in FIELDS}
+        generated |= {'ptz_'+mode for mode in MODES}
         generated |= {'cam_'+name for name in CONTROLS}
         generated |= {'cam_'+value for spec in CONTROLS.values() if spec.options != VOLUME for value in spec.options}
         generated |= {'cam_'+value for value in BABY_LEVELS}
         # Capacity diagnostics are keyed by worker results and metric names.
         suffixes = {
+            # Device actions, alert choices, schedules and restart responses
+            # are translated by their validated wire values.
+            'tapo_': {'horizontal', 'vertical', 'stop', 'sound', 'light', 'both',
+                      'reboot', 'upgrade', 'accepted', 'rejected', 'uncertain'},
+            'tapo_fw_': {'normal', 'downloading', 'upgrading', 'failed'},
             'capacity_': {'running','completed','capacity_reached','cancelled','failed'},
             'capacity_reason_': {
                 'cpu','container_limits','storage_io','storage_space','memory','temperature','web','recording',
@@ -39,7 +48,7 @@ class LocaleKeys(unittest.TestCase):
             'capacity_phase_': {'baseline','warming','recording','validating'},
             'capacity_step_': {'first','increase','refine'},
             'capacity_buffer_mode_': {'ram','disk','waiting'},
-            'capacity_buffer_reason_': {'disabled','budget','mount_full','mount_unavailable','memory_pressure','memory_unknown'},
+            'capacity_buffer_reason_': {'disabled','allocation_failed','recovering','memory_pressure','memory_unknown'},
             'timeline_provisional_': {'recording','processing','delayed'},
             'capacity_path_': {'recorder','archive'},
             'health_': {'app','database','gateway','listener','supervisor','indexer','storage','buffer',
@@ -66,7 +75,7 @@ class LocaleKeys(unittest.TestCase):
                         direct.add(arg.value)
                     elif isinstance(arg, nodes.CondExpr):
                         direct.update(branch.value for branch in (arg.expr1, arg.expr2) if isinstance(branch,nodes.Const) and isinstance(branch.value,str))
-                elif call.node.name == 'info':
+                elif call.node.name == 'info' and len(call.args) < 3 and not any(k.key == 'help_text' for k in call.kwargs):
                     branches = (arg.expr1, arg.expr2) if isinstance(arg, nodes.CondExpr) else (arg,)
                     generated.update('help_' + k.value for k in branches if isinstance(k, nodes.Const))
         # Both account types use shared label and help macros.

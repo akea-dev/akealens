@@ -1,77 +1,71 @@
-# <img src="source/akealens/static/apple-touch-icon.png" alt="Akealens logo" width="38" height="38" align="middle" hspace="6">Akealens
+# <img src="source/akealens/static/apple-touch-icon.png" alt="" width="36" height="36" align="middle"> Akealens
 
-**A self-hosted network video recorder (NVR) for TP-Link Tapo cameras.**
+**Record your TP-Link Tapo cameras on a Raspberry Pi or home server.** Keep video on your own drives, watch live and find past events from a phone or computer. Local recording needs no subscription or dedicated GPU.
 
-Your camera detects motion. Akealens records what happened before, during and after it. Watch live video or find a clip in your browser. Run it on a Raspberry Pi or home server with your own storage. Local recording works without a subscription or a dedicated GPU.
-
-[**Make your first recording**](docs/QUICKSTART.md) · [Check your camera](COMPATIBILITY.md) · [Take the tour](docs/TOUR.md) · [All guides](docs/README.md) · [1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0)
+[Install 1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/QUICKSTART.md) · [Try 1.1.0 RC1](https://github.com/akea-dev/akealens/blob/v1.1.0-rc.1/docs/QUICKSTART.md) · [Check your camera](COMPATIBILITY.md) · [Screen tour](docs/TOUR.md)
 
 <a name="interface"></a>
-<a href="docs/TOUR.md">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/timeline-desktop.png">
-    <img src="docs/screenshots/timeline.webp" alt="A fox crossing the garden, with the day's events and recording timeline beside the live view">
-  </picture>
-</a>
 
-*Simulated garden footage in 1.0.0 Beta 7. [See the phone view and camera setup](docs/TOUR.md#use-a-phone).*
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/guide/garden-dark.webp">
+  <img alt="Garden camera playing a recording with a timeline below the video and the day's Activity list on the right" src="docs/screenshots/guide/garden-light.webp">
+</picture>
 
-## What happened in the garden last night?
+*[Akealens 1.1.0 at full size](docs/screenshots/guide/garden-light.webp) with simulated footage. Pick a recording in Activity, then use the timeline to explore the rest of the day.*
 
-Open the camera, choose yesterday and tap an event. By default, Akealens aims to save **10 seconds before motion** and **25 seconds after it stops**. You can see where the visitor came from and [export the part you want to keep](docs/ARCHIVE.md#recording-duration-and-export).
+<a name="what-you-can-do-with-100"></a><a name="recording-by-camera"></a>
 
-- <a name="recording-by-camera"></a>**Choose what to keep.** Record the driveway continuously and the garden only on motion. [People only](docs/RECORDING.md) works when the camera reports both motion and people.
-- **Watch and respond.** Switch between HD and SD on your phone or computer. Pan and tilt supported cameras. [Talkback](docs/LIVE-STREAMING.md#speak-through-the-camera) also needs HTTPS, WebRTC and a Tapo login.
-- **Adjust the camera itself.** Change [motion sensitivity or speaker volume](docs/TAPO-DEVICE.md) in the browser and read back the value. Available settings vary by camera and firmware.
-- **Decide who sees what.** Give someone a live view of the entrance without access to the archive. [Check roles](docs/EVERYDAY.md#share-one-live-view) before sharing.
-- **Choose where recordings live.** Set how long to keep clips locally or on a [NAS over SMB](docs/SMB.md).
-- **See two locations in one browser.** [Link another recorder](docs/FEDERATION.md) over a private network. Each site keeps recording if the link drops.
-- **Connect Home Assistant.** [Monitor a camera or trigger a recording](docs/HOME-ASSISTANT.md) from an automation, for example when a door opens.
-- **Check what was saved.** Enable [Recording Integrity](docs/TROUBLESHOOTING.md#recording-integrity) to compare events the recorder received with the footage in the archive. It cannot detect an event the camera never reported.
+## Catch the start of a visit
+
+When someone walks up to the door, the camera reports motion. Akealens keeps a short buffer so the clip can start **10 seconds before the alert** and continue **25 seconds after motion stops**. Change both times or choose [motion or continuous recording](docs/RECORDING.md) for each camera.
+
+Looking for a delivery? Choose the day, jump to an event and [save just the part you need](docs/ARCHIVE.md#recording-duration-and-export). Keep recordings on a local drive or [send finished clips to a NAS](docs/SMB.md) over SMB.
+
+## Check the gate from your phone
+
+Watch [live video with sound](docs/LIVE-STREAMING.md) in your browser. On a compatible camera, use the [pan and tilt controls](docs/TOUR.md#frame-a-view) to save a view of the gate. Tap **Gate** to look there and **Home** to face the garden again.
+
+<p align="center">
+  <a href="docs/TOUR.md#use-a-phone"><img src="docs/screenshots/guide/mobile-light.webp" width="260" alt="Akealens 1.1.0 on a phone with live video, pan and tilt controls, Home and saved views"></a>
+</p>
+
+From the same browser you can [schedule a PTZ patrol](docs/PTZ.md#patrols-events-and-visibility) or change [Tapo settings](docs/TAPO-DEVICE.md) such as detection sensitivity and speaker volume. Controls and audio vary by model and firmware. [Talkback](docs/LIVE-STREAMING.md#speak-through-the-camera) also needs HTTPS, WebRTC and a Tapo login.
+
+## Connect your home
+
+- **[Home Assistant](docs/HOME-ASSISTANT.md#example-automation)** can start a recording when a door sensor opens, even if the camera misses the movement.
+- **[Users and permissions](docs/EVERYDAY.md#share-one-live-view)** let you share a live view of the entrance without giving access to saved clips.
+- **[Federation](docs/FEDERATION.md)** brings cameras from two homes into one browser. Each recorder keeps saving locally if the link drops.
 
 <a name="tested-hardware"></a>
 
-## Will it run on my hardware?
+## Will it work with my setup?
 
-Akealens uses the camera's own detections and normally saves its H.264 video without re-encoding. Motion mode still reads the stream continuously to keep the seconds before an event. [How this differs from server-side detection](docs/CHOOSING.md#where-does-detection-happen).
+**Camera.** The [compatibility guide](COMPATIBILITY.md) covers hands-on tests with the **Tapo C200 v5 and C210 v3**. Look for a local Camera Account and H.264 video over RTSP. Motion recording also needs ONVIF events. Some battery models lack the required stream.
 
-| What you need | What to check |
-| --- | --- |
-| A compatible Tapo camera | Local Camera Account, H.264 over RTSP and ONVIF notifications for motion recording. The Tapo app may be needed for setup. [Tested models](COMPATIBILITY.md) include C200 v5 and C210 v3. |
-| An always-on computer | Docker Engine and Compose v2 on 64-bit Linux (ARM64 or AMD64). Tested on Raspberry Pi 4. |
-| Space for video | One continuous 3 Mbit/s stream uses about **32.4 GB per day** before audio and overhead. [Estimate disk space](docs/CHOOSING.md#how-much-disk-space-should-i-allow). |
+**Recorder.** Use an always-on computer with 64-bit Linux (ARM64 or AMD64), Docker Engine and Compose v2. Akealens uses the camera’s own detections and normally saves video without re-encoding. See the [Raspberry Pi 4 tests](docs/CHOOSING.md#what-has-been-measured) and [check capacity on your own hardware](docs/CAPACITY.md).
 
-In a [102-minute field check](docs/CHOOSING.md#what-has-been-measured), median CPU use across all four cores was **2.41%** on a Pi 4 with two cameras and little motion and **4.40%** on another Pi 4 recording one camera continuously. Busy scenes and simultaneous exports can use more CPU. The built-in [Camera capacity test](docs/CAPACITY.md) estimates headroom on your own machine.
+**Storage.** One continuous 3 Mbit/s video stream uses about 32 GB a day before audio and overhead. [Estimate your storage](docs/CHOOSING.md#how-much-disk-space-should-i-allow).
 
-<a name="quick-start"></a>
+<a name="quick-start"></a><a name="which-version-am-i-reading"></a>
 
-## Make your first recording with 1.0.0 Stable
+## Make your first recording
 
-For a new installation on a **trusted home network**, follow the [step-by-step setup](docs/QUICKSTART.md). The LAN template uses unencrypted HTTP. Keep the ports private. For HTTPS, see [Traefik](docs/TRAEFIK.md) or [other setups](docs/IMAGES.md).
+For a trusted home network, use **one Compose file**. Set the recorder’s private IP address and a new admin password, start Akealens, then add your camera and walk past it. Keep the HTTP ports private.
 
-1. Save the [release template](https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0/compose.lan.yaml) as `compose.yaml` in a new private directory. Set `x-lan-ip` to the computer's private IPv4 address and replace the value of `ADMIN_PASSWORD` with a unique password. Check space under `/srv/akealens`.
-2. Run `docker compose config --quiet && docker compose up -d` there. When `docker compose ps` shows **healthy**, visit `http://<host-ip>:8080` and sign in as `admin`. Remove both `ADMIN_` entries and run `docker compose up -d` again.
-3. Enable motion detection in the Tapo app. In **Cameras → Add camera**, enter a name, the camera's address and its local Camera Account. Save, review **Security → Roles**, then choose **Overview → Test connection and enable recording**.
-4. Let the buffer fill, walk past the camera, leave the scene quiet for a minute and play the clip in **Live & Archive**. [No recording?](docs/TROUBLESHOOTING.md)
+- **[1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/QUICKSTART.md)** is the current stable release. [Compare its features with 1.1.0](docs/CHOOSING.md#which-version-am-i-using).
+- **[1.1.0 Release Candidate 1](https://github.com/akea-dev/akealens/blob/v1.1.0-rc.1/docs/QUICKSTART.md)** includes the Activity list, saved views and expanded camera settings shown here. Try it on a separate host. For an existing installation, [test an upgrade on a stopped copy](UPDATE.md#independent-restore-check) first.
 
-<a name="documentation"></a>
+<a name="documentation"></a><a name="explore-further"></a><a name="camera-ping-history"></a><a name="recording-and-monitoring-defaults"></a><a name="feedback-and-security"></a>
 
-## Guides and support
+[All guides](docs/README.md) · [HTTPS setup](docs/TRAEFIK.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Changelog](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
 
-[Everyday tasks](docs/EVERYDAY.md) · [Playback and export](docs/ARCHIVE.md) · [Backup](docs/BACKUPS.md) · [Update and rollback](UPDATE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
-
-<a name="camera-ping-history"></a><a name="recording-and-monitoring-defaults"></a>
-[Recording defaults](docs/RECORDING.md) · [Camera diagnostics](docs/TROUBLESHOOTING.md#camera-ping-history) · [Remote access](TURN-SETUP.md) · [Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Release notes](CHANGELOG.md)
-
-<a name="feedback-and-security"></a>
-[Tried another camera? Share your result](https://github.com/akea-dev/akealens/issues/new?template=camera_compatibility.yml) · [Issues and feature requests](https://github.com/akea-dev/akealens/issues) · [Contribute](CONTRIBUTING.md)
-
-Keep recordings, credentials, network details and raw logs private. [Report security issues privately](SECURITY.md).
+[Tried another camera? Share your result](https://github.com/akea-dev/akealens/issues/new?template=camera_compatibility.yml). Keep video, credentials and network details private. [Report security issues privately](SECURITY.md).
 
 ## Credits and licensing
 
-Copyright © 2026 Akealens contributors. Akealens is free software under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). You may use, modify and redistribute it under those terms. It is provided without warranty to the extent permitted by law.
+Copyright © 2026 Akealens contributors. Akealens is free software under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`), without warranty to the extent permitted by law.
 
-Akealens is a modified version of [Tapo Uploader by Luigi Elle Balotta](https://github.com/LuigiElleBalotta/tapo-uploader). Changes in 2026 include local recording, camera control, storage and the web interface. The [original MIT notice](source/licenses/tapo-uploader-MIT.txt) and [third-party terms](THIRD_PARTY_NOTICES.md) remain in effect. See the [stable release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) for source and image digests and the [distribution guide](docs/DISTRIBUTION.md) for verification. No codec patent clearance is implied.
+Akealens is a modified version of [Tapo Uploader by Luigi Elle Balotta](https://github.com/LuigiElleBalotta/tapo-uploader). Changes in 2026 include local recording, camera control, storage and the web interface. The [original MIT notice](source/licenses/tapo-uploader-MIT.txt) and [third-party terms](THIRD_PARTY_NOTICES.md) remain in effect. See the [RC release](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1) or the [stable release](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) for image digests and corresponding source. Follow the [distribution guide](docs/DISTRIBUTION.md) for verification. No codec patent clearance is implied.
 
-TP-Link and Tapo are third-party trademarks. Akealens is an independent project with no affiliation or endorsement.
+TP-Link and Tapo are third-party trademarks. Akealens is independent of TP-Link and is not endorsed by it.

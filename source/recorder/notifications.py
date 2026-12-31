@@ -2,10 +2,7 @@
 import re
 from xml.etree import ElementTree
 
-
-def check_declarations(reply):
-    if re.search(r'<!\s*(DOCTYPE|ENTITY)', reply, re.I):
-        raise ValueError('ONVIF document type is not supported')
+from akealens.onvif_transport import check_declarations
 
 
 def notification_items(reply):

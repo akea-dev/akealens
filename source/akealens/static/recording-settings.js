@@ -9,21 +9,20 @@
   function forecast() {
     if (!help || !hint) return;
     if (policy.value !== 'Continuous') {
-      help.dataset.helpText = original;
+      help.dataset.helpText = [original, hint.dataset.policyImpact].filter(Boolean).join('\n\n');
       return;
     }
     const format = new Intl.NumberFormat(window.akealensLocale, {maximumFractionDigits: 1});
     const estimates = [];
     if (Number.isFinite(f.daily) && f.daily > 0) {
       estimates.push(window.akealensT('forecast_growth', {daily:format.format(f.daily)}));
-      const quota = form.elements.local_quota_gb?.valueAsNumber ?? f.quota;
-      const age = form.elements.local_keep_days?.valueAsNumber ?? f.age;
+      const {quota, age} = f;
       if (!f.network && [f.archive, f.work, quota, age].every(v => Number.isFinite(v) && v >= 0)) {
         const days = f.work > 0 ? Math.min(age || Infinity, Math.min(f.archive, quota || Infinity)/f.daily) : 0;
         estimates.push(window.akealensT('forecast_days', {days:format.format(days)}));
       }
     }
-    help.dataset.helpText = [hint.dataset.summary, estimates.join(' · ')].filter(Boolean).join('\n\n');
+    help.dataset.helpText = [hint.dataset.summary, hint.dataset.policyImpact, estimates.join(' · ')].filter(Boolean).join('\n\n');
   }
   form.addEventListener('input', forecast);
   function showPolicy() {
@@ -47,7 +46,7 @@
     let custom = input.value;
     function update() {
       const continuous = policy.value === 'Continuous';
-      input.disabled = continuous || !!inherit?.checked;
+      input.disabled = policy.disabled || continuous || !!inherit?.checked;
       if (inherit) inherit.disabled = continuous;
     }
     inherit?.addEventListener('change', () => {
@@ -61,17 +60,6 @@
 })();
 
 (() => {
-  const enabled = document.getElementById('ram_buffer_enabled');
-  const size = document.getElementById('ram_buffer_mib');
-  if (!enabled || !size) return;
-  function update() {
-    size.disabled = !enabled.checked;
-  }
-  enabled.addEventListener('change', update);
-  update();
-})();
-
-(() => {
   const segment=document.getElementById('buffer_segment_seconds');
   const clip=document.getElementById('max_clip_seconds');
   if(!segment || !clip)return;
@@ -80,17 +68,22 @@
     const s=segment.valueAsNumber, c=clip.valueAsNumber;
     const valid=segment.validity.valid && Number.isInteger(c) && c>=5*s && c<=1800 && c%s===0;
     const error=valid?'':window.akealensT('clip_dependency');
+    const help=clip.form.querySelector('[data-help-key="max_clip_seconds"]');
+    let range='';
     if(segment.validity.valid){
       clip.min=5*s;clip.max=Math.floor(1800/s)*s;clip.step=s;
-      document.getElementById('range-max_clip_seconds').textContent =
+      range=count.dataset.range+' '+
         clip.min+'–'+clip.max+' · '+window.akealensT('setting_step')+' '+s;
       suggest.value=Math.min(+clip.max,Math.max(+clip.min,Math.ceil((c||Number(clip.defaultValue))/s)*s));
       suggest.textContent=window.akealensT('clip_use',{seconds:suggest.value});
     }
     for(const input of [clip,segment])input.setAttribute('aria-invalid',String(!valid));
     clip.setCustomValidity(error);
-    count.textContent=error || window.akealensT('clip_count',{count:c/s});
-    suggest.hidden=valid || !segment.validity.valid;
+    count.textContent=error;
+    count.hidden=valid;
+    help.dataset.helpExtra=[count.dataset.note, range, valid ? window.akealensT('clip_count',{count:c/s}) : error]
+      .filter(Boolean).join('\n');
+    suggest.hidden=clip.disabled || valid || !segment.validity.valid;
     clip.form.querySelector('[value="save"]').disabled=!valid;
   }
   suggest.addEventListener('click',()=>{clip.value=suggest.value;validate();});

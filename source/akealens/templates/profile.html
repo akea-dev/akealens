@@ -12,19 +12,30 @@
 <div class="form-group"><div class="setting-help-row"><label for="profile-camera">{{ t('preferred_camera') }}</label>{{ info('preferred_camera', t('preferred_camera')) }}</div><select id="profile-camera" name="camera_id" class="form-control"><option value="">{{ t('default') }}</option>{% for c in cameras %}<option value="{{ c.id }}" {% if prefs.camera_id==c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
 <div class="form-group"><div class="setting-help-row"><label for="profile-quality">{{ t('Livequalität') }}</label>{{ info('preferred_quality', t('Livequalität')) }}</div><select id="profile-quality" name="quality" class="form-control">{% for q in ['hd','sd'] %}<option value="{{ q }}" {% if (prefs.quality or 'hd')==q %}selected{% endif %}>{{ q|upper }}</option>{% endfor %}</select></div>
 <div class="form-group">
-  <label for="profile-audio">{{ t('play_audio') }}</label>
-  <select id="profile-audio" name="play_audio" class="form-control" aria-describedby="profile-audio-help">
+  <div class="setting-help-row"><label for="profile-audio">{{ t('play_audio') }}</label>{{ info('play_audio', t('play_audio')) }}</div>
+  <select id="profile-audio" name="play_audio" class="form-control">
     <option value="1" {% if prefs.play_audio != 0 %}selected{% endif %}>{{ t('Aktiv') }}</option>
     <option value="0" {% if prefs.play_audio == 0 %}selected{% endif %}>{{ t('Deaktiviert') }}</option>
   </select>
-  <small id="profile-audio-help">{{ t('play_audio_help') }}</small>
 </div>
 <div class="form-group"><div class="setting-help-row"><label for="profile-zoom">{{ t('preferred_zoom') }}</label>{{ info('preferred_zoom', t('preferred_zoom')) }}</div><select id="profile-zoom" name="zoom" class="form-control">{% for v,label in [('24','Tag'),('6','6 h'),('1','1 h'),('0.25','15 min')] %}<option value="{{ v }}" {% if (prefs.zoom or '24')==v %}selected{% endif %}>{{ t(label) }}</option>{% endfor %}</select></div>
 <button class="btn btn-primary" type="submit">{{ t('Einstellungen speichern') }}</button></form></div>
+{% if current_user().role == 'admin' %}
+  <form method="post" class="card app-card" id="advanced-diagnostics" action="{{ url_for('advanced_diagnostics') }}" data-enabled="{{ preferences().advanced_diagnostics|default(0)|int }}" data-viewer="{{ current_user().id }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="setting-help-row"><label class="settings-check"><input type="checkbox" name="enabled" value="1"{% if preferences().advanced_diagnostics %} checked{% endif %}> {{ t('advanced_diagnostics') }}</label>
+      {{ info('advanced_diagnostics', t('advanced_diagnostics')) }}
+    </div>
+    <div><button class="btn btn-neutral btn-sm" type="submit">{{ t('Save') }}</button></div>
+  </form>
+  <script defer src="{{ url_for('static',filename='settings-intent.js') }}"></script>
+  <script defer src="{{ url_for('static',filename='diagnostics.js') }}"></script>
+{% endif %}
 <div class="card app-card"><h2 class="h5">{{ t('change_password') }}</h2><form method="post" action="{{ url_for('profile_password') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 {% for name,label in [('current','current_password'),('password','new_password'),('confirm','repeat_password')] %}<div class="form-group"><div class="setting-help-row"><label for="pw-{{ name }}">{{ t(label) }}</label>{{ info(label,t(label)) }}</div><input id="pw-{{ name }}" class="form-control" name="{{ name }}" type="password" autocomplete="{{ 'current-password' if name=='current' else 'new-password' }}" maxlength="512" {% if name!='current' %}minlength="8"{% endif %} required></div>{% endfor %}<button type="submit" class="btn btn-primary">{{ t('change_password') }}</button></form></div>
-<div class="card app-card" id="sessions"><h2 class="h5">{{ t('active_sessions') }}</h2>
-<p class="text-muted">{{ t('session_note') }}</p>
+<div class="card app-card" id="sessions"><div class="setting-help-row">
+  <h2 class="h5">{{ t('active_sessions') }}</h2>{{ info('active_sessions', t('active_sessions')) }}
+</div>
 {% for item in sessions %}<div class="border-bottom py-2"><strong>{{ item.device or t('unknown_device') }}</strong>
 {% if item.id==current_sid %}<span class="badge badge-ok">{{ t('current_session') }}</span>{% endif %}
 <p class="text-muted mb-1">{{ t('last_session_activity') }}: {{ item.last_seen|session_date }} · {{ t('session_expires') }}: {{ item.expires|session_date }}</p>

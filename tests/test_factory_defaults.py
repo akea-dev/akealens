@@ -1,10 +1,11 @@
 """The factory settings acceptance table is independent of runtime metadata."""
 
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'source'))
@@ -29,7 +30,6 @@ EXPECTED = dict(
     buffer_segment_seconds=6,
     max_clip_seconds=120,
     ram_buffer_enabled=True,
-    ram_buffer_mib=250,
     hls_max_cameras=8,
     hls_profile='HD',
     live_video_copy=True,
@@ -88,6 +88,34 @@ class FactoryDefaults(unittest.TestCase):
         cfg = self.runtime(MAX_CLIP_SECONDS='110')
         self.assertFalse(cfg.load_error)
         self.assertEqual((cfg.buffer_segment_seconds, cfg.max_clip_seconds), (10, 110))
+
+    def camera_context(self, settings, **recording):
+        from akealens.cameras import context_for
+
+        camera = dict(id=1, user_id=1, host='camera.test', port=554, onvif_port=2020,
+                      stream='stream1', username_enc=None, password_enc=None, recording=recording)
+        return context_for(camera, Mock(), settings)
+
+    def test_camera_uses_startup_policy_even_when_edits_are_locked(self):
+        env = dict(MOTION_PRE_SECONDS='0', MOTION_POST_SECONDS='750',
+                   MOTION_EVENTS='invalid', BUFFER_SEGMENT_SECONDS='0')
+        with patch.dict(os.environ, env):
+            with self.assertLogs('akealens.settings') as logs:
+                settings = self.runtime(**env)
+            self.assertTrue(settings.load_error)
+            self.assertTrue(any('MOTION_EVENTS' in message for message in logs.output))
+            self.assertTrue(any('BUFFER_SEGMENT_SECONDS' in message for message in logs.output))
+            with self.assertRaises(OSError):
+                settings.save(dict(motion_post_seconds=12))
+            ctx = self.camera_context(settings)
+            self.assertEqual((ctx.pre, ctx.post, ctx.segment, ctx.motion_events),
+                             (0, 750, FACTORY['buffer_segment_seconds'], {'ismotion'}))
+
+    def test_camera_without_runtime_snapshot_reads_only_missing_defaults(self):
+        with patch.dict(os.environ, MOTION_PRE_SECONDS='180', MOTION_POST_SECONDS='17',
+                        MOTION_EVENTS='invalid', BUFFER_SEGMENT_SECONDS='8'):
+            ctx = self.camera_context(Settings(data_dir=self.root), motion_pre_seconds=0, motion_events='IsPeople')
+            self.assertEqual((ctx.pre, ctx.post, ctx.segment, ctx.motion_events), (0, 17, 8, {'ispeople'}))
 
     def test_precedence_and_reset(self):
         env = dict(LOCAL_KEEP_DAYS='72', GO2RTC_LAN_IP='10.5.1.2', LOG_MODE='1', MOTION_PRE_SECONDS='18')

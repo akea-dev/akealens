@@ -8,10 +8,10 @@ document.addEventListener('DOMContentLoaded', () => {
   let data = null, selected = null, unplacedSelected = null, playToken = 0, requestToken = 0, controller = null;
   let hours = 24, viewStart = 0, cursor = 0, month = null, fetching = false;
   let previewTimer = null, previewId = '', previewRequest = 0, autoNext = true;
-  let clockFormat, dateFormat, lastEventSignature = '', lastCalendarSignature = '';
+  let clockFormat, dateFormat, lastCalendarSignature = '';
   let day = '', playbackPending = false, dragging = false;
   let mode = 'live', liveRun = 0, liveHls = null, liveController = null;
-  let liveActive = false, liveWanted = true, pendingDayPlay = false, ptzBusy = false;
+  let liveActive = false, liveWanted = true, pendingDayPlay = false;
   let peer = null, microphone = null, micPending = false, liveTransport = '', micRequest = 0, rtcLossTimer = null;
   let talkPeer = null, talkController = null, talkLossTimer = null;
   let rtcRetryTimer = null, attemptController = null, failures=0, retryAt=0, quotaUntil=0, lanRetryAt=0;
@@ -144,7 +144,7 @@ document.addEventListener('DOMContentLoaded', () => {
     trace('access confirmed');
   }
   const turnState = text => { $('turn-state').textContent=text; };
-  const ptzButtons = [...root.querySelectorAll('[data-nvr-ptz]')];
+
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   function placeholder(title, note) {
     $('empty-title').textContent=title; $('empty-note').textContent=note; $('empty').hidden=false;
@@ -155,7 +155,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function showMode(nextMode) {
     mode=nextMode;root.dataset.mode=mode;
-    $('ptz-pad').hidden=true;$('ptz-toggle').setAttribute('aria-expanded','false');
+    root.dispatchEvent(new Event('ptz-exit'));
     const live=mode==='live';
     $('mode-label').textContent=live?window.akealensT('LIVEANSICHT'):window.akealensT('ARCHIVWIEDERGABE');
     $('clock-label').textContent=live?window.akealensT('LIVE'):window.akealensT('WIEDERGABEZEIT');
@@ -169,7 +169,8 @@ document.addEventListener('DOMContentLoaded', () => {
     $('talk-state').title='';
     if(talkPeer){const old=talkPeer;talkPeer=null;closePeer(old);}
     if(microphone){const old=microphone;microphone=null;old.getTracks().forEach(t=>t.stop());}
-    controlIcon('talk','Sprechen','mic_off');$('talk').setAttribute('aria-pressed','false');$('talk').disabled=false;
+    controlIcon('talk','Sprechen','mic_off');$('talk').setAttribute('aria-pressed','false');
+    $('talk').disabled=!liveActive||liveTransport!=='webrtc';
     $('talk-state').textContent=text;
   }
   let clockTimer, sampleAt, sampleTime, lastPosition;
@@ -199,6 +200,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if(mode==='live')$('time').textContent='--:--:--';
   });
   function stopLive() {
+    root.dispatchEvent(new Event('ptz-exit'));
     waitingForCamera=false;
     unwatch?.();unwatch=null;clearTimeout(firstPlayTimer);clearTimeout(retryTimer);clearTimeout(upgradeTimer);
     upgradeController?.abort();upgradeController=null;
@@ -210,7 +212,7 @@ document.addEventListener('DOMContentLoaded', () => {
     clearTimeout(rtcRetryTimer);rtcRetryTimer=null;
     if(peer){const old=peer;peer=null;closePeer(old);}
     video.srcObject=null;liveTransport='';
-    $('transport').textContent='';$('transport').title='';$('turn-state').title='';turnState('');$('talk').disabled=false;
+    $('transport').textContent='';$('transport').title='';$('turn-state').title='';turnState('');
     if(liveController)liveController.abort();liveController=null;
     if(liveHls){const old=liveHls;liveHls=null;old.destroy();}
     video.pause();video.removeAttribute('src');video.load();video.playbackRate=1;
@@ -244,17 +246,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function watchLive(token,pc,onPath){
     unwatch?.();
+    const active=()=>token===liveRun&&liveWanted&&
+      (pc?peer===pc&&liveTransport==='webrtc':liveTransport==='hls');
     unwatch=monitor.watch(pc,reason=>{
-      if(token!==liveRun||!liveWanted)return;
+      if(!active())return;
       stopTalk();
       if(pc){
         backoff({});
         startLive(false,{force:true,hls:true,retry:true});
       }else retryHls(token,window.akealensT('live_stall'));
-    },()=>{hlsFailures=0;},onPath);
+    },()=>{if(active())hlsFailures=0;},onPath);
   }
   function retryHls(token,text,error={}){
-    if(token!==liveRun||!liveWanted||mode!=='live')return;
+    if(token!==liveRun||!liveWanted||mode!=='live'||!['hls','hls-starting'].includes(liveTransport))return;
     if(error.auth)return liveFailure(token,error.message||text);
     if(selectedOffline())return waitForCamera();
     const sd=hlsProfile==='HD'||hlsProfile==='SD';
@@ -354,17 +358,23 @@ document.addEventListener('DOMContentLoaded', () => {
     const selected=selection();
     $('quality').value=selected.site?'sd':localQuality;
     $('talk').hidden=!permitted('talk');
-    $('ptz-toggle').hidden=!permitted('ptz');
+    root.dispatchEvent(new Event('ptz-rights'));
     $('download').dataset.restricted=permitted('export')?'0':'1';
     const panel=$('export')?.closest('.nvr-export');
-    if(panel)panel.hidden=!permitted('export') || (!selected.site && panel.dataset.local==='0');
+    const enabled=selected.site ? selected.exportEnabled!=='0' : panel && panel.dataset.local!=='0';
+    if(panel)panel.hidden=!permitted('export') || !enabled;
+    const hint=$('export-hint');
+    if(hint){
+      hint.hidden=!permitted('archive') || (permitted('export') && enabled);
+      if(!hint.hidden)hint.textContent=window.akealensT(permitted('export')?'rights_export_disabled':'rights_playback');
+    }
     for(const area of root.querySelectorAll('[data-archive-panel]'))area.hidden=!permitted('archive');
     $('quality').disabled=!permitted('live');
     $('live').disabled=!permitted('live');
   }
   function clearCamera(){
     hidePreview();data=null;day='';month=null;regroup();
-    lastEventSignature='';lastCalendarSignature='';
+    lastCalendarSignature='';
     if(actionDialog.open)actionDialog.close();
     for(const id of ['camera-status','summary','index-status','events','unplaced','calendar','date-title','month-title','sync']){
       $(id).replaceChildren();
@@ -372,12 +382,10 @@ document.addEventListener('DOMContentLoaded', () => {
     for(const id of ['legacy','files','motion-state','recorder-status','archive-status']){
       if($(id))$(id).hidden=true;
     }
-    $('download').removeAttribute('href');
-    $('original').removeAttribute('href');
-    $('original').hidden=true;
+    setDownload(null);
     $('files')?.removeAttribute('href');
     $('date').value='';
-    renderDetections(true);renderProvisional();
+    renderActivity(true);
     canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
     document.dispatchEvent(new Event('archive-reset'));
   }
@@ -443,7 +451,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showMode('live');stopLive();stopPlayer();
     $('camera-title').textContent=$('camera').selectedOptions[0].textContent;
     if(!permitted('live'))enterArchive();
-    if(resetDay){day='';data=null;renderDetections(true);lastEventSignature='';lastCalendarSignature='';renderProvisional();refresh(true);}
+    if(resetDay){day='';data=null;renderActivity(true);lastCalendarSignature='';refresh(true);}
     if(!permitted('live'))return;
     video.muted=muted;video.playbackRate=1;video.preload='none';
     $('time').textContent=window.akealensT('LIVE');$('playing').textContent='';$('ptz-state').textContent='';
@@ -529,25 +537,28 @@ document.addEventListener('DOMContentLoaded', () => {
       if(!current())return;
       if(!ready)throw Error(window.akealensT('Kein Livebild empfangen. Bitte erneut versuchen.'));
       $('empty').hidden=true;message(window.akealensT('Livebild wird geladen …'));
+      // An RTC probe takes over within the same live run. Late HLS callbacks
+      // and rejected play() promises must also check transport ownership.
+      liveTransport='hls';
+      const playingHls=()=>current()&&liveTransport==='hls';
       // Manifest loading can stall before play() and leave the element paused.
-      firstPlayTimer=setTimeout(()=>{if(current()&&!document.hidden)retryHls(token,window.akealensT('live_stall'));},12000);
+      firstPlayTimer=setTimeout(()=>{if(playingHls()&&!document.hidden)retryHls(token,window.akealensT('live_stall'));},12000);
       const play=()=>{
-        if(!current())return;
+        if(!playingHls())return;
         clearTimeout(firstPlayTimer);
-        playLive(current).catch(e=>{
-          if(!current())return;
+        playLive(playingHls).catch(e=>{
+          if(!playingHls())return;
           if(e.name==='NotAllowedError')message(window.akealensT('Wiedergabe mit der Play-Taste starten.'));
           else retryHls(token,window.akealensT('live_stall'));
         });
       };
-      liveTransport='hls';
       watchLive(token,null);
       recordPath($('transport').textContent+(quality==='hls'?'':' · '+failure),Math.round(performance.now()-started));
       if(window.Hls&&Hls.isSupported()){
         const player=new Hls({enableWorker:false,lowLatencyMode:true,liveSyncDurationCount:2,liveMaxLatencyDurationCount:4,liveSyncOnStallIncrease:0.5,maxLiveSyncPlaybackRate:1.25,maxBufferLength:4,maxMaxBufferLength:6,maxBufferSize:2*1024*1024,backBufferLength:3});
         liveHls=player;
-        player.on(Hls.Events.ERROR,(_event,d)=>{if(d.fatal&&current()&&liveHls===player&&liveTransport==='hls')retryHls(token,window.akealensT('Live-Stream unterbrochen: ')+window.akealensT('rtc_reconnecting'),{status:d.response?.code,auth:[401,403].includes(d.response?.code)});});
-        player.on(Hls.Events.MEDIA_ATTACHED,()=>{if(current())player.loadSource(url.href);});
+        player.on(Hls.Events.ERROR,(_event,d)=>{if(d.fatal&&playingHls()&&liveHls===player)retryHls(token,window.akealensT('Live-Stream unterbrochen: ')+window.akealensT('rtc_reconnecting'),{status:d.response?.code,auth:[401,403].includes(d.response?.code)});});
+        player.on(Hls.Events.MEDIA_ATTACHED,()=>{if(playingHls())player.loadSource(url.href);});
         player.on(Hls.Events.MANIFEST_PARSED,play);player.attachMedia(video);
       }else{video.src=url.href;play();}
       if(quality!=='hls'&&current())scheduleRTCRecovery(token);
@@ -755,7 +766,7 @@ document.addEventListener('DOMContentLoaded', () => {
     trace('advancing',{ms:Math.round(performance.now()-started)});
     if(probe){
       if(document.hidden||microphone||micPending)return;
-      unwatch?.();clearTimeout(upgradeTimer);hlsRoute=hlsProfile='';
+      unwatch?.();clearTimeout(firstPlayTimer);clearTimeout(upgradeTimer);hlsRoute=hlsProfile='';
       liveTransport='webrtc-switching';
       if(liveHls){const old=liveHls;liveHls=null;old.destroy();}
       video.pause();video.removeAttribute('src');video.load();video.playbackRate=1;
@@ -863,16 +874,6 @@ document.addEventListener('DOMContentLoaded', () => {
   $('live-stop').addEventListener('click',()=>{liveWanted=false;stopLive();placeholder(window.akealensT('Livebild beendet'),window.akealensT('Mit LIVE wieder starten.'));message(window.akealensT('Livebild beendet. Die Aufzeichnung läuft weiter.'));});
   video.addEventListener('playing',()=>{if(mode==='live'&&liveActive&&!microphone)message(window.akealensT('LIVE · Kalender oder Zeitachse wählen für Aufzeichnungen.'));});
   video.addEventListener('waiting',()=>{if(mode==='live'&&liveActive&&!microphone)message(window.akealensT('Livebild puffert …'));});
-  ptzButtons.forEach(button=>button.addEventListener('click',async()=>{
-    if(mode!=='live'||ptzBusy)return;
-    ptzBusy=true;ptzButtons.forEach(b=>b.disabled=true);
-    const camera=$('camera').value, endpoint=$('camera').selectedOptions[0].dataset.ptz;
-    const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),24000);
-    $('ptz-state').textContent=window.akealensT('Kamera wird bewegt …');
-    try{await livePost(endpoint,{direction:button.dataset.nvrPtz},ctrl.signal);if(mode==='live'&&$('camera').value===camera)$('ptz-state').textContent=window.akealensT('Bewegung gesendet.');}
-    catch(e){if(mode==='live'&&$('camera').value===camera)$('ptz-state').textContent=e.name==='AbortError'?window.akealensT('ONVIF antwortet nicht.'):e.message;}
-    finally{clearTimeout(timer);ptzBusy=false;ptzButtons.forEach(b=>b.disabled=false);}
-  }));
   window.addEventListener('pagehide',()=>{if(mode==='live')stopLive();});
   window.addEventListener('pageshow',e=>{if(e.persisted&&mode==='live'&&liveWanted&&!liveActive)startLive(false);});
   const time = t => clockFormat ? clockFormat.format(new Date(t * 1000)) : '--:--:--';
@@ -894,67 +895,32 @@ document.addEventListener('DOMContentLoaded', () => {
   const localDate = s => dateFormat.format(dateObj(s));
   const getEvent = t => data && (data.events.find(e => e.start <= t && e.end > t) || playableEvents().find(e => e.start >= t));
   function currentEvents() { return data ? data.events : []; }
-  let stream=null, groups=new Map();
-  const groupKey=e=>e.sequence || e.episode || e.id;
-  const openSequence=e=>e.episode && !(e.sequence_closed ?? e.closed);
-  function regroup(){
-    groups=new Map();
-    for(const item of currentEvents()){
-      if(item.sequence_duplicate)continue;
-      const id=groupKey(item);
-      if(!groups.has(id))groups.set(id,[]);
-      const parts=groups.get(id);
-      item.elapsedBefore=parts.total||0;
-      parts.total=item.elapsedBefore+item.duration-(item.sequence_skip||0);
-      parts.push(item);
-    }
-  }
-  const members=e=>groups.get(groupKey(e))||[e];
+  let stream = null, groups = new Map();
+  const downloads = window.timelineDownload;
+  const {groupKey, openSequence} = downloads;
+  function regroup() { groups = downloads.group(currentEvents()); }
+  const members = item => downloads.members(groups, item);
+  const updateDownload = downloads.createDownload({$, time, message, t: window.akealensT});
+  const setDownload = item => updateDownload(item, groups, data?.day);
   function episodeTime(e,elapsed){
     const parts=members(e);
-    const pos=e.elapsedBefore+elapsed-(e.sequence_skip||0);
+    const pos=downloads.position(e,elapsed);
     $('playing').textContent=durationText(pos)+' / '+durationText(parts.total);
   }
   const provisionalEvents = () => data?.provisional || [];
   const provisionalAt = t => provisionalEvents().find(e => e.start <= t && e.end > t);
   const provisionalLabels = {recording: 'timeline_provisional_recording', processing: 'timeline_provisional_processing', delayed: 'timeline_provisional_delayed'};
   const provisionalLabel = state => window.akealensT(provisionalLabels[state]);
-  let provisionalSignature = '';
-  function renderProvisional() {
-    const list = $('provisional-events');
-    if (!list) return;
-    const events = [...new Map(provisionalEvents().filter(e=>!groups.has(groupKey(e)) && !(e.episode && currentEvents().some(p=>p.episode===e.episode))).map(e=>[groupKey(e),e])).values()];
-    const signature = JSON.stringify(events.map(e => [e.id, e.start, e.status]));
-    if (signature !== provisionalSignature) {
-      provisionalSignature = signature;
-      list.replaceChildren(...events.map(e => {
-        const row = document.createElement('div');
-        row.className = 'nvr-provisional-event';
-        row.dataset.recordingId = e.id;
-        const start = document.createElement('strong');
-        start.textContent = time(e.start);
-        const label = document.createElement('small');
-        label.textContent = provisionalLabel(e.status);
-        row.append(start, label);
-        return row;
-      }));
-    }
-    list.hidden = !events.length;
-    const count = $('count');
-    count.textContent = groups.size + events.length;
-    count.classList.toggle('nvr-count-provisional', !!events.length);
-    if (events.length) count.setAttribute('aria-label', window.akealensT('timeline_provisional') + ' · ' + events.length);
-    else count.removeAttribute('aria-label');
-    const empty = $('events').querySelector('[data-empty-events]');
-    if (empty) empty.hidden = !!events.length;
-  }
+  const activity = window.recordingActivity.attach({
+    $, time, durationText, groupKey, openSequence, provisionalLabel, playEvent, draw
+  });
 
   function playableEvents() { return currentEvents().filter(e=>!e.sequence_duplicate&&!e.deleted&&!failedClips.has(e.url)); }
   const actionDialog=$('recording-dialog');
   let actionBusy=false, actionItem=null;
   function recordingMethods(item) {
-    if(selection().site)return [];
-    if(item.deleted)return admin?['restore','purge']:[];
+    if(!permitted('archive'))return [];
+    if(item.deleted)return admin&&!selection().site?['restore','purge']:[];
     const grants=selection().grants?.split(' ') || [];
     return ['delete','purge'].filter(action=>grants.includes(action));
   }
@@ -964,6 +930,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function updateRecordingActions(item) {
     $('recording-trash').hidden=mode!=='archive'||!actionable(item);
     $('recording-trash').disabled=actionBusy;
+    const label=window.akealensT(admin||selection().site?'recording_actions':'recording_user_delete');
+    $('recording-trash').title=label;
+    $('recording-trash').setAttribute('aria-label',label);
     if(actionDialog.open && actionItem?.player &&
        (!item || item.identity!==actionItem.recording.identity || item.url!==actionItem.recording.url ||
         !!item.deleted!==!!actionItem.recording.deleted)) actionDialog.close();
@@ -971,17 +940,19 @@ document.addEventListener('DOMContentLoaded', () => {
   async function openRecordingActions(item, player=false) {
     if(actionBusy||!actionable(item)||actionDialog.open)return;
     const methods=recordingMethods(item);
-    actionItem={recording:item,player,methods};
+    actionItem={recording:item,player,methods,remote:!!selection().site};
     if(player)video.pause();
     const choice=methods.length>1;
-    $('recording-dialog-title').textContent=window.akealensT(choice?'recording_actions':'recording_user_delete');
-    $('recording-dialog-note').textContent=window.akealensT(choice?(item.deleted?'recording_confirm_restore':'recording_confirm_delete'):'recording_user_confirm');
-    $('recording-delete').textContent=window.akealensT(choice?'recording_delete':'recording_user_delete');
+    $('recording-dialog-title').textContent=window.akealensT(choice?'recording_actions':
+      actionItem.remote?'recording_delete':'recording_user_delete');
+    $('recording-dialog-note').textContent=window.akealensT(actionItem.remote?'remote_hide':
+      choice?(item.deleted?'recording_confirm_restore':'recording_confirm_delete'):'recording_user_confirm');
+    $('recording-delete').textContent=window.akealensT(choice||actionItem.remote?'recording_delete':'recording_user_delete');
     $('recording-delete').hidden=!methods.includes('delete');
     if(admin)$('recording-restore').hidden=!methods.includes('restore');
     $('recording-purge').hidden=!methods.includes('purge');
     $('recording-purge-confirm').hidden=true;
-    const selection=actionItem;
+    const review=actionItem;
     const buttons=['delete','restore','purge','purge-confirm'].map(key=>$('recording-'+key)).filter(Boolean);
     buttons.forEach(button=>button.disabled=true);
     if(!choice && methods.includes('purge'))confirmPurge();
@@ -997,14 +968,16 @@ document.addEventListener('DOMContentLoaded', () => {
       const details=await response.json();
       if(!details.token || !Array.isArray(details.actions) || details.actions.length!==methods.length ||
          !methods.every(method=>details.actions.includes(method)))throw Error();
-      if(actionItem!==selection || !actionDialog.open)return;
-      selection.token=details.token;
+      if(actionItem!==review || !actionDialog.open)return;
+      review.token=details.token;
       const range=details.start?(details.approximate?'≈ ':'')+details.start+' – '+details.end:
         details.title+' · '+window.akealensT('integrity_unknown');
-      scope.textContent=details.camera+' · '+range+' · × '+details.count;
+      review.camera=details.camera;
+      scope.textContent=details.camera+' · '+range+' · × '+details.count+
+        (review.remote && details.timezone?' · '+details.timezone:'');
       buttons.forEach(button=>button.disabled=false);
     } catch {
-      if(actionItem===selection)scope.textContent=window.akealensT('recording_action_failed');
+      if(actionItem===review)scope.textContent=window.akealensT('recording_action_failed');
     }
   }
   function confirmPurge() {
@@ -1020,7 +993,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function mutateRecording(action) {
     const item=actionItem?.recording;
     if(actionBusy||!actionItem?.token||!actionable(item)||!actionDialog.open)return;
-    const token=actionItem.token;
+    const {token,remote,camera}=actionItem;
     if(!actionItem.methods.includes(action) || !recordingMethods(item).includes(action))return;
     if(action==='purge'&&$('recording-purge-confirm').hidden)return;
     if(action==='restore'&&(!admin||!item.deleted))return;
@@ -1028,14 +1001,20 @@ document.addEventListener('DOMContentLoaded', () => {
     actionBusy=true;actionDialog.close();
     updateRecordingActions(selected||unplacedSelected);
     try {
-      const r=await fetch(item.action_url,{method:'POST',credentials:'same-origin',cache:'no-store',
+      const result=await window.recordingOutcome(check=>fetch(item.action_url,{method:'POST',credentials:'same-origin',cache:'no-store',
         headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf},
-        body:JSON.stringify({action,identity:item.identity,episode:item.episode,scope_token:token,confirm:true})});
-      if(!r.ok||r.redirected)throw Error('recording_action_failed');
+        body:JSON.stringify({action,identity:item.identity,episode:item.episode,scope_token:token,confirm:true,
+          permanent:action==='purge',status:check})}),remote);
+      if(result.ok!==true) {
+        await refresh(true);
+        const outcome=window.recordingTotals(result);
+        message(remote?camera+' · '+(outcome||window.akealensT('recording_action_failed')):window.akealensT('recording_action_failed'));
+        return;
+      }
       if(selected?.url===item.url||video.getAttribute('src')===item.url)stopPlayer();
       document.dispatchEvent(new Event('akealens-recording-changed'));
       await refresh(true);
-      message(window.akealensT(admin?'recording_action_ok':'recording_user_deleted'));
+      message((remote?camera+' · ':'')+window.akealensT(admin||remote?'recording_action_ok':'recording_user_deleted'));
     } catch(_){await refresh(true);message(window.akealensT('recording_action_failed'));}
     finally{actionBusy=false;updateRecordingActions(selected||unplacedSelected);}
   }
@@ -1048,92 +1027,12 @@ document.addEventListener('DOMContentLoaded', () => {
   $('recording-cancel').addEventListener('click',()=>actionDialog.close());
   function draw() {
     if (!data) return;
-    const width = canvas.clientWidth;
-    if (!width) return;
-    const dpr = Math.min(3, window.devicePixelRatio || 1), height = 92;
-    const W = Math.round(width * dpr), H = Math.round(height * dpr);
-    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-    const ctx = canvas.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,width,height);
-    const css = getComputedStyle(canvas), color = n => css.getPropertyValue(n).trim();
-    const pad = 8, track = width - 16, end = viewStart + span();
-    if (track <= 0) return;
-    const x = t => pad + (t - viewStart) / span() * track;
-    ctx.fillStyle = color('--nvr-track'); ctx.fillRect(pad,32,track,28);
-    const tickCount = Math.max(2,Math.min(10,Math.floor(track/(span()<900?95:75))));
-    ctx.font = '11px system-ui'; ctx.fillStyle = color('--nvr-tick'); ctx.strokeStyle = color('--nvr-tick'); ctx.lineWidth = .6;
-    for(let i=0;i<=tickCount;i++) {
-      const t = viewStart + span()*i/tickCount, px = x(t);
-      ctx.beginPath();ctx.moveTo(px,25);ctx.lineTo(px,65);ctx.stroke();
-      ctx.textAlign = i===0?'left':i===tickCount?'right':'center';
-      const label = customSpan===null && hours===24 && i===tickCount && data.end-data.start===86400 ? '24:00' : span()<900?time(t):time(t).slice(0,5);
-      ctx.fillText(label, px, 17);
-    }
-    // Batch only the paint geometry. A fractional shared edge painted twice
-    // blends the track into the recording, even when there is no time gap.
-    let run=null;
-    function paint({e,left,right}) {
-      const w=right-left;
-      ctx.fillStyle=color(e.deleted?'--nvr-deleted':e.continuous?'--nvr-continuous':'--nvr-record');ctx.globalAlpha=e.approx?.64:1;ctx.fillRect(left,32,w,28);ctx.globalAlpha=1;
-      if (e.approx && w>5) {ctx.save();ctx.beginPath();ctx.rect(left,32,w,28);ctx.clip();ctx.strokeStyle='#ffffff55';for(let j=left-28;j<left+w;j+=6){ctx.beginPath();ctx.moveTo(j,60);ctx.lineTo(j+28,32);ctx.stroke();}ctx.restore();}
-    }
-    for(const e of currentEvents()) {
-      if(e.end<=viewStart || e.start>=end)continue;
-      const left=x(Math.max(viewStart,e.start)), edge=x(Math.min(end,e.end));
-      const right=Math.min(x(Math.min(end,data.now)),track+pad,e.continuous?edge:Math.max(left+2,edge));
-      if(right<=left)continue;
-      const prev=run?.e;
-      const gap=run ? (left-run.edge)*dpr : Infinity;
-      if(prev && gap<=0 && prev.continuous===e.continuous && prev.sequence && prev.sequence===e.sequence && !prev.gapped && !e.gapped){
-        run.right=Math.max(run.right,right);
-        run.edge=edge;
-        run.e=e;
-      } else if(prev && prev.url && prev.url===e.url && prev.identity===e.identity &&
-         prev.recording_id===e.recording_id && prev.approx===e.approx &&
-         !prev.deleted && !e.deleted && !prev.interrupted && !e.interrupted &&
-         !prev.outage && !e.outage && !e.continuous && gap>=0 && gap<Math.min(dpr,2)) {
-        run.right=Math.max(run.right,right);
-        run.edge=edge;
-      } else {
-        if(run)paint(run);
-        run={e,left,right,edge};
-      }
-    }
-    if(run)paint(run);
-    // Group subpixel detections into separated ticks. Keep the middle of
-    // the recording bar clear, including at overlapping detections.
-    for(const kind of ['motion','person']){
-      ctx.fillStyle=color('--nvr-'+kind);
-      let lastTick=-Infinity;
-      for(const [a,b,k] of data.visibleDetections || []){
-        if(k!==kind || b<=viewStart || a>=end)continue;
-        const left=x(Math.max(a,viewStart));
-        const right=x(Math.min(b,data.now,end));
-        const y=kind==='person'?54:32;
-        if(right-left>=1)ctx.fillRect(left,y,right-left,6);
-        else if(right>left && left-lastTick>=4){
-          ctx.fillRect(Math.floor(left),y,1.5,6);
-          lastTick=left;
-        }
-      }
-    }
-    ctx.save();
-    ctx.strokeStyle = color('--accent');
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([4, 3]);
-    for (const e of provisionalEvents()) {
-      const left = x(Math.max(viewStart, e.start));
-      const right = x(Math.min(end, data.now, e.end));
-      if (right - left >= 2) ctx.strokeRect(left, 34, right - left, 24);
-      else if (right > left) {
-        ctx.beginPath();
-        ctx.moveTo(right, 34);
-        ctx.lineTo(right, 58);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
-    if(cursor >= viewStart && cursor <= end){const px=x(cursor);ctx.strokeStyle=color('--nvr-marker');ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(px,24);ctx.lineTo(px,72);ctx.stroke();ctx.fillStyle=color('--nvr-marker');ctx.beginPath();ctx.moveTo(px-5,72);ctx.lineTo(px+5,72);ctx.lineTo(px,79);ctx.fill();}
-    if(data.day===data.today && data.now>=viewStart && data.now<=end){ctx.fillStyle='#20a878';ctx.fillRect(x(data.now),26,2,5);}
+    const painted = window.timelinePaint.draw(canvas, {
+      start: viewStart, seconds: span(), fullDay: customSpan === null && hours === 24,
+      events: currentEvents(), provisional: provisionalEvents(), detections: data.visibleDetections || [],
+      ptzMarks: data.camera?.ptz_marks || [], cursor, now: data.now, today: data.day === data.today, time
+    });
+    if (!painted) return;
     seek.max=Math.max(1,Math.floor(span()-1));seek.value=Math.round(clip(cursor-viewStart,0,Number(seek.max)));
     seek.setAttribute('aria-valuetext',time(viewStart+Number(seek.value)));
     $('pan-left').disabled=viewStart<=data.start;$('pan-right').disabled=viewStart+span()>=data.end-.01;
@@ -1142,7 +1041,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const events=playableEvents(), idx=selected ? events.findIndex(e=>e.id===selected.id) : -1;
     $('prev').disabled=!events.length || (selected && idx===0);
     $('next').disabled=!events.length || (selected && !events.some(e=>e.start>=selected.end || e.end>selected.end+.1));
-    for (const b of $('events').querySelectorAll('button')) b.classList.toggle('selected', !!selected && b.dataset.eventId===groupKey(selected));
+    activity.select(selected);
   }
   function setCursor(t, follow=false) {
     cursor=t;$('time').textContent=time(t);
@@ -1151,53 +1050,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   let stopArchive;
   function stopPlayer() {
-    stopArchive?.();stopArchive=null;$('original').hidden=true;
+    stopArchive?.();stopArchive=null;setDownload(null);
     stream?.stop();stream=null;
     playToken++;playbackPending=false;dragging=false;selected=null;unplacedSelected=null;video.pause();video.removeAttribute('src');video.load();$('empty').hidden=false;
-    $('download').hidden=true;$('playing').textContent='';updateRecordingActions(null);updateNav();
-  }
-  function setDownload(e){
-    const link=$('download'), original=$('original'), mov=e.url.endsWith('.mov');
-    original.hidden=true;
-    original.removeAttribute('href');
-    link.onclick=null;
-    if(link.dataset.restricted==='1'){link.hidden=true;link.removeAttribute('href');return;}
-    link.href=mov?e.url+'?compatible=1&download=1':e.url+'?download=1';
-    link.hidden=false;
-    link.removeAttribute('aria-disabled');
-    link.removeAttribute('tabindex');
-    link.title=window.akealensT(mov?'MP4 herunterladen':'Download');
-    link.setAttribute('aria-label',link.title);
-    const parts=members(e);
-    if(parts.length>1 && parts.some(p=>p.episode!==e.episode)){
-      link.title+=' · '+time(parts[0].start)+' – '+time(parts.at(-1).end);
-      link.setAttribute('aria-label',link.title);
-    }
-    if(!e.deleted && openSequence(e)){
-      link.removeAttribute('href');
-      link.setAttribute('aria-disabled','true');
-      link.tabIndex=0;
-      link.onclick=()=>message(window.akealensT('sequence_pending'));
-      link.title=window.akealensT('sequence_pending');
-      link.setAttribute('aria-label',link.title);
-      return;
-    }
-    if(mov){
-      original.href=e.url+'?download=1';
-      original.hidden=false;
-    }
-    const multipart=e.sequence_size>1 || parts.length>1 || (!e.split_episode && (e.part!==0 || !e.final));
-    if(e.episode && multipart){
-      link.hidden=e.deleted || !e.closed || !$('export') || Boolean($('export').closest('.nvr-export')?.hidden);
-      link.href='#nvr-export-status';
-      link.onclick=ev=>{
-        ev.preventDefault();
-        const scope=e.split_episode || e.sequence_size>parts.length || parts.some(p=>p.episode!==e.episode)
-          ? {sequence:e.sequence_token,day:data.day} : {episode:e.episode};
-        document.dispatchEvent(new CustomEvent('episode-export',{detail:scope}));
-        $('export-status').scrollIntoView({block:'nearest'});
-      };
-    }
+    $('playing').textContent='';updateRecordingActions(null);updateNav();
   }
   // Segment anchors live on the wall clock. The video element runs on the
   // concatenated media clock, which excludes absent source files.
@@ -1298,77 +1154,18 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function previous(){const events=playableEvents();if(!events.length)return;const idx=selected?events.findIndex(e=>e.id===selected.id):-1;const e=idx>0?events[idx-1]:idx===0?null:events.filter(e=>e.start<cursor).pop()||events[0];if(e)playEvent(e,Math.max(e.sequence_start??e.start,data.start));}
   const detectionLabels={motion:'timeline_motion',person:'timeline_person'};
-  let detectionPage=0;
-  function renderDetections(reset=false){
-    if(reset)detectionPage=0;
-    const events=currentEvents(), continuous=events.some(e=>e.continuous);
-    document.getElementById('timeline-app').classList.toggle('has-continuous',continuous);
-    for(const el of document.querySelectorAll('[data-continuous-legend]'))el.hidden=!continuous;
-    canvas.setAttribute('aria-label',window.akealensT(continuous?'Zeitachse':'Zeitachse: rote Bereiche sind Aufnahmen'));
+  function renderActivity(reset=false) {
+    const events=currentEvents(), continuous=events.some(e=>e.continuous&&!e.deleted);
+    const markers=continuous||!!data?.detections?.length;
+    root.classList.toggle('has-markers',markers);
+    root.querySelector('[data-continuous-legend]').hidden=!continuous;
+    root.querySelector('[data-marker-legend=motion]').hidden=!continuous;
+    root.querySelector('[data-marker-legend=person]').hidden=!markers;
+    canvas.setAttribute('aria-label',window.akealensT(markers?'Zeitachse':'Zeitachse: rote Bereiche sind Aufnahmen'));
     $('standard-legend').hidden=continuous && !events.some(e=>!e.continuous);
-    const rows=data?.detections || [];
-    $('detections').hidden=!rows.length;
-    $('detection-link').hidden=!rows.length;
-    $('detection-link-count').textContent=rows.length;
-    const enabled=new Set(['motion','person'].filter(k=>$('show-'+k).checked));
-    const filtered=rows.filter(row=>enabled.has(row[2]));
-    if(data)data.visibleDetections=filtered;
-    const size=50, count=filtered.length;
-    detectionPage=Math.min(detectionPage,Math.max(0,Math.ceil(count/size)-1));
-    $('detection-count').textContent=count;
-    $('detection-pages').hidden=count<=size;
-    $('earlier').disabled=detectionPage===0;
-    $('later').disabled=(detectionPage+1)*size>=count;
-    const list=$('detection-list'), frag=document.createDocumentFragment();
-    const stop=count-size*detectionPage;
-    for(const [a,b,kind] of filtered.slice(Math.max(0,stop-size),stop).reverse()){
-      const button=document.createElement('button');
-      button.type='button';button.className=kind;
-      const label=document.createElement('strong'), detail=document.createElement('small');
-      label.textContent=time(a);
-      detail.textContent=window.akealensT(detectionLabels[kind])+' · '+durationText(b-a);
-      button.append(label,detail);
-      button.addEventListener('click',()=>jump(a));
-      frag.append(button);
-    }
-    list.replaceChildren(frag);
-    if(reset)list.scrollTop=0;
-  }
-  $('detection-link').addEventListener('click',()=>{
-    const panel=$('detections');
-    panel.open=true;
-    panel.querySelector('summary').focus({preventScroll:true});
-    panel.scrollIntoView({block:'start'});
-  });
-  for(const kind of ['motion','person']){
-    $('show-'+kind).addEventListener('change',()=>{renderDetections(true);draw();});
-  }
-  for(const [id,step] of [['earlier',-1],['later',1]]){
-    $(id).addEventListener('click',()=>{detectionPage+=step;renderDetections();$('detection-list').scrollTop=0;});
+    activity.render(data, groups, reset);
   }
   function renderEvents() {
-    const events=currentEvents(), signature=JSON.stringify(events.map(e=>[e.id,e.start,e.end,e.approx,e.deleted,e.identity,e.closed,e.sequence_token]));
-    $('count').textContent=groups.size;
-    // Union of recorded intervals, rather than summing overlapping pre-roll.
-    let sum=0,last=data.start;for(const e of events){const a=Math.max(data.start,e.start,last),b=Math.min(data.end,e.end);if(b>a)sum+=b-a;last=Math.max(last,b);}
-    const plural=new Intl.PluralRules(window.akealensLocale).select(groups.size);
-    const key=plural==='one'?'period_one':plural==='few'?'period_few':'summary_events';
-    $('summary').textContent=window.akealensT(key,{duration:durationText(sum),count:groups.size});
-    if(signature!==lastEventSignature){
-      lastEventSignature=signature;
-      const list=$('events'), focused=list.contains(document.activeElement) ? document.activeElement.dataset.eventId : null;
-      const scroll=list.scrollTop, frag=document.createDocumentFragment();
-      for(const parts of [...groups.values()].reverse()){
-        const e=parts[0];
-        const b=document.createElement('button');b.type='button';b.dataset.eventId=groupKey(e);b.classList.toggle('recording-deleted',!!e.deleted);
-        const label=document.createElement('strong');label.textContent=time(Math.max(e.start,data.start))+(e.approx?' ≈':'');
-        const length=document.createElement('small');length.textContent=durationText(parts.total)+(openSequence(e)?' · '+provisionalLabel(provisionalEvents().find(p=>p.episode===e.episode)?.status||'processing'):'')+(e.deleted?' · '+window.akealensT('recording_deleted'):'');b.append(label,length);b.addEventListener('click',()=>{const current=currentEvents().find(x=>x.id===e.id);if(current)playEvent(current,Math.max(current.start,data.start));});frag.append(b);
-      }
-      if(!events.length){const p=document.createElement('p');p.className='nvr-hint';p.dataset.emptyEvents='';p.textContent=window.akealensT('Keine zeitlich zugeordneten Aufnahmen.');frag.append(p);}
-      list.replaceChildren(frag);
-      list.scrollTop=scroll;
-      if(focused) list.querySelector(`[data-event-id="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
-    }
     updateNav();
     $('index-status').textContent=data.indexing ? window.akealensT("indexing_count", {count:data.indexing}) : data.errors ? window.akealensT("index_errors", {count:data.errors}) : '';
     const unplaced=$('unplaced');unplaced.replaceChildren();$('legacy').hidden=!data.unplaced.length;
@@ -1382,7 +1179,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if(!item.invalid)button('Datei abspielen',()=>{enterArchive();stopPlayer();unplacedSelected=item;updateRecordingActions(item);autoNext=false;$('empty').hidden=true;setDownload(item);$('playing').textContent=item.title;message(window.akealensT('Datei ohne verlässliche Zeitzuordnung.'));stopArchive=window.archiveSource(video,item.url,offset=>{if(offset)video.currentTime=offset;video.play().catch(()=>message(window.akealensT('Wiedergabe mit der Play-Taste starten.')));});});
       if(actionable(item)){
         const b=document.createElement('button'), glyph=document.createElement('span');
-        b.type='button';b.className='nvr-icon';b.title=window.akealensT(admin?'recording_actions':'recording_user_delete');
+        b.type='button';b.className='nvr-icon';b.title=window.akealensT(admin||selection().site?'recording_actions':'recording_user_delete');
         b.setAttribute('aria-label',b.title);b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-controls',actionDialog.id);
         glyph.className='mi';glyph.setAttribute('aria-hidden','true');glyph.textContent='delete_outline';
         b.append(glyph);b.addEventListener('click',()=>openRecordingActions(item));tools.append(b);
@@ -1419,6 +1216,23 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if ($('motion-state')) $('motion-state').hidden=data.camera.motion_state!=='active';
   }
+  function fileLink(){
+    const link=$('files');
+    if(!link)return;
+    link.hidden=!data||!permitted('archive')||!!selection().site&&selection().files!=='1';
+    if(link.hidden)link.removeAttribute('href');
+    else link.href='/?'+new URLSearchParams({view:'list',camera:$('camera').value,day:data.day});
+  }
+  $('camera').addEventListener('archive-rights',()=>{
+    if(actionDialog.open)actionDialog.close();
+    updateRecordingActions(selected||unplacedSelected);
+    fileLink();
+    if(data){
+      renderEvents();
+      // The old payload omitted action URLs when neither method was granted.
+      if(recordingMethods({}).length)refresh(true);
+    }
+  });
   function render(newDay) {
     renderCameraStatus();
     if(selected){
@@ -1436,16 +1250,13 @@ document.addEventListener('DOMContentLoaded', () => {
       const current=[...currentEvents(),...data.unplaced].find(e=>e.url===item.url&&e.identity===item.identity);
       if(!current||!!current.deleted!==!!item.deleted)actionDialog.close();
     }
-    if($('files')){
-      if(!selection().site)$('files').href='/?'+new URLSearchParams({view:'list',camera:$('camera').value,day:data.day});
-      $('files').hidden=!!selection().site || !permitted('archive');
-    }
+    fileLink();
     $('date-title').textContent=localDate(data.day)+(selection().site?' · '+data.timezone:'');$('date').value=data.day;
     if(newDay){customSpan=null;manualWindow=false;cancelGesture();month=dateObj(data.day.slice(0,7)+'-01');cursor=data.events.length?Math.max(data.start,data.events[0].start):data.day===data.today?clip(data.now,data.start,data.end):data.start;hours=Number(document.getElementById('timeline-app').dataset.zoom)||24;setWindow(cursor-span()/2);$('time').textContent=mode==='live'?window.akealensT('LIVE'):time(cursor);setZoomButtons();if(mode==='archive')message(data.events.length?window.akealensT('Klicke auf die Zeitachse oder ein Ereignis.'):data.indexing?window.akealensT('Aufnahmen werden indiziert.'):window.akealensT('Noch keine Aufnahmen an diesem Tag.'));}
     else if(mode==='archive' && !selected && video.getAttribute('src')===null && data.events.length && $('message').textContent===window.akealensT('Aufnahmen werden indiziert.'))message(window.akealensT('Klicke auf die Zeitachse oder ein Ereignis.'));
     if(mode==='live'&&!dragging){cursor=clip(data.now,data.start,data.end);syncClock();}
     if(newDay)document.dispatchEvent(new CustomEvent('archive-day',{detail:data}));
-    renderEvents();renderProvisional();renderCalendar();draw();
+    renderEvents();renderCalendar();draw();
     if(mode==='archive'&&pendingDayPlay){
       if(playableEvents().length){pendingDayPlay=false;const first=playableEvents()[0];playEvent(first,Math.max(data.start,first.start));}
       else if(!data.indexing){pendingDayPlay=false;placeholder(window.akealensT('Keine Aufnahmen'),window.akealensT('An diesem Tag gibt es keine zeitlich zugeordneten Aufnahmen.'));}
@@ -1501,7 +1312,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if(fresh.revision && data?.revision===fresh.revision && !fresh.events){
         Object.assign(data,fresh);
         renderCameraStatus();
-        renderProvisional();
+        activity.render(data, groups);
         if(mode==='live'&&!dragging){cursor=clip(data.now,data.start,data.end);syncClock();}
         draw();
         $('sync').textContent=window.akealensT('Aktuell · ')+time(data.now);
@@ -1509,25 +1320,28 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       const newDay=!data||data.day!==fresh.day||data.camera.id!==fresh.camera.id;
       data=fresh;regroup();day=data.day;clockFormat=new Intl.DateTimeFormat(window.akealensLocale,{timeZone:data.timezone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});dateFormat=new Intl.DateTimeFormat(window.akealensLocale,{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC',calendar:'gregory'});
-      renderDetections(newDay);render(newDay);$('sync').textContent=window.akealensT('Aktuell · ')+time(data.now);
+      renderActivity(newDay);render(newDay);$('sync').textContent=window.akealensT('Aktuell · ')+time(data.now);
     }catch(e){if(token===requestToken){$('sync').textContent=window.akealensT('Aktualisierung fehlgeschlagen');if(!data&&mode==='archive')message(window.akealensT('Archiv nicht erreichbar. Bitte aktualisieren.'));}}
     finally{clearTimeout(timeout);if(token===requestToken)fetching=false;}
   }
   function changeDay(ds){
     hidePreview();if($('files'))$('files').hidden=true;if(!/^\d{4}-\d{2}-\d{2}$/.test(ds))return;
     document.dispatchEvent(new Event('archive-reset'));
-    enterArchive();pendingDayPlay=true;day=ds;data=null;regroup();renderDetections(true);renderProvisional();lastEventSignature='';lastCalendarSignature='';stopPlayer();placeholder(window.akealensT('Archiv wird geladen …'),window.akealensT('Aufzeichnungen des gewählten Tages'));$('events').replaceChildren();$('calendar').replaceChildren();canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);message(window.akealensT('Die Zeitachse wird geladen.'));refresh(true);
+    enterArchive();pendingDayPlay=true;day=ds;data=null;regroup();renderActivity(true);lastCalendarSignature='';stopPlayer();placeholder(window.akealensT('Archiv wird geladen …'),window.akealensT('Aufzeichnungen des gewählten Tages'));$('events').replaceChildren();$('calendar').replaceChildren();canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);message(window.akealensT('Die Zeitachse wird geladen.'));refresh(true);
   }
   function setZoomButtons(){for(const b of document.querySelectorAll('.nvr-zoom')){const active=customSpan===null && Number(b.dataset.hours)===hours;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}}
   for(const b of document.querySelectorAll('.nvr-zoom'))b.addEventListener('click',()=>{customSpan=null;manualWindow=false;hours=Number(b.dataset.hours);setZoomButtons();setWindow(cursor-span()/2);draw();});
   $('pan-left').addEventListener('click',()=>{manualWindow=true;setWindow(viewStart-span()*.75);draw();});$('pan-right').addEventListener('click',()=>{manualWindow=true;setWindow(viewStart+span()*.75);draw();});
-  function pointerTime(e){const r=canvas.getBoundingClientRect();return viewStart+clip((e.clientX-r.left-8)/Math.max(1,r.width-16),0,1)*span();}
-  function snapTime(t){const r=canvas.getBoundingClientRect(), tolerance=span()*2/Math.max(1,r.width-16);const e=currentEvents().find(e=>e.start<=t&&e.end>t);if(e)return t;const painted=currentEvents().find(e=>e.end-e.start<tolerance&&t>=e.start&&t<=e.start+tolerance);return painted?painted.start:t;}
+  function pointerTime(e) {
+    return window.timelinePaint.timeAt(canvas, e.clientX, viewStart, span());
+  }
+  function snapTime(t) {
+    return window.timelinePaint.snapTime(canvas, t, span(), currentEvents());
+  }
   const pointers=new Map();
   let gesture=null, suppressClick=false;
-  function fraction(x){
-    const rect=canvas.getBoundingClientRect();
-    return clip((x-rect.left-8)/Math.max(1,rect.width-16),0,1);
+  function fraction(x) {
+    return window.timelinePaint.fraction(canvas, x);
   }
   function viewport(seconds,anchor,ratio){
     const dayLength=data.end-data.start;
@@ -1552,7 +1366,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const [a,b]=pointers.values();
     if(!a||!data){gesture=null;return;}
     const x=b?(a.x+b.x)/2:a.x;
-    gesture={x,y:a.y,anchor:viewStart+fraction(x)*span(),length:span(),
+    gesture={x,y:a.y,anchor:window.timelinePaint.timeAt(canvas, x, viewStart, span()),length:span(),
       distance:b?Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)):0};
   }
   function cancelGesture(){pointers.clear();gesture=null;suppressClick=false;}
@@ -1605,8 +1419,9 @@ document.addEventListener('DOMContentLoaded', () => {
   $('camera').addEventListener('change',()=>{clearCamera();cameraTools();startLive();});$('date').addEventListener('change',()=>changeDay($('date').value));$('today').addEventListener('click',()=>{if(data)changeDay(data.today);});
   $('month-prev').addEventListener('click',()=>{if(month){month.setUTCMonth(month.getUTCMonth()-1);renderCalendar(true);}});$('month-next').addEventListener('click',()=>{if(month){month.setUTCMonth(month.getUTCMonth()+1);renderCalendar(true);}});
   $('refresh').addEventListener('click',()=>refresh(true));document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
-  document.addEventListener('keydown',e=>{if(actionDialog.open||document.getElementById('app-menu')?.open||e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|SELECT|BUTTON|A|VIDEO|TEXTAREA|SUMMARY)$/.test(e.target.tagName)||e.target.isContentEditable)return;if(e.key==='ArrowRight'){e.preventDefault();next();}else if(e.key==='ArrowLeft'){e.preventDefault();previous();}else if(e.code==='Space'&&(liveActive||video.getAttribute('src'))){e.preventDefault();if(video.paused)video.play().catch(()=>{});else video.pause();}});
+  document.addEventListener('keydown',e=>{if(e.defaultPrevented||!$('ptz-pad').hidden||actionDialog.open||document.getElementById('app-menu')?.open||e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|SELECT|BUTTON|A|VIDEO|TEXTAREA|SUMMARY)$/.test(e.target.tagName)||e.target.isContentEditable)return;if(e.key==='ArrowRight'){e.preventDefault();next();}else if(e.key==='ArrowLeft'){e.preventDefault();previous();}else if(e.code==='Space'&&(liveActive||video.getAttribute('src'))){e.preventDefault();if(video.paused)video.play().catch(()=>{});else video.pause();}});
   if(window.ResizeObserver)new ResizeObserver(draw).observe(canvas);else window.addEventListener('resize',draw);
   new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+  window.setupPTZ(root,livePost,permitted);
   cameraTools();updateOutages();setInterval(()=>refresh(),10000);startLive();
 });

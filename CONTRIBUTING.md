@@ -18,17 +18,16 @@ Check the request, milestone, affected versions and target branch first. The def
 
 | Change | Starting point | Open the PR against |
 |---|---|---|
-| 1.0.0 stabilization or 1.0.x maintenance | Current appropriate revision of `main` | `main` |
-| Production hotfix | Compare the deployed tag with `main` and isolate the fix if they differ | `main` |
-| New feature, refactoring or 1.1-only bug | Current `develop` | `develop` |
+| Regular fixes (including shared bugs), features and refactoring | Current `develop` | `develop` |
+| Explicitly requested urgent stable hotfix | Compare the shipped tag with `main` and isolate the fix | `main` |
 | Stable changes for the next version | `main` | `develop` |
 
 1. Fork the repository and create a short-lived branch from the selected revision. Update long-running feature branches with `develop` and retest before integration.
-2. Work in an isolated test environment with separate data, keys and storage. Use the [LAN installation guide](docs/INSTALLATION.md) for a local Docker build.
+2. Work in an isolated test environment with separate data, keys and storage. Follow the [source build instructions](docs/INSTALLATION.md#new-lan-installation) from your selected branch instead of cloning the example release tag.
 3. Preserve existing recordings and configuration on upgrades. Consider CPU, RAM, disk writes and network traffic on Raspberry Pi hardware.
-4. Fix shared bugs in the oldest affected supported line first and include a regression test. For interface changes, update the relevant translations and check both mobile and desktop layouts. Update documentation when behavior changes.
+4. Include a regression test for each fix. For example, a shared playback bug scheduled for the next release starts on `develop`, without a parallel stable PR. For interface changes, update the relevant translations and check both mobile and desktop layouts. Update documentation when behavior changes.
 
-After each hotfix, verify that `develop` contains the commit and that the regression test passes there. Report pending integration or validation explicitly. Check interface semantics, refactorings and migrations, adapting the fix to the new architecture as needed. Preserve RC1 compatibility and test upgrades from supported 1.0.x versions.
+After each explicitly requested urgent hotfix, check the automatic sync PR and verify that `develop` contains the commit and that the regression test passes there. Report pending integration or validation explicitly. Check interface semantics, refactorings and migrations, adapting the fix to the new architecture as needed. Preserve RC1 compatibility and test upgrades from supported 1.0.x versions.
 
 Follow the [synchronization guide](docs/BRANCHES.md) for reviews and conflicts. Urgent 1.0.x releases can proceed independently. Before releasing from `develop`, integrate the last relevant `main` revision and pass release checks. Only an explicitly authorized release PR may bring `develop` into `main`.
 
@@ -43,7 +42,7 @@ The compatibility baseline is [v1.0.0-rc.1](https://github.com/akea-dev/akealens
 
 ## Run tests
 
-To match the [regression workflow](.github/workflows/image-smoke.yml), use Linux, Python 3.15 and FFmpeg (including ffprobe). Run these commands from the repository root in a dedicated development environment. Playwright may request permission to install system packages.
+Use Linux, FFmpeg with ffprobe and Python 3.15 to match the [regression workflow](.github/workflows/image-smoke.yml). Work from the repository root in an isolated environment. The [architecture and source map](docs/ARCHITECTURE.md#where-to-start-in-the-code) points to focused checks. Playwright may request permission to install system packages.
 
 ```sh
 python3.15 -m venv .venv
@@ -55,6 +54,12 @@ python tests/camera_wording.py
 ```
 
 The [validation guide](docs/VALIDATION.md#automated-tests) covers additional browser scenarios. For recorder timing changes, see the [RTSP variable frame rate lab](.github/workflows/vfr-lab.yml). For documentation changes, check the affected links and examples.
+
+## Documentation and examples
+
+Start with the [guide index](docs/README.md). Keep the root README focused on a first recording. Put operator steps in the relevant guide and reproducible measurements under `docs/measurements/`. Record the revision, device model, software, workload and limits. Keep historical observations tied to their original versions. For an unreleased feature, label it and link the published alternative when the workflow differs.
+
+Check relative links, anchors and executable examples against the same source revision. Preserve existing entry points where practical. For screenshots use isolated synthetic data, verify visible text and remove metadata. Never use real camera images, accounts, credentials, site details or addresses. Include a useful alt description, and check the operator flow with a regular user as well as an administrator.
 
 ## Document a feature
 

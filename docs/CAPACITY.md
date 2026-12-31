@@ -1,6 +1,6 @@
 # Estimate camera capacity
 
-[1.0.0 Stable guides](README.md) · [Recording policies](RECORDING.md) · [Validation](VALIDATION.md#adaptive-camera-capacity)
+[1.1.0 RC1 guides](README.md) · [Recording policies](RECORDING.md) · [Pi 4 benchmark procedure](PI4-CAPACITY.md) · [Validation](RECORDING-LABS.md#adaptive-camera-capacity)
 
 The built-in benchmark simulates additional cameras while your existing cameras keep recording. It estimates headroom on **this machine**. Network quality, storage speed, scene complexity and concurrent viewing can change the result. No single camera count applies to every Pi 4.
 
@@ -27,7 +27,7 @@ After adding a real camera, check [a saved recording](ARCHIVE.md) while other ca
 
 A stage includes real and simulated cameras. A higher failing stage does not imply trouble with the current cameras. A test that reaches its ceiling establishes a lower bound for that workload. A partial run leaves uncertainty. A storage safety stop gives no recommendation. A margin in camera count does not guarantee spare CPU, RAM or disk.
 
-The last result for each resolution is saved separately. A change in workload, a method change or an age over 30 days can make the estimate stale. Verify camera Wi-Fi, WAN, browser decoding, network storage and long-term reliability separately. Record the result before running the same resolution again. The new result replaces the old one.
+The last result for each resolution is saved separately. A change in workload, a method change or an age over 30 days can make the estimate stale. Verify camera Wi-Fi, WAN, browser decoding, network storage and long-term reliability separately. See [measured examples](measurements/1.1.0-milestone-evidence.md#raspberry-pi-4-arm64-measurements) for the difference between physical feeds and added loopback streams.
 
 ## Diagnostics and system capacity
 
@@ -35,7 +35,7 @@ Check **Diagnostics → System Health** before running the test. Compare the [re
 
 ## What the benchmark does
 
-These settings and RAM limits apply to 1.0.0 Stable.
+1.1.0 RC1 uses the recorder’s automatic memory policy. There is no separate RAM sizing checkbox. A stage can pass after switching to temporary disk storage, so check the amount written and the archive delay. For the released workload use the [1.0.0 guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#diagnostics-and-system-capacity).
 
 Choose 1080p or 1440p (2K) in **Diagnostics → Camera capacity**. **Quick Test** gives a preliminary estimate using fewer stages. **Full Benchmark** tests more stages, adds a brief burst of overlapping motion and live viewing, and can check skipped camera counts after a capacity limit if production and system load recover. Either test can be cancelled. Short recording windows usually allow the Quick Test to finish in a few minutes. Longer pre-roll, post-roll or segment settings extend the test, up to 15 minutes for Quick and 35 minutes for Full.
 
@@ -45,12 +45,12 @@ The test uses real buffering, assembly, local publication and indexing in isolat
 
 ### Stages and recovery
 
-Quick Test uses a shorter workload and a smaller range. Full Benchmark first
+Full Benchmark first
 measures the enabled cameras, then tries four additional streams. With plenty
 of headroom it can double the synthetic load. Near a limit it adds four, two
-or one stream depending on steady CPU use, available memory, storage
+or one stream depending on steady CPU use, memory stalls, storage
 responsiveness and temperature. High or rising temperature, tight storage
-space and heavy RAM-buffer usage can reduce the step. The existing equipment
+space and high I/O wait can reduce the step. The existing equipment
 and recording safety thresholds apply. A CPU-only protection stop removes the
 synthetic load and requires both quiet system measurements and confirmation
 that production recording is healthy before testing a lower untested count.
@@ -70,8 +70,6 @@ Open **Advanced benchmark details** for stage evidence and limiting factors. Sus
 
 The estimate includes the simulator's CPU cost. Process-level samples may miss short-lived tasks. The test does not open extra sessions on physical cameras or publish simulated video to the live gateway or SMB. Each stage can use up to half of the free disk space above the reserve on each filesystem. The reserve is the configured minimum (at least 1 GiB) plus 0.75 GiB. Recorder and archive directories on the same filesystem share this allowance. The test counts allocated blocks once, decreases the allowance if other writers need space and frees completed test media before the next stage.
 
-Leave **Use spare RAM to estimate buffer size** off for a baseline. With it enabled, the test can temporarily try a larger buffer without changing the recorder’s setting. Compare the two results before changing anything on the recorder.
+**Diagnostics** shows the highest passing total with and without temporary spill. A missing observation means no simulated stage passed in that mode. Each stage lists peak synthetic buffer bytes, peak overall memory utilisation and its scope, changes of mode, reasons and temporary disk bytes. The spill total combines the bytes written by real and simulated cameras during that stage. The two counts are also shown separately. A live-only spill counts even if its segment started before the stage. Spill includes the copied prefix of a partially buffered upload. Deliberate RAM-off operation, normal persistence, archive publication, playback and export do not contribute to that byte count. A passing disk-backed stage counts fully. High memory utilisation alone cannot stop a test. Actual memory stalls, storage pressure, delayed publication and production failures still matter.
 
-The standard test shares the configured recording RAM limit with active cameras. The extra space is limited by the recording tmpfs, available host and container memory, and the maximum configurable total of 4096 MiB. The test protects the current production budget, keeps 2 MiB free on tmpfs and leaves the larger of 160 MiB or 10% of each memory limit plus another 32 MiB. When buffering is disabled or the reserve is unavailable, recording uses the normal disk path. Check fallback counts and measured peaks. If a result depends on a larger buffer, configure it only after checking headroom, then rerun the standard test. The last result per resolution replaces the earlier result, so record the comparison first.
-
-Check the detailed report for measured quota throttling, storage response, temperature and availability of the recording tmpfs. Only a reported fallback counts as a switch to disk. See [how buffering works](RECORDING.md#recording-buffer-and-recovery).
+See [automatic RAM buffering](RECORDING.md#recording-buffer-and-recovery) for the conditions that send a segment to disk and the checks for returning to RAM.

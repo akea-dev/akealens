@@ -4,6 +4,23 @@
 {% block content %}
 <section class="nvr-page admin-overview storage-page">
 
+  {% set editing = group|default('') == 'storage' %}
+  <nav class="settings-tabs" data-section-tabs aria-label="{{ t('Speicher') }}">
+    <a class="btn btn-sm" href="{{ url_for('storage_page') }}"{% if not editing %} aria-current="page"{% endif %}>{{ t('camera_overview') }}</a>
+    <a class="btn btn-sm" href="{{ url_for('storage_page',tab='settings') }}"{% if editing %} aria-current="page"{% endif %}>{{ t('Einstellungen') }}</a>
+  </nav>
+  {% if editing %}
+  {% if load_error %}<p class="alert alert-danger">{{ t('settings_load_error') }}</p>{% endif %}
+  <section class="settings-page" id="local-policy">
+    {% from 'setting_help.html' import info with context %}
+    <h2 class="h5">{{ t('shared_retention') }}
+      {{ info('retention_policy', t('shared_retention'), t('storage_thresholds'), extra=t('storage_total_age')) }}
+    </h2>
+    {% include 'partials/settings_form.html' %}
+  </section>
+  {% with edit_nas=true %}{% include 'network.html' %}{% endwith %}
+  {% else %}
+  <script defer src="{{ url_for('static',filename='impacts.js') }}" data-storage="{{ url_for('storage_page',tab='settings') }}"></script>
   {% if problem %}<p class="alert alert-warning" role="alert">{{ t("Ein Teil der Speicherstatistik konnte nicht gelesen werden.") }}</p>{% endif %}
   <section class="card app-card">
     <h2 class="h5">{{ t("LOKALER DATENTRÄGER") }}</h2>
@@ -13,8 +30,9 @@
     <p class="mb-1">{{ t("disk_free", percent=disk_percent, free=disk_free) }}</p>
     {% else %}<p>{{ t("Datenträgerstatus nicht verfügbar.") }}</p>{% endif %}
     <p class="text-muted mb-0">{{ t("shared_storage_note") }}</p>
+    <p>{{ t("retention_current", keep=t("retention_days", days=keep) if keep else t("unbegrenzt"), quota=(quota|string ~ " GiB") if quota else t("unbegrenzter Speicher")) }}</p>
   </section>
-  {% with edit_nas=true %}{% include 'network.html' %}{% endwith %}
+  {% with edit_nas=false %}{% include 'network.html' %}{% endwith %}
   <div class="storage-metrics">
     {% for label,value in [('archive_total',usage),('Dateien',count),('Älteste Aufnahme',oldest or '–'),('Heute gespeichert',today_bytes)] %}
     <div class="card app-card"><span class="text-muted">{{ t(label) }}</span><strong>{{ value }}</strong></div>
@@ -37,16 +55,9 @@
     </ul>
   </section>
   <div class="storage-details-grid">
-    <section class="card app-card">
-      <h2 class="h5">{{ t("shared_retention") }}</h2>
-      <p>{{ t("retention_current", keep=t("retention_days", days=keep) if keep else t("unbegrenzt"), quota=(quota|string ~ " GiB") if quota else t("unbegrenzter Speicher")) }}</p>
-      <div class="nvr-button-group">
-        <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page', _anchor='settings_category_retention') }}">{{ t('settings_category_retention') }}</a>
-        <a class="btn btn-neutral btn-sm" href="{{ url_for('settings_page', tab='advanced', _anchor='settings_category_storage_protection') }}">{{ t('settings_category_storage_protection') }}</a>
-      </div>
-    </section>
     <section class="card app-card"><h2 class="h5">{{ t("quarantine_title") }}</h2><p>{{ t("quarantine_usage", count=quarantine_count|default(0), size=quarantine_size|default("–")) }}</p><p class="text-muted mb-0">{{ t("quarantine_note") }}</p></section>
   </div>
   <section class="card app-card"><h2 class="h5">{{ t('Dateiansicht') }}</h2><p class="text-muted">{{ t('archive_utility_help') }}</p><a href="{{ url_for('home',view='list') }}" class="btn btn-neutral btn-sm">{{ t('Dateiansicht') }}</a></section>
+  {% endif %}
 </section>
 {% endblock %}

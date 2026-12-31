@@ -45,7 +45,13 @@ def execute(cfg, op, key='', source=None, size=0, checksum=None, start=0, length
     os.environ['LM_COMPAT_LEVEL'] = '5'
     client = smbclient.ClientConfig(skip_dfs=True)
     conn = Connection(client.client_guid, address, 445, require_signing=True)
-    conn.connect(timeout=5)
+    try:
+        conn.connect(timeout=5)
+    except ValueError as exc:
+        # DirectTcp wraps a failed socket connection in ValueError.
+        if isinstance(exc.__cause__, OSError):
+            raise ConnectionError from exc
+        raise
     dialect = {0x202: '2.0.2', 0x210: '2.1', 0x300: '3.0', 0x302: '3.0.2', 0x311: '3.1.1'}.get(conn.dialect)
     if not dialect:
         raise ValueError('unsupported dialect')

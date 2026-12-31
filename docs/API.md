@@ -2,7 +2,7 @@
 
 [All guides](README.md) · [Architecture](ARCHITECTURE.md) · [Home Assistant](HOME-ASSISTANT.md) · [Federation](FEDERATION.md)
 
-This page describes **1.0.0 Stable**. Install the [matching Home Assistant component](../custom_components/akealens) and use the same release for [both sites](FEDERATION.md). Later builds can use v1 paths while supporting extra actions. Check the installed version before using an example.
+This is a map of the integration paths in 1.1.0 RC1. The [1.0.0 Home Assistant integration](https://github.com/akea-dev/akealens/tree/v1.0.0/custom_components/akealens) and [1.0.0 Federation guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/FEDERATION.md) describe the Stable feature set. Both generations use v1 paths. Check peer capabilities and use a matching component when upgrading.
 
 | Caller | Boundary | Authorization |
 | --- | --- | --- |
@@ -28,14 +28,20 @@ The following paths are relative to `/api/ha/v1`. Use the local numeric `{id}` r
 | `GET /cameras/{id}/recordings/{clip}` | Media | Use the returned clip ID unchanged. Supports byte ranges and requests compatible MP4 playback even for a native MOV. |
 | `POST /cameras/{id}/webrtc` | Media | Browser SDP offer in `sdp`, answer in `sdp`. Receive-only. The browser also needs the [direct media route](HOME-ASSISTANT.md#live-video-and-audio). |
 | `POST /cameras/{id}/trigger` | Control | Optional printable, non-blank `label` of up to 64 characters. Acceptance queues an event in the running recorder. Check publication separately. |
-| `POST /cameras/{id}/mode` | Control | Change a camera's recording policy. Read the override behavior below. |
+| `POST /cameras/{id}/mode` | Control | Change a camera's recording policy. See the version differences below. |
 | `POST /cameras/{id}/ptz` | PTZ | One bounded movement with `direction` set to `left`, `right`, `up` or `down`. |
+| `POST /cameras/{id}/position` | Action-specific PTZ scopes, 1.1.0 | String-valued fields. Request state before selecting a preset or making a change. |
 
 ### Recording mode compatibility
 
-Use `{"mode":"continuous"}` to record around the clock. Sending `{"mode":"motion"}` sets an explicit **All motion** override. It can replace a people-only or inherited rule. A reported `motion` status does not distinguish these cases. To capture a single event without replacing the rule, send a trigger instead. A site-wide continuous policy blocks per-camera mode changes.
+- **1.0.0** accepts `{"mode":"continuous"}` and `{"mode":"motion"}`. Writing back `motion` can replace a people-only or inherited setting. Avoid writing a status value back as a command.
+- **1.1.0 RC1** adds `inherit`, `all_motion` and `person`. The legacy `motion` command keeps the current event policy or restores the prior one after continuous mode. The site-wide continuous policy takes precedence. Read `rule` for the saved choice (`inherit`, `all_motion`, `person` or `continuous`) and `effective_rule` for the active policy (`IsMotion`, `IsPeople` or `Continuous`). The fields use different names even when the policies agree.
 
-The web role matrix and Home Assistant grants are independent. In particular, granting recording Control does not grant PTZ. The component exposes a subset of the protocol as entities. See the [server routes](../source/akealens/home_assistant.py), [recording policy adapter](../source/akealens/ha_monitor.py), [PTZ actions](../source/akealens/ptz.py) and [integration tests](../tests/test_home_assistant.py).
+### Position example for 1.1.0
+
+With an appropriate PTZ grant, send `{"action":"state"}` to the position endpoint. A caller with Recall presets can then send `{"action":"recall","preset":"<key-from-state>"}`. The latter moves the physical camera. Preview images additionally require Media. Configuration changes and patrol commands require the current revision as a **string**. Re-read the state after a conflict and review what changed before proceeding.
+
+The web role matrix and Home Assistant grants are independent. In particular, granting recording Control does not grant PTZ. The component exposes a subset of the protocol as entities. See the [server routes](../source/akealens/home_assistant.py), [recording policy adapter](../source/akealens/ha_monitor.py), [PTZ actions](../source/akealens/ptz_control.py) and [integration tests](../tests/test_home_assistant.py).
 
 ## Verify an automation
 
@@ -46,8 +52,9 @@ For a door sensor, first confirm that the camera appears in `GET /state`. Use a 
 Use the [pairing workflow](FEDERATION.md#pair-two-installations). This is a recorder-to-recorder protocol. A browser session or Home Assistant token cannot stand in for a pairing.
 
 1. The proxy forwards POST, body length, original scheme and Authorization to the [camera site's receiver](../source/akealens/federation_sites.py). The receiver requires HTTPS, JSON, a positive request length up to 120,000 bytes and API version 1. [Transport validation](../source/akealens/federation_transport.py) restricts peer destinations.
-2. Identification and pairing use a temporary code. Subsequent requests are signed, time-limited and checked for replay. Synchronize both clocks.
-3. The controller checks the signed-in user's role. The camera site checks the pairing and permitted actions. See the [site receiver](../source/akealens/federation_sites.py), [live media](../source/akealens/federation_live.py) and [archive](../source/akealens/federation_archive.py). Camera administration and deletion require local access to the recording site.
+2. Identification and pairing use a temporary code. Updated sites confirm the pairing with a signed acknowledgement. Subsequent requests are signed, time-limited and checked for replay. Synchronize both clocks.
+3. The controller checks the signed-in user's role. The camera site verifies the active pairing and [allowed scope](../source/akealens/federation_modes.py). Inventory, [live media](../source/akealens/federation_live.py), [PTZ](../source/akealens/federation_ptz.py), [archive](../source/akealens/federation_archive.py) and [recording changes](../source/akealens/federation_recordings.py) have separate checks.
+4. Managed administration uses [defined camera operations](../source/akealens/managed_edge.py) and [site defaults](../source/akealens/managed_defaults.py). The camera site validates revisions and executes device operations. Check the original operation's result after a lost reply. Never repeat an uncertain restart, deletion or camera creation automatically.
 
 ## Handling errors
 

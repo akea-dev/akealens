@@ -38,7 +38,8 @@ class SharedTests(unittest.TestCase):
             admin_grants, user_grants = set(admin.pop('grants')), set(user.pop('grants'))
             self.assertEqual(admin, user)
             self.assertEqual(user_grants, {'live','talk','ptz','archive','export','delete'})
-            self.assertEqual(admin_grants, user_grants | {'purge'})
+            self.assertEqual(admin_grants, user_grants | {'purge', 'ptz_home', 'ptz_recall',
+                                                          'ptz_manage', 'ptz_patrol', 'ptz_settings'})
             self.assertEqual(db.camera_by_id(4)['ptz_inverted'],1)
             self.assertEqual(db.talk_secret(4),'secret');self.assertTrue(db.events_for_camera(4))
             self.assertEqual(camera_data_dir(settings,db.camera_by_id(4)),Path(d)/'users'/'2'/'camera-4')

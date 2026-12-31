@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from urllib.request import Request
 
 from flask import abort, g, render_template, request
-from itsdangerous import BadSignature, URLSafeSerializer
+from itsdangerous import BadSignature, Signer, URLSafeSerializer
 from werkzeug.test import EnvironBuilder
 
 from .cameras import safe_context
@@ -24,6 +24,32 @@ from .live_source import diagnostics
 
 KEY = "home_assistant_v1"
 ROOT = "/api/ha/v1"
+from .roles import PTZ_ACTIONS
+from .ptz_control import ACTIONS as PTZ_COMMANDS
+
+SCOPES = ("control", "media", "ptz", *PTZ_ACTIONS)
+
+
+def _grant_changes(form, cameras, before):
+    """An absent checkbox leaves its previous value. Unsharing explicitly removes all scopes."""
+    def checked(field, default):
+        values = form.getlist(field)
+        if not values:
+            return default
+        if len(values) != 1 or values[0] not in ("on", "1", "0"):
+            abort(400)
+        return values[0] != "0"
+
+    result = {}
+    for camera in cameras:
+        key = str(camera["id"])
+        if checked(f"monitor-{key}", key in before):
+            result[key] = [
+                scope for scope in SCOPES if checked(f"{scope}-{key}", scope in before.get(key, ()))
+            ]
+        elif any(checked(f"{scope}-{key}", False) for scope in SCOPES):
+            abort(400)
+    return result
 
 
 def _generation(cid):
@@ -31,7 +57,7 @@ def _generation(cid):
     return None if feed.get("writer_errors") else feed.get("copy_generation")
 
 
-def snapshot(state, camera):
+def snapshot(state, camera, *, width=960):
     gateway = state.get("gateway")
     if not gateway or not gateway.enabled or not camera["enabled"]:
         abort(503)
@@ -41,7 +67,7 @@ def snapshot(state, camera):
         # frame is converted to JPEG. Do not expose the gateway URL or token.
         profile = "hd" if camera["stream"] == "stream1" else "sd"
         name = gateway.source(ctx, camera["id"], profile, recorder_only=True)
-        query = urlencode({"src": name, "timeout": "5s", "width": 960})
+        query = urlencode({"src": name, "timeout": "5s", "width": width})
         with OPENER.open(Request(BASE + "/api/frame.jpeg?" + query), timeout=7) as res:
             jpg = res.read(2097153)
         if len(jpg) > 2097152 or not jpg.startswith(b"\xff\xd8") or not jpg.endswith(b"\xff\xd9"):
@@ -58,6 +84,8 @@ def register(app):
     slots = threading.BoundedSemaphore(2)
     last_command = {}
     frames = {}
+    last_contact = None
+    revision_signer = Signer(app.secret_key, salt="ha-access-review")
     signer = URLSafeSerializer(app.secret_key, salt="ha-recordings-v1")
 
     def config():
@@ -71,64 +99,102 @@ def register(app):
         if user and user["role"] == "admin" and user["active"] and user["auth_version"] == cfg["version"]:
             return user
 
+    def status(cfg, admin):
+        contact = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(last_contact)) if last_contact else None
+        return dict(configured=bool(admin), has_token=bool(cfg.get("digest")),
+                    owner_name=admin["display_name"] if admin else None, contact=contact,
+                    recent=bool(last_contact and time.time() - last_contact < 30))
+
+    @app.get("/settings/integrations")
+    @app.admin_required
+    def integration_settings():
+        fed = state["federation"]
+        with lock:
+            cfg = config()
+            info = status(cfg, owner(cfg))
+        with fed.lock:
+            outgoing = [(peer["name"], fed.connection_status(site), fed.last_contact("out", site))
+                        for site, peer in fed.config["out"].items()]
+            sharing = [(peer["name"], fed.last_contact("in", site))
+                       for site, peer in fed.config["in"].items()]
+        return render_template("integrations.html", outgoing=outgoing, sharing=sharing,
+                               count=len(cfg.get("grants", {})), relay=state["turn_checks"].summary(), **info)
+
     @app.route("/settings/home-assistant", methods=["GET", "POST"])
     @app.admin_required
     def ha_settings():
+        nonlocal last_contact
         token = None
-        cameras = db.permission_cameras()
+
+        def stamp(*items):
+            return revision_signer.get_signature(json.dumps(items, sort_keys=True).encode()).decode()
+
         with lock:
+            actor = app.current_user(refresh=True)
+            if not actor or actor["role"] != "admin":
+                abort(403)
+            cameras = db.permission_cameras()
             cfg = config()
-            if request.method == "POST":
-                operation = request.form.get("operation")
-                actor = app.current_user(refresh=True)
-                if not actor or actor["role"] != "admin":
-                    abort(403)
-                site = cfg.get("id") or secrets.token_hex(16)
-                if operation == "disable":
-                    cfg = {"id": site}
-                elif operation in ("save", "rotate"):
-                    grants = {}
-                    for cam in cameras:
-                        cid = str(cam["id"])
-                        if "monitor-" + cid in request.form:
-                            grants[cid] = [
-                                key for key in ("control", "media", "ptz") if key + "-" + cid in request.form
-                            ]
-                    if not grants:
-                        return render_template(
-                            "home_assistant.html",
-                            settings_tab="home_assistant",
-                            configured=bool(owner(cfg)),
-                            grants=cfg.get("grants", {}),
-                            rows=cameras,
-                            token=None,
-                            error=True,
-                        ), 400
-                    if operation == "rotate" or not owner(cfg) or actor["id"] != cfg.get("owner"):
-                        token = secrets.token_urlsafe(32)
-                        cfg = {
-                            "id": site,
-                            "digest": hashlib.sha256(token.encode()).hexdigest(),
-                            "owner": actor["id"],
-                            "version": actor["auth_version"],
-                        }
-                    cfg["grants"] = grants
-                else:
-                    abort(400)
-                db._run(
-                    "INSERT OR REPLACE INTO application_meta(key,value) VALUES (?,?)",
-                    (KEY, json.dumps(cfg, separators=(",", ":"))),
+            previous = cfg.get("grants", {})
+            admin = owner(cfg)
+
+            def page(**extra):
+                return render_template(
+                    "home_assistant.html", settings_tab="integrations", grants=cfg.get("grants", {}),
+                    rows=cameras, scopes=SCOPES, token=token, **status(cfg, admin),
+                    transfer=bool(cfg.get("digest") and (not admin or actor["id"] != admin["id"])),
+                    revision=stamp(actor["id"], admin is not None, cfg, cameras), **extra,
                 )
-                frames.clear()
-                last_command.clear()
-        return render_template(
-            "home_assistant.html",
-            settings_tab="home_assistant",
-            configured=bool(owner(cfg)),
-            grants=cfg.get("grants", {}),
-            rows=cameras,
-            token=token,
-        )
+
+            if request.method == "GET":
+                return page()
+
+            form = request.form
+            revision = stamp(actor["id"], admin is not None, cfg, cameras)
+            if not form.get("revision"):
+                abort(400)
+            if form["revision"] != revision:
+                return page(error="role_stale"), 409
+            operation = form.get("operation")
+            if operation == "disable":
+                grants = {}
+            elif operation in ("save", "rotate"):
+                grants = _grant_changes(form, cameras, previous)
+                if not grants:
+                    return page(error="ha_required"), 400
+            else:
+                abort(400)
+
+            replace = operation == "rotate" or not admin or actor["id"] != cfg.get("owner")
+            if cfg.get("digest") and (replace or operation == "disable" or previous != grants):
+                # Never send the current token, its digest or the old form to the client.
+                approval = stamp(revision, operation, grants)
+                if form.get("approval") != approval:
+                    return page(review=operation, proposed=grants, approval=approval)
+
+            site = cfg.get("id") or secrets.token_hex(16)
+            if operation == "disable":
+                cfg = {"id": site}
+            else:
+                if replace:
+                    token = secrets.token_urlsafe(32)
+                    cfg = {
+                        "id": site,
+                        "digest": hashlib.sha256(token.encode()).hexdigest(),
+                        "owner": actor["id"],
+                        "version": actor["auth_version"],
+                    }
+                cfg["grants"] = grants
+            db._run(
+                "INSERT OR REPLACE INTO application_meta(key,value) VALUES (?,?)",
+                (KEY, json.dumps(cfg, separators=(",", ":"))),
+            )
+            frames.clear()
+            last_command.clear()
+            if replace or operation == "disable":
+                last_contact = None
+            admin = owner(cfg)
+            return page(saved=True)
 
     def grant(cid=None, action=None):
         scheme, _, value = request.headers.get("Authorization", "").partition(" ")
@@ -152,6 +218,7 @@ def register(app):
 
     @app.get(ROOT + "/state")
     def ha_state():
+        nonlocal last_contact
         from .ha_monitor import monitor
 
         cfg, _ = grant()
@@ -163,6 +230,11 @@ def register(app):
             elif row.get("latest"):
                 item = row["latest"]
                 item["id"] = signer.dumps([cfg["id"], row["id"], item["day"], item.pop("name")])
+            if "ptz_recall" in rights or "ptz_manage" in rights:
+                cfg_ptz = state["ptz"].load(db.camera_by_id(row["id"]))
+                row["presets"] = {key: value["name"] for key, value in cfg_ptz["presets"].items()}
+                row["ptz_recall"] = "ptz_recall" in rights
+                row["ptz_revision"] = cfg_ptz["revision"]
             gateway = state.get("gateway")
             feed = diagnostics(f"camera-{row['id']}") if row["enabled"] and "media" in rights else {}
             row.update(
@@ -174,8 +246,10 @@ def register(app):
                 ),
             )
         result.update(id=cfg["id"], name="Akealens")
-        if config() != cfg:
-            abort(403)
+        with lock:
+            if config() != cfg:
+                abort(403)
+            last_contact = time.time()
         return result
 
     def live_answer(cid, cfg, offer):
@@ -229,6 +303,28 @@ def register(app):
     def ha_command(cid, operation):
         from .ha_monitor import set_mode, trigger
 
+        if operation == "position":
+            cfg, _ = grant(cid)
+            if request.mimetype != "application/json" or not 0 < (request.content_length or 0) <= 2048:
+                abort(400)
+            data = request.get_json()
+            if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+                abort(400)
+            action = data.get("action")
+            if action not in PTZ_COMMANDS:
+                abort(400)
+            if "media" not in cfg["grants"][str(cid)]:
+                data.pop("previews", None)
+
+            def allowed(right, source=None):
+                return (source is None and config() == cfg and owner(cfg)
+                        and (right in cfg["grants"][str(cid)] or right == "live" and
+                             any(r.startswith("ptz") for r in cfg["grants"][str(cid)])))
+
+            result = state["control_ptz"](db.camera_by_id(cid), data, allowed, manual=False)
+            if config() != cfg or not owner(cfg):
+                abort(403)
+            return result
         if operation not in ("mode", "trigger", "ptz", "webrtc"):
             abort(404)
         scope = {"ptz": "ptz", "webrtc": "media"}.get(operation, "control")
@@ -257,7 +353,8 @@ def register(app):
             if not camera or not camera["enabled"]:
                 abort(409)
             grant(cid, scope)
-            return state["perform_ptz"](camera, direction)
+            return state["perform_ptz"](camera, direction, lambda right, source=None:
+                right == "ptz" and config() == cfg and bool(owner(cfg)))
         with lock:
             grant(cid, "control")
             now = time.monotonic()
@@ -273,7 +370,7 @@ def register(app):
                     ok = trigger(state, cid, label)
                 else:
                     mode = data.get("mode")
-                    if mode not in ("motion", "continuous"):
+                    if not isinstance(mode, str):
                         abort(400)
                     ok = set_mode(state, cid, mode)
             except ValueError:

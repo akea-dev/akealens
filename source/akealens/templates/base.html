@@ -40,7 +40,7 @@
       <a href="{{ url_for(endpoint) }}" {% if active %}aria-current="page"{% endif %}><span class="mi" aria-hidden="true">{{ icon }}</span><span>{{ t(label) }}</span></a>
       {% endmacro %}
       {% set endpoint = request.endpoint|default('home') %}
-      {% set camera_page = ((endpoint.startswith('camera_') or endpoint in ('cameras_index', 'talk_settings_save')) and not (endpoint in ('camera_info','camera_test') and request.form.get('setup')=='1')) %}
+      {% set camera_page = ((endpoint.startswith('camera_') or endpoint in ('cameras_index', 'talk_settings_save', 'managed_new', 'managed_camera')) and not (endpoint in ('camera_info','camera_test') and request.form.get('setup')=='1')) %}
       {% if current_user() %}
       <span class="drawer-user">{{ current_user().display_name }}</span>
       <span class="drawer-section" id="drawer-operation">{{ t('nav_operation') }}</span>
@@ -49,7 +49,7 @@
       <span class="drawer-section" id="drawer-administration">{{ t('nav_administration') }}</span>
       {{ nav_link('cameras_index', 'videocam', 'Kameras', camera_page) }}
       {{ nav_link('admin', 'people', 'security', endpoint=='admin' or endpoint.startswith('admin_')) }}
-      {{ nav_link('settings_page', 'tune', 'Einstellungen', endpoint in ('settings_page','settings_save')) }}
+      {{ nav_link('settings_page', 'tune', 'Einstellungen', endpoint in ('settings_page','settings_save','integration_settings','ha_settings','federation_settings')) }}
       <span class="drawer-section" id="drawer-system">{{ t('nav_system') }}</span>
       {{ nav_link('storage_page', 'storage', 'Speicher', endpoint=='storage_page') }}
       {{ nav_link('setup_checks', 'show_chart', 'diagnostics', endpoint=='setup_checks' or (endpoint in ('camera_info','camera_test') and request.form.get('setup')=='1')) }}
@@ -88,7 +88,11 @@
     <p id="setting-help-text"></p>
     <button type="button" class="btn btn-primary setting-help-done">{{ t('Close') }}</button>
   </dialog>
-  <footer class="app-footer"><div class="container"><span>Akealens</span><a href="{{ url_for('static', filename='licenses.txt') }}">© GPL-3.0-only &amp; licenses</a><span>Version <strong>{{ release_version }}</strong> · Build {{ release_build }}</span></div></footer>
+  <footer class="app-footer"><div class="container"><span>Akealens</span><a href="{{ url_for('static', filename='licenses.txt') }}">© GPL-3.0-only &amp; licenses</a>
+    {% if current_user() and current_user().role == 'admin' %}
+      <span class="footer-buffer" data-buffer-url="{{ url_for('recording_buffer_status') }}" data-ram="{{ t('capacity_buffer_mode_ram') }}" data-disk="{{ t('capacity_buffer_mode_disk') }}" data-label="{{ t('capacity_buffer') }}"></span>
+    {% endif %}
+    <span>Version <strong>{{ release_version }}</strong> · Build {{ release_build }}</span></div></footer>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
   <script src="{{ url_for('static', filename='compact.js') }}"></script>
   <script src="{{ url_for('static', filename='setting-help.js') }}"></script>

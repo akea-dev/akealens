@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .credential_profiles import CredentialStore, PROFILE_VERSION, migrate as _camera_profiles
-from .roles import RoleStore, migrate as _camera_roles, migrate_deletion_rights
+from .roles import DEFAULT_PREFIX, RoleStore, migrate as _camera_roles, migrate_deletion_rights
 
 BASE_VERSION = 20
 # Each key is the target version. Steps use execute(), never commit or executescript.
@@ -257,6 +257,7 @@ class Database(RoleStore, CredentialStore):
         self._media_grants = {}
         self._viewer_sessions = {}
         self._policies = {}
+        self._camera_defaults = None
         self._recording = {}
 
     def close(self):
@@ -500,6 +501,14 @@ class Database(RoleStore, CredentialStore):
                                    (local_profile, tapo_profile, cursor.lastrowid))
             if tapo_secret and not tapo:
                 self._conn.execute('INSERT INTO camera_talk VALUES (?,?)', (cursor.lastrowid, tapo_secret))
+            # Only cameras created here receive the new default. Existing rows,
+            # including older backups with no explicit User policy, stay unchanged.
+            self._conn.execute("INSERT INTO application_meta VALUES (?, 'control')",
+                               (f"{DEFAULT_PREFIX}local.{cursor.lastrowid}",))
+            self._camera_defaults = None
+            # No marker is added to existing cameras during an upgrade or restore.
+            self._conn.execute("INSERT INTO application_meta VALUES (?, 'pending')",
+                               (f"ptz-setup:{cursor.lastrowid}",))
             return cursor.lastrowid
 
     def tapo_auth_state(self, host):
@@ -524,16 +533,37 @@ class Database(RoleStore, CredentialStore):
                                                        if k != 'camera_id' and v is not None})
         return self._recording[camera_id]
 
-    def save_recording_options(self, camera_id, changes):
+    def save_recording_options(self, camera_id, changes, *, stream=None):
+        """Return whether a recording or stream change was committed."""
         with self._lock:
-            options = {k: v for k, v in {**self.recording_options(camera_id), **changes}.items()
-                       if v is not None}
-            self._run("""INSERT OR REPLACE INTO camera_recording
-                         (camera_id, motion_pre_seconds, motion_post_seconds, motion_events, native_audio)
-                         VALUES (?, ?, ?, ?, ?)""",
-                      (camera_id, options.get('motion_pre_seconds'), options.get('motion_post_seconds'),
-                       options.get('motion_events'), options.get('native_audio')))
+            previous = self.recording_options(camera_id)
+            options = {k: v for k, v in {**previous, **changes}.items() if v is not None}
+            if options == previous and stream is None:
+                return False
+            # Pause for verification in the same transaction as both preferences.
+            # A supervisor tick must never see a new format on the old stream.
+            with self._conn:
+                self._conn.execute('BEGIN IMMEDIATE')
+                if stream is not None:
+                    self._conn.execute('UPDATE cameras SET stream=? WHERE id=?', (stream, camera_id))
+                    self.require_check(camera_id)
+                if options.get('motion_events') != previous.get('motion_events'):
+                    # Keep inheritance distinct from an explicit person-only
+                    # override, even across restarts in continuous mode.
+                    key = f'event_rule:{camera_id}'
+                    if options.get('motion_events') == 'Continuous':
+                        self._conn.execute('INSERT OR REPLACE INTO application_meta VALUES (?,?)',
+                                           (key, previous.get('motion_events', 'inherit')))
+                    else:
+                        self._conn.execute('DELETE FROM application_meta WHERE key=?', (key,))
+                if options != previous:
+                    self._conn.execute("""INSERT OR REPLACE INTO camera_recording
+                        (camera_id, motion_pre_seconds, motion_post_seconds, motion_events, native_audio)
+                        VALUES (?, ?, ?, ?, ?)""",
+                        (camera_id, options.get('motion_pre_seconds'), options.get('motion_post_seconds'),
+                         options.get('motion_events'), options.get('native_audio')))
             self._recording[camera_id] = options
+            return True
 
     def _effective_cameras(self, sql, params=()):
         with self._lock:
@@ -570,13 +600,14 @@ class Database(RoleStore, CredentialStore):
     def cameras_for_user(self, user_id, action=None):
         return self._authorized_cameras(user_id, action=action)
 
-    def camera_session_expiry(self, user_id, camera_id, session_id, action="live"):
+    def camera_session_expiry(self, user_id, camera_id, session_id, action="live", *, require_enabled=False):
         row = self._one('SELECT s.expires,u.role ' + self._CAMERA_USER + '''
             JOIN login_sessions s ON s.user_id=u.id AND s.auth_version=u.auth_version
             ''' + self._CAMERA_ACCESS + '''
             AND c.id=? AND s.id=? AND s.expires>? AND (? OR c.manually_disabled=0)
+            AND (? OR c.enabled=1)
             AND NOT EXISTS (SELECT 1 FROM camera_deletions d WHERE d.camera_id=c.id)''',
-            (user_id, camera_id, session_id, time.time(), action in ('archive', 'export')))
+            (user_id, camera_id, session_id, time.time(), action in ('archive', 'export'), not require_enabled))
         return row['expires'] if row and action in self.rights(row['role'], camera_id) else None
 
     def session_can_view_camera(self, user_id, camera_id, session_id):
@@ -722,6 +753,8 @@ class Database(RoleStore, CredentialStore):
             parts.append(secret)
         else:
             parts.extend((camera['username_enc'], camera['password_enc']))
+        if kind == 'ptz':
+            parts.append(camera['onvif_port'])
         if kind == 'stream':
             parts.extend((camera['port'], camera['onvif_port'], camera['stream']))
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
@@ -736,7 +769,11 @@ class Database(RoleStore, CredentialStore):
                 stale[kind] = row['tested_at']
         return checks
 
-    def save_camera_check(self, camera, secret, kind, ok, data, replacement=None, *, activation_error=None, reactivate=False):
+    def needs_ptz_setup(self, cid):
+        return bool(self._one("SELECT 1 FROM application_meta WHERE key=?", (f'ptz-setup:{cid}',)))
+
+    def save_camera_check(self, camera, secret, kind, ok, data, replacement=None, *,
+                          activation_error=None, reactivate=False, ptz_setup=None):
         camera_id = camera['id']
         fingerprint = self.check_fingerprint(camera, secret, kind)
         with self._lock, self._conn:
@@ -757,6 +794,12 @@ class Database(RoleStore, CredentialStore):
                                (camera_id, kind, fingerprint, time.time(), int(ok), json.dumps(data)))
             if kind == 'stream' and activation_error is not None and not current['enabled'] and not camera['enabled']:
                 if ok:
+                    # Consume once in the activation transaction, after checking the fingerprint.
+                    if self._conn.execute("DELETE FROM application_meta WHERE key=?",
+                                          (f'ptz-setup:{camera_id}',)).rowcount and ptz_setup:
+                        cfg = dict(ptz_setup, device=self.check_fingerprint(current, None, 'ptz'))
+                        self._conn.execute("INSERT OR IGNORE INTO application_meta VALUES (?, ?)",
+                                           (f'ptz:{camera_id}', json.dumps(cfg)))
                     self._conn.execute("""UPDATE cameras SET enabled=1,manually_disabled=0,resume_after_check=0,
                                          status='ready',last_error=NULL WHERE id=?""", (camera_id,))
                 else:
@@ -791,6 +834,9 @@ class Database(RoleStore, CredentialStore):
                 return False
             if not self._run("DELETE FROM cameras WHERE id = ?", (camera_id,)).rowcount:
                 return False
+            self._run('DELETE FROM application_meta WHERE key=?', (f'event_rule:{camera_id}',))
+            self._run('DELETE FROM application_meta WHERE key IN (?, ?)', (f'ptz:{camera_id}', f'ptz-setup:{camera_id}'))
+            self._run('DELETE FROM application_meta WHERE key GLOB ?', (f'ptz_preview:{camera_id}:*',))
             self._recording.pop(camera_id, None)
             self._cancel_media_access(camera_id=camera_id)
             return True

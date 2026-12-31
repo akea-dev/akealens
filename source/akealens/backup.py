@@ -283,9 +283,12 @@ def _check_db(path, vault, *, imported=False):
         with c:
             c.execute("DELETE FROM login_sessions")
             c.execute("DELETE FROM application_meta WHERE key IN ('federation_v1','home_assistant_v1')")
+            c.execute("DELETE FROM application_meta WHERE key GLOB 'managed_defaults:*'")
+            # This is the private snapshot, never the running installation.
+            c.execute("DELETE FROM nas_jobs WHERE status='delete'")
+            c.execute("DELETE FROM application_meta WHERE key GLOB 'restore_copy:*' OR key GLOB 'ptz_preview:*'")
             if imported:
                 c.execute("UPDATE users SET auth_version=lower(hex(randomblob(16)))")
-                c.execute("DELETE FROM nas_jobs WHERE status='delete'")
         if not imported:
             c.execute("VACUUM")
         return dict(schema=version[0], users=c.execute("SELECT count(*) FROM users").fetchone()[0],
@@ -334,6 +337,10 @@ def _check_settings(settings, root, vault):
     if (root / APP).exists():
         raw = json.loads((root / APP).read_bytes())
         _require(raw["version"] == 1)
+        # Work only on the private staging copy after validating its manifest.
+        if "ram_buffer_mib" in raw["values"]:
+            del raw["values"]["ram_buffer_mib"]
+            (root / APP).write_bytes(_json(raw))
         values = {k: validate(BY_KEY[k], v) for k, v in raw["values"].items()}
         settings._effective(settings.defaults, values)
     if (root / SCHEDULE).exists():

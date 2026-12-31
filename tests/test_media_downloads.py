@@ -55,6 +55,7 @@ class MediaTests(unittest.TestCase):
         with self.client.session_transaction() as sess:
             from session_fixture import authenticate_fixture
             authenticate_fixture(db,sess,u)
+            sid = sess['sid']
         self.day = '2026-12-05'
         self.filename = 'Tapo 2026-12-05 event 09-30-00.mp4'
         archive = root / 'videos' / str(cam['user_id']) / f'camera-{cid}' / f'Tapo {self.day}'
@@ -76,7 +77,7 @@ class MediaTests(unittest.TestCase):
         folder = manager.root / jid; folder.mkdir(parents=True)
         self.export_path = folder / 'day.mp4'
         self.export_path.write_bytes(self.path.read_bytes())
-        manager.jobs[jid] = dict(uid=(u, db.user_by_id(u)['auth_version']), cid=cid,
+        manager.jobs[jid] = dict(uid=(u, db.user_by_id(u)['auth_version'], sid), cid=cid,
                                  day=self.day, status='ready', updated=time.time(), count=1)
         self.export = f'/api/export/download/{jid}'
         # Avoid cleanup on low free space in the test environment.
@@ -130,7 +131,7 @@ class MediaTests(unittest.TestCase):
                                     gateway.viewers.clear()
                                     gateway.registered.clear()
                             elif cause == 'edit':
-                                self.db.set_camera_status(self.cid, stream='stream2')
+                                self.db.set_camera_status(self.cid, host='192.0.2.2')
                             elif cause == 'permission':
                                 self.db.save_role('user', 'user', {f'local.{self.cid}': []})
                             elif cause == 'logout':
@@ -145,6 +146,88 @@ class MediaTests(unittest.TestCase):
                         self.assertNotEqual(pending.result(timeout=3), 200)
                         self.assertFalse(any(k[1] == self.cid for k in gateway.viewers))
                         self.db.save_role('user', 'user', {})
+
+    def test_recorder_changes_are_retryable_but_expiry_and_revocation_deny(self):
+        from unittest.mock import Mock
+        from akealens.app import create_app
+        from akealens.gateway import Gateway
+        from akealens.live_source import RecorderFeed
+        from camera_context import CameraContext
+        from session_fixture import authenticate_fixture
+        from test_gateway import sdp
+
+        self.db.set_camera_status(self.cid, enabled=1)
+        ctx = CameraContext(name=f'camera-{self.cid}', host='192.0.2.10', stream='stream1')
+        with patch('akealens.cameras.safe_context', return_value=ctx):
+            self.app = create_app(self.settings, self.db)
+        self.client = self.app.test_client()
+        gateway = self.app.extensions['akealens']['gateway'] = Gateway()
+        gateway.enabled = True
+        gateway.proc = Mock(poll=lambda: None)
+        gateway._terminate = Mock()
+        other = self.app.test_client()
+        with other.session_transaction() as sess:
+            authenticate_fixture(self.db, sess, self.uid)
+            other_key = self.uid, self.cid, sess['sid']
+        form = dict(sdp=sdp(), csrf_token='test', quality='sd')
+        url = f'/cameras/{self.cid}/webrtc'
+        change = None
+
+        def rotate():
+            feed = RecorderFeed(0)
+            feed.publish(ctx)
+            self.addCleanup(feed.retire, ctx)
+
+        def source(*args):
+            name = f'camera_{self.cid}_sd'
+            gateway.registered.setdefault(name, ['test'])
+            if change == 'registration':
+                rotate()
+            return name
+
+        def answer(*args, **kwargs):
+            if change == 'answer':
+                rotate()
+            if change == 'profile':
+                self.db.set_camera_status(self.cid, stream='stream2')
+            if change == 'replacement':
+                gateway.registered[f'camera_{self.cid}_sd'] = ['replacement']
+            if change == 'expiry':
+                self.db._run('UPDATE login_sessions SET expires=0 WHERE id=?', (key[2],))
+            if change == 'permission':
+                self.db.save_role('user', 'user', {f'local.{self.cid}': []})
+            return b'v=0'
+
+        with patch.object(gateway, 'source', side_effect=source), \
+                patch('akealens.gateway.api', side_effect=answer):
+            rotate()
+            self.assertEqual(other.post(url, data=form).status_code, 200)
+            with self.client.session_transaction() as sess:
+                authenticate_fixture(self.db, sess, self.uid)
+                key = self.uid, self.cid, sess['sid']
+            self.assertEqual(self.client.post(url, data=form).status_code, 200)
+            for change in ('registration', 'answer', 'replacement', 'profile'):
+                with self.subTest(change=change):
+                    result = self.client.post(url, data=form)
+                    self.assertEqual(result.status_code, 409)
+                    self.assertNotIn('sdp', result.json)
+                    self.assertEqual(set(gateway.viewers), {key, other_key})
+                    gateway._terminate.assert_not_called()
+                    self.assertEqual(self.client.get('/profile').status_code, 200)
+                    change = None
+                    self.assertEqual(self.client.post(url, data=form).status_code, 200)
+            for change in ('expiry', 'permission'):
+                with self.subTest(change=change):
+                    with self.client.session_transaction() as sess:
+                        authenticate_fixture(self.db, sess, self.uid)
+                        key = self.uid, self.cid, sess['sid']
+                    gateway._terminate.reset_mock()
+                    result = self.client.post(url, data=form)
+                    self.assertEqual(result.status_code, 401)
+                    self.assertNotIn('sdp', result.json)
+                    gateway._terminate.assert_called_once()
+                    self.assertFalse(gateway.viewers)
+                    self.assertIn(self.client.post(url, data=form).status_code, (400,401,404))
 
     def test_webrtc_session_revocation(self):
         from akealens.gateway import Gateway
@@ -335,6 +418,37 @@ class MediaTests(unittest.TestCase):
         job['status']='ready'
         self.assertIsNone(self.client.get(url).get_json()['progress'])
         self.assertEqual(self.client.get(url).get_json()['download'],self.export)
+
+    def test_copied_export_urls_require_same_session_and_current_grants(self):
+        from session_fixture import authenticate_fixture
+        other = self.app.test_client()
+        with other.session_transaction() as session:
+            authenticate_fixture(self.db, session, self.uid)
+        url = self.export.replace('/download/', '/status/')
+        for endpoint in (url, self.export):
+            self.assertEqual(other.get(endpoint).status_code, 404)
+        state = self.app.extensions['akealens']
+        state['settings'].save({'daily_export_enabled': False})
+        for endpoint in (url, self.export):
+            self.assertEqual(self.client.get(endpoint).status_code, 404)
+        for filename in (self.media, self.pending):
+            with self.client.get(filename + '?download=1') as response:
+                self.assertEqual(response.status_code, 200)
+        state['settings'].save({'daily_export_enabled': True})
+        job = state['exports'].jobs['b' * 32]
+        job['status'] = 'running'
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.db.save_role('user', 'user', {f'local.{self.cid}': ['archive']})
+        self.assertEqual(self.client.get(url).status_code, 404)
+        job['status'] = 'ready'
+        for endpoint in (url, self.export, self.media + '?download=1', self.pending + '?download=1'):
+            self.assertEqual(self.client.get(endpoint).status_code, 404)
+        for filename in (self.media, self.pending):
+            with self.client.get(filename) as response:
+                self.assertEqual(response.status_code, 200)
+        self.db.save_role('user', 'user', {f'local.{self.cid}': ['live']})
+        for endpoint in (url, self.export, self.media, self.pending):
+            self.assertEqual(self.client.get(endpoint).status_code, 404)
 
     def test_full_range_head_resume_and_auth(self):
         expected = self.path.read_bytes()

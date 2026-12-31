@@ -25,7 +25,7 @@ from pathlib import Path
 from datetime import datetime
 import os
 from akealens.startup import configure_timezone
-from akealens.timeline import archive_zone
+from akealens.archive_time import archive_zone
 configure_timezone(os.environ)
 from zoneinfo import ZoneInfo
 assert archive_zone() == "Europe/Zurich", archive_zone()

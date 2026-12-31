@@ -1,0 +1,19 @@
+<dialog id="nvr-save-position" class="setting-help-dialog" aria-labelledby="nvr-save-title">
+  <form id="nvr-save-form">
+    <h2 class="h5" id="nvr-save-title"></h2>
+    <div class="ptz-line" id="nvr-preset-menu">
+      <button type="button" class="btn btn-neutral" id="nvr-rename">{{ t('ptz_rename') }}</button>
+      <button type="button" class="btn btn-neutral text-danger" id="nvr-remove">{{ t('ptz_remove') }}</button>
+    </div>
+    <div id="nvr-preset-fields">
+      <select class="form-control" id="nvr-preset-id" aria-label="{{ t('ptz_preset') }}"></select>
+      <label>{{ t('Name') }}<input class="form-control" id="nvr-preset-name" maxlength="40" required></label>
+    </div>
+    <p id="nvr-save-note"></p>
+    <p id="nvr-save-error" role="status"></p>
+    <div class="ptz-line">
+      <button type="button" class="btn btn-neutral" id="nvr-save-cancel">{{ t('recording_cancel') }}</button>
+      <button type="submit" class="btn btn-primary" id="nvr-save-confirm">{{ t('Save') }}</button>
+    </div>
+  </form>
+</dialog>

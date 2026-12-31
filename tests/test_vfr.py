@@ -131,9 +131,9 @@ class VariableRate(unittest.TestCase):
             ),
         )
         ram = Path(self.enterContext(TemporaryDirectory()))
-        settings = SimpleNamespace(ram_buffer_enabled=True, ram_buffer_mib=8)
+        settings = SimpleNamespace(ram_buffer_enabled=True)
         budget = MemoryBudget(
-            settings, ram, lambda _: True, memory=lambda: (2**30, 2**30)
+            settings, ram, lambda _: True, constraints=lambda: [('linux', 2**31, 2**30)]
         )
         spool = SegmentSpool(ctx, budget)
         self.addCleanup(spool.close)

@@ -1,0 +1,7 @@
+{% if 'disk_min_free_gb' in limits and 'local_quota_gb' in limits %}
+  <p class="settings-hint">
+    {{ t('setting_disk_min_free_gb') }} {{ limits.disk_min_free_gb }} ·
+    {{ t('setting_local_quota_gb') }} {{ limits.local_quota_gb or t('Deaktiviert') }}
+    {% if limits.nas_days %} · {{ t('nas_days') }} {{ limits.nas_days }}{% endif %}
+  </p>
+{% endif %}

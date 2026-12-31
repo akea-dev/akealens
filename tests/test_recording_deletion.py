@@ -171,6 +171,21 @@ class RecordingDeletion(unittest.TestCase):
             self.assertEqual(event['approx'], clock != 'receive')
             self.assertEqual(scope['approximate'], event['approx'])
 
+    def test_playback_join_preserves_export_offsets_and_real_gap(self):
+        from akealens.export_range import source_ranges
+
+        at = datetime.fromisoformat(self.day+'T10:00:00').timestamp()
+        meta = dict(version=1, episode_version=1, episode_id='a'*32, episode_start=at,
+                    part=0, final=True, start=at, motion=at, requested_end=at+5, clock='receive',
+                    segments=[[at, 1], [at+1.125, 1], [at+4, 1]])
+        write_metadata(self.a, meta)
+        events = [e for e in self.get(self.a_client)['events'] if e['title'] == self.a.name]
+        self.assertEqual([(e['start']-at, e['end']-at, e['offset'], e['duration']) for e in events],
+                         [(0, 2.125, 0, 2), (4, 5, 2, 1)])
+        self.assertEqual(events[0]['mapping'], [[at, 1, 0], [at+1.125, 1, 1]])
+        self.assertEqual([span[:3] for span in source_ranges(self.a, 3, 10, meta)],
+                         [(at, 1, 0), (at+1.125, 1, 1), (at+4, 1, 2)])
+
     def test_action_scope_is_episode_wide_and_rechecked(self):
         from timeline_index import connect_index
         midnight = datetime.fromisoformat('2024-10-02').timestamp()
@@ -326,7 +341,7 @@ class RecordingDeletion(unittest.TestCase):
         from recording_validation import media_identity, validated_media
         from timeline_index import store_duration
         from zoneinfo import ZoneInfo
-        from akealens.timeline import archive_zone
+        from akealens.archive_time import archive_zone
         from shutil import copyfile
         source,_ = recording_segments(self.root/'input',duration=10,keyframes=2)
         base = datetime.fromisoformat(self.day+'T10:00').replace(tzinfo=ZoneInfo(archive_zone())).timestamp()
@@ -365,7 +380,7 @@ class RecordingDeletion(unittest.TestCase):
         from recording_validation import media_identity, validated_media
         from timeline_index import store_duration
         from zoneinfo import ZoneInfo
-        from akealens.timeline import archive_zone
+        from akealens.archive_time import archive_zone
         from shutil import copyfile
 
         def frames(path):
@@ -490,6 +505,35 @@ class RecordingDeletion(unittest.TestCase):
         self.assertEqual(self.action(self.a_client,deleted,'purge').status_code,200)
         self.assertFalse(self.a.exists());self.assertFalse(chapters.exists());self.assertFalse(meta.exists());self.assertTrue(self.b.exists())
         self.assertEqual(self.u_client.get(deleted['url']).status_code,404)
+
+    def test_hide_during_export_admission_never_opens_media(self):
+        from recorder import finalization
+        from akealens.export_core import concat_files
+        event = self.get(self.u_client)['events'][0]
+        manager = self.app.extensions['akealens']['exports']
+        entered, prepared = threading.Event(), threading.Event()
+
+        def observe(*args, **kwargs):
+            entered.set()
+            return concat_files(*args, **kwargs)
+
+        with finalization.slot(), patch('akealens.daily_export.concat_files', side_effect=observe), \
+                patch.object(manager, 'prepare', side_effect=lambda *args: prepared.set()):
+            response = self.u_client.post(f'/api/export/{self.cid}',
+                                          json={'start':self.day+'T09:00','end':self.day+'T11:00'},
+                                          headers={'X-CSRF-Token':'test'})
+            self.assertEqual(response.status_code, 202)
+            status = response.json['status_url']
+            jid = status.rsplit('/', 1)[1]
+            self.assertTrue(entered.wait(5))
+            self.assertFalse(prepared.wait(.25))
+            self.assertEqual(self.action(self.u_client, event, 'delete').status_code, 200)
+            self.assertEqual(self.u_client.get(status).status_code, 404)
+            deadline = time.monotonic() + 3
+            while (manager.root / jid).exists() and time.monotonic() < deadline:
+                time.sleep(.02)
+            self.assertFalse((manager.root / jid).exists())
+            self.assertFalse(prepared.is_set())
 
     def test_hide_invalidates_running_export_before_publication(self):
         event = self.get(self.u_client)['events'][0]

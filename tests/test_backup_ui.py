@@ -103,6 +103,28 @@ class BackupUI(unittest.TestCase):
         with self.jobs.exclusive():
             self.assertEqual(self.post('/download', confirm_clear='1').status_code, 302)
 
+    def test_backup_password_layout(self):
+        page, origin = fixture.AdminOverview.camera_browser(self)
+        page.goto(origin + '/settings')
+        page.locator(f'.settings-tabs a[href="{BASE}"]').click()
+        page.locator('#automatic summary').click()
+        for width in (1280, 320):
+            page.set_viewport_size({'width': width, 'height': 800})
+            for selector in ('[data-backup]:not([data-auto])', '[data-auto]'):
+                with self.subTest(width=width, form=selector):
+                    form = page.locator(selector)
+                    self.assertTrue(form.locator('[data-help-key=backup_password]').is_visible())
+                    password = form.locator('[name=backup_password]').bounding_box()
+                    confirm = form.locator('[name=confirmation]').bounding_box()
+                    for key in ('width', 'height'):
+                        self.assertAlmostEqual(password[key], confirm[key], delta=1)
+                    if width == 1280:
+                        self.assertAlmostEqual(password['y'], confirm['y'], delta=1)
+                        self.assertGreater(confirm['x'], password['x'] + password['width'])
+                    else:
+                        self.assertAlmostEqual(password['x'], confirm['x'], delta=1)
+                        self.assertGreater(confirm['y'], password['y'] + password['height'])
+
     def test_browser_warning_and_restore_detection(self):
         from threading import Thread
         from playwright.sync_api import sync_playwright, expect
@@ -128,7 +150,7 @@ class BackupUI(unittest.TestCase):
             warning = page.locator('#backup-warning')
             identity = manual.locator('[name=admin_confirm_password]')
             identity.fill('admin-fixture')
-            manual.locator('button').click()
+            manual.locator('button[type=submit]').click()
             expect(warning).to_be_visible()
             warning.locator('[value=cancel]').click()
             self.assertFalse(self.jobs.record)
@@ -141,7 +163,7 @@ class BackupUI(unittest.TestCase):
                     manual.locator('[data-show]').check()
                     expect(manual.locator('[name=backup_password]')).to_have_attribute('type', 'text')
                 with page.expect_download() as received:
-                    manual.locator('button').click()
+                    manual.locator('button[type=submit]').click()
                     if not password:
                         warning.locator('[value=accept]').click()
                 expect(identity).to_have_value('')
@@ -149,15 +171,19 @@ class BackupUI(unittest.TestCase):
                 received.value.save_as(path)
                 expect(manual.locator('[name=backup_password]')).to_have_attribute('type', 'password')
                 form = page.locator('#backup-restore')
+                expect(form.locator('button[type=submit]')).to_be_disabled()
+                form.locator('[data-help-key=backup_format]').click()
+                expect(page.locator('#setting-help-text')).to_contain_text('.akeabackup')
+                page.keyboard.press('Escape')
                 form.locator('[type=file]').set_input_files(path)
-                expect(form.locator('button')).to_be_enabled()
+                expect(form.locator('button[type=submit]')).to_be_enabled()
                 field = form.locator('[name=backup_password]')
                 if password:
                     expect(field).to_be_visible()
                     field.fill(password)
                 else:
                     expect(field).to_be_hidden()
-                form.locator('button').click()
+                form.locator('button[type=submit]').click()
                 expect(page.locator('[data-confirm-restore]')).to_be_visible()
                 page.locator('button[value=cancel]').click()
                 expect(manual).to_be_visible()

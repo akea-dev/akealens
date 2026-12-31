@@ -1,6 +1,6 @@
 # Recorder decisions for RC1
 
-This is the design history from RC1 through the 1.0.0 release. For current operations, see [recording and recovery](RECORDING.md), [hardware measurements](CHOOSING.md#what-has-been-measured) and [capacity testing](CAPACITY.md).
+This report concerns 1.0.0 RC1 and its follow-up. For development builds see the [current recorder lifecycle](RECORDER-LIFECYCLE.md), [capacity guidance](CAPACITY.md) and [Pi measurements](VALIDATION.md#reading-the-evidence).
 
 ## What saturated the Pi
 

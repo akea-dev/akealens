@@ -1,6 +1,10 @@
 # Keeping develop current
 
-Use the [branch table](../CONTRIBUTING.md#prepare-a-change) before starting work. Keep `main` as the default branch. Both branches already exist. [1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) is the published line. Check the [development guide](https://github.com/akea-dev/akealens/blob/develop/CONTRIBUTING.md#prepare-a-change) before starting new work. Never recreate it to catch up.
+Use the [branch table](../CONTRIBUTING.md#prepare-a-change) before starting work. Keep `main` as the default branch. Both branches already exist. Never recreate `develop` to catch up.
+
+## Current plan
+
+[1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) remains Stable. The [1.1.0 release candidate](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1) uses the separate `rc` channel. The [1.1.0 milestone](https://github.com/akea-dev/akealens/milestone/3) tracks development work on `develop`. Only an explicitly requested urgent hotfix starts on the stable line. Check the actual branch tips and milestone before assigning work.
 
 ## Normal operation
 

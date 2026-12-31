@@ -1,8 +1,10 @@
 # Recorder diagnostics
 
-[1.0.0 Stable guides](README.md) · [Troubleshooting by symptom](TROUBLESHOOTING.md) · [Ping history](TROUBLESHOOTING.md#camera-ping-history) · [Recording Integrity](TROUBLESHOOTING.md#recording-integrity)
+[1.1.0 RC1 guides](README.md) · [Troubleshooting by symptom](TROUBLESHOOTING.md) · [Ping history](TROUBLESHOOTING.md#camera-ping-history) · [Recording Integrity](TROUBLESHOOTING.md#recording-integrity)
 
 For a single missing clip, [follow the event from trigger to playback](TROUBLESHOOTING.md#follow-a-missing-event). Use the incident tools below when a fault repeats or you need to compare healthy and affected cameras. For a problem confined to the live player, collect a [browser report](LIVE-STREAMING.md#diagnostics).
+
+The linked settings and log examples come from an earlier interface. Use the menu names in the instructions below.
 
 ## Which check do I need?
 

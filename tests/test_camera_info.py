@@ -1,4 +1,5 @@
 """Tapo camera control regression coverage without a physical camera."""
+import re
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,7 @@ class CameraFixture:
         self.names = {spec: key for key, spec in {**DETECTORS, **CONTROLS}.items()}
         self.writes = []
         self.close = Mock()
+        self.call = Mock(return_value={})
         self.night_modes = Mock(return_value=[])
         self.normalize = False
 
@@ -76,11 +78,67 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(data['message'], 'camera_info_unverified')
         self.assertEqual(data['person']['sensitivity'], 80)
 
+    def test_motion_tracking_requires_verified_readback(self):
+        self.assertIsNone(self.run_control()['tracking'])
+        self.camera.settings['tracking'] = {'enabled': 'off'}
+        self.assertEqual(self.run_control(kind='tracking', value='on')['message'], 'camera_info_saved')
+        self.assertEqual(self.camera.writes, [('tracking', {'enabled': 'on'})])
+        self.camera.normalize = True
+        self.assertEqual(self.run_control(kind='tracking', value='off')['message'], 'camera_info_unverified')
+
     def test_invalid_worker_values_before_connection(self):
         for raw in (0, 65, 110, '90', True):
             with self.assertRaises(ValueError):
                 self.run_control(kind='motion', enabled=True, sensitivity=raw)
         self.factory.assert_not_called()
+
+    def test_patrol_queries_are_passive_and_sweeps_need_exact_evidence(self):
+        from akealens.tapo_local.errors import SettingRejected, UnsupportedSetting
+        self.camera.settings['tracking'] = {'enabled': 'off'}
+        build = self.camera.basicInfo['device_info']['basic_info']
+        calls = self.camera.call
+        replies = dict(
+            getAppComponentList={'app_component': {'app_component_list': [{'name': 'patrol', 'version': 1}]}},
+            getPatrolAction={'patrol': {'patrol': {'action': 'idle'}}},
+            getPatrolSchedule={'patrol': {'patrol': {'enabled': 'off', 'patrol_schedule': 'private'}}},
+            cruiseMove={}, cruiseStop={})
+        calls.side_effect = lambda method, params: replies[method]
+        self.assertEqual(self.run_control()['patrol'], {'action':'idle', 'enabled':'off'})
+        self.assertEqual(self.run_control(sweep='horizontal')['message'], 'camera_info_unavailable')
+        build['sw_version'] = '1.5.7 Build 260918 Rel.63858n'
+        self.assertTrue(self.run_control()['patrol']['sweep'])
+        for tracking, schedule, action in [('on','off','idle'), ('off','on','idle'), ('off','off','patrol')]:
+            self.camera.settings['tracking']['enabled'] = tracking
+            replies['getPatrolSchedule']['patrol']['patrol']['enabled'] = schedule
+            replies['getPatrolAction']['patrol']['patrol']['action'] = action
+            self.assertEqual(self.run_control(sweep='vertical')['message'], 'tapo_conflict')
+        self.assertTrue(all(call.args[0].startswith('get') for call in calls.call_args_list))
+        replies['getPatrolAction']['patrol']['patrol']['action'] = 'idle'
+        for direction, axis in [('vertical','y'), ('horizontal','x')]:
+            result = self.run_control(sweep=direction)
+            self.assertEqual(result['message'], 'tapo_sweep_sent')
+            calls.assert_called_with('cruiseMove', {'motor': {'cruise': {'coord':axis}}})
+        self.run_control(sweep='stop')
+        calls.assert_called_with('cruiseStop', {'motor': {'cruise_stop': {}}})
+        self.assertFalse(self.camera.writes)
+        calls.side_effect = UnsupportedSetting()
+        self.assertEqual(self.run_control()['patrol'], {'unsupported':True})
+        calls.side_effect = SettingRejected()
+        self.assertEqual(self.run_control()['patrol'], {})
+        with self.assertRaises(ValueError):
+            self.run_control(sweep='setPatrolStatus')
+
+    def test_multi_field_preflight_and_verified_readback(self):
+        changes = [dict(kind='motion', enabled=False, sensitivity=None,
+                        before=dict(enabled=True, sensitivity=50)),
+                   dict(kind='person', enabled=True, sensitivity=60,
+                        before=dict(enabled=False, sensitivity=30))]
+        self.assertEqual(self.run_control(changes=changes)['message'], 'camera_edit_stale')
+        self.assertFalse(self.camera.writes)
+        changes[1]['before']['sensitivity'] = 20
+        self.assertEqual(self.run_control(changes=changes)['message'], 'camera_info_saved')
+        self.assertEqual(self.camera.writes, [('motion',dict(enabled='off')),
+                                              ('person',dict(enabled='on',sensitivity='60'))])
 
     def test_baby_presets_and_missing_sensitivity(self):
         self.camera.settings['baby'] = {'enabled':'off', 'sensitivity':'low'}
@@ -183,6 +241,78 @@ class RouteTests(unittest.TestCase):
     def post(self, **kwargs):
         return self.client.post(self.url, data=dict(csrf_token='test', **kwargs))
 
+    def test_tracking_is_explicit_admin_only_and_does_not_change_recording(self):
+        self.assertNotIn(b'control-tracking', self.post(action='read').data)
+        self.control.return_value.update(tracking='off')
+        self.assertIn(b'control-tracking', self.post(action='read').data)
+        self.control.reset_mock()
+        self.assertIn(b'control-tracking', self.client.get('/cameras/1').data)
+        self.assertEqual(self.viewer.post(self.url, data=dict(csrf_token='test',action='tracking',
+                                                               confirm='yes',value='on')).status_code,403)
+        self.assertEqual(self.post(action='tracking',value='invalid',confirm='yes').status_code,400)
+        with self.state['ptz'].channel(1).lock:
+            self.assertEqual(self.post(action='tracking',value='on',confirm='yes').status_code,409)
+        self.control.assert_not_called()
+        before = self.state['db'].recording_options(1)
+        self.control.return_value.update(tracking='on',message='camera_info_saved')
+        self.assertEqual(self.post(action='tracking',value='on',confirm='yes').status_code,200)
+        self.assertEqual(self.control.call_args.args[0]['kind'],'tracking')
+        self.assertEqual(self.state['db'].recording_options(1),before)
+
+    def test_tracking_editor_status_and_verified_disable(self):
+        def call(action, client=self.client, **fields):
+            return client.post(self.url, headers={'X-Review':'tracking'},
+                               data=dict(action=action, csrf_token='test', **fields))
+        self.assertEqual(call('status').json, dict(status='unknown', checked=None))
+        self.assertEqual(call('refresh').status_code, 409)
+        self.control.assert_not_called()
+        self.control.return_value.update(tracking='on')
+        self.post(action='read')
+        self.control.reset_mock()
+        self.assertEqual(call('status').json['status'], 'on')
+        self.assertTrue(call('status').json['checked'].endswith('+00:00'))
+        self.assertEqual(call('disable').status_code,409)
+        self.assertEqual(call('disable', self.viewer, confirm='yes').status_code,403)
+        self.control.assert_not_called()
+        with patch('akealens.camera_info.CHECK_MAX_AGE', -1):
+            self.assertEqual(call('status').json['status'], 'stale')
+            self.assertEqual(call('disable', confirm='yes').status_code,409)
+        self.control.return_value.update(message='camera_info_unverified')
+        self.assertEqual(call('disable', confirm='yes').status_code,409)
+        self.control.return_value.update(tracking='off',message='camera_info_saved')
+        self.assertEqual(call('disable', confirm='yes').json['status'], 'off')
+        self.assertEqual(self.control.call_args.args[0]['value'], 'off')
+        self.control.return_value.update(tracking=None, tracking_unsupported=True)
+        self.assertEqual(call('refresh').json['status'], 'unsupported')
+        self.assertNotIn('kind', self.control.call_args.args[0])
+
+    def test_sweep_needs_permission_current_revision_and_idle_automation(self):
+        db = self.state['db']
+        db.set_camera_status(1,enabled=1)
+        self.control.return_value.update(patrol=dict(sweep=True,action='idle',enabled='off'), tracking='off')
+        self.post(action='read')
+        self.control.reset_mock()
+        before = db.camera_checks(db.camera_by_id(1), None)['camera']
+        fields = dict(action='sweep',checked=str(before['at']),direction='horizontal',confirm='yes')
+        self.assertEqual(self.viewer.post(self.url, data=dict(fields,csrf_token='test')).status_code,403)
+        self.assertEqual(self.post(**dict(fields,checked='stale')).status_code,409)
+        self.assertEqual(self.post(**dict(fields,confirm='no')).status_code,400)
+        with patch.object(db,'rights',return_value=['ptz']):
+            self.assertEqual(self.post(**fields).status_code,403)
+        with self.state['ptz'].channel(1).lock:
+            self.assertEqual(self.post(**fields).status_code,409)
+        self.state['ptz'].channel(1).next_stop = 1
+        self.assertEqual(self.post(**fields).status_code,409)
+        self.control.assert_not_called()
+        self.control.return_value.update(message='tapo_stop_sent')
+        self.assertEqual(self.post(**dict(fields,direction='stop')).status_code,200)
+        self.assertEqual(self.state['ptz'].channel(1).next_stop,1)
+        self.state['ptz'].channel(1).next_stop = 0
+        self.control.return_value.update(message='tapo_sweep_sent')
+        self.assertEqual(self.post(**fields).status_code,200)
+        self.assertEqual(self.control.call_args.args[0]['sweep'],'horizontal')
+        self.assertEqual(db.camera_checks(db.camera_by_id(1), None)['camera'],before)
+
     def test_controls_in_camera_settings(self):
         page = self.client.get(self.url.removesuffix('/info'))
         self.assertEqual(page.status_code, 200)
@@ -208,12 +338,133 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.url, data={'action':'read'}).status_code, 400)
         self.control.assert_not_called()
 
+    def revision(self):
+        page = self.client.get('/settings/checks').get_data(as_text=True)
+        return re.search(r'name="tapo_revision" value="([0-9a-f]+)"', page)[1]
+
+    def adopt(self, password, revision=None):
+        return self.post(action='read', auth='tapo', setup='1', password=password,
+                         adopt='yes', tapo_revision=revision or self.revision())
+
+    def test_candidate_checks_are_temporary_for_every_assignment(self):
+        from akealens.db import Database
+        db, vault = self.state['db'], self.state['vault']
+        db.change_credential_default('tapo', None, vault.encrypt('shared-secret'), None, set(), vault=vault)
+        profile = db.credential_default('tapo')
+        gateway = self.state['gateway'] = Mock()
+        for inherit, pinned, individual in [(1, None, None), (0, profile['id'], None),
+                                            (0, None, vault.encrypt('individual-fixture-secret')), (0, None, None)]:
+            with self.subTest(inherit=inherit, pinned=pinned, configured=bool(individual)):
+                with db._lock, db._conn:
+                    db._set_talk_secret(1, individual, inherit, pinned)
+                secret = db.talk_secret(1)
+                if secret:
+                    self.assertEqual(self.post(action='read', auth='tapo', setup='1', password='').status_code, 303)
+                    self.assertEqual(self.control.call_args.args[0]['cloud_password'], vault.decrypt(secret))
+                before = db._all('SELECT * FROM camera_checks')
+                for candidate in ['temporary-fixture', vault.decrypt(secret) if secret else 'first-use']:
+                    response = self.post(action='read', auth='tapo', setup='1', password=candidate)
+                    self.assertEqual(response.status_code, 303)
+                    self.assertEqual(self.control.call_args.args[0]['cloud_password'], candidate)
+                    self.assertNotIn(candidate.encode(), self.client.get('/settings/checks').data)
+                self.control.return_value = {'error':'camera_info_failed'}
+                self.assertEqual(self.adopt('rejected').status_code, 502)
+                self.control.return_value = {'info': {'model':'C210'}}
+                reopened = Database(db.path)
+                try:
+                    camera = reopened.camera_by_id(1)
+                    self.assertEqual((camera['inherit_tapo'], camera['tapo_profile']), (inherit, pinned))
+                    self.assertEqual(reopened.talk_secret(1), secret)
+                    self.assertEqual(reopened._all('SELECT * FROM camera_checks'), before)
+                finally:
+                    reopened.close()
+        gateway.forget.assert_not_called()
+        self.assertEqual(self.adopt('new-fixture').status_code, 303)
+        self.assertEqual(vault.decrypt(db.talk_secret(1)), 'new-fixture')
+        self.assertEqual(db.credential_default('tapo'), profile)
+        gateway.forget.assert_called_once_with(1)
+
+    def test_diagnostic_test_is_default_and_adoption_can_be_cancelled(self):
+        from playwright.sync_api import expect, sync_playwright
+        from threading import Thread
+        from werkzeug.serving import make_server
+
+        db, vault = self.state['db'], self.state['vault']
+        db.change_credential_default('tapo', None, vault.encrypt('original'), None, set(), vault=vault)
+        db.set_talk_secret(1, None, inherit=True)
+        db.save_preferences(1, language='en')
+        server = make_server('127.0.0.1', 0, self.app)
+        self.addCleanup(server.server_close)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        origin = f'http://127.0.0.1:{server.server_port}'
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={'width': 375, 'height': 740}, has_touch=True)
+            page.set_default_timeout(5000)
+            page.goto(origin + '/login?next=/diagnostics')
+            page.fill('#username', 'admin')
+            page.fill('#password', 'admin-test-pw')
+            page.click('form[action="/login"] button[type=submit]')
+            page.locator('#camera-1').evaluate('el => el.open=true')
+            page.locator('[data-camera-auth]').evaluate("el => el.closest('details').open=true")
+            page.select_option('#api-mode-1', 'tapo')
+            page.fill('#api-password-1', 'browser-only-fixture')
+            button = page.locator('[name=adopt]')
+            expect(button).to_be_visible()
+            warnings = []
+
+            def cancel(dialog):
+                warnings.append(dialog.message)
+                dialog.dismiss()
+
+            page.on('dialog', cancel)
+            button.tap()
+            self.assertIn('Test C200', warnings[0])
+            self.assertIn('Default', warnings[0])
+            self.control.assert_not_called()
+            with page.expect_navigation():
+                page.locator('#api-password-1').press('Enter')
+            expect(page.locator('body')).to_contain_text('Saved credentials are unchanged')
+            self.assertEqual(self.control.call_args.args[0]['password'], 'browser-only-fixture')
+            self.assertTrue(db.camera_by_id(1)['inherit_tapo'])
+            self.assertEqual(vault.decrypt(db.talk_secret(1)), 'original')
+            browser.close()
+
+    def test_adoption_checks_exact_source_before_and_after_contact(self):
+        db, vault = self.state['db'], self.state['vault']
+        rev = self.revision()
+        db.change_credential_default('tapo', None, vault.encrypt('shared-secret'), None, set(), vault=vault)
+        db.set_talk_secret(1, None, inherit=True)
+        self.assertEqual(self.adopt('new-fixture', rev).status_code, 409)
+        self.assertEqual(self.adopt('').status_code, 400)
+        self.control.assert_not_called()
+        profile = db.credential_default('tapo')
+
+        def switch(payload):
+            with db._lock, db._conn:
+                db._set_talk_secret(1, None, False, profile['id'])
+            return {'info': {'model':'C200'}}
+
+        self.control.side_effect = switch
+        self.assertEqual(self.adopt('new-fixture').status_code, 409)
+        self.assertEqual(db.camera_by_id(1)['tapo_profile'], profile['id'])
+        self.assertEqual(db.talk_secret(1), profile['password_enc'])
+        self.assertEqual(db._all('SELECT * FROM camera_checks'), [])
+        self.control.side_effect = None
+        self.assertEqual(self.adopt('new-fixture').status_code, 303)
+        self.assertIsNone(db.camera_by_id(1)['tapo_profile'])
+        self.assertEqual(vault.decrypt(db.talk_secret(1)), 'new-fixture')
+        self.assertEqual(db.credential_default('tapo'), profile)
+
     def test_setup_verification_survives_navigation_and_invalidates_on_change(self):
         self.assertEqual(self.viewer.get('/settings/checks').status_code, 403)
         self.assertEqual(self.client.get('/settings/checks').status_code, 200)
         self.control.assert_not_called()
         self.control.return_value['led'] = 'on'
-        self.assertEqual(self.post(action='read', auth='tapo', setup='1', password='candidate').status_code, 303)
+        self.assertEqual(self.adopt('candidate').status_code, 303)
         db, vault = self.state['db'], self.state['vault']
         self.assertEqual(vault.decrypt(db.talk_secret(1)), 'candidate')
         self.control.reset_mock()
@@ -235,7 +486,7 @@ class RouteTests(unittest.TestCase):
         from akealens.camera_info import PASSWORD_MASK
         admin = self.state['db'].user_by_username('local', 'admin')
         self.state['db'].save_preferences(admin['id'], language='en')
-        self.assertEqual(self.post(action='read', auth='tapo', setup='1', password='verified-fixture').status_code, 303)
+        self.assertEqual(self.adopt('verified-fixture').status_code, 303)
         page = self.client.get('/settings/checks').get_data(as_text=True).split('<main', 1)[1]
         self.assertIn('data-check="api" data-state="ok"', page)
         self.assertIn('value="tapo" selected', page)
@@ -281,7 +532,7 @@ class RouteTests(unittest.TestCase):
         self.assertIsNone(AuthGuard(reopened, after_expiry).status('192.168.1.2', manual=True))
         guard.clock = after_expiry = lambda now=guard.clock(): now + 40
         self.control.return_value = {'info': {'model': 'C210'}}
-        page = self.post(action='read', auth='tapo', setup='1', password='corrected-password')
+        page = self.adopt('corrected-password')
         self.assertEqual(page.status_code, 303)
         self.assertEqual(vault.decrypt(db.talk_secret(1)), 'corrected-password')
         self.assertIsNone(db.tapo_auth_state('192.168.1.2'))

@@ -15,7 +15,7 @@ from test_admin_overview import AdminOverview, CATALOGS, LANGUAGES
 SIZES = ((320, 680), (844, 390), (768, 1024), (1280, 800))
 ADMIN = ('/cameras', '/cameras/new', '/admin/credentials', '/settings/roles',
          '/diagnostics', '/diagnostics?tab=tools', '/admin/backup',
-         '/settings/home-assistant', '/settings/federation', '/settings', '/settings/storage')
+         '/settings/integrations', '/settings/home-assistant', '/settings/federation', '/settings', '/settings/storage')
 COMMON = ('/', '/?view=list', '/profile')
 
 
@@ -37,9 +37,12 @@ def inspect(page, origin, role, lang, path, cid):
         assert page.locator('input[name=admin_confirm_password]').is_visible()
         assert page.locator('#restore input[type=file]').is_visible()
     if path == '/settings/home-assistant':
-        assert page.locator('input[type=checkbox]').count() == (4 if cid else 0)
+        expected = {'monitor', 'media', 'control', 'ptz', 'ptz_home', 'ptz_manage',
+                    'ptz_settings', 'ptz_recall', 'ptz_patrol'}
+        actual = page.locator('input[type=checkbox]').evaluate_all('boxes=>boxes.map(b=>b.name)')
+        assert sorted(actual) == sorted(f'{key}-{cid}' for key in expected if cid)
     if path == '/diagnostics?tab=tools':
-        assert page.locator('#advanced-diagnostics').is_visible()
+        assert page.locator('#advanced-diagnostics').count() == 0
     if path == '/diagnostics':
         assert page.locator('#advanced-diagnostics').count() == 0
         if cid:

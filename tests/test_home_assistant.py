@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 from akealens.app import create_app
@@ -19,7 +19,8 @@ from akealens.config import Settings
 from akealens.crypto import Vault
 from akealens.db import Database
 from akealens.gateway import Gateway
-from akealens.home_assistant import KEY, ROOT
+from akealens.home_assistant import KEY, ROOT, SCOPES
+from akealens.ptz import move_camera
 from akealens.supervisor import _signature
 from akealens_motion import EXTERNAL_TRIGGER
 from motion_policy import MotionPolicy
@@ -79,8 +80,14 @@ class HomeAssistantTest(unittest.TestCase):
         self.headers = {}
 
     def configure(self, *fields, operation="save"):
-        form = {"operation": operation, "csrf_token": "test", **{field: "on" for field in fields}}
+        form = {"operation": operation, "csrf_token": "test",
+                "revision": self.revision(self.client),
+                **{f"{scope}-{cid}": "on" if f"{scope}-{cid}" in fields else "0"
+                   for scope in ("monitor", *SCOPES) for cid in (1, 2)}}
         result = self.client.post(SETTINGS, data=form)
+        approval = re.search(rb'name="approval" value="([^"]+)"', result.data)
+        if approval:
+            result = self.client.post(SETTINGS, data={**form, "approval": approval[1].decode()})
         self.assertEqual(result.status_code, 200)
         match = re.search(rb'readonly value="([a-zA-Z0-9_-]{43})"', result.data)
         if match:
@@ -88,11 +95,47 @@ class HomeAssistantTest(unittest.TestCase):
             self.headers = {"Authorization": "Bearer " + token}
             return token
 
+    def revision(self, client):
+        return re.search(r'name="revision" value="([^"]+)"', client.get(SETTINGS).text)[1]
+
+    def test_owner_transfer_requires_current_explicit_review(self):
+        token = self.configure("monitor-1", "media-1", "monitor-2", "ptz-2")
+        other = self.db.add_user("local", "other", "Second admin", "admin", "disabled")
+        second = self.app.test_client()
+        with second.session_transaction() as session:
+            authenticate_fixture(self.db, session, other)
+        old = self.revision(self.client)
+        form = dict(operation="save", csrf_token="test", revision=self.revision(second))
+        review = second.post(SETTINGS, data=form)
+        self.assertIn("Second admin", review.text)
+        self.assertNotIn(token, review.text)
+        self.assertNotIn(token, second.get("/settings/integrations").text)
+        self.assertEqual(self.get().status_code, 200)
+        approval = re.search(r'name="approval" value="([^"]+)"', review.text)[1]
+        form["approval"] = approval
+        changed = second.post(SETTINGS, data={**form, "monitor-2": "0"})
+        self.assertIn('name="approval"', changed.text)
+        self.assertEqual(len(self.get().json["cameras"]), 2)
+        saved = second.post(SETTINGS, data=form)
+        self.assertEqual(self.get().status_code, 401)
+        updated = re.search(r'readonly value="([a-zA-Z0-9_-]{43})"', saved.text)[1]
+        self.assertNotEqual(updated, token)
+        self.assertNotIn(updated, second.get(SETTINGS).text)
+        self.assertEqual(self.client.post(SETTINGS, data={**form, "revision": old}).status_code, 409)
+        self.assertEqual(second.post(SETTINGS, data=form).status_code, 409)
+        self.headers = {"Authorization": "Bearer " + updated}
+        first, last = self.get().json["cameras"]
+        self.assertTrue(first["media"] and last["ptz"])
+        self.assertFalse(first["ptz"] or last["media"])
+        self.db.revoke_login_sessions(other)
+        self.assertEqual(self.get().status_code, 401)
+        self.assertNotIn(updated, self.client.get("/settings/integrations").text)
+
     def get(self, url=ROOT + "/state"):
         return self.api.get(url, headers=self.headers)
 
-    def command(self, name, **data):
-        return self.api.post(CAM + "/" + name, json=data, headers=self.headers)
+    def command(self, endpoint, **data):
+        return self.api.post(CAM + "/" + endpoint, json=data, headers=self.headers)
 
     def mock_gateway(self, *, recorder=True):
         gateway = self.state["gateway"] = Gateway()
@@ -138,12 +181,101 @@ class HomeAssistantTest(unittest.TestCase):
         self.assertEqual(self.command("webrtc", sdp=OFFER).status_code, 403)
         self.assertEqual(self.command("mode", mode="motion").status_code, 403)
         self.assertEqual(self.command("ptz", direction="invalid").status_code, 400)
-        with patch("akealens.live.safe_context"), patch("akealens.live.move_camera") as move:
+        move = Mock()
+        with (patch("akealens.live.safe_context"),
+              patch("akealens.ptz.discover", return_value=("service", "profile", "/TranslationGenericSpace")),
+              patch("akealens.live.move_camera", side_effect=lambda *a, **kw: move_camera(*a, call=move, **kw))):
             self.assertEqual(self.command("ptz", direction="left").status_code, 200)
             move.assert_called_once()
             self.assertEqual(self.command("ptz", direction="right").status_code, 429)
             self.db.set_camera_status(1, enabled=0)
             self.assertEqual(self.command("ptz", direction="left").status_code, 409)
+            move.assert_called_once()
+
+    def test_position_scopes_separate_recall_edit_and_home(self):
+        self.configure("monitor-1", "ptz-1")
+        self.assertNotIn("presets", self.get().json["cameras"][0])
+        self.assertEqual(self.command("position", action="save", name="Gate", revision="0").status_code, 403)
+        self.configure("monitor-1", "ptz_manage-1")
+        with patch("akealens.live.safe_context"), patch("akealens.ptz_control.Positioning") as device:
+            device.return_value.stable.return_value = [.6, -.2]
+            saved = self.command("position", action="save", name="Gate", revision="0")
+            self.assertEqual(saved.status_code, 200)
+            key = next(iter(saved.json["presets"]))
+            self.assertEqual(self.command("position", action="recall", preset=key).status_code, 403)
+            self.configure("monitor-1", "ptz_recall-1")
+            self.db._run("INSERT INTO application_meta VALUES (?,?)", (f"ptz_preview:1:{key}", "image"))
+            info = self.command("position", action="state", previews="1").json
+            self.assertNotIn("preview", info["presets"][key])
+            self.configure("monitor-1", "media-1", "ptz_recall-1")
+            info = self.command("position", action="state", previews="1").json
+            self.assertEqual(info["presets"][key]["preview"], "image")
+            self.configure("monitor-1", "ptz_recall-1")
+            row = self.get().json["cameras"][0]
+            self.assertTrue(row["ptz_recall"])
+            self.assertEqual(row["presets"], {key: "Gate"})
+            self.assertFalse(row["ptz"])
+            device.return_value.go.return_value = [.6, -.2]
+            self.assertEqual(self.command("position", action="recall", preset=key).status_code, 200)
+            self.assertEqual(device.return_value.go.call_args.args[0], [.6, -.2])
+            self.assertEqual(self.command("position", action="remove", preset=key, revision="1").status_code, 403)
+            self.assertEqual(self.command("position", action="fixed", revision="1").status_code, 403)
+            self.configure("monitor-1", "ptz_settings-1", "ptz_home-1")
+            linked = self.command("position", action="configure", mode="preset", linked=key, revision="1")
+            self.assertEqual(linked.status_code, 200)
+            self.configure("monitor-1", "ptz_manage-1", "ptz_settings-1")
+            for action in ("save", "remove"):
+                result = self.command("position", action=action, preset=key, name="Other", revision="2")
+                self.assertEqual(result.status_code, 403)
+            self.assertEqual(self.command("position", action="configure", mode="camera", revision="2").status_code, 403)
+            self.configure("monitor-1")
+            self.assertEqual(self.command("position", action="state").status_code, 403)
+            self.assertNotIn("presets", self.get().json["cameras"][0])
+            self.assertEqual(self.command("position", action="recall", preset=key).status_code, 403)
+            device.return_value.go.assert_called_once()
+            device.return_value.stable.assert_called_once()
+
+    def test_ha_automation_never_redefines_dynamic_home(self):
+        self.configure("monitor-1", "ptz-1", "ptz_home-1", "ptz_settings-1")
+        controls = self.state["ptz"]
+        camera = self.db.camera_by_id(1)
+        saved = [.2, .4]
+        controls.store(camera, dict(controls.load(camera), mode="last", last=saved))
+        with (patch("akealens.live.safe_context"), patch("akealens.live.move_camera") as move,
+              patch("akealens.ptz_control.Positioning") as position, patch("akealens.ptz_control.time") as clock):
+            clock.monotonic.return_value = 100
+            self.assertEqual(self.command("ptz", direction="left").status_code, 200)
+            clock.monotonic.return_value = 102
+            result = self.command("position", action="move", direction="right", temporary="0")
+            self.assertEqual(result.status_code, 200)
+            position.assert_not_called()
+            self.assertEqual(move.call_count, 2)
+        self.assertEqual(controls.load(camera)["last"], saved)
+
+    def test_ha_obeys_manual_priority_and_patrol_revocation(self):
+        self.configure("monitor-1", "ptz-1", "ptz_patrol-1")
+        controls = self.state["ptz"]
+        camera = self.db.camera_by_id(1)
+        controls.store(camera, dict(controls.load(camera), patrol=["gate"],
+                                    presets={"gate": {"name": "Gate", "position": [.1, .2]}}))
+        move = Mock()
+        with (patch("akealens.live.safe_context"),
+              patch("akealens.ptz.discover", return_value=("service", "profile", "/TranslationGenericSpace")),
+              patch("akealens.live.move_camera", side_effect=lambda *a, **kw: move_camera(*a, call=move, **kw)),
+              patch("akealens.ptz_control.Positioning") as device, patch("akealens.ptz_control.time") as clock):
+            clock.monotonic.return_value = 100
+            response = self.client.post("/cameras/1/live/ptz", data=dict(direction="left", csrf_token="test"))
+            self.assertEqual(response.status_code, 200)
+            clock.monotonic.return_value = 102
+            self.assertEqual(self.command("ptz", direction="up").status_code, 429)
+            patrol = dict(action="patrol", start="1", revision="1")
+            self.assertEqual(self.command("position", **patrol).status_code, 429)
+            clock.monotonic.return_value = 116
+            self.assertEqual(self.command("position", **patrol).status_code, 200)
+            self.configure("monitor-1", "ptz-1")
+            controls.tick(camera, controls.load(camera), controls.channel(1))
+            self.assertFalse(controls.channel(1).next_stop)
+            device.assert_not_called()
             move.assert_called_once()
 
     def test_webrtc_media_scope_and_revocation(self):
@@ -263,7 +395,11 @@ class HomeAssistantTest(unittest.TestCase):
             400,
         )
         self.assertEqual(self.get().status_code, 401)
-        token = self.configure("monitor-1", "media-2", "control-2")
+        invalid = {"operation": "save", "csrf_token": "test", "revision": self.revision(self.client),
+                   "monitor-1": "on", "media-2": "on", "control-2": "on"}
+        self.assertEqual(self.client.post(SETTINGS, data=invalid).status_code, 400)
+        self.assertEqual(self.get().status_code, 401)
+        token = self.configure("monitor-1")
         self.assertIsNotNone(token)
         self.assertNotIn(token.encode(), self.client.get(SETTINGS).data)
         row = self.db._one("SELECT value FROM application_meta WHERE key=?", (KEY,))
@@ -293,6 +429,44 @@ class HomeAssistantTest(unittest.TestCase):
         self.assertEqual(self.get().json["cameras"][0]["id"], 2)
         self.configure(operation="disable")
         self.assertEqual(self.get().status_code, 401)
+
+    def _qualified_clips(self, offset):
+        from dataclasses import replace
+        from queue import Queue
+        from test_recording_integrity import run_controller, Receipt
+        from akealens.cameras import context_for, recording_snapshot
+        state=self.state
+        cfg=state['settings']
+        ctx=context_for(self.db.camera_by_id(1),state['vault'],cfg)
+        snap=recording_snapshot(cfg,lambda:self.db.recording_options(1))
+        ctx=replace(ctx,rotation_settings=snap,policy_slot=[ctx])
+        ctx.ensure_dirs()
+        events,clips=Queue(),[]
+        for seconds,name,active in ((0,'ismotion',True),(1,'ismotion',False),(20,'ismotion',True),(21,'ispeople',True),
+                                    (22,'ispeople',False),(23,'ismotion',False)):
+            events.put((Receipt(offset+seconds,offset+seconds),name,active,'','changed'))
+        run_controller(ctx,events,Receipt(offset+60,offset+60),lambda *args:None,archive=lambda c,e:clips.append(e.start-offset))
+        return clips
+
+    def test_person_rule_and_inheritance_survive_legacy_commands(self):
+        self.configure("monitor-1", "control-1")
+        for offset, rule in enumerate(("inherit", "person")):
+            settings = self.state["settings"]
+            settings.save(dict(motion_events='IsPeople', motion_post_seconds=4, motion_pre_seconds=0))
+            def apply(mode):
+                self.configure("monitor-1", "control-1")
+                self.assertEqual(self.command("mode", mode=mode).status_code, 200)
+            apply(rule)
+            apply(self.get().json["cameras"][0]["mode"])
+            self.assertEqual(self.get().json["cameras"][0]["rule"], rule)
+            apply("continuous")
+            apply("motion")
+            self.assertEqual(self.get().json["cameras"][0]["rule"], rule)
+            self.assertEqual(self._qualified_clips(1000 + offset*10000), [20])
+            settings.save(dict(motion_events='IsMotion'))
+            self.assertEqual(self._qualified_clips(2000 + offset*10000), [0, 20] if not offset else [20])
+            apply("all_motion")
+            self.assertEqual(self._qualified_clips(3000 + offset*10000), [0, 20])
 
     def test_mode_and_global_override(self):
         self.configure("monitor-1", "control-1")

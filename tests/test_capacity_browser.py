@@ -39,10 +39,11 @@ class CapacityBrowser(unittest.TestCase):
                 if path == '/':
                     route.fulfill(content_type='text/html', body=(
                         '<section data-capacity data-fragment="' + fragment + '">' +
-                        render() + '</section><script src="/capacity.js"></script>'))
-                elif path == '/capacity.js':
+                        render() + '</section><script src="/status-refresh.js"></script>'
+                        '<script src="/capacity.js"></script>'))
+                elif path in ('/capacity.js', '/status-refresh.js'):
                     route.fulfill(content_type='application/javascript',
-                                  body=(base / 'static/capacity.js').read_text())
+                                  body=(base / 'static' / path[1:]).read_text())
                 elif path == fragment:
                     if failure['fragment']:
                         failure['fragment'] = False
@@ -60,13 +61,16 @@ class CapacityBrowser(unittest.TestCase):
                         failure['post'] = None
                         route.fulfill(status=400)
                         return
+                    if failure['post'] == 'redirect':
+                        failure['post'] = None
+                        route.fulfill(status=307, headers={'Location': action})
+                        return
                     if 'name="action"\r\n\r\ncancel' in body:
                         state.update(active=False, run=None)
                     else:
                         profile = 'full' if 'name="action"\r\n\r\nfull' in body else 'quick'
                         state.update(active=True, run=dict(status='running', profile=profile,
                             stale=False, stage=0, real=2, simulated=0,
-                            size_ram='name="size_ram"\r\n\r\n1' in body,
                             phase='baseline', stages=[], recovering=profile == 'full',
                             quality='2k' if 'name="quality"\r\n\r\n2k' in body else '1080p'))
                     route.fulfill(status=202, content_type='application/json', body='{}')
@@ -87,7 +91,7 @@ class CapacityBrowser(unittest.TestCase):
                     quick = page.locator('button[value=quick]')
                     full = page.locator('button[value=full]')
                     sizing = page.locator('input[name=size_ram]')
-                    expect(sizing).not_to_be_checked()
+                    expect(sizing).to_have_count(0)
                     cancel = page.locator('button[value=cancel]')
                     error = page.locator('[data-capacity-action-error]')
                     refresh_error = page.locator('[data-capacity-refresh-error]')
@@ -108,20 +112,16 @@ class CapacityBrowser(unittest.TestCase):
                     cancel.click()
                     expect(quick).to_be_enabled()
                     self.assertIn('name="action"\r\n\r\ncancel', requests[-1])
-                    sizing.check()
                     page.locator('select[name=quality]').select_option('1080p')
                     expect(page.locator('[data-capacity-result]')).to_have_attribute('data-overview', '7')
-                    expect(sizing).to_be_checked()
                     full.click()
                     expect(cancel).to_be_visible()
                     self.assertIn('name="action"\r\n\r\nfull', requests[-1])
-                    self.assertIn('name="size_ram"\r\n\r\n1', requests[-1])
                     expect(sizing).to_have_count(0)
-                    expect(page.get_by_text(i18n.t('capacity_sizing_run'), exact=True)).to_be_visible()
                     expect(page.get_by_text(i18n.t('capacity_recovering'), exact=True)).to_be_visible()
                     cancel.click()
                     expect(quick).to_be_enabled()
-                    expect(sizing).not_to_be_checked()
+                    expect(sizing).to_have_count(0)
                     self.assertNotIn('name="size_ram"', requests[-1])
 
                     failure['post'] = 'http'
@@ -141,6 +141,12 @@ class CapacityBrowser(unittest.TestCase):
                     expect(cancel).to_be_visible()
                     expect(error).to_be_hidden()
                     self.assertEqual(len(requests), 7)
+                    # Following this redirect would re-submit the command.
+                    failure['post'] = 'redirect'
+                    cancel.click()
+                    expect(refresh_error).to_be_visible()
+                    expect(cancel).to_be_disabled()
+                    self.assertEqual(len(requests), 8)
                     self.assertEqual(errors, [])
                 finally:
                     browser.close()
@@ -175,21 +181,21 @@ class CapacityBrowser(unittest.TestCase):
                     if label == 'capacity_safety_stop':
                         self.assertIn(i18n.t('capacity_reason_temperature'), html.split('<details', 1)[0])
 
-    def test_sizing_requires_an_available_recording_buffer(self):
+    def test_disabled_or_unknown_memory_has_a_reason(self):
         with patch.object(i18n, 'language', return_value='en'):
             template = environment('en').get_template('system_performance.html')
-            for reason in ('disabled', 'mount_unavailable'):
-                buffer = dict(reason=reason, used=0, effective=0, configured=0, peak=0, fallbacks=0, cameras={})
+            for reason in ('disabled', 'memory_unknown'):
+                buffer = dict(reason=reason, mode="disk", used=0, spill_bytes=0, peak=0, fallbacks=0, cameras={})
                 html = template.render(capacity=dict(run=None, active=False, configured=1, enabled=1, buffer=buffer))
-                self.assertRegex(html, r'name="size_ram"[^>]+ disabled>')
+                self.assertNotIn('name="size_ram"', html)
                 self.assertIn(i18n.t('capacity_buffer_reason_' + reason), html)
 
-    def test_sizing_dependency_and_storage_safety_stop(self):
+    def test_disk_dependence_and_storage_safety_stop(self):
         stage = dict(real=1, simulated=2, complete=True,
                      storage={'recorder': dict(peak_mib=131, limit_mib=896)}, drain_seconds=0)
         report = dict(status='completed', profile='full', quality='2k', ended=10, stale=False,
-                      highest=3, recommended=2, stages=[stage], reasons=[], size_ram=True,
-                      ram_recommendation=dict(depends_on_ram=True, configured=128, suggested=320))
+                      highest=3, recommended=2, stages=[stage], reasons=[],
+                      highest_with_fallback=3, highest_without_fallback=None)
         with patch.object(i18n, 'language', return_value='en'):
             template = environment('en').get_template('system_performance.html')
 
@@ -199,10 +205,8 @@ class CapacityBrowser(unittest.TestCase):
 
             html = render(report)
             summary = html.split('<details', 1)[0]
-            self.assertIn(i18n.t('capacity_sizing_run'), summary)
-            self.assertIn(i18n.t('capacity_ram_dependency'), summary)
-            self.assertIn('128 MiB', summary)
-            self.assertIn('320 MiB', summary)
+            self.assertIn(i18n.t('buffer_with_spill'), summary)
+            self.assertIn(i18n.t('buffer_unobserved'), summary)
             self.assertIn('131 / 896 MiB', html)
             self.assertNotIn(i18n.t('capacity_path_archive'), html)
             self.assertIn('<dd>0 s</dd>', html)
@@ -211,7 +215,6 @@ class CapacityBrowser(unittest.TestCase):
             html = render(stopped)
             self.assertIn(i18n.t('capacity_safety_stop'), html)
             self.assertIn(i18n.t('capacity_reason_test_budget'), html)
-            self.assertNotIn(i18n.t('capacity_ram_dependency'), html)
             self.assertNotIn(i18n.t('ui_capacity_total'), html)
 
     def test_diagnostics_fit_all_languages_at_desktop_and_mobile_widths(self):
@@ -225,7 +228,9 @@ class CapacityBrowser(unittest.TestCase):
                      reasons=['cpu_throttle'], warnings=['busy_core'], recording=[],
                      stop='cpu_protection', phase='validating', recovery='passed', cpu_protection=[dict(
                          seconds=6.2, samples=3, thresholds={'cpu_throttle': 12}, peaks={'cpu_throttle': 30})],
-                     buffer={'peak': 5432100, 'fallbacks': 0}, observed_ingress_mbit_s=6.2, complete=False)
+                     buffer={'peak': 5432100, 'fallbacks': 1, 'spill_bytes': 455988,
+                             'live_spill_bytes': 455988, 'simulated_spill_bytes': 0, 'transitions': 1,
+                             'fallback_reasons': {'memory_pressure': 1}}, observed_ingress_mbit_s=6.2, complete=False)
         report = dict(status='capacity_reached', profile='full', quality='2k', ended=10, legacy=True,
                       stale=True, highest=5, recommended=3, stages=[stage], reasons=stage['reasons'])
         state = dict(run=report, quality='2k', active=False, configured=2, enabled=2, buffer=None,

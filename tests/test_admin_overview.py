@@ -152,8 +152,13 @@ class AdminOverview(unittest.TestCase):
                 tabs = re.findall(r'<nav class="settings-tabs".*?</nav>',html,re.S)
                 if url in ('/settings','/settings?tab=advanced'):
                     self.assertEqual(len(tabs),1)
-                    self.assertEqual(re.findall(r'href="([^"]+)"',tabs[0]),['/settings','/settings?tab=advanced',
-                                      '/admin/backup','/settings/federation','/settings/home-assistant'])
+                    self.assertEqual(re.findall(r'href="([^"]+)"',tabs[0]),['/settings','/settings?tab=advanced','/settings?tab=effective',
+                                      '/admin/backup','/settings/integrations'])
+                elif url == '/settings/storage':
+                    self.assertEqual(len(tabs), 1)
+                    self.assertEqual(re.findall(r'href="([^"]+)"', tabs[0]),
+                                     ['/settings/storage', '/settings/storage?tab=settings'])
+                    self.assertIn('href="/settings/storage" aria-current="page"', tabs[0])
                 else:
                     self.assertEqual(tabs,[])
                 self.assertIn('id="theme-toggle"',drawer)
@@ -274,7 +279,7 @@ class AdminOverview(unittest.TestCase):
     def test_create_edit_duplicate_reassign_and_delete_role(self):
         url = '/settings/roles'
         key = f'camera-local.{self.cid}'
-        self.assertEqual(self.admin.get(url + '?role=new').text.split('data-rights>')[1].count('checked'), 6)
+        self.assertEqual(self.admin.get(url + '?role=new').text.split('data-rights>')[1].count('checked'), 0)
         new = self.role_form('new', name='Lobby', **{key: ['live', 'export']})
         self.admin.post(url, data=new)
         role = next(key for key, name in self.db.role_names().items() if name == 'Lobby')
@@ -323,6 +328,10 @@ class AdminOverview(unittest.TestCase):
         from werkzeug.serving import make_server
 
         self.db.add_camera(0, 'Second lens', 'localhost', 554, 2020, 'stream1', 'u', 'p')
+        # Exercise an existing share independently of the new pairing flow.
+        fed = self.state['federation']
+        code = fed.issue(self.db.user_by_id(self.admin_id), 'Edge', {'1': ['live']})
+        fed.accept(dict(code=code, action='pair', site='a' * 32, name='Controller'))
         server = make_server('127.0.0.1', 0, self.app, threaded=True)
         Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -345,28 +354,65 @@ class AdminOverview(unittest.TestCase):
                         for width in (1280, 768, 320):
                             page.set_viewport_size(dict(width=width, height=720))
                             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
-                        all_rights = page.locator('[data-bulk=all]')
                         local = path.startswith('/settings/roles')
+                        scope = page.locator('[data-rights]' if local else '[data-site-share] [data-rights]')
+                        all_rights = scope.locator('[data-bulk=all]')
+                        self.assertEqual(scope.locator('[value=export], [data-right][value^=ptz]').count(), 0)
+                        self.assertEqual(scope.locator('select').count(), 0)
+                        levels = scope.locator('[data-ptz-value]')
+                        control = scope.locator('[data-ptz=control]').first
+                        management = scope.locator('[data-ptz=management]').first
+                        self.assertEqual(levels.count(), 2)
+                        self.assertEqual(levels.first.input_value(), 'off')
+                        management.tap()
+                        self.assertTrue(control.is_checked() and management.is_checked())
+                        self.assertEqual(levels.first.input_value(), 'management')
+                        control.press('Space')
+                        self.assertFalse(control.is_checked() or management.is_checked())
+                        control.tap()
+                        self.assertEqual(levels.first.input_value(), 'control')
+                        self.assertTrue(scope.locator('[data-right][value=live]').first.is_checked())
+                        scope.locator('[data-right][value=live]').first.uncheck()
+                        self.assertEqual(levels.first.input_value(), 'off')
                         if local:
                             self.assertEqual(page.locator('[data-right][value=purge]:checked').count(), 0)
-                            self.assertEqual(page.locator('[data-right][value=delete]:checked').count(), 2)
+                            self.assertFalse(page.locator('[data-right]:checked').count())
+                            self.assertEqual(page.locator('[data-preset], [data-presets]').count(), 0)
+                            row = page.locator('[data-camera-row]').first
+                            self.assertEqual(page.locator('[data-camera-row] output, .rights-preview').count(), 0)
+                            live = row.locator('[data-right][value=live]')
+                            archive = row.locator('[data-right][value=archive]')
+                            live.tap()
+                            self.assertEqual(page.locator('[data-right]:checked').count(), 1)
+                            self.assertTrue(live.is_checked())
+                            archive.press('Space')
+                            self.assertEqual(page.locator('[data-right]:checked').count(), 2)
+                            self.assertTrue(archive.is_checked())
+                            self.assertEqual(row.locator('[value=purge]:checked').count(), 0)
+                            live.tap()
+                            archive.press('Space')
+                            self.assertEqual(row.locator('[data-right]:checked').count(), 0)
                         else:
-                            self.assertFalse(page.locator('[data-right][value=purge],[data-right][value=delete]').count())
-                        per_camera = 6 if local else 5
+                            self.assertEqual(scope.locator('[data-individual]').count(), 4)
+                            for action in ('purge', 'delete'):
+                                self.assertTrue(scope.locator(f'[data-bulk=function][value={action}]').is_disabled())
+                        per_camera = 4 if local else 3
                         if not all_rights.is_checked():
                             all_rights.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera)
-                        page.locator('[data-bulk=function][value=live]').press('Space')
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera-6)
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), 2*per_camera)
+                        self.assertFalse(scope.locator('[data-individual]:checked').count())
+                        self.assertEqual(levels.first.input_value(), 'off')
+                        scope.locator('[data-bulk=function][value=live]').press('Space')
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), 2*per_camera-4)
                         self.assertTrue(all_rights.evaluate('el=>el.indeterminate'))
-                        page.locator('[data-right][value=talk]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera-4)
-                        page.locator('[data-bulk=site]').tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), 2*per_camera)
-                        page.locator('[data-bulk=camera]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), per_camera)
-                        page.locator('[data-right][value=export]').first.tap()
-                        self.assertEqual(page.locator('[data-right]:checked').count(), per_camera+2)
+                        scope.locator('[data-right][value=talk]').first.tap()
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), 2*per_camera-2)
+                        scope.locator('[data-bulk=site]').tap()
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), 2*per_camera)
+                        scope.locator('[data-bulk=camera]').first.tap()
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), per_camera)
+                        scope.locator('[data-right][value=archive]').first.tap()
+                        self.assertEqual(scope.locator('[data-right]:checked').count(), per_camera+1)
                         if local:
                             page.locator('[data-bulk=function][value=purge]').tap()
                             self.assertEqual(page.locator('[data-right][value=purge]:checked').count(), 2)
@@ -439,14 +485,16 @@ class AdminOverview(unittest.TestCase):
         self.assertEqual(self.viewer.post('/diagnostics/advanced', data=form).status_code, 403)
         tools = '/diagnostics?tab=tools'
         self.assertNotIn('id="advanced-diagnostics"', self.admin.get('/diagnostics').text)
-        settings = self.admin.get(tools).text
+        self.assertNotIn('id="advanced-diagnostics"', self.admin.get(tools).text)
+        self.assertNotIn('id="advanced-diagnostics"', self.viewer.get('/profile').text)
+        settings = self.admin.get('/profile').text
         self.assertEqual(settings.count('id="advanced-diagnostics"'), 1)
         self.assertIn('data-help-key="advanced_diagnostics"', settings)
         self.assertNotIn('id="advanced-hint"', settings)
         saved = self.admin.post('/diagnostics/advanced', data=form)
         self.assertEqual(saved.status_code, 303)
-        self.assertTrue(saved.location.endswith('?tab=tools#advanced-diagnostics'))
-        self.assertIn('data-enabled="1" data-viewer=', self.admin.get(tools).text)
+        self.assertTrue(saved.location.endswith('/profile#advanced-diagnostics'))
+        self.assertIn('data-enabled="1" data-viewer=', self.admin.get('/profile').text)
         self.assertFalse(self.db.preferences(other).get('advanced_diagnostics'))
         self.assertIn('id="nvr-report"', self.admin.get('/', follow_redirects=True).text)
         self.assertIn('id="live-history"', self.admin.get('/diagnostics').text)
@@ -455,6 +503,8 @@ class AdminOverview(unittest.TestCase):
         self.assertEqual(set(response.get_json()), {'signals','busy','active','errors','lock_ms','upstream_ms','last_rejection','hls_slots'})
         self.assertIn('no-store',response.headers['Cache-Control'])
         self.admin.post('/diagnostics/advanced', data=dict(csrf_token='test'))
+        self.assertEqual(self.admin.get(path).status_code, 200)
+        self.admin.post('/diagnostics/advanced', data=dict(csrf_token='test', enabled='0'))
         self.assertEqual(self.admin.get(path).status_code, 403)
         self.assertNotIn('id="live-history"', self.admin.get('/diagnostics').text)
 
@@ -655,9 +705,9 @@ class AdminOverview(unittest.TestCase):
         from akealens.impact import GB
         settings = self.state['settings']
         before = settings.snapshot()
-        values = dict(csrf_token='test',tab='advanced',action='save',confirm='yes')
+        values = dict(csrf_token='test',tab='storage',action='save',confirm='yes')
         for f in FIELDS:
-            if f.group=='advanced':
+            if f.group=='storage':
                 v = before[f.key]
                 values[f.key] = str(int(v) if f.kind=='bool' else v)
         values['disk_min_free_gb']='50'
@@ -680,7 +730,7 @@ class AdminOverview(unittest.TestCase):
             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
             page.locator('.settings-actions a').focus()
             page.keyboard.press('Enter')
-            page.wait_for_url('**/settings?tab=advanced')
+            page.wait_for_url('**/settings/storage?tab=settings')
             self.assertIs(settings.snapshot(),before)
             browser.close()
         values['review']=re.search('name="review" value="([^"]+)"',result.text)[1]
@@ -691,6 +741,54 @@ class AdminOverview(unittest.TestCase):
             values['review']=re.search('name="review" value="([^"]+)"',changed.text)[1]
             self.assertEqual(self.admin.post('/settings',data=values).status_code,302)
             self.assertEqual(settings.disk_min_free_gb,50)
+
+    def test_scoped_settings_updates(self):
+        from akealens.runtime_settings import RuntimeSettings
+        settings = self.state['settings']
+        settings.save({'daily_export_enabled': True, 'motion_post_seconds': 0})
+        form = dict(csrf_token='test', action='save', tab='normal',
+                    motion_events='IsMotion', motion_pre_seconds='12', motion_post_seconds='0',
+                    local_keep_days='30', local_quota_gb='0')
+        with patch('akealens.settings_page.estimate') as estimate:
+            self.assertEqual(self.admin.post('/settings', data=form).status_code, 302)
+            loaded = RuntimeSettings(settings.base)
+            self.assertTrue(loaded.daily_export_enabled)
+            self.assertEqual(loaded.motion_pre_seconds, 12)
+            self.assertEqual(loaded.motion_post_seconds, 0)
+            self.assertEqual(set(loaded.overrides), {'daily_export_enabled', 'motion_pre_seconds',
+                                                     'motion_post_seconds'})
+            revision = re.search('name="revision" value="([^"]+)"', self.admin.get('/settings').text)[1]
+            patch_form = dict(csrf_token='test', action='save', tab='normal', revision=revision)
+            self.admin.post('/settings', data=dict(patch_form, daily_export_enabled='0'))
+            self.assertFalse(RuntimeSettings(settings.base).daily_export_enabled)
+            saved = settings.snapshot()
+            self.admin.post('/settings', data=dict(patch_form, motion_post_seconds='60'))
+            self.assertIs(settings.snapshot(), saved)
+            self.admin.post('/settings', data=dict(form, tab='advanced', buffer_segment_seconds='9',
+                                                   max_clip_seconds='121'))
+            self.assertIs(settings.snapshot(), saved)
+            estimate.assert_not_called()
+
+    def reset_revision(self, group='tools'):
+        url = '/diagnostics?tab=tools' if group == 'tools' else '/settings?tab=' + group
+        return re.search('name="revision" value="([^"]+)"', self.admin.get(url).text)[1]
+
+    def test_diagnostic_partial_edit(self):
+        settings = self.state['settings']
+        form = dict(csrf_token='test', action='save')
+        self.admin.post('/diagnostics/options', data=dict(form, integrity_enabled='1', rec_enabled='1'))
+        self.admin.post('/diagnostics/options', data=dict(form, ping_history='0'))
+        self.assertTrue(self.state['integrity'].enabled)
+        self.assertTrue(settings.rec_enabled)
+        self.assertFalse(settings.ping_history)
+        self.assertTrue(settings.log_keep)
+        with patch.object(self.state['integrity'], 'set_enabled', side_effect=OSError):
+            self.admin.post('/diagnostics/options', data=dict(form, integrity_enabled='0', rec_enabled='0'))
+        self.assertTrue(settings.rec_enabled)
+        self.assertTrue(self.state['incidents'].enabled)
+        self.admin.post('/diagnostics/options', data=dict(form, action='reset', revision=self.reset_revision()))
+        self.assertFalse(settings.rec_enabled)
+        self.assertFalse(self.state['integrity'].enabled)
 
     def test_diagnostic_settings_save_reset_and_validation(self):
         from akealens.application_log import history
@@ -708,8 +806,9 @@ class AdminOverview(unittest.TestCase):
                                       rec_enabled='1', log_keep='1'))
         self.assertEqual(set(settings.overrides), {'motion_state_timeout', 'log_mode', 'log_capacity','rec_enabled'})
         for mask in range(8):
-            flags = {key:'1' for i,key in enumerate(('ping_history','integrity_enabled','rec_enabled'))
-                     if mask & (1 << i)}
+            flags = {key:str(int(bool(mask & (1 << i)))) for i,key in
+                     enumerate(('ping_history','integrity_enabled','rec_enabled'))}
+            flags['log_keep'] = '0'
             self.assertEqual(self.admin.post(url, data={**form, **flags}).status_code, 303)
             saved = RuntimeSettings(settings.base)
             self.assertEqual(saved.ping_history, bool(mask & 1))
@@ -719,7 +818,7 @@ class AdminOverview(unittest.TestCase):
             self.assertFalse(saved.log_keep)
             self.assertEqual((history.mode, history.rows.maxlen), (2, 2500))
         self.admin.post(url, data=form)
-        self.assertEqual(self.admin.post(url, data=dict(csrf_token='test',action='reset')).status_code, 303)
+        self.assertEqual(self.admin.post(url, data=dict(csrf_token='test',action='reset',revision=self.reset_revision())).status_code, 303)
         self.assertFalse(self.state['integrity'].enabled)
         self.assertEqual(settings.overrides, {'motion_state_timeout':360})
         self.assertEqual((history.mode, history.rows.maxlen), (0, 5000))
@@ -744,7 +843,7 @@ class AdminOverview(unittest.TestCase):
             self.assertIn('no-store',response.headers['Cache-Control'])
             self.assertEqual(self.viewer.get('/diagnostics/logs?txt=1').status_code,403)
         finally:
-            self.admin.post(url,data=dict(csrf_token='test',action='logs',reset='1'))
+            self.admin.post(url,data=dict(csrf_token='test',action='logs',reset='1',revision=self.reset_revision()))
 
     def test_console_matches_export_and_never_shows_raw_topic(self):
         from akealens.application_log import history
@@ -931,8 +1030,13 @@ class AdminOverview(unittest.TestCase):
         html=self.admin.get('/settings/storage').get_data(as_text=True)
         self.assertIn('class="value-bar archive-meter" min="0" max="100" value="100.0"',html)
         self.assertIn('Share of total recording storage · <strong data-percent="100.0">', html)
-        self.assertIn('/settings#settings_category_retention',html)
-        self.assertIn('/settings?tab=advanced#settings_category_storage_protection',html)
+        self.assertNotIn('id="nas-form"', html)
+        self.assertNotIn('id="local_keep_days"', html)
+        with patch('akealens.storage_page.local_storages', side_effect=AssertionError):
+            policy = self.admin.get('/settings/storage?tab=settings').text
+        self.assertIn('id="settings_category_retention"', policy)
+        self.assertIn('id="settings_category_storage_protection"', policy)
+        self.assertIn('id="nas-form"', policy)
         self.assertIn('href="/?view=list"',html)
         with patch('akealens.storage_page.shutil.disk_usage', side_effect=OSError), \
              patch('akealens_storage.local.LocalStorage.inventory', side_effect=OSError):
@@ -981,10 +1085,13 @@ class AdminOverview(unittest.TestCase):
             form[key]='-1'
             self.assertEqual(self.admin.post('/settings',data=form).status_code,302)
             self.assertEqual(settings.snapshot()[key],changed)
-            submit({'csrf_token':'test','tab':group,'action':'reset'})
+            submit({'csrf_token':'test','tab':group,'action':'reset','revision':self.reset_revision(group)})
             self.assertEqual(settings.snapshot()[key],settings.defaults[key])
 
     def test_setup_order_and_benchmark_access(self):
+        self.assertEqual(self.viewer.get('/settings/checks/buffer').status_code, 403)
+        self.assertNotIn('data-buffer-url=', self.viewer.get('/').text)
+        self.assertIn('data-buffer-url=', self.admin.get('/settings').text)
         fragment = '/settings/checks/capacity/fragment'
         action = '/settings/checks/capacity'
         self.assertEqual(self.viewer.get(fragment).status_code, 403)
@@ -1005,13 +1112,13 @@ class AdminOverview(unittest.TestCase):
             response = self.admin.post(action, data={'csrf_token':'test', 'action':'quick'},
                                        headers={'Accept':'application/json'})
             self.assertEqual(response.status_code, 202)
-            start.assert_called_once_with('quick', '1080p', size_ram=False)
+            start.assert_called_once_with('quick', '1080p')
             start.reset_mock()
             response = self.admin.post(action, data={'csrf_token':'test', 'action':'quick',
                                                       'quality':'2k', 'size_ram':'1'},
                                        headers={'Accept':'application/json'})
             self.assertEqual(response.status_code, 202)
-            start.assert_called_once_with('quick', '2k', size_ram=True)
+            start.assert_called_once_with('quick', '2k')
 
     def test_integrity_tab_admin_only_and_localized_empty_state(self):
         self.state['integrity'].set_enabled(True)
@@ -1236,8 +1343,15 @@ class AdminOverview(unittest.TestCase):
         expect(page.locator('#overview')).to_be_visible()
         page.keyboard.press('ArrowRight')
         expect(page.locator('#connection')).to_be_visible()
+        cue = page.locator('#tab-connection [data-panel-dirty]')
+        original = page.input_value('#name')
+        page.fill('#name', 'New entrance')
+        expect(cue).to_be_visible()
+        page.fill('#name', original)
+        expect(cue).to_be_hidden()
         page.fill('#name', 'New entrance')
         page.tap('#tab-recording')
+        expect(cue).to_be_visible()
         page.tap('#tab-connection')
         expect(page.locator('#name')).to_have_value('New entrance')
         self.assertFalse(requests)
@@ -1256,6 +1370,7 @@ class AdminOverview(unittest.TestCase):
             picker.locator('summary').tap()
         page.tap('#connection button[type=submit]')
         expect(picker.locator('summary strong')).to_have_text('New entrance')
+        expect(cue).to_be_hidden()
         expect(page.locator('#connection')).to_be_visible()
         picker.locator('summary').tap()
         other.tap()
@@ -1271,9 +1386,189 @@ class AdminOverview(unittest.TestCase):
         expect(page.locator('#motion_pre_seconds')).to_be_visible()
         expect(page.locator('[name=inherit_motion_post_seconds]')).to_be_checked()
         page.goto(f'{origin}/cameras/{second}#network')
-        expect(page.locator('#network ol')).to_be_visible()
+        expect(page.locator('#setting-help-dialog')).to_be_visible()
+        expect(page.locator('#setting-help-text')).to_contain_text(
+            CATALOGS['en']['network_ports'].format(rtsp=554, onvif=2020))
+        page.keyboard.press('Escape')
+        expect(page.locator('#network [data-help-key=camera_host]')).to_be_focused()
         self.state['probe'].assert_not_called()
         self.state['tapo_control'].assert_not_called()
+
+    def test_camera_setup_failure_cancellation_and_estimate_sources(self):
+        from playwright.sync_api import expect
+        page, origin = self.camera_browser()
+        page.set_viewport_size({'width': 320, 'height': 720})
+        page.goto(origin + '/cameras/new')
+        expect(page.locator('#local-mode')).to_have_count(0)
+        expect(page.locator('#tapo-mode')).to_be_hidden()
+        page.fill('#name', 'Gate')
+        page.fill('#host', 'http://invalid.example')
+        page.fill('#camera_user', 'account')
+        page.fill('#camera_password', 'typed-fixture')
+        page.select_option('#stream', 'stream2')
+        page.once('dialog', lambda dialog: dialog.dismiss())
+        with page.expect_response(lambda r: r.url.endswith('/cameras/new') and r.request.method == 'POST') as bad:
+            page.tap('[data-camera-create] button[type=submit]')
+        self.assertEqual(bad.value.status, 400)
+        expect(page.locator('[data-form-dirty]')).to_be_visible()
+        expect(page.locator('#camera_password')).to_have_value('typed-fixture')
+        self.assertFalse(page.evaluate("() => JSON.stringify([localStorage,sessionStorage]).includes('typed-fixture')"))
+        page.fill('#host', '192.0.2.10')
+        page.tap('[data-camera-create] button[type=submit]')
+        expect(page.locator('#overview h2')).to_have_text('Gate')
+        second = int(urlsplit(page.url).path.split('/')[-1])
+        self.assertEqual(self.db.camera_by_id(second)['stream'], 'stream2')
+        self.assertIsNone(self.db.talk_secret(second))
+        self.db.set_camera_status(second, enabled=1)
+        self.db.set_camera_status(self.cid, enabled=1)
+        self.db.save_recording_options(self.cid, {'motion_events':'Continuous'})
+        with patch('akealens.impact.sample_rate', side_effect=lambda _, c: 125000 if c['id'] == second else None):
+            page.goto(f'{origin}/cameras/{second}?forecast=1#recording')
+        growth = page.locator('[data-camera-forecast]')
+        expect(growth).to_be_hidden()
+        page.select_option('#motion_events', 'Continuous')
+        expect(growth.locator('[data-camera-growth]')).to_contain_text('10.1')
+        expect(growth.locator('[data-combined-growth]')).to_contain_text('40.2')
+        expect(growth).to_contain_text(CATALOGS['en']['camera_history'])
+        page.locator('#stream').select_option('stream1', force=True)
+        expect(growth).to_contain_text(CATALOGS['en']['camera_assumption'])
+        expect(growth.locator('[data-combined-growth]')).to_contain_text('60.3')
+        page.locator('#stream').select_option('stream2', force=True)
+        page.select_option('#motion_events', '')
+        page.tap('#tab-connection')
+        page.fill('#host', '192.0.2.11')
+        # The review arrives asynchronously. Forms never become inert, only
+        # their editable controls are disabled until the dialog is dismissed.
+        submit = page.locator('#connection button[type=submit]')
+        page.once('dialog', lambda dialog: dialog.dismiss())
+        with page.expect_event('dialog') as warning:
+            submit.tap()
+        self.assertEqual(warning.value.message, CATALOGS['en']['impact_camera'])
+        expect(submit).to_be_enabled()
+        expect(page.locator('#host')).to_be_editable()
+        expect(page.locator('#tab-connection [data-panel-dirty]')).to_be_visible()
+        expect(page.locator('#host')).to_have_value('192.0.2.11')
+        self.assertEqual(self.db.camera_by_id(second)['host'], '192.0.2.10')
+        self.state['probe'].assert_not_called()
+        self.state['tapo_control'].assert_not_called()
+
+    def test_camera_device_controls_follow_confirmed_parent_values(self):
+        from playwright.sync_api import expect
+        page, origin = self.camera_browser()
+        camera = self.db.camera_by_id(self.cid)
+        evidence = dict(info=dict(model='Example'), mic_mute='on', mic_volume='40', mic_noise='off',
+                        day_night='off', night_vision='wtl_night_vision', night_modes=['wtl_night_vision'],
+                        motion=dict(enabled=False, sensitivity=60))
+        self.db.save_camera_check(camera, None, 'camera', True, evidence)
+        page.goto(f'{origin}/cameras/{self.cid}#camera-controls')
+        for key in ('mic_volume', 'mic_noise', 'night_vision'):
+            expect(page.locator('#control-' + key)).to_be_hidden()
+        for key in ('mic_mute', 'day_night'):
+            expect(page.locator('#control-' + key)).to_be_visible()
+        expect(page.locator('#motion-sensitivity')).to_be_hidden()
+        page.locator('#motion-enabled [value=on]').check()
+        expect(page.locator('#motion-sensitivity')).to_have_value('60')
+        page.locator('#motion-enabled [value=off]').check()
+        expect(page.locator('#motion-sensitivity')).to_be_disabled()
+        expect(page.locator('#tab-features [data-panel-dirty]')).to_be_hidden()
+        self.state['probe'].assert_not_called()
+        self.state['tapo_control'].assert_not_called()
+        evidence.update(mic_mute='off', day_night='auto')
+        self.db.save_camera_check(camera, None, 'camera', True, evidence)
+        page.reload()
+        for key in ('mic_volume', 'mic_noise', 'night_vision'):
+            expect(page.locator('#control-' + key)).to_be_visible()
+        self.assertEqual(page.input_value('#control-mic_volume'), '40')
+
+        # A busy controller keeps the draft. An unverified POST keeps the
+        # requested value visible and updates the reported baseline separately.
+        from akealens.camera_info import CONTROL_LOCK
+        volume = page.locator('#control-mic_volume')
+        volume.fill('57')
+        page.locator('[data-tapo-confirm] input').check()
+        submit = page.locator('form:has(#control-mic_volume) button[name=action]')
+        page.once('dialog', lambda dialog: dialog.dismiss())
+        with CONTROL_LOCK:
+            with page.expect_event('dialog') as warning, page.expect_response(lambda r: r.url.endswith('/info')) as busy:
+                submit.tap()
+            self.assertEqual(busy.value.status, 409)
+            self.assertEqual(warning.value.message, CATALOGS['en']['camera_info_busy'])
+            expect(submit).to_be_enabled()
+            expect(volume).to_be_editable()
+        expect(volume).to_have_value('57')
+        expect(page.locator('#tab-features [data-panel-dirty]')).to_be_visible()
+        control = self.state['tapo_control']
+        control.assert_not_called()
+        control.return_value = dict(evidence, mic_volume='60', message='camera_info_unverified')
+        with page.expect_response(lambda r: r.url.endswith('/info')):
+            submit.tap()
+        expect(volume).to_have_attribute('value', '60')
+        expect(volume).to_have_value('57')
+        expect(page.locator('[data-tapo-current]')).to_contain_text('60')
+        expect(page.locator('#tab-features [data-panel-dirty]')).to_be_visible()
+        expect(page.locator('body')).to_contain_text(CATALOGS['en']['camera_info_unverified'])
+        self.assertEqual(control.call_args.args[0]['changes'], [dict(kind='mic_volume', before='40', value='57')])
+        self.assertEqual(control.call_count, 1)
+
+    def test_tapo_drafts_confirmation_and_sweep_are_independent(self):
+        from playwright.sync_api import expect
+        page, origin = self.camera_browser()
+        self.db.set_camera_status(self.cid, enabled=1)
+        camera = self.db.camera_by_id(self.cid)
+        evidence = dict(info=dict(model='Fixture'), tracking='off', led='on',
+                        patrol=dict(sweep=True, action='idle', enabled='off'),
+                        motion=dict(enabled=True, sensitivity=60), person=dict(enabled=False, sensitivity=50))
+        self.db.save_camera_check(camera, None, 'camera', True, evidence)
+        control = self.state['tapo_control']
+        control.return_value = evidence
+        page.set_viewport_size(dict(width=360, height=780))
+        page.goto(f'{origin}/cameras/{self.cid}#camera-controls')
+        submit = page.locator('[data-tapo] [value=apply]')
+        read = page.locator('[data-tapo-read] button')
+        off = page.locator('#motion-enabled [value=off]')
+        box = page.locator('[data-tapo-confirm] input')
+        sweep = page.locator('[data-sweep=vertical]')
+        expect(submit).to_be_disabled()
+        expect(sweep).to_be_enabled()
+        page.once('dialog', lambda dialog: dialog.dismiss())
+        sweep.tap()
+        page.select_option('#motion-sensitivity','80')
+        off.check()
+        expect(page.locator('#motion-sensitivity')).to_be_disabled()
+        expect(box).to_be_visible()
+        submit.tap()
+        expect(box).to_be_focused()
+        control.assert_not_called()
+        page.locator('#motion-enabled [value=on]').check()
+        expect(box).to_be_hidden()
+        expect(page.locator('#motion-sensitivity')).to_have_value('80')
+        off.check()
+        page.locator('#control-led [value=off]').check()
+        with page.expect_response(lambda r: r.url.endswith('/info')):
+            read.tap()
+        expect(off).to_be_checked()
+        self.assertNotIn('changes', control.call_args.args[0])
+        self.assertNotIn('sweep', control.call_args.args[0])
+        control.return_value = dict(evidence, message='tapo_sweep_sent')
+        page.once('dialog', lambda dialog: dialog.accept())
+        sweep.press('Enter')
+        expect(page.locator('[data-sweep-feedback]')).to_have_text(CATALOGS['en']['tapo_sweep_sent'])
+        self.assertEqual(control.call_args.args[0]['sweep'],'vertical')
+        self.assertNotIn('changes', control.call_args.args[0])
+        expect(off).to_be_checked()
+        expect(box).not_to_be_checked()
+        box.check()
+        control.return_value = dict(evidence, message='camera_info_saved', led='off',
+                                    motion=dict(enabled=False, sensitivity=60))
+        submit.tap()
+        expect(page.locator('#camera-controls [role=status].alert')).to_have_text(CATALOGS['en']['camera_info_saved'])
+        self.assertEqual(control.call_args.args[0]['changes'], [
+            dict(kind='led', value='off', before='on'),
+            dict(kind='motion', enabled=False, sensitivity=None, before=evidence['motion'])])
+        self.assertEqual(control.call_count, 3)
+        expect(page.locator('#tab-features [data-panel-dirty]')).to_be_hidden()
+        expect(submit).to_be_disabled()
+        self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'))
 
     def test_camera_credential_inheritance_and_manual_deactivation(self):
         from playwright.sync_api import expect
@@ -1285,6 +1580,8 @@ class AdminOverview(unittest.TestCase):
         page.fill('#camera_user', 'account')
         page.fill('#camera_password', 'account-password')
         page.check('[name=save_local_default]')
+        expect(page.locator('#local-mode')).to_have_count(0)
+        page.locator('details:has(#tapo-mode) > summary').tap()
         page.select_option('#tapo-mode', 'individual')
         page.fill('#tapo_password', 'talk-password')
         page.check('[name=save_tapo_default]')
@@ -1312,7 +1609,7 @@ class AdminOverview(unittest.TestCase):
         expect(profile).to_contain_text('Front')
         page.fill('#profiles-local details[open] input[name=password]', 'replacement-password')
         profile.locator('input[name=confirm]').check()
-        profile.locator('button').click()
+        profile.locator('button[type=submit]').click()
         expect(page.locator('.alert-success')).to_be_visible()
         page.goto(f'{origin}/cameras/{cid}#connection')
         for secret in ('account-password', 'talk-password', 'replacement-password'):
@@ -1348,8 +1645,10 @@ class AdminOverview(unittest.TestCase):
         for code in LANGUAGES:
             self.db.save_preferences(self.admin_id, language=code)
             html = self.admin.get('/diagnostics?tab=recording').get_data(as_text=True)
-            self.assertIn(CATALOGS[code]['integrity_enable'], html)
-            self.assertIn(CATALOGS[code]['ui_integrity_paused_help'], html)
+            from markupsafe import escape
+            self.assertIn('id="integrity-monitoring-note"', html)
+            self.assertIn(str(escape(CATALOGS[code]['setting_integrity_enabled'])), html)
+            self.assertIn(f'data-help-text="{escape(CATALOGS[code]["help_integrity_enabled"])}"', html)
             self.assertIn(CATALOGS[code]['integrity_unmonitored'], html)
         self.assertEqual(self.admin.post(url, data={'enabled': '1', 'csrf_token': 'test'}).status_code, 303)
         self.assertTrue(self.state['integrity'].enabled)
@@ -1447,14 +1746,34 @@ class AdminOverview(unittest.TestCase):
                              '/cameras/new', f'/cameras/{self.cid}', '/admin/credentials', '/diagnostics?tab=performance', '/profile', '/?view=list'):
                     with self.subTest(lang=lang,path=path):
                         render(self.admin,path)
+                        if path in ('/settings/users', '/settings', '/settings/storage', '/settings/checks',
+                                    '/admin/credentials', f'/cameras/{self.cid}') or path.startswith('/diagnostics?'):
+                            nav = page.locator('nav[data-section-tabs]')
+                            self.assertEqual(nav.count(), 1)
+                            active = nav.locator('[aria-current=page], [aria-selected=true]')
+                            self.assertEqual(active.count(), 1)
+                            self.assertTrue(active.is_visible())
+                            self.assertTrue(nav.evaluate('''bar => {
+                                const current = bar.querySelector('[aria-current=page], [aria-selected=true]');
+                                const selected = getComputedStyle(current);
+                                return Array.from(bar.children).every(link => {
+                                    const style = getComputedStyle(link);
+                                    return style.borderRadius === selected.borderRadius &&
+                                        parseFloat(style.borderRadius) > 0 &&
+                                        link.getBoundingClientRect().height >= 44 &&
+                                        (link === current || (style.backgroundColor !== selected.backgroundColor &&
+                                            parseFloat(style.borderWidth) > 0));
+                                });
+                            }'''), (lang, path))
                         if path == '/diagnostics?tab=recording':
                             self.assertTrue(page.locator('a[href*="tools#integrity-monitoring-note"]').is_visible())
-                        if path == '/diagnostics?tab=tools':
+                        if path == '/profile':
                             advanced = page.locator('#advanced-diagnostics')
                             advanced.locator('.setting-help-trigger').click()
                             self.assertEqual(page.locator('#setting-help-text').text_content(), CATALOGS[lang]['help_advanced_diagnostics'])
                             self.assertFalse(advanced.locator('input[type=checkbox]').is_checked())
                             page.keyboard.press('Escape')
+                        if path == '/diagnostics?tab=tools':
                             form = page.locator('form.settings-form')
                             self.assertEqual(form.locator('details.settings-category').count(), 2)
                             self.assertEqual(form.locator('input[type=checkbox]').count(), 4)
@@ -1516,6 +1835,7 @@ class AdminOverview(unittest.TestCase):
                             self.assertEqual(tabs.count(), 5)
                             for tab in tabs.all():
                                 tab.tap()
+                                self.assertEqual(tab.get_attribute('aria-selected'), 'true')
                                 panel_id = tab.get_attribute('aria-controls')
                                 self.assertEqual(page.locator('[role=tabpanel]:visible').get_attribute('id'), panel_id)
                                 for width in (320, 768, 1280):
@@ -1551,6 +1871,22 @@ class AdminOverview(unittest.TestCase):
                             no_overflow()
                         if path.startswith('/settings') and path in ('/settings','/settings?tab=advanced'):
                             form=page.locator('.settings-form')
+                            if path == '/settings':
+                                self.assertEqual(form.evaluate("""f=>{
+                                    const box=f.elements.daily_export_enabled;
+                                    box.checked=false;
+                                    const value=()=>new FormData(f).get(box.name);
+                                    const result=[value()];
+                                    box.disabled=true;
+                                    result.push(value());
+                                    box.disabled=false;
+                                    box.closest('.settings-field').hidden=true;
+                                    result.push(value());
+                                    box.closest('.settings-field').hidden=false;
+                                    box.checked=true;
+                                    result.push(value());
+                                    return result;
+                                }"""), ['0', None, None, '1'])
                             before=form.evaluate('f=>Array.from(new FormData(f).entries())')
                             page.locator('.settings-category').evaluate_all('es=>es.forEach(e=>e.open=false)')
                             self.assertEqual(form.evaluate('f=>Array.from(new FormData(f).entries())'),before)

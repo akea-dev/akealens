@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from akealens.app import create_app
+from akealens.archive_detections import visible_detections
 from akealens.cameras import camera_data_dir
 from akealens.config import Settings
 from akealens.crypto import Vault
@@ -24,34 +25,13 @@ from akealens.db import Database
 from akealens.recordings import is_deleted, deletion_rows
 from akealens.retention import run_local_retention
 from akealens.storage import build, resolve
-from akealens.timeline import validated_media, visible_detections
+from akealens.timeline import validated_media
 from akealens_motion import save_pending
 from camera_context import CameraContext
 from recording_activity import RecordingActivity
 from timeline_index import connect_index
 from timeline_metadata import file_key, read_metadata, write_metadata
 from session_fixture import authenticate_fixture
-
-
-class ContinuousDetections(unittest.TestCase):
-    def test_motion_bursts_in_the_detection_list(self):
-        # Seconds since 01:26:00, newest first, across continuous files.
-        parts = [dict(start=t, end=t+30, continuous=True) for t in range(0, 240, 30)]
-        rows = [[t, t+duration, 'motion'] for t, duration in
-                [(211, 2), (204, 3), (198, 1), (31, 2), (27, 3), (22, 2), (20, 1)]]
-        self.assertEqual(visible_detections(parts, rows), [[20, 33, 'motion'], [198, 213, 'motion']])
-
-    def test_motion_quiet_period_restarts_at_each_stop(self):
-        parts = [dict(start=0, end=150, continuous=True)]
-        rows = [[0, 5, 'motion'], [40, 45, 'motion'], [41, 42, 'motion'], [80, 81, 'motion'],
-                [90, 91, 'person'], [95, 96, 'person'], [116.01, 120, 'motion']]
-        self.assertEqual(visible_detections(parts, rows),
-                         [[0, 81, 'motion'], [90, 91, 'person'], [95, 96, 'person'], [116.01, 120, 'motion']])
-
-    def test_detections_cannot_fill_a_gap_or_reveal_deleted_video(self):
-        parts = [dict(start=a, end=a+5, continuous=True, deleted=a==5) for a in (0,5,12)]
-        self.assertEqual(visible_detections(parts, [[-1, 20, 'motion'], [6, 9, 'person']]),
-                         [[0, 5, 'motion'], [12, 17, 'motion']])
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
@@ -278,9 +258,31 @@ class TimelinePublication(unittest.TestCase):
         self.assertEqual(len(result['events']), 3)
         self.assertTrue(all(e['continuous'] for e in result['events']))
         self.assertEqual(result['detections'], [[start+8, start+18, 'motion'],
-                                               [start+9, start+11, 'person'],
-                                               [start+14, start+15, 'person']])
+                                               [start+9, start+15, 'person']])
         self.assertFalse(self.timeline(self.viewer, self.cameras[1]).get('detections'))
+
+    def test_clock_correction_into_a_quiet_interval_does_not_extend_a_detection(self):
+        ctx = self.contexts[0]
+        path, _ = self.pending(ctx, 0)
+        start = datetime.fromisoformat(self.day + 'T10:00:00').timestamp()
+        write_metadata(path, dict(version=1, start=start, motion=start, requested_end=start+3,
+                                  continuous=True, detections=[[start, start+.1, 'person'],
+                                                               [start+2, start+2.5, 'person']]))
+        self.assertTrue(save_pending(ctx))
+        viewer = self.client(self.viewer)
+        url = '/api/timeline/1?day=' + self.day
+        with patch('akealens.timeline.visible_detections', wraps=visible_detections) as project:
+            full = viewer.get(url).json
+            self.assertEqual(viewer.get(url).json['detections'], full['detections'])
+        project.assert_called_once()
+        self.assertEqual(full['detections'], [[start, start+2.5, 'person']])
+        with patch('akealens.timeline.time', wraps=time) as clock:
+            clock.time.return_value = start+1
+            changed = viewer.get(url + '&known=' + full['revision']).json
+            self.assertEqual(changed['detections'], [[start, start+.1, 'person']])
+            clock.time.return_value = start+2.2
+            self.assertEqual(viewer.get(url).json['detections'], [[start, start+2.2, 'person']])
+        self.assertEqual(viewer.get(url).json['detections'], full['detections'])
 
     def test_publish_and_first_read_reuse_validation_for_multiple_cameras(self):
         with patch('akealens.timeline.validated_media', wraps=validated_media) as probe:

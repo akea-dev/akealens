@@ -16,6 +16,7 @@ from akealens_storage.base import StorageError, VIDEO_SUFFIXES
 from recording_stop import StopBudget
 from recording_buffer import MemoryBudget, SegmentReceiver, SegmentSpool
 from recorder.journal import saved_id
+from recorder.rotation import RotationSchedule
 
 from .application_log import history
 from .cameras import camera_data_dir, prefers_native_audio, recording_snapshot, safe_context
@@ -80,6 +81,7 @@ def count_pending_clips(events_dir):
 class Supervisor:
     def __init__(self, db, vault, settings, worker_factory=None, clock=time.time, resolver=socket.getaddrinfo):
         self.segment_receiver = None
+        self.rotations = RotationSchedule()
         self.buffer_budget = MemoryBudget(settings) if worker_factory is None else None
         if worker_factory is None:
             from camera_worker import CameraWorker
@@ -93,6 +95,7 @@ class Supervisor:
         self.archive_lifecycle_lock = threading.RLock()
         self.index_recording = None
         self.recording_published = None
+        self.camera_online = None
         self.integrity = None
         self._stop = threading.Event()
         self.wake = threading.Event()
@@ -126,6 +129,7 @@ class Supervisor:
             self._problem(camera, "error", f"The recordings destination cannot be used: {err}")
             return
         ctx = dataclasses.replace(ctx, storage=storage, archive_lock=self.archive_lifecycle_lock,
+                                  rotation_schedule=self.rotations,
                                   index_recording=self.index_recording, recording_published=self.recording_published)
         if ctx.rotation_settings and hasattr(self.db, 'recording_options'):
             snapshot = recording_snapshot(self.settings, lambda: self.db.recording_options(cid))
@@ -363,6 +367,10 @@ class Supervisor:
             if camera_id in self.running:
                 raise OSError("camera worker still stopping")
 
+    def forget_deleted_buffer(self, buffer_dir):
+        if self.buffer_budget is not None:
+            SegmentSpool.forget_deleted(self.buffer_budget, buffer_dir)
+
     def _cleanup_spool(self, worker):
         if self.segment_receiver and worker.ctx.segment_spool:
             self.segment_receiver.unregister(worker.ctx.segment_spool)
@@ -374,8 +382,14 @@ class Supervisor:
         with self.lock:
             cameras = {cid: dict(entry["worker"].ctx.segment_spool.snapshot(), name=entry["worker"].ctx.name)
                        for cid, entry in self.running.items()}
-        return {**self.buffer_budget.snapshot(), "cameras": cameras,
-                "storage_low": self.local_state['disk_low']}
+        status = self.buffer_budget.snapshot()
+        # Recovery applies to the next segment. A current disk upload wins.
+        for camera in cameras.values():
+            if camera["mode"] == "disk":
+                status["mode"] = "disk"
+                status["reason"] = status["reason"] or camera["reason"]
+                break
+        return {**status, "cameras": cameras, "storage_low": self.local_state['disk_low']}
 
     def _mark_stopped(self, camera_id):
         camera = self.db.camera_by_id(camera_id)
@@ -443,6 +457,8 @@ class Supervisor:
             if camera["last_error"] and self._last_problem_was_offline(camera_id, camera["last_error"]):
                 fields["last_error"] = None     # the connection is back: its message is history (an archive problem stays)
             self.db.set_camera_status(camera_id, **fields)
+            if not repeated and self.camera_online:
+                self.camera_online(camera)
         elif kind == "uploaded":
             if self.integrity is not None:
                 self.integrity.request_check(camera_id)

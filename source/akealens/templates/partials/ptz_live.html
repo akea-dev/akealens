@@ -1,0 +1,58 @@
+<section id="nvr-ptz-pad" hidden aria-label="{{ t('Kamera schwenken und neigen') }}" tabindex="-1">
+  <div class="ptz-console">
+    <div class="ptz-top">
+      <strong>{{ t('KAMERASTEUERUNG') }}</strong>
+      <button type="button" class="btn btn-danger btn-sm" id="nvr-ptz-stop" hidden>{{ t('ptz_stop') }}</button>
+      <button type="button" id="nvr-pad-toggle" class="nvr-icon" aria-controls="nvr-dial" aria-expanded="true" aria-label="{{ t('ptz_pad') }}" title="{{ t('ptz_pad') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/><path d="M10.5 6 12 4.5 13.5 6M6 10.5 4.5 12 6 13.5M10.5 18 12 19.5 13.5 18M18 10.5 19.5 12 18 13.5"/></svg>
+      </button>
+      <button type="button" id="nvr-ptz-close" class="nvr-icon" aria-label="{{ t('Close') }}"><span class="mi" aria-hidden="true">close</span></button>
+    </div>
+    <div id="nvr-dial">
+      <svg class="ptz-wheel" role="group" aria-label="{{ t('ptz_pad') }}" viewBox="-332 -332 664 664" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle r="320" class="ptz-rim"/>
+        {% for angle, direction, label in [(0,'up','Nach oben'),(90,'right','Nach rechts'),(180,'down','Nach unten'),(270,'left','Nach links')] %}
+        <g transform="rotate({{ angle }})">
+          <g role="button" tabindex="0" class="ptz-sector" data-direction="{{ direction }}" aria-label="{{ t(label) }} · {{ t('ptz_large') }}">
+            <path class="ptz-key" d="M-209.1 -234.2 A314 314 0 0 1 209.1 -234.2 A13 13 0 0 1 209.7 -215.3 L148 -153.7 A13 13 0 0 1 130.4 -153 A201 201 0 0 0 -130.4 -153 A13 13 0 0 1 -148 -153.7 L-209.7 -215.3 A13 13 0 0 1 -209.1 -234.2Z"/>
+            <path class="ptz-glyph" d="M-25 -262 0 -287 25 -262 M-25 -236 0 -261 25 -236"/>
+          </g>
+          <g role="button" tabindex="0" class="ptz-sector" data-direction="{{ direction }}" data-fine aria-label="{{ t(label) }} · {{ t('ptz_fine') }}">
+            <path class="ptz-key" d="M-123.7 -149.5 A194 194 0 0 1 123.7 -149.5 A13 13 0 0 1 124.6 -130.2 L71.9 -77.5 A13 13 0 0 1 55.1 -76.2 A94 94 0 0 0 -55.1 -76.2 A13 13 0 0 1 -71.9 -77.5 L-124.6 -130.2 A13 13 0 0 1 -123.7 -149.5Z"/>
+            <path class="ptz-glyph" d="M-21 -137 0 -158 21 -137"/>
+          </g>
+        </g>
+        {% endfor %}
+        <g class="ptz-sector" role="button" tabindex="0" id="nvr-go-home" aria-label="{{ t('ptz_return') }}">
+          <circle class="ptz-key" r="88"/>
+          <path class="ptz-glyph" d="M-40 -2 0 -35 40 -2 M-32 -8V37H-10V14H10V37H32V-8"/>
+        </g>
+      </svg>
+    </div>
+    <div class="ptz-save-row">
+      <button type="button" id="nvr-set-home" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22Q4.8 14 4.8 9A7.2 7.2 0 1 1 19.2 9Q19.2 14 12 22Z"/><circle cx="12" cy="9" r="2.4"/></svg>
+        {{ t('ptz_set_home') }}
+      </button>
+      <button type="button" id="nvr-set-preset" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.8 21V5Q4.8 2.5 7.5 2.5H16.5Q19.2 2.5 19.2 5V21L12 17Z M9 10H15 M12 7V13"/></svg>
+        {{ t('ptz_set_preset') }}
+      </button>
+    </div>
+    <label id="nvr-temporary-label" class="settings-check" hidden><input type="checkbox" id="nvr-temporary">{{ t('ptz_temporary') }}</label>
+    <div class="ptz-feedback">
+      <div id="nvr-ptz-state" role="status"></div>
+    </div>
+  </div>
+</section>
+<div class="ptz-tools">
+    <div class="ptz-zoom">
+      <label for="nvr-magnify">{{ t('ptz_zoom') }}</label>
+      <input type="range" min="1" max="5" step=".25" id="nvr-magnify" value="1">
+      <button type="button" id="nvr-magnify-reset" class="btn btn-neutral btn-sm">1×</button>
+      <button type="button" id="nvr-tour" class="btn btn-neutral btn-sm" hidden>{{ t('ptz_patrol') }}</button>
+      <button type="button" id="nvr-ptz-settings" class="btn btn-neutral btn-sm" aria-haspopup="dialog" aria-controls="ptz-editor" hidden>{{ t('ptz_settings') }}</button>
+    </div>
+    <div id="nvr-views" role="group" aria-label="{{ t('ptz_recall') }}"></div>
+</div>
+{% include 'partials/ptz.html' %}

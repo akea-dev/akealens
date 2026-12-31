@@ -21,6 +21,7 @@ from akealens_motion import controller, pending_recordings, save_pending
 from akealens_storage.base import VIDEO_SUFFIXES
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
+from recorder.rotation import RotationSchedule
 from camera_worker import CameraWorker
 from coverage_map import TICK
 from durable_files import write_json
@@ -114,6 +115,7 @@ class VirtualCamera:
         ctx = CameraContext(name, '127.0.0.1', port=port, stream=stream, data_dir=source / name,
                             pre=profile['pre'], post=profile['post'], rotation_default=profile['rotation'],
                             finalization_dir=config.get("finalization_dir"),
+                            rotation_schedule=config.setdefault("rotation_schedule", RotationSchedule()),
                             archive_lock=config.setdefault('archive_lock', threading.RLock()),
                             native_audio=profile['audio'] == 'native',
                             motion_events=frozenset([profile['mode'].lower()]),
@@ -563,6 +565,7 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
             elapsed = time.monotonic() - state
             sampled = elapsed >= next_sample
             if sampled:
+                budget.poll(force=True)
                 stopped = drain and all(not cam.finisher.is_alive() for cam in cameras)
                 sample = metrics.sample()
                 if monitor:
@@ -672,12 +675,12 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
             # can deferred CPU work disappear when the recorder stops.
             reasons = intake_issues + bottlenecks(info, steady + samples[intake_samples:] if drain else steady)
             reasons.extend(publication.limits())
-            # A fallback changes the workload. Reject the result without
+            # An audio codec fallback changes the workload. Reject the result without
             # reporting lost footage or inferring a smaller camera capacity.
             if any(row.get('audio_mismatch') for row in health):
                 reasons.append('audio_profile')
             cpu_samples = max(sum(sample[key] is not None for sample in steady) for key in ('cpu', 'container_cpu'))
-            if cpu_samples < required or info.get('free_memory_mib') is None:
+            if cpu_samples < required:
                 reasons.append('metrics_unavailable')
             if cameras and not all(cam['segments'] >= 2 and cam['archives'] >= 1 and
                                    cam['errors'] == 0 and cam['backlog'] == 0 for cam in health):
@@ -702,7 +705,7 @@ def run_stage(run, config, metrics, result_path, archive, budget, cameras, port,
                     cpu_protection=safety.tripped,
                     warnings=warnings(info), metrics=info, steady_cpu={key: normal.get(key) for key in
                         ('cpu', 'container_cpu')}, steady_samples=len(steady),
-                    recording=health, buffer=budget.snapshot(), publication=publication.summary(),
+                    recording=health, buffer=budget.stage_snapshot(), publication=publication.summary(),
                     storage=safety.storage.report(),
                     drain_seconds=round(seconds - intake, 2),
                     seconds_over_95=round(sum(s['interval'] for s in samples if (s['cpu'] or 0) > 95), 2),
@@ -779,26 +782,18 @@ def growth_step(stage, reserve_mib):
     cpu = [row['p95'] for row in stage.get('steady_cpu', {}).values() if row]
     peak = max(cpu, default=80)
     step = 1 if peak >= 80 else 2 if peak >= 60 else 4 if peak >= 40 else max(4, stage['simulated'])
-    memory = stats.get('free_memory_pct')
-    if memory is None or memory < 30:
-        step = min(step, 1)
-    elif memory < 45:
-        step = min(step, 2)
 
     def p95(key):
         return (stats.get(key) or {}).get('p95') or 0
 
     disks = stats.get('disks', {})
-    buffer = stage.get('buffer', {})
-    close_to_ram_limit = buffer.get('effective', 0) > 0 and buffer['peak'] >= .8 * buffer['effective']
     warming_up = p95('temperature') >= 70 and (stats.get('temperature_change') or 0) >= 3
     if (p95('temperature') >= 75 or warming_up or p95('memory_pressure') >= 1 or p95('io_wait') >= 7 or
             p95('io_pressure') >= 5 or p95('web_ms') >= 250 or p95('cpu_throttle') >= 2 or
             any(d['free_mib'] < reserve_mib + 256 or (d.get('latency_ms') or 0) >= 18
                 for d in disks.values())):
         step = 1
-    elif (p95('temperature') >= 70 or p95('io_wait') >= 4 or p95('web_ms') >= 125 or
-          buffer.get('fallbacks') or close_to_ram_limit):
+    elif p95('temperature') >= 70 or p95('io_wait') >= 4 or p95('web_ms') >= 125:
         step = min(step, 2)
     elif not disks or not (stats.get('io_wait') or any(d.get('latency_ms') is not None for d in disks.values())):
         step = min(step, 4)
@@ -811,10 +806,9 @@ def execute(config):
     profile = run['profile']
     baseline_time, duration, ceiling = PROFILES[profile]
     source, archive = Path(config['source']), Path(config['archive'])
-    ram_settings = SimpleNamespace(ram_buffer_enabled=config['ram_enabled'], ram_buffer_mib=config['ram_mib'],
-                                   size_ram=config.get('size_ram', False))
+    ram_settings = SimpleNamespace(ram_buffer_enabled=config['ram_enabled'])
     budget = MemoryBudget(ram_settings, Path(config['ram']), mounted=lambda p: is_tmpfs(p.parent) and p.is_dir(),
-                          benchmark=True)
+                          shared_fd=config.get('admission_fd'))
     metrics = Metrics({'recorder': source, 'archive': archive}, config['port'] if config['probe_web'] else None,
                       config['parent'])
     profiles = config['profiles'] = scenarios(config, profile == 'full')
@@ -850,7 +844,7 @@ def execute(config):
             if target and receiver is None:
                 server, port = rtsp_server(config, source, config['parent'])
                 receiver = SegmentReceiver()
-            interval = launch_interval(target, len(os.sched_getaffinity(0)))
+            interval = launch_interval(target, metrics.cores)
             for number in range(len(cameras), target):
                 wait(interval, config['parent'])
                 cameras.append(VirtualCamera(number+1, port, config, source, archive, receiver, budget))

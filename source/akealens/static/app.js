@@ -262,15 +262,21 @@ document.querySelectorAll('[data-camera-auth]').forEach(form => {
     const selector = form.elements.auth;
     const group = form.querySelector('[data-auth-password]');
     const password = form.elements.password;
+    const adoption = form.querySelector('[data-adopt-panel]');
     function selectMethod() {
         const tapo = selector.value === 'tapo';
         group.hidden = !tapo;
         password.disabled = !tapo;
+        if (adoption) adoption.hidden = !tapo || !password.value;
         password.required = tapo && password.hasAttribute('data-required');
         form.querySelectorAll('[data-auth-method]').forEach(detail => {
             detail.hidden = detail.dataset.authMethod !== selector.value;
         });
     }
+    form.addEventListener('submit', event => {
+        if (event.submitter?.name === 'adopt' && !confirm(event.submitter.dataset.warning)) event.preventDefault();
+    });
+    password.addEventListener('input', selectMethod);
     selector.addEventListener('change', selectMethod);
     selectMethod();
 });
@@ -292,3 +298,32 @@ window.akealensLocalTimes = (root = document) => {
   }
 };
 document.addEventListener('DOMContentLoaded', () => window.akealensLocalTimes());
+
+(() => {
+  const footer = document.querySelector('[data-buffer-url]');
+  if (!footer) return;
+  let visible = false, pending = false, timer;
+  async function refresh() {
+    clearTimeout(timer);
+    if (!visible || document.hidden || pending) return;
+    pending = true;
+    try {
+      const response = await fetch(footer.dataset.bufferUrl, {cache: 'no-store'});
+      const status = response.ok && await response.json();
+      if (!status) throw new Error();
+      const usage = status.memory ? 'RAM ' + status.memory.percent.toFixed(1) + '% · ' : '';
+      footer.textContent = usage + footer.dataset.label + ' ' + (status.used / 1048576).toFixed(1)
+        + ' MiB · ' + footer.dataset[status.mode];
+    } catch {
+      footer.textContent = '';
+    } finally {
+      pending = false;
+      if (visible && !document.hidden) timer = setTimeout(refresh, 10000);
+    }
+  }
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    refresh();
+  }).observe(footer);
+  document.addEventListener('visibilitychange', refresh);
+})();

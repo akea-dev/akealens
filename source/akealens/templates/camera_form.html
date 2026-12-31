@@ -5,17 +5,33 @@
 {% block content %}
 <div class="nvr-page" data-edit-guard>
 {% from 'setting_help.html' import info with context %}
-<details class="check-details"><summary>{{ t('credential_local') }}</summary><p>{{ t('camera_account_help') }}</p></details>
-<p class="alert alert-info">{{ t('camera_sharing') }} <a href="{{ url_for('admin_roles') }}">{{ t('roles') }}</a></p>
+{% if managed_sites %}
+<nav class="nvr-button-group" aria-label="{{ t('site_mode_managed') }}">
+  <a class="btn btn-sm {{ 'btn-neutral' if managed_site else 'btn-primary' }}" href="{{ url_for('camera_new') }}">{{ local_site_name }}</a>
+  {% for remote in managed_sites %}
+    {% set selected = managed_site and remote.id == managed_site.id %}
+    <a class="btn btn-sm {{ 'btn-primary' if selected else 'btn-neutral' }}" href="{{ url_for('managed_new',site=remote.id) }}"{% if selected %} aria-current="page"{% endif %}>
+      {{ remote.name }}{% if not selected and remote.status != 'Online' %} · {{ t(remote.status) }}{% endif %}
+    </a>
+  {% endfor %}
+</nav>
+{% endif %}
+{% if managed_site %}<h2 class="h5">{{ managed_site.name }} · {{ t('Add a camera') }}</h2><p>{{ t('site_lan') }}</p>{% endif %}
+<p class="alert alert-info">{{ t('camera_sharing') }}
+  {% if managed_site %}{{ t('site_roles_scope', local=local_site_name, remote=managed_site.name) }}{% endif %}
+  <a href="{{ url_for('admin_roles') }}">{{ local_site_name ~ ' · ' if managed_site else '' }}{{ t('roles') }}</a>
+</p>
 {% if error %}<div class="alert alert-danger" role="alert">{{ t(error) }}</div>{% endif %}
 <div class="card app-card">
-  <form method="post" action="{{ url_for('camera_create') }}">
+  <form method="post" action="{{ url_for('camera_create') }}" data-camera-create>
+    <input type="hidden" name="connection_version" value="{{ connection_version() if connection_version is defined }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-group"><div class="setting-help-row"><label for="name">{{ t("Name") }}</label>{{ info('camera_name', t("Name")) }}</div>
       <input class="form-control" id="name" name="name" maxlength="60" required value="{{ request.form.get('name', '') }}"></div>
-    <div class="form-group"><div class="setting-help-row"><label for="host">{{ t("Lokale IP-Adresse oder DNS-Name der Kamera") }}</label>{{ info('camera_host', t("Lokale IP-Adresse oder DNS-Name der Kamera")) }}</div>
-      <input class="form-control" id="host" name="host" placeholder="192.168.1.10" required value="{{ request.form.get('host', '') }}">
-      <small class="text-muted">{{ t("Direkt im LAN erreichbar. RTSP 554 / ONVIF 2020; keine WAN-Portweiterleitung erforderlich.") }}</small></div>
+    {% set address = t('Address') ~ ' · IPv4' if managed_site else t("Lokale IP-Adresse oder DNS-Name der Kamera") %}
+    <div class="form-group"><div class="setting-help-row"><label for="host">{{ address }}</label>{{ info('camera_host', address,
+          [t('site_lan' if managed_site else 'help_camera_host'), t('network_ports', rtsp=554, onvif=2020)]|join('\n\n')) }}</div>
+      <input class="form-control" id="host" name="host" required value="{{ request.form.get('host', '') }}"></div>
     {% from 'security/credential_fields.html' import assignments with context %}
     {{ assignments() }}
     <div class="form-group"><div class="setting-help-row"><label for="stream">{{ t("Video quality") }}</label>{{ info('camera_stream', t("Video quality")) }}</div>
@@ -23,7 +39,11 @@
         <option value="stream1">{{ t("High (stream1)") }}</option>
         <option value="stream2" {% if request.form.get('stream') == 'stream2' %}selected{% endif %}>{{ t("Low (stream2)") }}</option>
       </select></div>
-    <label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if request.form.get("ptz_inverted")=="1" %}checked{% endif %}> {{ t("ptz_inverted") }}</label><p class="text-muted">{{ t("ptz_inverted_help") }}</p>
+    <details class="camera-optional">
+      <summary>{{ t('setup_optional') }} · {{ t('ptz_orientation') }}</summary>
+      <div class="setting-help-row"><label class="settings-check"><input type="checkbox" name="ptz_inverted" value="1" {% if request.form.get("ptz_inverted")=="1" %}checked{% endif %}> {{ t("ptz_inverted") }}</label>
+        {{ info('ptz_inverted', t('ptz_inverted'), t('ptz_inverted_help')) }}</div>
+    </details>
     <button class="btn btn-primary btn-round" type="submit">{{ t("camera_save") }}</button>
   </form>
 </div>

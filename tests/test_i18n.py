@@ -19,6 +19,8 @@ def environment(lang):
     user = dict(id=1,display_name='Original Camera Owner',username='owner',role='admin',origin='local',active=True)
     from akealens.runtime_settings import BY_KEY, FACTORY
     from akealens.cameras import RECORDING_KEYS
+    from akealens.permission_groups import row_state, summary
+    env.globals.update(permission_row=row_state, permission_summary=summary)
     env.globals['recording_form'] = lambda camera: ([BY_KEY[k] for k in RECORDING_KEYS], FACTORY, False, FACTORY['motion_events'])
     env.globals.update(release_version=__version__,release_build=__build__,url_for=lambda name,**kw:'/'+name+('/'+str(kw['camera_id']) if 'camera_id' in kw else ''),
         csrf_token=lambda:'test',current_user=lambda:user,preferences=lambda:{},get_flashed_messages=lambda **kw:[],
@@ -46,15 +48,21 @@ def render_all():
             env=environment(lang)
             for file in sorted((base/'templates').glob('*.html')):
                 if file.name in ("network.html", "file_browser.html", "settings_nav.html", "setting_help.html", "camera_info.html", "manage_widgets.html",
-                                  "camera_picker.html", "diagnostic_widgets.html", "health_snapshot.html",
+                                  "camera_picker.html", "camera_evidence.html", "diagnostic_widgets.html", "health_snapshot.html",
                                   "tools.html","recorder_panel.html","recording_integrity.html", "system_performance.html"): continue
                 context = dict(common)
+                if file.name == 'managed_retention.html':
+                    context.update(peer={'site': 'a', 'name': 'Remote'}, report=dict(previous=30, days=10,
+                                   preview=dict(free=10000, used=500, due=dict(total=0),
+                                                risk=dict(total=1, count=1, oldest='2024-01-01', newest='2024-01-01'))))
                 if file.name == 'federation.html':
                     from akealens.federation_labels import _MESSAGES
                     context.update(f=_MESSAGES[lang], rows=[cam], actions=('live','archive','talk','export','ptz'),
-                                   fed=SimpleNamespace(local_name='Office', config={'in':{},'out':{},'site':'local'}))
+                                   fed=SimpleNamespace(local_name='Office', config={'site':'local'}),
+                                   config={'in':{},'out':{}})
                 if file.name == 'home_assistant.html':
-                    context.update(rows=[cam], grants={'1':['media']}, settings_tab='home_assistant')
+                    context.update(rows=[cam], grants={'1':['media']}, settings_tab='integrations',
+                                   scopes=('control','media','ptz'))
                 if file.name=='setup_checks.html':
                     context.update(tab='tools', defaults={f.key:f.default for f in FIELDS}, modes=('Minimum','Normal','Debug'), capacities=(1000,5000), options={f.key:f.default for f in FIELDS}, incidents=SimpleNamespace(mode=(0,()),errors=0,enabled=True),
                                    now=1, reports=[], ping_enabled=True, integrity_enabled=True,
@@ -73,7 +81,7 @@ def render_all():
                             incidents=SimpleNamespace(mode=(0,()),errors=0,enabled=recorder)))
                         assert disabled.count('class="settings-check settings-label"') == 4
                         html += disabled
-                    for key in ('diag_tools','rec_snapshot','log_title','integrity_enable'):
+                    for key in ('diag_tools','rec_snapshot','log_title','setting_integrity_enabled','help_integrity_enabled','integrity_unmonitored'):
                         assert str(escape(i18n.t(key))) in html,(lang,key)
                 if file.name=='settings_review.html':
                     assert str(escape(i18n.t('impact_delete'))) in html

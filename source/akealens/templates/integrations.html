@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% from 'partials/observations.html' import peer_status, turn_status with context %}
+{% from 'setting_help.html' import info with context %}
+{% block title %}{{ t('integrations_title') }} · Akealens{% endblock %}
+{% block page_title %}{{ t('integrations_title') }}{% endblock %}
+{% block content %}
+<section class="nvr-page settings-page">
+  {% set integration_tab = 'integration_settings' %}
+  {% include 'partials/integration_tabs.html' %}
+  <div class="settings-grid integration-grid">
+    <section class="card app-card text-break integration-card">
+      <div class="nvr-panel-heading mb-0">
+        <div class="setting-help-row">
+          <h2><a href="{{ url_for('federation_settings') }}">{{ t('federation_title') }}</a></h2>
+          {{ info('integration_sites', t('federation_title'), t('integration_sites') ~ '\n\n' ~ t('integration_roles')) }}
+        </div>
+        {% if not (outgoing or sharing) %}<span class="text-muted">{{ t('Nicht aktiv') }}</span>{% endif %}
+      </div>
+      {% if outgoing or sharing %}
+      <ul>
+        {% for name, status, verified in outgoing %}
+        <li><strong>{{ name }}</strong> {{ peer_status(status, verified) }}</li>
+        {% endfor %}
+        {% for name, verified in sharing %}
+        <li>{{ t('local_cameras') }} → <strong>{{ name }}</strong> {{ peer_status('integration_unverified', verified) }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    <section class="card app-card text-break integration-card">
+      <div class="nvr-panel-heading mb-0">
+        <div class="setting-help-row">
+          <h2><a href="{{ url_for('ha_settings') }}">{{ t('ha_title') }}</a></h2>
+          {{ info('integration_ha', t('ha_title'), t('integration_ha')) }}
+        </div>
+        <span class="text-muted">{{ t('ha_active' if configured else 'ha_inactive') }}</span>
+      </div>
+      {% if configured %}
+      <p>{{ t('integration_owner') }} · {{ owner_name }}<br>{{ t('Kameras') }} · {{ count }}</p>
+      {% include 'partials/ha_contact.html' %}
+      {% elif has_token %}<p class="alert alert-warning">{{ t('integration_owner_missing') }}</p>{% endif %}
+    </section>
+    <section class="card app-card text-break integration-card">
+      <div class="nvr-panel-heading mb-0">
+        <div class="setting-help-row">
+          <h2><a href="{{ url_for('settings_page', tab='remote') }}">{{ t('settings_category_remote') }}</a></h2>
+          {{ info('turn_proxy', t('settings_category_remote'), t('help_turn_enabled'), extra=t('turn_proxy_note') ~ '\n\n' ~ t('integration_sample')) }}
+        </div>
+      </div>
+      {% if relay is defined %}{{ turn_status(relay) }}{% endif %}
+    </section>
+  </div>
+</section>
+{% endblock %}

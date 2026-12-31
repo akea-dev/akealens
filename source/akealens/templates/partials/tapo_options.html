@@ -1,0 +1,94 @@
+{% set groups = data.get('groups', {}) %}
+{% macro row(kind, field, label) %}
+  {% set group = groups.get(kind, {}) %}
+  {% set value = group.get('values', {}).get(field) %}
+  {% set choices = group.get('choices', {}).get(field, []) %}
+  {% set name = kind ~ '-' ~ field %}
+  {% if value is not none %}
+    <div class="tapo-row" data-sensitive>
+      <span class="settings-label" id="label-{{ name }}">{{ label }}</span>
+      {% if choices|length < 2 %}
+        <span data-fixed>{{ t('cam_' ~ value) if value in ('on','off') else value }}</span>
+      {% elif value in ('on','off') %}
+        {{ toggle(name, label, value, 'control-' ~ name) }}
+      {% else %}
+        <select class="form-control" name="set-{{ name }}" aria-labelledby="label-{{ name }}">
+          {% for option in choices %}
+          <option value="{{ option }}"{% if option==value %} selected{% endif %}>{{ t('tapo_' ~ option) if field=='mode' else option }}</option>
+          {% endfor %}
+        </select>
+      {% endif %}
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{% if data.alarm in ('on','off') or groups.get('sources',{}).get('values') or data.push in ('on','off') or data.push_rich in ('on','off') %}
+<section class="card app-card">
+  <div class="setting-help-row">
+    <h3 class="settings-category-heading">{{ t('tapo_alerts') }}</h3>
+    {{ info('tapo_alerts', t('tapo_alerts'), t('tapo_alert_help')) }}
+  </div>
+  {% if data.alarm in ('on','off') %}
+    <div class="tapo-row" data-sensitive>
+      <span class="settings-label">{{ t('cam_alarm') }}</span>
+      {{ toggle('alarm', t('cam_alarm'), data.alarm, 'control-alarm') }}
+    </div>
+    {{ row('alert','mode',t('tapo_mode')) }}
+  {% endif %}
+  {% if groups.get('sources', {}).get('values') %}
+    <h4 class="settings-detail-heading">{{ t('tapo_sources') }}</h4>
+    {% for key,label in [('motion','setting_motion'),('people','setting_people'),('tamper','tapo_tamper'),('sound','tapo_sound_event'),('pet','cam_pet'),('vehicle','cam_vehicle')] %}
+      {{ row('sources',key,t(label)) }}
+    {% endfor %}
+  {% endif %}
+  {% for kind in ('push','push_rich') if data.get(kind) in ('on','off') %}
+    <div class="tapo-row" data-sensitive>
+      <span class="settings-label">{{ t('cam_' ~ kind) }}</span>
+      {{ toggle(kind, t('cam_' ~ kind), data[kind], 'control-' ~ kind) }}
+    </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if groups or setup.recovery %}
+<section class="card app-card">
+  <div class="setting-help-row">
+    <h3 class="settings-category-heading">{{ t('tapo_maintenance') }}</h3>
+    {{ info('tapo_maintenance', t('tapo_maintenance'), t('tapo_maintenance_help')) }}
+  </div>
+  {% if data.camera_clock %}
+    <p class="settings-hint">{{ t('tapo_clock') }} · {{ data.camera_clock }}</p>
+  {% endif %}
+  {% for plan in ('reboot','upgrade') %}
+    <div data-plan>
+      {% set status = groups.get(plan,{}).get('state') %}
+      {% if status %}
+        <div class="tapo-row"><span>{{ t('tapo_' ~ plan) }}</span>
+          <small>{{ t('ptz_unsupported' if status=='unsupported' else 'integrity_unknown') }}</small>
+        </div>
+      {% else %}
+        {{ row(plan,'enabled',t('tapo_' ~ plan)) }}
+        {{ row(plan,'day',t('tapo_day')) }}
+        {{ row(plan,'time',t('tapo_time')) }}
+        {{ row(plan,'random_range',t('tapo_window')) }}
+      {% endif %}
+    </div>
+  {% endfor %}
+  {% if data.firmware_state %}
+    <div class="tapo-row"><span>{{ t('camera_info_firmware') }}</span>
+      <small>{{ t('tapo_fw_' ~ data.firmware_state) }}</small>
+    </div>
+  {% endif %}
+  <p class="settings-hint">{{ t('tapo_maintenance_help') }}</p>
+  {% if groups.get('reboot',{}).get('values') and camera.enabled %}
+    <button type="button" class="btn btn-neutral btn-sm" data-restart="{{ setup.restart_ticket or '' }}"
+            {% if not setup.restart_ticket %}disabled{% endif %}>{{ t('tapo_restart') }}</button>
+    {% if not setup.restart_ticket %}<small>{{ t('camera_info_read') }}</small>{% endif %}
+  {% endif %}
+  <div data-restart-result role="status">{{ t(setup.recovery) if setup.recovery else '' }}</div>
+  <div data-recovery-panel {% if not setup.recovery %}hidden{% endif %}>
+    <button type="button" data-recovery class="btn btn-neutral btn-sm">{{ t('tapo_recovery') }}</button>
+    <a href="{{ url_for('setup_checks', _anchor='camera-' ~ camera.id) }}">{{ t('diagnostics') }}</a>
+  </div>
+</section>
+{% endif %}

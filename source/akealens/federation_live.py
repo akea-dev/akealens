@@ -251,7 +251,11 @@ def register(app):
                 )
 
             answer = negotiate(gateway, name, offer, (uid, name, sid), check)
-            return {"sdp": relay_answer(answer, state["turn"]) if remote else answer}
+            if remote:
+                answer = relay_answer(answer, state["turn"])
+                if not talk:
+                    state["turn_checks"].relay.observe(state, name, offer)
+            return {"sdp": answer}
         except FederationError as exc:
             abort(exc.status)
         except (ValueError, OSError, RuntimeError):

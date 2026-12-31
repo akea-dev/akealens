@@ -85,6 +85,8 @@ def create_app(settings: Settings, db: Database = None):
     # ----- helpers available to every page -----
 
     def current_user(*, refresh=False):
+        if getattr(g, "managed_check", None):
+            return g.managed_check()
         if refresh or "user" not in g:
             sid, token = session.get('sid'), session.get('session_token')
             result = None

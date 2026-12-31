@@ -1,4 +1,5 @@
 """Local camera dashboard and optional file view."""
+import json
 import logging
 import re
 import time
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 
 from flask import abort, render_template, request
 
+from .archive_time import archive_zone
 from .cameras import camera_data_dir
 from .pending import list_pending, size_label  # noqa: F401  (size_label is part of this module's API)
 from .storage import build, resolve
@@ -74,12 +76,20 @@ def list_files(storage, camera_id, prefix=PLAYLIST_PREFIX, label="", limit=10, s
 
 
 def camera_cards(db, supervisor, user_id, now=None):
+    from .camera_info import CHECK_MAX_AGE
     cards = []
+    # A single read of explicit ONVIF results, without probing any camera.
+    checked = {row["camera_id"]: row for row in db._all(
+        "SELECT camera_id,fingerprint,result FROM camera_checks WHERE kind='ptz' AND ok=1 AND tested_at>=?",
+        (time.time() - CHECK_MAX_AGE,))}
     for camera in db.cameras_for_user(user_id):
+        profile = checked.get(camera["id"])
+        fixed = bool(profile and profile["fingerprint"] == db.check_fingerprint(camera, None, "ptz")
+                     and json.loads(profile["result"]).get("supported") is False)
         live = supervisor.status(camera["id"]) if supervisor else {"running": False, "pending_clips": 0}
         cards.append({
             "id": camera["id"], "name": camera["name"], "grants": camera["grants"], "enabled": bool(camera["enabled"]),
-            "manually_disabled": bool(camera.get("manually_disabled")),
+            "manually_disabled": bool(camera.get("manually_disabled")), "fixed": fixed,
             "offline": bool(camera["enabled"] and getattr(supervisor, "offline", lambda _: False)(camera)),
             "status": camera["status"], "running": live["running"],
             "online": camera["status"] == "online" and live["running"],
@@ -110,10 +120,14 @@ def register(app):
                                    federation_active=paired,
                                    remote_cameras=remote, local_site=fed.local_name if fed else '')
         cameras = [c for c in cameras if 'archive' in c['grants']]
-        from .timeline import archive_zone
         selected = request.args.get('camera',type=int)
+        fed = state.get("federation")
+        remote = [row for row in fed.inventory(uid)
+                  if row.get("files") and "archive" in row["grants"]] if fed and 'legacy' not in request.args else []
         if 'camera' in request.args and selected not in {c['id'] for c in cameras}:
-            abort(404)
+            selected = request.args['camera']
+            if not (selected == "all" and remote) and selected not in {f"{c['site']}.{c['id']}" for c in remote}:
+                abort(404)
         if 'day' in request.args:
             from datetime import date
             try:
@@ -123,7 +137,8 @@ def register(app):
                 abort(400)
         if 'legacy' not in request.args:
             return render_template('dashboard.html', cameras=cameras, can_add_camera=can_add,
-                                   archive=archive_zone(), selected=selected, day=request.args.get('day',''))
+                                   archive=archive_zone(), selected=selected, day=request.args.get('day',''),
+                                   remote_cameras=remote)
         resolved = resolve(settings, db, vault, uid)
         groups, pending, problem = [], [], None
         for camera in db.cameras_for_user(uid, 'archive'):

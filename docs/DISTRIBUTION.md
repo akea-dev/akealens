@@ -28,7 +28,7 @@ The automatic checks reject missing scans or assets, reported secrets, critical 
 
 ### Historical example from Beta 8
 
-The figures below apply to that build. Check both platform reports for the actual candidate before making a distribution decision.
+These findings describe the named build. For release decisions use the two reports from the actual candidate.
 
 The first patched beta 8 build on both architectures reported 95 high and three critical package findings across 49 distinct IDs. Two critical reports concern TLS in the mbedtls source package. The Debian installation contains libmbedcrypto16, and the TLS implementation needs separate applicability assessment. FFmpeg and ffprobe load libxml2. Treat XML processing as an open review item. Check the embedded Go runtime and x/net separately from Debian updates. See Debian's [first TLS entry](https://security-tracker.debian.org/tracker/CVE-2026-115490), [second TLS entry](https://security-tracker.debian.org/tracker/CVE-2026-116375) and [XML entry](https://security-tracker.debian.org/tracker/CVE-2026-6653). Recheck every candidate.
 
@@ -47,9 +47,11 @@ Keep the [project license](../LICENSE) and [third-party notices](../THIRD_PARTY_
 | Web assets | Keep the HLS.js 1.7.5 Apache 2.0 license, embedded credits, Material Icons license and browser notices. |
 | Optional services | coturn and the reverse proxy use separate images. They are outside the Akealens image. |
 
+Edit the root notice, then run `python3 tests/image/notices.py --write` to regenerate the packaged copy. Run the command without arguments to check both copies. The image audit checks every relative destination again inside the container. The build recipe belongs to the repository outside the image build context, so its packaged link opens the project repository. For the exact recipe use the matching source archive.
+
 ## Prepare the source archive locally
 
-From a clean checkout of the exact candidate commit, download both reports from the same successful run. Use Python 3, the GitHub CLI, Git and Docker on Linux. See the [test environment](../CONTRIBUTING.md#run-tests) for the regression workflow. No registry login or deployment is needed.
+From a clean checkout of the exact candidate commit, download both reports from the same successful run. Use Python 3, the GitHub CLI, Git and Docker on Linux. The [test environment](../CONTRIBUTING.md#run-tests) tracks the regression job. No registry login or deployment is needed.
 
 ```sh
 gh run download "$RUN_ID" -p 'evidence-*' -D .release-evidence/current

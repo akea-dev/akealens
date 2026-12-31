@@ -1,0 +1,74 @@
+<dialog id="ptz-editor" class="setting-help-dialog" aria-labelledby="ptz-heading">
+  <div class="ptz-top"><h2 class="h5" id="ptz-heading">{{ t('ptz_settings') }}</h2>
+    <button type="button" class="nvr-icon" data-ptz-close aria-label="{{ t('Close') }}"><span class="mi" aria-hidden="true">close</span></button>
+  </div>
+  <div role="status" id="ptz-result"></div>
+  <form id="ptz-options">
+    <div class="ptz-line ptz-context">
+      <strong id="ptz-camera"></strong>
+      <a id="ptz-device" hidden>{{ t('camera_features') }} ↗</a>
+    </div>
+    <label>{{ t('ptz_home_mode') }}
+      <select class="form-control" id="ptz-mode">
+        {% for mode in ['camera','last','fixed','preset'] %}<option value="{{ mode }}">{{ t('ptz_' ~ mode) }}</option>{% endfor %}
+      </select>
+    </label>
+    <p id="ptz-note">{{ t('ptz_camera_note') }}</p>
+    <p id="ptz-missing-home" role="status" hidden>{{ t('ptz_missing_home') }}</p>
+    <button type="button" class="btn btn-neutral btn-sm" id="ptz-set-home" hidden>{{ t('ptz_set_home') }}</button>
+    <label id="ptz-link-box" hidden>{{ t('ptz_preset') }}<select id="ptz-linked" class="form-control"></select></label>
+    <div id="ptz-return-options" hidden>
+      <label>{{ t('ptz_delay') }}<input id="ptz-delay" type="number" min="0" max="86400" class="form-control" required></label>
+      <label class="settings-check"><input type="checkbox" id="ptz-reconnect">{{ t('ptz_restart') }}</label>
+      <p class="ptz-conflict" id="ptz-conflict-home" role="status" hidden>{{ t('ptz_tracking_home') }}</p>
+    </div>
+    <section class="ptz-tracking" aria-labelledby="ptz-tracking-title">
+      <div class="ptz-line">
+        <strong id="ptz-tracking-title">{{ t('cam_tracking') }}</strong>
+        <span id="ptz-tracking-value" role="status"></span>
+        <button type="button" class="btn btn-sm btn-neutral" id="ptz-refresh">{{ t('Aktualisieren') }}</button>
+      </div>
+      <time id="ptz-checked"></time>
+      <div id="ptz-tracking-actions" class="ptz-line" hidden>
+        <button type="button" class="btn btn-sm btn-neutral" id="ptz-disable">{{ t('ptz_disable') }}</button>
+        <button type="button" class="btn btn-sm btn-neutral" id="ptz-keep">{{ t('ptz_keep') }}</button>
+      </div>
+      <div id="ptz-tracking-error" role="status"></div>
+    </section>
+    <fieldset id="ptz-patrol-settings">
+      <legend>Akealens · {{ t('ptz_patrol') }}</legend>
+      <strong>{{ t('ptz_sequence') }}</strong>
+      <ol id="ptz-sequence" aria-live="polite" aria-label="{{ t('ptz_sequence') }}"></ol>
+      <p class="ptz-conflict" id="ptz-conflict-patrol" role="status" hidden>{{ t('ptz_tracking_patrol') }}</p>
+      <p id="ptz-route-hint">{{ t('ptz_route') }}</p>
+      <div id="ptz-stops"></div>
+      <button type="button" class="btn btn-sm btn-neutral" id="ptz-add">{{ t('ptz_set_preset') }}</button>
+      <div class="ptz-pair">
+        <label>{{ t('ptz_interval') }}<input type="number" class="form-control" id="ptz-interval" min="10" max="3600" required></label>
+        <label>{{ t('ptz_schedule') }} <small id="ptz-timezone"></small><input type="time" class="form-control" id="ptz-schedule"></label>
+      </div>
+    </fieldset>
+    <details id="ptz-events"><summary>{{ t('ptz_event') }}</summary>
+      <label>{{ t('Kamera') }}<select id="ptz-trigger" class="form-control"></select></label>
+      <div id="ptz-trigger-options" class="ptz-pair">
+        <label>{{ t('ptz_event') }}<select id="ptz-event" class="form-control">
+          <option value="person">{{ t('ptz_person') }}</option><option value="motion">{{ t('ptz_motion') }}</option>
+        </select></label>
+        <label>{{ t('ptz_preset') }}<select id="ptz-target" class="form-control"></select></label>
+      </div>
+    </details>
+    <p class="ptz-conflict" id="ptz-conflict-event" role="status" hidden>{{ t('ptz_tracking_event') }}</p>
+    <p class="ptz-conflict" id="ptz-hidden-rule" hidden>{{ t('ptz_hidden_rule') }}</p>
+    <details><summary>{{ t('ptz_probe') }}</summary>
+      <div class="ptz-line">
+        <button type="button" class="btn btn-neutral btn-sm" id="ptz-probe">{{ t('ptz_probe') }}</button>
+        <output id="ptz-position"></output>
+      </div>
+    </details>
+    <div class="ptz-line ptz-footer">
+      <button type="button" class="btn btn-neutral" data-ptz-close>{{ t('recording_cancel') }}</button>
+      <button type="submit" class="btn btn-primary" data-command="configure">{{ t('Save') }}</button>
+    </div>
+  </form>
+</dialog>
+{% include 'partials/ptz_save.html' %}
