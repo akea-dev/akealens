@@ -1,6 +1,6 @@
 # Keeping develop current
 
-Use the [branch table](../CONTRIBUTING.md#prepare-a-change) before starting work. Keep `main` as the default branch. Create `develop` from the remote `main` once. Never recreate it to catch up.
+Use the [branch table](../CONTRIBUTING.md#prepare-a-change) before starting work. Keep `main` as the default branch. Both branches already exist. [1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) is the published line. Check the [development guide](https://github.com/akea-dev/akealens/blob/develop/CONTRIBUTING.md#prepare-a-change) before starting new work. Never recreate it to catch up.
 
 ## Normal operation
 

@@ -1,8 +1,22 @@
 # Optional remote access
 
-For optional TURN over TLS see [TCP 443 with a second name](#tcp-443-with-a-second-name).
+[All guides](docs/README.md) · [HTTPS with Traefik](docs/TRAEFIK.md) · [Live paths](docs/LIVE-STREAMING.md) · [Troubleshooting](#troubleshooting)
 
-Start with a working [LAN installation](docs/INSTALLATION.md). Remote HTTPS requires a valid client certificate at the reverse proxy and an Akealens login. Browsers also need a TURN relay for remote live video, audio and talkback. Akealens issues short-lived TURN credentials only after remote ingress authorization and application login. LAN browsers use direct WebRTC on TCP/UDP 8555. When UDP is blocked remotely, HLS can carry video over HTTPS with higher latency. Talkback requires WebRTC.
+**Watching at home?** You can skip this setup. Use the [local network guide](docs/QUICKSTART.md) for viewing and recording. For a microphone on the LAN, use [HTTPS](docs/TRAEFIK.md) and [WebRTC](docs/LIVE-STREAMING.md#speak-through-the-camera).
+
+This guide covers a **browser outside your private network**. For recorder-to-recorder links use [Federation](docs/FEDERATION.md#network-checklist). For a Home Assistant card use the [local media route](docs/HOME-ASSISTANT.md#live-video-and-audio).
+
+1. [Choose names and proxy topology](#choose-hostnames-and-proxy-topology), [reserve the proxy address](#reserve-the-proxy-ip-required-for-both-topologies) and [prepare certificates](#prepare-client-certificates).
+2. [Generate configuration](#generate-turn-and-proxy-configuration) from the version you run and check [DNS and firewall rules](#dns-and-router-rules). For optional TURN over TLS see [TCP 443 with a second name](#tcp-443-with-a-second-name).
+3. [Verify access and recovery](#validation-checklist). For an existing setup, review [changes and rollback](#change-or-roll-back-an-existing-installation) before replacing files.
+
+Start with a working [LAN installation](docs/INSTALLATION.md). The external route in this guide requires a client certificate at the HTTPS reverse proxy and an Akealens login. Keep the LAN listener private.
+
+| Browser activity | Network path |
+| --- | --- |
+| Sign in, browse recordings or view HLS remotely | HTTPS through the certificate-protected proxy. HLS is receive-only and can have higher latency. |
+| Watch WebRTC live video or use talkback remotely | HTTPS plus TURN. The relay carries media when the browser is away from the private network. Akealens issues short-lived credentials after the proxy and application checks. |
+| Watch WebRTC over the LAN | Direct TCP/UDP 8555 on the private network. Keep this port closed to the public Internet. |
 
 ## Changing networks on a shared hostname
 
@@ -47,7 +61,7 @@ networks:
     name: proxy
 ```
 
-Set `TRUSTED_PROXY_IP=172.30.80.10` and `TRUSTED_PROXY_HOPS=1` in `akealens.env`. Recreate the proxy and app after changing these settings. Inspect the actual IP after recreation before opening WAN access. If the current pool has no safe free static address, plan a separate network or coordinated network migration. Removing an in-use shared Docker network would disrupt the services attached to it.
+Set `TRUSTED_PROXY_IP=172.30.80.10` and `TRUSTED_PROXY_HOPS=1` in `akealens.env` if the service loads that file. With the [single-file Traefik template](compose.traefik.yaml), set `TRUSTED_PROXY_IP: "172.30.80.10"` and add `TRUSTED_PROXY_HOPS: "1"` in the service’s `environment` section. Use your reserved proxy address in place of the example. Recreate the proxy and app after changing these settings. Inspect the actual IP after recreation before opening WAN access. If the current pool has no safe free static address, plan a separate network or coordinated network migration. Removing an in-use shared Docker network would disrupt the services attached to it.
 
 ## Prepare client certificates
 
@@ -120,7 +134,9 @@ the local profile revokes a stolen copy. Shorter expiry limits exposure.
 
 ## Generate TURN and proxy configuration
 
-Use a Linux host with Docker Compose v2, Python 3 and iproute2 (`ip` and `ss`). Run `prepare-turn.py` beside the active `compose.yaml`. For image-only installations, copy `prepare-turn.py`, `source/akealens/__init__.py` and `source/akealens/turn.py` from the matching release, preserving these relative paths. The script reads the deployment relative to its own location and imports the local TURN module. Set `TRUSTED_PROXY_HOPS=1` explicitly in the service environment, even when the application would infer one hop.
+Use a Linux host with Docker Compose v2, Python 3 and iproute2 (`ip` and `ss`). The generator expects the `akealens` service on the Compose network named `proxy` and an HTTPS `PUBLIC_URL`. For the HTTP-only LAN template, first configure [HTTPS with Traefik](docs/TRAEFIK.md) and verify the installation locally.
+
+Run `prepare-turn.py` beside the active `compose.yaml`. For image-only installations, copy `prepare-turn.py`, `source/akealens/__init__.py` and `source/akealens/turn.py` from the matching release, preserving these relative paths. The script reads the deployment relative to its own location and imports the local TURN module. Set `TRUSTED_PROXY_HOPS=1` explicitly in the service environment, even when the application would infer one hop.
 
 Choose a host LAN IPv4 address with free UDP 443, plus a free private /29 for the media bridge. Check overlaps with LAN, Docker and VPN routes. For separate HTTPS names:
 
@@ -161,16 +177,23 @@ Run the [isolated proxy test](docs/VALIDATION.md#automated-tests) and the deploy
 
 ### Start with WAN forwarding closed
 
+Use the same Akealens image you already tested on the LAN. If you build from source, run the commented build command before starting. A Compose recreation can interrupt recording. Plan a maintenance window and check playback afterwards.
+
 ```sh
 docker compose config --quiet
 docker compose pull turn
-docker compose build akealens
+# Only for a source checkout with a build section in compose.yaml
+# docker compose build akealens
 docker compose up -d --no-build
 docker compose ps
 docker compose exec turn netstat -lntu
 ```
 
-Check for coturn UDP 3478 on the private relay IP and the absence of coturn TCP/TLS/DTLS/CLI listeners. Verify both HTTPS entrypoints, then enable TURN credential issuance in **Settings → Advanced → Remote access** and run the administrative **Diagnostics** with WAN forwarding still closed.
+Check for coturn UDP 3478 on the private relay IP and the absence of coturn TCP/TLS/DTLS/CLI listeners. Keep WAN forwarding closed while checking the local setup.
+
+1. Verify both HTTPS entrypoints.
+2. Under **Settings → Advanced settings → Remote Access & TURN**, select **Enable TURN for remote access** and save.
+3. Open **Diagnostics → System Health → Remote Access & TURN** and select **Run local TURN test**. This tests the local path. [Check the external path](#validation-checklist) separately once the forwarding rules are in place.
 
 ## DNS and router rules
 
@@ -185,7 +208,7 @@ Keep LAN TCP 443 accessible only to trusted private clients. Reserve UDP 443 for
 
 ## Validation checklist
 
-**Before WAN forwarding:** exercise both entrypoints from a trusted machine. Point curl at the WAN listener while keeping the external hostname for SNI and HTTP Host. Use your normal server trust store or approved server CA. In the example the client certificate and key are local test files.
+**Before WAN forwarding:** exercise both entrypoints from a trusted machine. Point curl at the WAN listener while keeping the external hostname for SNI and HTTP Host. Use your normal server trust store or approved server CA. The example uses a shared HTTPS name and local test credentials. For separate names, replace both occurrences of `camera.example.com` in each command with the WAN hostname.
 
 ```sh
 curl --connect-to camera.example.com:443:192.168.1.100:8443 https://camera.example.com/login
@@ -202,7 +225,7 @@ curl --connect-to camera.example.com:443:192.168.1.100:8443 \
 
 ### Interpreting Diagnostics
 
-Open **Diagnostics → System Health → Remote Access** to see saved local tests and manually verified browser media.
+Open **Diagnostics → System Health → Remote Access & TURN** to see saved local tests and manually verified browser media.
 
 The first rows describe current configuration and runtime. The explicit local tests verify the private UDP/STUN listener, authenticated allocation and release, and the allowed peer plus denial of another address. Completed results and timestamps survive restart. Interrupted or outdated results require a retest. These probes never establish public reachability, mTLS or browser media. Report the real external test separately using **Mark as tested**. Select only the media functions actually verified and record a failure or reset the result as needed. A saved manual pass includes when and by whom it was recorded.
 
@@ -292,7 +315,7 @@ tcp:
         servers: [{address: "172.30.85.3:5349"}]
 ```
 
-Enable TURN and **Offer TURN over TLS/TCP 443** in Advanced settings.
+Under **Settings → Advanced settings → Remote Access & TURN**, enable TURN and **Offer TURN over TLS/TCP 443**.
 This controls new browser offers only. Existing connections and listeners
 stay up. To roll back, clear the checkbox, remove the TURN TCP router and
 restore the UDP-only listener configuration and mounts.

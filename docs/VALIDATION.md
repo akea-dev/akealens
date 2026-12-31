@@ -1,40 +1,16 @@
 # Validation and field acceptance
 
-See the [December 16, 2026 reliability audit](AUDIT-2026-12-16.md) for the WSL recording experiments, reproduction evidence and stabilization backlog.
+[All guides](README.md) · [Test environment](../CONTRIBUTING.md#run-tests) · [Upgrade rehearsal](../UPDATE.md#independent-restore-check) · [Release review](DISTRIBUTION.md)
 
-[Installation](INSTALLATION.md) · [Remote access and security tests](../TURN-SETUP.md) · [Update/rollback](../UPDATE.md)
+This is the **1.0.0 test plan and evidence index**. For an installation check, first play a [real event](QUICKSTART.md). Work on isolated copies for failure tests. Keep accounts, keys, camera addresses and private footage out of reports.
 
-## Beta 14 checks
-
-- On two sites, verify [pairing and network routes](FEDERATION.md), delayed discovery, restricted users, concurrent playback, microphone permissions, archive range requests, revocation and recovery from an unreachable site. Verify local recording continues with the peer offline.
-- Run `GO2RTC=/path/to/go2rtc bash tests/federation/run.sh` on a Linux host with user and network namespaces, FFmpeg, iproute2, Python dependencies and Playwright Chromium. The isolated test sends synthetic video and silent PCMA and checks shared producers and teardown.
-- Exercise both [configuration backup](BACKUPS.md) formats, SMB failures, retention, invalid imports and recovery on isolated working copies. Always retain the stopped snapshot. Check access and clip continuity after review.
-- Follow the [Home Assistant test report](HA-VALIDATION.md) and repeat the measurements with local hardware. Include alert transitions, a disconnected HA host, two simultaneous viewers and loss of permissions during use.
-
-## Beta 13 checks
-
-- Refresh an unchanged timeline, then change its access scope. Check independent File View tabs, expiry and resource limits.
-- Open two different live cameras at once. Revoke a session while an offer is in flight. Confirm unchanged inherited local and Tapo credentials preserve live sessions and changed defaults revoke affected peers.
-- Exercise export preflight at the file-count and free-space limits. Revalidate restored entries and check each recording appears once in the export.
-- Check the login page, disabled camera retries, section links, recording mode and inherited values on desktop and mobile. Recheck the Beta 12 cases below.
-
-## Beta 12 checks
-
-- Exercise a quiet continuous recording across forward and backward recorder clock corrections. Use injected clocks and verify output on both sides. Test graceful shutdown and recovery separately.
-- Restore a stopped copy to new inodes, start with restricted access, rebuild the index and check direct playback, previews, export and timeline visibility with a regular test account. Verify an administrator can explicitly reconcile a restored clip.
-- Reapply inherited local credentials without changing them. Verify enabled cameras remain active. A real credential change still requires a fresh test.
-- Compare the timeline and recording action time ranges for receive, RTP and estimated clocks.
-
-Run the regression and RTSP jobs with Python 3.15. The native image tests also compare decoded video frames and archive metadata using the FFmpeg executable shipped on each platform. Keep both CSV end-time conventions covered. Test a dropped frame on a stable grid separately from timing jitter with a short sample at a join. The one-second loss alarm threshold stays unchanged.
-
-The temporary CA certificates for the TLS tests must have critical key usage for certificate and CRL signing. Keep strict client verification enabled.
-
-## Beta 11 checks
-
-- Use two signed-in devices to test single-session and other-session revocation, logout, password change and expiry. Check live media and talkback as well as open archive and export responses. Confirm that another account cannot revoke the viewer. Verify a fresh connection from a permitted account and continuous recording during the gateway restart.
-- Test fragmented ONVIF responses without Content-Length. The complete reply including headers must fit in 2 MiB. The socket timeout covers the whole exchange. Check that malformed declarations, an oversized reply and a delayed final read fail cleanly.
-- Simulate a stalled FFmpeg startup with old segments present, a subsequent stall, low disk space and an interrupted retry. Check both HD and SD profiles, audio and emergency HLS after the gateway update.
-- Run native fresh installs and upgrades from Betas 7 through 10. Check the component report and both platform inventories before promotion. Keep physical camera, NAS and mobile field results separate from synthetic checks.
+| What to verify | Procedure or evidence |
+| --- | --- |
+| Which physical hardware was checked? | [Cameras and firmware](../COMPATIBILITY.md) · [Short Pi 4 field check at the release revision](CHOOSING.md#what-has-been-measured) · [Field checklist](#physical-raspberry-pi-and-camera-acceptance) |
+| Does the software pass the checks? | [Regression tests](#automated-tests) · [Image and upgrades](#image-lifecycle-and-browser-transport) · [Browser layouts](#frontend-layout-and-diagnostics) |
+| Were the right frames saved? | [Episode and range tests](#episode-and-range-validation) · [RTSP recording lab](#opt-in-rtsp-recording-lab) · [Clock evidence](TIMELINE-CLOCK.md) |
+| Can this host cope? | [Operator estimate](CAPACITY.md) · [Capacity test cases](#adaptive-camera-capacity) · [Earlier CPU comparison](measurements/pi4-cpu-optimized/README.md) · [Original audio](measurements/native-audio.md) |
+| Can the right people view footage? | [Roles and credentials](#camera-permissions-and-credentials) · [Remote access](#remote-acceptance-when-enabled) · [Home Assistant](HA-VALIDATION.md) · [Federation](FEDERATION.md#validation) |
 
 ## Reading the evidence
 
@@ -43,30 +19,6 @@ The installation guides describe the shipped defaults. Measurements in this docu
 - [Live video and recovery](LIVE-STREAMING.md) · [HLS measurements](HLS-VALIDATION.md)
 - [Timeline clocks](TIMELINE-CLOCK.md) · [Variable frame rate lab](../tests/rtsp/VFR.md)
 - [Diagnostics measurements](DIAGNOSTICS-VALIDATION.md) · [Recording Integrity overview benchmark](recording-overview-performance.md)
-
-## Stabilization checks on Linux AMD64
-
-The pre-change monitor at `1ce8af3` discarded accepted notifications on the first SQLite lock failure. A point audit gap means an observation could not be confirmed. It does not prove lost video. The separate observed video gap and the cause of the reported 5G failure remain unexplained.
-
-- The health worker retains the FIFO head, up to 32 notifications within 128 total, each with at most 256 items. The existing 25 ms SQLite timeout remains. Retry delays are 50, 100, 200, 400, 800, 1000 and 1000 ms. After seven retries or a failed attempt at age five seconds, no further retry is scheduled. Scheduling can be delayed by other health work. SQLite BUSY and LOCKED including extended codes qualify only before BEGIN succeeds or after confirmed rollback. Uncertain commits are never replayed.
-- The ingress gate is released during writes and backoff. Health degrades at 96 queued/in-flight notifications or a retry lasting at least one second. Overflow and permanent failures retain per-camera gap ranges for reconciliation. Disabling drains before an epoch change. Camera cutoff and close use the shared stop deadline, with three short retries for final markers. A hard kill can lose volatile state. No journal-mode change, new schema or coverage tolerance change.
-- File-backed tests exercise BEGIN, shared-cache table contention (test only), rollback after a rejected second INSERT, COMMIT under a reader, two-camera ordering, exhaustion, failed gap writes, cutoff, epoch changes and unclean deadlines. The planned-interruption fixture retains Partial and Missing before recovery.
-- Three alternating runs of `python tests/measure_integrity.py` against main and this branch used 72 notifications for 12 archived clips across two cameras. Median repeated-motion results follow. Python peak measures traced allocations during this phase. Logical writes exclude physical flash activity. Both versions covered all 12 episodes, stored 72 notifications, and issued no disabled-monitor writes.
-
-| Measure | Main | Branch |
-| --- | ---: | ---: |
-| CPU, ms | 29.574 | 30.239 |
-| Elapsed, ms | 29.591 | 30.236 |
-| Peak traced KiB | 52.1 | 52.3 |
-| Submit p95, µs | 68.6 | 68.9 |
-| Logical bytes written | 1,056,920 | 1,056,920 |
-| Transactions / write statements | 14 / 267 | 14 / 267 |
-
-A separate single loopback burst submitted 64 synthetic ONVIF HTTP notifications to two camera contexts. An independent writer held BEGIN IMMEDIATE for 250 ms. Drain started after two receipts and resumed after release. Main saved 62 with two audit gaps. The branch saved 64 with no gaps. Peak pending counts at release were 62 and 64. HTTP p95 was 1.61 and 1.89 ms. Drain finished about 5 and 6 ms after release. These are illustrative timings under concurrent fixture load, not Pi capacity estimates.
-
-Chromium 149 played 120 frames through two joins with no post-start waiting and sought to 3.5 seconds. The old player ended early at 1× when a successor appeared late. At 8× the decoder could stall before the exact end. The revised `python tests/episode_browser.py` resumed at both rates. At an open tail allow 12 seconds for a timeline refresh, or up to 30 minutes plus 30 seconds while activity confirms the episode. No provisional video is served. Concurrent camera, assembly and index tests used independent fixtures. A three-file authenticated export selected seconds 3–15 and returned 2–16 with all 280 expected decoded frames in order.
-
-The HTTP cache test seeds legacy HTML and JavaScript, reloads normally and advances a long-lived tab through a simulated deployment. Chromium mocks cover direct/relay switches, foreground return, late answers, failed probes, 486 and HLS recovery. Test real mobile and mTLS paths as described in the [TURN guide](../TURN-SETUP.md). Physical Pi 4, Tapo, flash wear, actual mobile handoffs, extended power-cut and sustained combined workloads still require field acceptance.
 
 ## Automated tests
 
@@ -117,18 +69,6 @@ stage and the separate local camera client environment (requests, PyCryptodome,
 python-kasa; no pytapo distribution). Keep constraints and both native platform
 checks together when updating dependencies. See
 [third-party notices](../THIRD_PARTY_NOTICES.md) for the release inventory.
-
-## Historical daily export benchmark
-
-Measurements on Linux x86-64 (AMD EPYC VM, FFmpeg 7.1.6, temporary local filesystem), with 320 independent 6-second H.264/AAC files at 320×180. These are repeated synthetic clips totaling about 80 MB. Preparation ends when the final FFmpeg remux starts. The warm run used a fresh export manager with the same persistent index.
-
-| Preparation path | Preparation | Full export | ffprobe starts | FFmpeg starts |
-| --- | ---: | ---: | ---: | ---: |
-| Previous code at `fddd87d`, uncached | 84.04 s | 85.04 s | 640 | 641 |
-| Current code, empty index | 62.79 s | 63.54 s | 320 | 641 |
-| Current code, populated index after reopening | 0.074 s | 0.83 s | 0 | 1 |
-
-In three separate remuxes each, median time was about 0.73 s with `+faststart` and 0.65 s without. Both produced the same output size. The default keeps the MP4 index at the start for progressive playback. Pi 4, slow external disks and real camera archives can have different timings. Measure the FFmpeg phase there before deciding whether the extra file pass matters.
 
 ## Physical Raspberry Pi and camera acceptance
 
@@ -611,3 +551,76 @@ intervals and gaps separately. A passing process alone cannot certify continuity
 A media request close to a diagnostic observation may be a download or
 prefetch. Neither its timing nor the separate browser fixture proves playback
 caused an anomaly.
+
+
+## Historical checks
+
+The sections below preserve older test plans and measurements, including the [December 16 reliability audit](AUDIT-2026-12-16.md). Use the [current compatibility baseline](../CONTRIBUTING.md#compatibility-policy) for upgrade checks. Do not treat beta results as measurements of the released image.
+
+## Beta 14 checks
+
+- On two sites, verify [pairing and network routes](FEDERATION.md), delayed discovery, restricted users, concurrent playback, microphone permissions, archive range requests, revocation and recovery from an unreachable site. Verify local recording continues with the peer offline.
+- Run `GO2RTC=/path/to/go2rtc bash tests/federation/run.sh` on a Linux host with user and network namespaces, FFmpeg, iproute2, Python dependencies and Playwright Chromium. The isolated test sends synthetic video and silent PCMA and checks shared producers and teardown.
+- Exercise both [configuration backup](BACKUPS.md) formats, SMB failures, retention, invalid imports and recovery on isolated working copies. Always retain the stopped snapshot. Check access and clip continuity after review.
+- Follow the [Home Assistant test report](HA-VALIDATION.md) and repeat the measurements with local hardware. Include alert transitions, a disconnected HA host, two simultaneous viewers and loss of permissions during use.
+
+## Beta 13 checks
+
+- Refresh an unchanged timeline, then change its access scope. Check independent File View tabs, expiry and resource limits.
+- Open two different live cameras at once. Revoke a session while an offer is in flight. Confirm unchanged inherited local and Tapo credentials preserve live sessions and changed defaults revoke affected peers.
+- Exercise export preflight at the file-count and free-space limits. Revalidate restored entries and check each recording appears once in the export.
+- Check the login page, disabled camera retries, section links, recording mode and inherited values on desktop and mobile. Recheck the Beta 12 cases below.
+
+## Beta 12 checks
+
+- Exercise a quiet continuous recording across forward and backward recorder clock corrections. Use injected clocks and verify output on both sides. Test graceful shutdown and recovery separately.
+- Restore a stopped copy to new inodes, start with restricted access, rebuild the index and check direct playback, previews, export and timeline visibility with a regular test account. Verify an administrator can explicitly reconcile a restored clip.
+- Reapply inherited local credentials without changing them. Verify enabled cameras remain active. A real credential change still requires a fresh test.
+- Compare the timeline and recording action time ranges for receive, RTP and estimated clocks.
+
+Run the regression and RTSP jobs with Python 3.15. The native image tests also compare decoded video frames and archive metadata using the FFmpeg executable shipped on each platform. Keep both CSV end-time conventions covered. Test a dropped frame on a stable grid separately from timing jitter with a short sample at a join. The one-second loss alarm threshold stays unchanged.
+
+The temporary CA certificates for the TLS tests must have critical key usage for certificate and CRL signing. Keep strict client verification enabled.
+
+## Beta 11 checks
+
+- Use two signed-in devices to test single-session and other-session revocation, logout, password change and expiry. Check live media and talkback as well as open archive and export responses. Confirm that another account cannot revoke the viewer. Verify a fresh connection from a permitted account and continuous recording during the gateway restart.
+- Test fragmented ONVIF responses without Content-Length. The complete reply including headers must fit in 2 MiB. The socket timeout covers the whole exchange. Check that malformed declarations, an oversized reply and a delayed final read fail cleanly.
+- Simulate a stalled FFmpeg startup with old segments present, a subsequent stall, low disk space and an interrupted retry. Check both HD and SD profiles, audio and emergency HLS after the gateway update.
+- Run native fresh installs and upgrades from Betas 7 through 10. Check the component report and both platform inventories before promotion. Keep physical camera, NAS and mobile field results separate from synthetic checks.
+
+## Stabilization checks on Linux AMD64
+
+The pre-change monitor at `1ce8af3` discarded accepted notifications on the first SQLite lock failure. A point audit gap means an observation could not be confirmed. It does not prove lost video. The separate observed video gap and the cause of the reported 5G failure remain unexplained.
+
+- The health worker retains the FIFO head, up to 32 notifications within 128 total, each with at most 256 items. The existing 25 ms SQLite timeout remains. Retry delays are 50, 100, 200, 400, 800, 1000 and 1000 ms. After seven retries or a failed attempt at age five seconds, no further retry is scheduled. Scheduling can be delayed by other health work. SQLite BUSY and LOCKED including extended codes qualify only before BEGIN succeeds or after confirmed rollback. Uncertain commits are never replayed.
+- The ingress gate is released during writes and backoff. Health degrades at 96 queued/in-flight notifications or a retry lasting at least one second. Overflow and permanent failures retain per-camera gap ranges for reconciliation. Disabling drains before an epoch change. Camera cutoff and close use the shared stop deadline, with three short retries for final markers. A hard kill can lose volatile state. No journal-mode change, new schema or coverage tolerance change.
+- File-backed tests exercise BEGIN, shared-cache table contention (test only), rollback after a rejected second INSERT, COMMIT under a reader, two-camera ordering, exhaustion, failed gap writes, cutoff, epoch changes and unclean deadlines. The planned-interruption fixture retains Partial and Missing before recovery.
+- Three alternating runs of `python tests/measure_integrity.py` against main and this branch used 72 notifications for 12 archived clips across two cameras. Median repeated-motion results follow. Python peak measures traced allocations during this phase. Logical writes exclude physical flash activity. Both versions covered all 12 episodes, stored 72 notifications, and issued no disabled-monitor writes.
+
+| Measure | Main | Branch |
+| --- | ---: | ---: |
+| CPU, ms | 29.574 | 30.239 |
+| Elapsed, ms | 29.591 | 30.236 |
+| Peak traced KiB | 52.1 | 52.3 |
+| Submit p95, µs | 68.6 | 68.9 |
+| Logical bytes written | 1,056,920 | 1,056,920 |
+| Transactions / write statements | 14 / 267 | 14 / 267 |
+
+A separate single loopback burst submitted 64 synthetic ONVIF HTTP notifications to two camera contexts. An independent writer held BEGIN IMMEDIATE for 250 ms. Drain started after two receipts and resumed after release. Main saved 62 with two audit gaps. The branch saved 64 with no gaps. Peak pending counts at release were 62 and 64. HTTP p95 was 1.61 and 1.89 ms. Drain finished about 5 and 6 ms after release. These are illustrative timings under concurrent fixture load, not Pi capacity estimates.
+
+Chromium 149 played 120 frames through two joins with no post-start waiting and sought to 3.5 seconds. The old player ended early at 1× when a successor appeared late. At 8× the decoder could stall before the exact end. The revised `python tests/episode_browser.py` resumed at both rates. At an open tail allow 12 seconds for a timeline refresh, or up to 30 minutes plus 30 seconds while activity confirms the episode. No provisional video is served. Concurrent camera, assembly and index tests used independent fixtures. A three-file authenticated export selected seconds 3–15 and returned 2–16 with all 280 expected decoded frames in order.
+
+The HTTP cache test seeds legacy HTML and JavaScript, reloads normally and advances a long-lived tab through a simulated deployment. Chromium mocks cover direct/relay switches, foreground return, late answers, failed probes, 486 and HLS recovery. Test real mobile and mTLS paths as described in the [TURN guide](../TURN-SETUP.md). Physical Pi 4, Tapo, flash wear, actual mobile handoffs, extended power-cut and sustained combined workloads still require field acceptance.
+
+## Historical daily export benchmark
+
+Measurements on Linux x86-64 (AMD EPYC VM, FFmpeg 7.1.6, temporary local filesystem), with 320 independent 6-second H.264/AAC files at 320×180. These are repeated synthetic clips totaling about 80 MB. Preparation ends when the final FFmpeg remux starts. The warm run used a fresh export manager with the same persistent index.
+
+| Preparation path | Preparation | Full export | ffprobe starts | FFmpeg starts |
+| --- | ---: | ---: | ---: | ---: |
+| Previous code at `fddd87d`, uncached | 84.04 s | 85.04 s | 640 | 641 |
+| Current code, empty index | 62.79 s | 63.54 s | 320 | 641 |
+| Current code, populated index after reopening | 0.074 s | 0.83 s | 0 | 1 |
+
+In three separate remuxes each, median time was about 0.73 s with `+faststart` and 0.65 s without. Both produced the same output size. The default keeps the MP4 index at the start for progressive playback. Pi 4, slow external disks and real camera archives can have different timings. Measure the FFmpeg phase there before deciding whether the extra file pass matters.
