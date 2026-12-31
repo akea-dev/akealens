@@ -240,7 +240,8 @@ def probe_camera(ctx, runner=subprocess.run, connect=socket.create_connection, o
 
 
 def register(app):
-    from flask import abort, flash, g, redirect, render_template, request, url_for
+    from flask import abort, flash, redirect, render_template, request, url_for
+    from . import camera_checks
     from .i18n import t, host_detail
     state = app.extensions["akealens"]
     settings, db, vault = state["settings"], state["db"], state["vault"]
@@ -418,34 +419,28 @@ def register(app):
             return dict(saved=True, target=target)
         return redirect(target)
 
+    def run_check(action, camera_id, **options):
+        try:
+            return action(state, camera_id, lambda: app.current_user(refresh=True), **options)
+        except camera_checks.InvalidOrientation:
+            abort(400)
+        except camera_actions.AccessDenied:
+            abort(403)
+        except camera_checks.CameraNotFound:
+            abort(404)
+        except camera_actions.StaleEdit:
+            abort(409)
+
     @app.post("/cameras/<int:camera_id>/check-ptz")
     @app.admin_required
     def camera_check_ptz(camera_id):
-        from .camera_evidence import check_ptz_profile
-        with state['live_manager'].camera_lock(camera_id):
-            camera = owned(camera_id)
-            if camera['manually_disabled'] or db.camera_deletion(camera_id):
-                abort(409)
-            try:
-                ctx = safe_context(camera, vault, settings, resolver=state['resolver'])
-                supported = check_ptz_profile(ctx)
-            except Exception:
-                # Timeout, incomplete XML and denied access are all inconclusive.
-                supported = None
-            if getattr(g, 'managed_check', None) and not g.managed_check():
-                abort(403)
-            if not db.save_camera_check(camera, None, 'ptz', supported is not None, {'supported': supported}):
-                abort(409)
+        run_check(camera_checks.check_ptz, camera_id)
         return redirect(url_for('camera_view', camera_id=camera_id, _anchor='features'), 303)
 
     @app.post("/cameras/<int:camera_id>/orientation")
     @app.admin_required
     def camera_orientation(camera_id):
-        owned(camera_id)
-        values = request.form.getlist('ptz_inverted')
-        if values not in (['0'], ['1']):
-            abort(400)
-        db.set_camera_status(camera_id, ptz_inverted=int(values[0]))
+        run_check(camera_checks.set_orientation, camera_id, values=request.form.getlist('ptz_inverted'))
         if request.headers.get('X-Review') == 'camera':
             flash('camera_settings_saved', 'info')
             return dict(saved=True, target=url_for('camera_view', camera_id=camera_id, _anchor='features'))
@@ -478,18 +473,9 @@ def register(app):
     @app.post("/cameras/<int:camera_id>/test")
     @app.admin_required
     def camera_test(camera_id):
-        from . import camera_checks
         setup = request.form.get('setup') == '1'
-        try:
-            check = camera_checks.test_connection(
-                state, camera_id, lambda: app.current_user(refresh=True),
-                setup=setup, reactivate=request.form.getlist('reactivate') == ['yes'])
-        except camera_actions.AccessDenied:
-            abort(403)
-        except camera_checks.CameraNotFound:
-            abort(404)
-        except camera_actions.StaleEdit:
-            abort(409)
+        check = run_check(camera_checks.test_connection, camera_id, setup=setup,
+                          reactivate=request.form.getlist('reactivate') == ['yes'])
         if setup:
             if not check:
                 flash('setup_changed', 'warning')

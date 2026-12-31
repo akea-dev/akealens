@@ -109,6 +109,15 @@ to exercise the actions directly and through Flask, paired sites and Chromium.
 The paired fixture uses the same camera number on both sites. Set each site's
 `state['probe']` to a synthetic probe before changing an active stream.
 
+The [camera checks module](../source/akealens/camera_checks.py) runs the manual connection
+test, reads PTZ capabilities and sets the local direction mapping. Both HTTP
+adapters pass a fresh authorization callback. Network reads stay outside shared
+database locks. A setup check records evidence without activation. A manual test
+rechecks access before optional Home discovery and before saving. The controller
+looks up a lost response by ticket and keeps unresolved tests pending without
+replaying the command. See [receipt recovery](../tests/test_managed_test_receipt.py),
+[manual tests](../tests/test_manual_camera_check.py) and [PTZ actions](../tests/test_camera_ptz_actions.py).
+
 ## Before changing a boundary
 
 - Read [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md). Verify the checked-out commit, target branch and corresponding [release line](BRANCHES.md). A test report from another revision is historical evidence.
