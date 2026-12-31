@@ -4,6 +4,8 @@
 
 For a single missing clip, [follow the event from trigger to playback](TROUBLESHOOTING.md#follow-a-missing-event). Use the incident tools below when a fault repeats or you need to compare healthy and affected cameras. For a problem confined to the live player, collect a [browser report](LIVE-STREAMING.md#diagnostics).
 
+The linked settings and log examples come from an earlier interface. Use the menu names in the instructions below.
+
 ## Which check do I need?
 
 | Question | Start here | Limit |

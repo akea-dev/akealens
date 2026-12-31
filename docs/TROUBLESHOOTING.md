@@ -61,7 +61,7 @@ If a Tapo login fails, respect the displayed wait before retrying. Do not guess 
 
 ## Recording Integrity
 
-**Enable monitoring before an incident.** As an administrator, open **Diagnostics → Diagnostic settings**, enable **Recording integrity monitoring** and save. Walk in view of a camera, wait for the clip to finish, then select the date and camera under **Diagnostics → Recording Integrity**. Compare the result with [playback](ARCHIVE.md). The monitor starts off on new installations. [See the screen with simulated results](screenshots/guide/recorder-light.webp).
+**Enable monitoring before an incident.** As an administrator, open **Diagnostics → Diagnostic settings**, enable **Recording integrity monitoring** and save. Walk in view of a camera, wait for the clip to finish, then select the date and camera under **Diagnostics → Recording Integrity**. Compare the result with [playback](ARCHIVE.md). The monitor starts off on new installations. [See simulated results in 1.1.0](screenshots/guide/recorder-light.webp).
 
 Akealens checks the events it received. A camera that overlooks a visitor or fails to send an alert can leave no event to check. Even complete event coverage cannot establish uninterrupted 24/7 recording.
 

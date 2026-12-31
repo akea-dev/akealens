@@ -1,10 +1,30 @@
-# Akealens on desktop and mobile
+# Akealens 1.1.0 on desktop and mobile
 
-[1.1.0 RC1 guides](README.md) · [Try RC1](INSTALLATION.md#try-110-in-isolation) · [Install 1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md) · [Camera compatibility](../COMPATIBILITY.md)
+[All guides](README.md) · [Compare versions](CHOOSING.md#which-version-am-i-using) · [Camera compatibility](../COMPATIBILITY.md)
 
-These screenshots show the **early 1.1.0 preview** with synthetic footage and sample data. Labels and layout can differ from RC1. The garden scene and device responses are simulated. The pet and vehicle options illustrate how support can vary with model, firmware and permissions. Check [tested camera capabilities](TAPO-DEVICE.md) for real device results. The [1.0.0 interface](https://github.com/akea-dev/akealens/blob/v1.0.0/README.md#interface) has a different set of controls.
+These screenshots show the Akealens 1.1.0 interface with simulated video, events and camera responses. The controls you see depend on your model, firmware and permissions. [See the 1.0.0 Stable interface](https://github.com/akea-dev/akealens/blob/v1.0.0/README.md#interface).
 
-[Camera controls](#frame-a-view) · [Activity and export](#review-a-recording) · [Phone](#use-a-phone) · [Remote cameras](#manage-cameras-at-the-right-site) · [Access](#delegate-access) · [Integrity](#investigate-an-event)
+[Activity](#review-a-recording) · [Camera controls](#frame-a-view) · [Phone](#use-a-phone) · [Remote cameras](#manage-cameras-at-the-right-site) · [Access](#delegate-access) · [Integrity](#investigate-an-event)
+
+## Review a recording
+
+Choose a day in **Calendar**. The garden camera has 25 recordings and five person detections. Select **Detections** to narrow the list or **All** to see both. Here the two-minute recording starting at 16:30 is playing. The red marks on the timeline show where the camera reported a person.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/guide/garden-dark.webp">
+  <img alt="Garden playback at 16:30 with a one-hour timeline, recording intervals and person detections in Activity" src="screenshots/guide/garden-light.webp">
+</picture>
+
+[Activity](ARCHIVE.md#recordings-and-detections-in-activity) changes with the recording mode and camera capabilities. On a phone, pinch the timeline to zoom.
+
+<details>
+<summary>Save the two-minute clip</summary>
+
+Expand **Export** and set the start and end times. Compare **Requested** and **Included** before sharing a file. In this example both cover 16:30 to 16:32. [How range exports work](ARCHIVE.md#recording-duration-and-export).
+
+[![Prepared export with the requested and included times beneath the timeline](screenshots/guide/archive-light.webp)](screenshots/guide/archive-light.webp)
+
+</details>
 
 ## Frame a view
 
@@ -12,17 +32,11 @@ Choose a camera in **Live & Archive**. Open the four-arrow control to move it. T
 
 [![Live view with camera controls, dark theme](screenshots/guide/live-dark.webp)](screenshots/guide/live-dark.webp)
 
-## Review a recording
-
-Select a day and use [Activity](ARCHIVE.md#recordings-and-detections-in-activity) to jump to a recording or detection. For example, check who used the gate without watching the whole afternoon. Here the one-hour timeline shows the two-minute recording selected for export. On a phone you can pinch the timeline to zoom. When [exporting a range](ARCHIVE.md#recording-duration-and-export), check the actual source times before sharing it.
-
-[![Activity, the archive timeline and a prepared two-minute export in the light theme](screenshots/guide/archive-light.webp)](screenshots/guide/archive-light.webp)
-
 ## Use a phone
 
-On a narrow screen the controls move below the video. Tap a preset such as **Gate** to return to a familiar view. If the browser's native fullscreen hides web controls, exit that mode to operate the panel.
+On a narrow screen the controls move below the video. Here **Gate** brings the entrance into view. Tap the house in the centre to return Home. If the browser's native fullscreen hides web controls, exit that mode to operate the panel.
 
-<a href="screenshots/guide/mobile-light.webp"><img src="screenshots/guide/mobile-light.webp" width="360" alt="Live camera controls on a narrow phone viewport in the light theme"></a>
+<a href="screenshots/guide/mobile-light.webp"><img src="screenshots/guide/mobile-light.webp" width="360" alt="Phone showing the gate with movement controls and three saved views"></a>
 
 ## Manage cameras at the right site
 
@@ -30,7 +44,7 @@ In **Cameras**, check the site as well as the camera name before editing a conne
 
 <a href="screenshots/guide/cameras-dark.webp"><img src="screenshots/guide/cameras-dark.webp" width="360" alt="Mobile camera selector with Courtyard selected at the Studio site"></a>
 
-Use **Camera features → Device information** to read [native Tapo settings](TAPO-DEVICE.md). The available controls depend on the camera's responses. A change here can also affect the Tapo app and other recorders.
+Use **Camera features → Device information** to read [native Tapo settings](TAPO-DEVICE.md). The pet and vehicle options are examples. Check [tested camera capabilities](../COMPATIBILITY.md#development-checks) before relying on a detector. A change here can also affect the Tapo app and other recorders.
 
 [![Example Tapo settings for movement, detection, audio, image, notifications and maintenance](screenshots/guide/device-light.webp)](screenshots/guide/device-light.webp)
 

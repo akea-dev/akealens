@@ -267,6 +267,8 @@ The player tries remote WebRTC once with a twelve-second startup budget, then re
 
 An administrator can hover the remote status for gathering state, elapsed milliseconds, relay count and available error code. No candidate addresses or SDP are included. A deliberate permission denial for a prohibited test peer is expected. Only an external test establishes WAN reachability. A server-side offer already in progress can outlive a cancelled browser request until go2rtc finishes or times out.
 
+An earlier interface shows the retry message after a simulated quota response.
+
 ![Simulated quota response while loading HLS](docs/screenshots/relay-retry.png)
 
 ## TCP 443 with a second name

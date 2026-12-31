@@ -146,7 +146,7 @@ In **Settings → Advanced settings → Recording Engine**, choose the buffer se
 
 The interval is a target. With 5-second segments, 5 seconds of pre-roll and a 30-second interval, the first MP4 can run for roughly 35–40 seconds. Files rotate on closed segment boundaries. Event end and post-roll determine the last part.
 
-See a [rotation example](screenshots/clip-rotation.png) with six nominal segments.
+See an earlier [rotation example](screenshots/clip-rotation.png) with six nominal segments.
 
 The optional environment values are `BUFFER_SEGMENT_SECONDS` and `MAX_CLIP_SECONDS`. Omit the clip override to derive the smallest valid multiple at or above 120 seconds (126 for 7-second segments). Reset restores deployment defaults. An invalid explicit pair locks edits and logs a configuration error. Repair the deployment or the preserved settings file and restart. No database conversion or historic video rewrite is needed.
 

@@ -17,7 +17,7 @@
 | Find a single file or manage several recordings | [File View](#file-view). Review the selected cameras and dates. |
 | Stop new recordings but keep older ones available | [Deactivate the camera](#what-changes-when-you-remove-footage). Retention still applies. |
 
-See [Activity, timeline and export on screen](screenshots/guide/archive-light.webp) with simulated recordings. In [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#recording-duration-and-export), the event list, permissions and export settings differ. Remote changes to recordings require compatible sites.
+See [Activity, timeline and export in 1.1.0](screenshots/guide/archive-light.webp) with simulated recordings. In [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#recording-duration-and-export), the event list, permissions and export settings differ. Remote changes to recordings require compatible sites.
 
 ## Recordings and detections in Activity
 
@@ -76,7 +76,7 @@ The elapsed limit applies to the request. Additional footage across the job is l
 
 In **Live & Archive**, open **Activity → Open in File View**. The current camera and day are preselected. Check the archive time zone, adjust the range and refresh. A date alone covers the whole day. With explicit times, the start is included and the end excluded. Matching clips appear in full even when only part overlaps. Use the read-only recent list for pending, unindexed or older files.
 
-**This page** selects the visible rows. **Select all matches** includes other pages of the current result. Review the count, size, cameras and time range before confirming. The preview includes matching parts of multi-file events. Incomplete sets are skipped. Refresh after changes or if a selection expires. [Desktop](screenshots/files-1180.png) · [Mobile](screenshots/files-390.png).
+**This page** selects the visible rows. **Select all matches** includes other pages of the current result. Review the count, size, cameras and time range before confirming. The preview includes matching parts of multi-file events. Incomplete sets are skipped. Refresh after changes or if a selection expires. Earlier File View examples — [Desktop](screenshots/files-1180.png) · [Mobile](screenshots/files-390.png).
 
 The timeline and File View use the same [camera permissions](INSTALLATION.md#camera-permissions-and-default-credentials). If a role allows only one deletion method, the confirmation offers just that method. Check the warning before proceeding. **Hide recording** hides footage from all regular users while retaining the files under the existing retention rules. **Delete permanently** removes the selected footage and metadata after an explicit warning. This cannot be undone.
 
