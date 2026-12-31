@@ -42,13 +42,12 @@
   };
   revealAnchor();
   window.addEventListener('hashchange', revealAnchor);
-  if (health.hidden) return;
-  const refresh = async () => {
-    if (document.hidden) return;
-    try {
-      const response = await fetch(health.dataset.diagnosticsHealth, {cache: 'no-store'});
-      if (!response.ok || response.redirected) return;
-      const update = new DOMParser().parseFromString(await response.text(), 'text/html');
+  if (!health.querySelector('[data-health-live]')) return;
+  window.akealensStatus.watch(health, {
+    interval: 30000,
+    fixedRate: true,
+    url: () => health.dataset.diagnosticsHealth,
+    render(update) {
       for (const incoming of update.querySelectorAll('[data-health-live]')) {
         const current = health.querySelector(`[data-health-live="${CSS.escape(incoming.dataset.healthLive)}"]`);
         if (current && !current.contains(document.activeElement)) {
@@ -56,9 +55,6 @@
           window.akealensLocalTimes?.(current);
         }
       }
-    } catch {
-      // Retain the previous snapshot timestamp during network interruptions.
     }
-  };
-  window.setInterval(refresh, 30000);
+  });
 })();

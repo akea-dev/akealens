@@ -79,6 +79,16 @@ flowchart LR
 
 A uses the site identity **and** camera ID. A checks the viewer's session and role. B authenticates the pairing, checks its scope and runs permitted operations locally. A limited share exposes selected capabilities. A confirmed Managed Site also accepts administration and [selected defaults](FEDERATION.md#managed-recording-defaults). If the link fails, B continues with the last accepted settings. A has no direct camera route requirement. Remote viewing and playback consume network capacity while in use.
 
+## Diagnostics refresh
+
+[System health](../source/akealens/static/diagnostics.js) and [capacity](../source/akealens/static/capacity.js)
+use a [shared refresh loop](../source/akealens/static/status-refresh.js) on the
+[checks page](../source/akealens/templates/setup_checks.html). Each visible panel
+owns one bounded read at a time. Health updates every 30 seconds. Capacity
+checks an active run every three seconds and reconciles a start or stop with
+a read. Only a user submission can send a command. The profile page uses
+the history controls independently. See [Chromium tests](../tests/test_status_refresh.py).
+
 ## Where to start in the code
 
 Paths are relative to the repository root. Start with the named boundary, then follow the relevant test. The tests illustrate scope, not proof that the current checkout passed.
