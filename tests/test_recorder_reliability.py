@@ -21,6 +21,7 @@ from akealens_recorder import record_loop
 from akealens_storage.local import LocalStorage
 from camera_context import CameraContext
 from camera_worker import CameraWorker
+from event_receipt import Receipt
 from timeline_metadata import read_metadata
 
 
@@ -107,7 +108,8 @@ class RecorderReliability(unittest.TestCase):
                 stop.set()
             raise queue.Empty
         reports = Mock()
-        with patch('akealens_motion.time.time', side_effect=lambda: now[0]):
+        with patch('akealens_motion.time.time', side_effect=lambda: now[0]), \
+                patch.object(Receipt, 'now', side_effect=lambda: Receipt(now[0], now[0])):
             controller(self.ctx, Mock(get=tick), stop, reports)
         self.assertEqual(json.loads(journal.read_text())['pending'], [])
         self.assertEqual(len(list(self.ctx.events_dir.rglob('*.mp4'))), 1)
