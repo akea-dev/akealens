@@ -382,9 +382,7 @@ document.addEventListener('DOMContentLoaded', () => {
     for(const id of ['legacy','files','motion-state','recorder-status','archive-status']){
       if($(id))$(id).hidden=true;
     }
-    $('download').removeAttribute('href');
-    $('original').removeAttribute('href');
-    $('original').hidden=true;
+    setDownload(null);
     $('files')?.removeAttribute('href');
     $('date').value='';
     renderActivity(true);
@@ -897,25 +895,16 @@ document.addEventListener('DOMContentLoaded', () => {
   const localDate = s => dateFormat.format(dateObj(s));
   const getEvent = t => data && (data.events.find(e => e.start <= t && e.end > t) || playableEvents().find(e => e.start >= t));
   function currentEvents() { return data ? data.events : []; }
-  let stream=null, groups=new Map();
-  const groupKey=e=>e.sequence || e.episode || e.id;
-  const openSequence=e=>e.episode && !(e.sequence_closed ?? e.closed);
-  function regroup(){
-    groups=new Map();
-    for(const item of currentEvents()){
-      if(item.sequence_duplicate)continue;
-      const id=groupKey(item);
-      if(!groups.has(id))groups.set(id,[]);
-      const parts=groups.get(id);
-      item.elapsedBefore=parts.total||0;
-      parts.total=item.elapsedBefore+item.duration-(item.sequence_skip||0);
-      parts.push(item);
-    }
-  }
-  const members=e=>groups.get(groupKey(e))||[e];
+  let stream = null, groups = new Map();
+  const downloads = window.timelineDownload;
+  const {groupKey, openSequence} = downloads;
+  function regroup() { groups = downloads.group(currentEvents()); }
+  const members = item => downloads.members(groups, item);
+  const updateDownload = downloads.createDownload({$, time, message, t: window.akealensT});
+  const setDownload = item => updateDownload(item, groups, data?.day);
   function episodeTime(e,elapsed){
     const parts=members(e);
-    const pos=e.elapsedBefore+elapsed-(e.sequence_skip||0);
+    const pos=downloads.position(e,elapsed);
     $('playing').textContent=durationText(pos)+' / '+durationText(parts.total);
   }
   const provisionalEvents = () => data?.provisional || [];
@@ -1061,53 +1050,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   let stopArchive;
   function stopPlayer() {
-    stopArchive?.();stopArchive=null;$('original').hidden=true;
+    stopArchive?.();stopArchive=null;setDownload(null);
     stream?.stop();stream=null;
     playToken++;playbackPending=false;dragging=false;selected=null;unplacedSelected=null;video.pause();video.removeAttribute('src');video.load();$('empty').hidden=false;
-    $('download').hidden=true;$('playing').textContent='';updateRecordingActions(null);updateNav();
-  }
-  function setDownload(e){
-    const link=$('download'), original=$('original'), mov=e.url.endsWith('.mov');
-    original.hidden=true;
-    original.removeAttribute('href');
-    link.onclick=null;
-    if(link.dataset.restricted==='1'){link.hidden=true;link.removeAttribute('href');return;}
-    link.href=mov?e.url+'?compatible=1&download=1':e.url+'?download=1';
-    link.hidden=false;
-    link.removeAttribute('aria-disabled');
-    link.removeAttribute('tabindex');
-    link.title=window.akealensT(mov?'MP4 herunterladen':'Download');
-    link.setAttribute('aria-label',link.title);
-    const parts=members(e);
-    if(parts.length>1 && parts.some(p=>p.episode!==e.episode)){
-      link.title+=' · '+time(parts[0].start)+' – '+time(parts.at(-1).end);
-      link.setAttribute('aria-label',link.title);
-    }
-    if(!e.deleted && openSequence(e)){
-      link.removeAttribute('href');
-      link.setAttribute('aria-disabled','true');
-      link.tabIndex=0;
-      link.onclick=()=>message(window.akealensT('sequence_pending'));
-      link.title=window.akealensT('sequence_pending');
-      link.setAttribute('aria-label',link.title);
-      return;
-    }
-    if(mov){
-      original.href=e.url+'?download=1';
-      original.hidden=false;
-    }
-    const multipart=e.sequence_size>1 || parts.length>1 || (!e.split_episode && (e.part!==0 || !e.final));
-    if(e.episode && multipart){
-      link.hidden=e.deleted || !e.closed || !$('export') || Boolean($('export').closest('.nvr-export')?.hidden);
-      link.href='#nvr-export-status';
-      link.onclick=ev=>{
-        ev.preventDefault();
-        const scope=e.split_episode || e.sequence_size>parts.length || parts.some(p=>p.episode!==e.episode)
-          ? {sequence:e.sequence_token,day:data.day} : {episode:e.episode};
-        document.dispatchEvent(new CustomEvent('episode-export',{detail:scope}));
-        $('export-status').scrollIntoView({block:'nearest'});
-      };
-    }
+    $('playing').textContent='';updateRecordingActions(null);updateNav();
   }
   // Segment anchors live on the wall clock. The video element runs on the
   // concatenated media clock, which excludes absent source files.

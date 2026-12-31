@@ -1134,14 +1134,28 @@ with sync_playwright() as p:
  page.evaluate("window.growing=1;testTimelinePoll()")
  page.locator('[data-event-id=growing]').evaluate('e=>e.click()')
  assert page.locator('#nvr-download').get_attribute('aria-disabled')=='true'
+ assert page.locator('#nvr-download').get_attribute('href') is None
+ assert page.locator('#nvr-original').get_attribute('href') is None
  assert page.locator('#nvr-original').is_hidden()
  page.evaluate("""emitVideo('loadedmetadata');emitVideo('playing');
                 nativeVideo.currentTime=240;nativeVideo.ended=true;emitVideo('timeupdate');emitVideo('ended')""")
  assert page.evaluate("nativeVideo.src==='/media/a.mov'")
  page.evaluate("window.growing=2;testTimelinePoll()")
  page.wait_for_function("nativeVideo.src==='/media/c.mov'",timeout=3000)
+ assert page.locator('#nvr-original').get_attribute('href')=='/media/c.mov?download=1'
+ page.evaluate("""() => {
+   window.episodeRequests=[];
+   document.addEventListener('episode-export',e=>episodeRequests.push(e.detail));
+ }""")
+ page.locator('#nvr-download').press('Enter')
+ assert page.evaluate('episodeRequests')==[{'episode':'growing'}]
+ assert page.evaluate('exportRequest.episode')=='growing'
  page.locator('#nvr-live').evaluate('e=>e.click()')
  page.wait_for_function("!!nativeVideo.srcObject && document.querySelector('#nvr-transport').textContent.startsWith('WebRTC')")
+ for anchor in ('#nvr-download','#nvr-original'):
+  assert page.locator(anchor).is_hidden() and page.locator(anchor).get_attribute('href') is None
+  page.locator(anchor).evaluate('e=>e.click()')
+ assert page.evaluate('episodeRequests')==[{'episode':'growing'}]
  assert page.evaluate("""()=>{const count=testPlayCalls;emitVideo('loadedmetadata');emitVideo('ended');
                         return nativeVideo.src===null && count===testPlayCalls && !!nativeVideo.srcObject;}""")
  assert not errors,errors
