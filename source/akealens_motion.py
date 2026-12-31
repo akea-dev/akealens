@@ -997,7 +997,7 @@ def controller(ctx, events, stop, report=_ignore):
             mode = 'continuous' if clip.detections is not None else clip.recording_mode
             activity.track(str(event_id(clip)), clip.start - pre, clip.end, phase, now, clip.episode_id, mode)
 
-    work = PendingClips(pending, retries)
+    work = PendingClips(pending, retries, Receipt.now())
     for clip in pending:
         track(clip, 'pending', time.time())
     if activity is not None:
@@ -1007,7 +1007,7 @@ def controller(ctx, events, stop, report=_ignore):
 
     def persist():
         at = last_tick.wall if last_tick else None
-        write_json(journal, snapshot(event, pending, staged, retries, observed_at=at))
+        write_json(journal, snapshot(event, pending, staged, work.journal_retries(), observed_at=at))
         transitions.committed(event, last_tick)
         completed = work.committed()
         if activity is not None:
@@ -1145,7 +1145,8 @@ def controller(ctx, events, stop, report=_ignore):
             raise OSError("No persisted video for motion event at " +
                           datetime.fromtimestamp(clip.start).isoformat(timespec="seconds"))
 
-    last_prune = retry_storage_at = 0.0
+    last_prune = -math.inf
+    retry_storage_at = None
     last_tick = None
     dirty = True
     job = None
@@ -1172,6 +1173,9 @@ def controller(ctx, events, stop, report=_ignore):
                     current = Receipt.now()
             else:
                 current = Receipt.now()
+            # Maintenance follows the live controller, even while consuming
+            # queued receipts or applying a frozen shutdown cutoff.
+            tick = current.monotonic
             if ctx.drain and ctx.drain.cutoff is not None:
                 current = Receipt(ctx.drain.cutoff, ctx.drain.cutoff_mono)
             now = current.wall
@@ -1188,7 +1192,6 @@ def controller(ctx, events, stop, report=_ignore):
                     stage_or_queue(event, now)
                     event = None
                     transitions.reset_markers()
-                    last_prune = retry_storage_at = 0.
                     dirty = True
                     log.warning("Recorder clock changed during continuous recording for %s", ctx.name)
             last_tick = receipt
@@ -1326,7 +1329,7 @@ def controller(ctx, events, stop, report=_ignore):
             dirty |= changed or transitions.checkpoint_due(receipt)
             if changed and event:
                 track(event, 'recording' if ctx.continuous or policy.last_active is not None else 'postroll', now)
-            if now < retry_storage_at:
+            if retry_storage_at is not None and tick < retry_storage_at:
                 continue
             try:
                 available = None
@@ -1337,8 +1340,8 @@ def controller(ctx, events, stop, report=_ignore):
                     persist()
                     dirty = False
                 latest_closed = protect(available)
-                if retry_storage_at:
-                    retry_storage_at = 0
+                if retry_storage_at is not None:
+                    retry_storage_at = None
                     if event:
                         track(event, 'recording' if ctx.continuous or policy.last_active is not None else 'postroll', now)
             except OSError as err:
@@ -1347,7 +1350,7 @@ def controller(ctx, events, stop, report=_ignore):
                 report("error", "Recording persistence failed: " + ctx.scrub(str(err)))
                 if spool and dirty:
                     spool.fail()
-                retry_storage_at = now + 2
+                retry_storage_at = Receipt.now().monotonic + 2
                 continue
 
             if ctx.drain and ctx.drain.budget:
@@ -1362,7 +1365,7 @@ def controller(ctx, events, stop, report=_ignore):
                 clip, future = job
                 job = None
             elif not job:
-                ready = work.ready(now, ctx.segment, bool(spool),
+                ready = work.ready(current, ctx.segment, bool(spool),
                                    lambda item: tail_ready(item, latest_closed))
                 if ready is not None:
                     candidate, failures = ready
@@ -1399,8 +1402,9 @@ def controller(ctx, events, stop, report=_ignore):
                 except Exception as err:
                     log.exception("could not save or preserve clip; will retry")
                     report("error", ctx.scrub(str(err)))
-                    work.retry(clip, time.time())
-                    track(clip, 'assembly_error', time.time())
+                    failed_at = Receipt.now()
+                    work.retry(clip, failed_at)
+                    track(clip, 'assembly_error', failed_at.wall)
                 else:
                     work.handoff(clip, clip_target(ctx, clip) if activity is not None else None)
                 # Even a retry decision must survive a failed journal write.
@@ -1414,9 +1418,9 @@ def controller(ctx, events, stop, report=_ignore):
                         spool.fail()
                     continue
 
-            if now - last_prune > 10:
+            if tick - last_prune > 10:
                 prune(now)
-                last_prune = now
+                last_prune = tick
         consumed = True
     finally:
         if rotations is not None:

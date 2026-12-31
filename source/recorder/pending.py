@@ -1,9 +1,20 @@
 """Pending clip order and journal transitions, independent of threads and I/O."""
+from typing import NamedTuple
+
 from .journal import event_id
 
 TAIL_GRACE_SECONDS = 30
 RETRY_SECONDS = 30
 QUARANTINE_AFTER = 3
+
+
+class _Retry(NamedTuple):
+    failures: int
+    epoch: float     # Preserve the journal value exactly across checkpoints.
+    deadline: float  # Valid only in this worker's monotonic clock domain.
+
+
+_NO_RETRY = _Retry(0, 0, 0)
 
 
 class PendingClips:
@@ -14,10 +25,16 @@ class PendingClips:
     before acknowledging completed files and permitting pruning.
     """
 
-    def __init__(self, clips, retries):
+    def __init__(self, clips, retries, now):
         self.clips = clips
-        self.retries = retries
+        self.retries = {
+            key: _Retry(count, epoch, now.monotonic + min(RETRY_SECONDS, max(0, epoch - now.wall)))
+            for key, (count, epoch) in retries.items()
+        }
         self._uncommitted = []
+
+    def journal_retries(self):
+        return {key: (retry.failures, retry.epoch) for key, retry in self.retries.items()}
 
     def heads(self):
         # A format change in the first part can renumber all successors.
@@ -34,23 +51,25 @@ class PendingClips:
         if self._uncommitted:
             return None
         for clip in self.heads():
-            failures, retry_at = self.retries.get(event_id(clip), (0, 0))
+            retry = self.retries.get(event_id(clip), _NO_RETRY)
             closed = spooled and clip.episode_id and not clip.final
             due = 0 if clip.interrupted or closed else clip.end + segment + 3
-            if now < max(retry_at, due):
+            # An attempted clip already passed the initial media wait.
+            # A clock correction must not reintroduce it during backoff.
+            if now.monotonic < retry.deadline or (not retry.failures and now.wall < due):
                 continue
             # A late successor can still supply the final GOP. On a sustained
             # outage hand off the available portion after the existing grace.
             if (spooled and clip.final and not clip.interrupted
-                    and now < due + TAIL_GRACE_SECONDS and not tail_ready(clip)):
+                    and now.wall < due + TAIL_GRACE_SECONDS and not tail_ready(clip)):
                 continue
-            return clip, failures
+            return clip, retry.failures
         return None
 
     def retry(self, clip, now):
         key = event_id(clip)
-        attempts = self.retries.get(key, (0, 0))[0]
-        self.retries[key] = (attempts + 1, now + RETRY_SECONDS)
+        attempts = self.retries.get(key, _NO_RETRY).failures
+        self.retries[key] = _Retry(attempts + 1, now.wall + RETRY_SECONDS, now.monotonic + RETRY_SECONDS)
 
     def _reserve(self, clip):
         used = {event_id(item) for item in self.clips if item is not clip}
@@ -80,7 +99,7 @@ class PendingClips:
     def handoff(self, clip, target):
         """Exclude completed work from the next snapshot, not from protection."""
         self.clips.remove(clip)
-        failures, _ = self.retries.pop(event_id(clip), (0, 0))
+        failures = self.retries.pop(event_id(clip), _NO_RETRY).failures
         self._uncommitted.append((clip, target if failures < QUARANTINE_AFTER else None))
 
     def protected(self):

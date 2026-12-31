@@ -45,6 +45,11 @@ original clip boundaries before a fresh run chooses its first target.
    seconds. After three failures the next attempt must preserve evidence in
    quarantine. A format split renumbers pending, staged and open successors
    before scheduling resumes.
+   Cleanup, storage backoff and live clip retries use the controller's
+   monotonic clock. Media boundaries and retention cutoffs use wall time.
+   The journal keeps the original wall-clock retry timestamp. On restart,
+   a worker converts the remaining delay once, capped at 30 seconds. A
+   clock correction can affect the wait for a missing final GOP.
 3. On success `handoff` omits the part from the next snapshot but keeps its
    sources protected. The controller calls `committed` only after durable
    journal replacement. A failed write leaves the previous obligation
