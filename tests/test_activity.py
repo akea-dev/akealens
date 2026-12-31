@@ -6,7 +6,7 @@ from datetime import datetime
 
 import test_admin_overview as overview
 import test_timeline_publication as publication
-from akealens.timeline import visible_detections
+from akealens.archive_detections import visible_detections
 from akealens_motion import save_pending
 from timeline_metadata import write_metadata
 

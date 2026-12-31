@@ -21,13 +21,16 @@ class ArchiveTime(unittest.TestCase):
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+from akealens.archive_detections import visible_detections
 from akealens.archive_time import archive_zone, day_bounds, recording_intervals
 archive_zone()
 day_bounds('2026-03-29')
 recording_intervals(Path('event 00-00-05.mp4'), '2026-03-29', 2, 10, None)
 recording_intervals(None, '', 2, 10, dict(segments=[[100, 2]], motion=101))
+visible_detections([dict(start=100, end=102, continuous=True)], [[100, 101, 'motion']])
+calculations = {'akealens.archive_time', 'akealens.archive_detections'}
 for name in sorted(sys.modules):
-    if name in ('flask', 'timeline_metadata') or name.startswith('akealens.') and name != 'akealens.archive_time':
+    if name in ('flask', 'timeline_metadata') or (name.startswith('akealens.') and name not in calculations):
         print(name)
 """
         source = Path(archive_time.__file__).resolve().parents[1]

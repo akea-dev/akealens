@@ -20,6 +20,7 @@ from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 from akealens.app import create_app
+from akealens.archive_detections import visible_detections
 from akealens.config import Settings
 from akealens.crypto import Vault
 from akealens.db import Database
@@ -1257,8 +1258,15 @@ class FederationTest(unittest.TestCase):
             payload["detections"] = markers
             return payload
 
-        with patch.object(self.fed, "post", side_effect=legacy):
-            self.assertEqual(self.client.get(self.timeline).json["detections"], expected)
+        with patch("akealens.federation_archive.visible_detections", wraps=visible_detections) as project:
+            grouped = self.client.get(self.timeline).json
+            self.assertEqual(grouped["detections"], expected)
+            self.assertNotIn("detection_gap_seconds", grouped)
+            project.assert_not_called()
+            with patch.object(self.fed, "post", side_effect=legacy):
+                self.assertEqual(self.client.get(self.timeline).json["detections"], expected)
+            project.assert_called_once()
+            self.assertEqual(project.call_args.args[1], markers)
         self.assertFalse(reply.json["remote_access"])
         self.assertNotIn("action_url", event)
         self.assertTrue(event["url"].startswith(self.prefix + "/media/1/"))

@@ -6,7 +6,7 @@ from unittest.mock import patch
 from test_i18n import environment, i18n, base
 from akealens import __version__, __build__
 from akealens.runtime_settings import FACTORY
-from akealens.timeline import visible_detections
+from akealens.archive_detections import visible_detections
 lang=os.environ.get('TEST_LANG','de')
 remote=os.environ.get('TEST_TURN')=='1'
 with patch.object(i18n,'language',return_value=lang):
