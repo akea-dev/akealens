@@ -32,7 +32,7 @@ from . import managed_defaults
 from .permission_groups import read_row
 from .roles import LOCAL_ACTIONS, BUILTINS, actions as _actions
 from .runtime_settings import BY_KEY, validate
-from .timeline import archive_zone
+from .archive_time import archive_zone
 
 CONFIG = "federation_v1"
 LIMIT = 12

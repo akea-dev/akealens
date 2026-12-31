@@ -171,6 +171,21 @@ class RecordingDeletion(unittest.TestCase):
             self.assertEqual(event['approx'], clock != 'receive')
             self.assertEqual(scope['approximate'], event['approx'])
 
+    def test_playback_join_preserves_export_offsets_and_real_gap(self):
+        from akealens.export_range import source_ranges
+
+        at = datetime.fromisoformat(self.day+'T10:00:00').timestamp()
+        meta = dict(version=1, episode_version=1, episode_id='a'*32, episode_start=at,
+                    part=0, final=True, start=at, motion=at, requested_end=at+5, clock='receive',
+                    segments=[[at, 1], [at+1.125, 1], [at+4, 1]])
+        write_metadata(self.a, meta)
+        events = [e for e in self.get(self.a_client)['events'] if e['title'] == self.a.name]
+        self.assertEqual([(e['start']-at, e['end']-at, e['offset'], e['duration']) for e in events],
+                         [(0, 2.125, 0, 2), (4, 5, 2, 1)])
+        self.assertEqual(events[0]['mapping'], [[at, 1, 0], [at+1.125, 1, 1]])
+        self.assertEqual([span[:3] for span in source_ranges(self.a, 3, 10, meta)],
+                         [(at, 1, 0), (at+1.125, 1, 1), (at+4, 1, 2)])
+
     def test_action_scope_is_episode_wide_and_rechecked(self):
         from timeline_index import connect_index
         midnight = datetime.fromisoformat('2024-10-02').timestamp()
@@ -326,7 +341,7 @@ class RecordingDeletion(unittest.TestCase):
         from recording_validation import media_identity, validated_media
         from timeline_index import store_duration
         from zoneinfo import ZoneInfo
-        from akealens.timeline import archive_zone
+        from akealens.archive_time import archive_zone
         from shutil import copyfile
         source,_ = recording_segments(self.root/'input',duration=10,keyframes=2)
         base = datetime.fromisoformat(self.day+'T10:00').replace(tzinfo=ZoneInfo(archive_zone())).timestamp()
@@ -365,7 +380,7 @@ class RecordingDeletion(unittest.TestCase):
         from recording_validation import media_identity, validated_media
         from timeline_index import store_duration
         from zoneinfo import ZoneInfo
-        from akealens.timeline import archive_zone
+        from akealens.archive_time import archive_zone
         from shutil import copyfile
 
         def frames(path):

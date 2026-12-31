@@ -7,13 +7,14 @@ import re
 import sqlite3
 from contextlib import closing
 import time
-from datetime import date
+from datetime import date, datetime
 from types import SimpleNamespace
 
 from flask import abort, jsonify, request
 from akealens_storage.base import ARCHIVE_NAME_SLOTS, PENDING_NAME, sidecar_name
 from timeline_index import connect_index, current_key, discard_media
 from timeline_metadata import archive_exists, file_key, metadata_path, read_metadata
+from .archive_time import recording_intervals
 from .cameras import camera_data_dir
 from .runtime_settings import legacy_pre_seconds
 from .storage import build, resolve
@@ -155,8 +156,6 @@ def _has_pending_source(events, files):
 
 def action_scope(camera, index, files, settings):
     """Resolve the entire episode even when playback only shows part of a day."""
-    from datetime import datetime
-    from .timeline import _intervals
 
     pre = legacy_pre_seconds(settings)
     bounds = []
@@ -164,7 +163,7 @@ def action_scope(camera, index, files, settings):
         for day, path, key in files:
             row = cache.execute('SELECT value FROM durations WHERE key=?', (key,)).fetchone()
             meta = read_metadata(path)
-            ranges = _intervals(path, day, row[0], pre, meta) if row and row[0] else []
+            ranges = recording_intervals(path, day, row[0], pre, meta) if row and row[0] else []
             if not ranges:
                 bounds.append(None)
                 continue

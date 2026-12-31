@@ -22,7 +22,7 @@ from .federation_transport import FederationError
 from .file_view import signature
 from .media import NAME_RE
 from .recordings import recording_identity
-from .timeline import archive_zone
+from .archive_time import archive_zone
 
 METHODS = ("delete", "purge")
 DIGEST = re.compile("[0-9a-f]{64}")

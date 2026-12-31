@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from flask import abort, render_template, request
 
+from .archive_time import archive_zone
 from .cameras import camera_data_dir
 from .pending import list_pending, size_label  # noqa: F401  (size_label is part of this module's API)
 from .storage import build, resolve
@@ -119,7 +120,6 @@ def register(app):
                                    federation_active=paired,
                                    remote_cameras=remote, local_site=fed.local_name if fed else '')
         cameras = [c for c in cameras if 'archive' in c['grants']]
-        from .timeline import archive_zone
         selected = request.args.get('camera',type=int)
         fed = state.get("federation")
         remote = [row for row in fed.inventory(uid)

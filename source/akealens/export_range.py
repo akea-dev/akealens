@@ -9,7 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .export_core import ExportError, remux, reserve_bytes
-from .timeline import _intervals, archive_zone
+from .archive_time import archive_zone, recording_intervals
 from .media import NAME_RE
 from recording_validation import validated_media
 from coverage_map import source_spans, TICK
@@ -65,7 +65,8 @@ def candidates(cache, storage, start, end, pre):
             path = Path(key.rsplit('|',3)[0])
             if not NAME_RE.fullmatch(path.name) or path.parent != storage._folder(day.isoformat()):
                 continue
-            if any(t < end and t+n > start for t,n,*_ in _intervals(path, day.isoformat(),seconds,pre,None)):
+            ranges = recording_intervals(path, day.isoformat(), seconds, pre, None)
+            if any(t < end and t+n > start for t, n, *_ in ranges):
                 yield path, key, seconds
         day += timedelta(days=1)
 
@@ -136,7 +137,7 @@ def trim(target, left, right, reserve, deadline, cancelled, *, exact_left=False)
 def source_ranges(path, seconds, pre, meta):
     """Map each evidenced wall interval to its offset in the concatenated file."""
     if not meta or not meta.get('segments'):
-        return _intervals(path, path.parent.name[-10:], seconds, pre, meta)
+        return recording_intervals(path, path.parent.name[-10:], seconds, pre, meta)
     return list(source_spans(meta, seconds))
 
 

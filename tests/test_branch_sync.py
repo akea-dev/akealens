@@ -169,7 +169,8 @@ class SyncTest(unittest.TestCase):
         with patch.object(sync, 'api', side_effect=[[], sync.Blocked('HTTP 403'), []]):
             with self.assertRaisesRegex(sync.Blocked, 'Open the PR manually'):
                 self.plan()
-        for path in ['source/recorder/deep/worker.py', 'source/top.py', 'tests/rtsp/vfr_workers.py']:
+        for path in ['source/recorder/deep/worker.py', 'source/top.py', 'source/akealens/archive_time.py',
+                     'tests/rtsp/vfr_workers.py']:
             self.files = [{'filename': 'moved', 'previous_filename': path}]
             with self.assertRaisesRegex(sync.Blocked, 'Missing vfr-lab'):
                 self.plan()

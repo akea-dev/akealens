@@ -56,6 +56,16 @@ short recordings. The drawing buffer uses the integer layout width and pixel den
 Pointer coordinates retain fractional CSS pixels and the same eight-pixel margins.
 The [Chromium tests](../tests/test_timeline_paint.py) load this script directly.
 
+### Archive time and visible detections
+
+[Archive time](../source/akealens/archive_time.py) maps civil days, clock readings
+and existing metadata to intervals. Callers own file access. The [detection module](../source/akealens/archive_detections.py)
+groups motion and people independently across pauses of up to 30 seconds.
+Local and federated timelines use the same rule. Exports still use individual
+[source spans](../source/coverage_map.py) so a group cannot fill a gap
+in the media. Run `PYTHONPATH=source:tests python -S -m unittest test_archive_time test_archive_detections`
+to check the calculations without Flask.
+
 ## Ownership across sites
 
 ```mermaid
