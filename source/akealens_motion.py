@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import json
+import logging
 import os
 import queue
 import re
@@ -541,6 +542,8 @@ def join(parts, out, drain=None, *, expected=None):
     # A duration directive shifts the next file without dropping any packet.
     metadata = read_metadata(out) or {}
     timing = metadata.get('segments', ())
+    if not native and expected is not None and not timing:
+        raise ValueError("Cannot read the MP4 timing map")
     manifest = []
     for number, path in enumerate(parts):
         manifest.append(f"file '{path.resolve().as_posix()}'\n")
@@ -576,6 +579,8 @@ def join(parts, out, drain=None, *, expected=None):
                     drain.assembly = None
         if native and layout(part)[1:] != expected:
             raise ValueError("native assembly differs from the input frame or media byte count")
+        if not native and expected is not None and layout(part, native=False).frames != expected:
+            raise ValueError("MP4 assembly differs from the input video sample count")
         validate_and_publish(part, out, publish)
     finally:
         list_file.unlink(missing_ok=True)
@@ -592,7 +597,7 @@ def event_segments(ctx, event, *, available=None, persistent_only=False):
                            intervals=segment_intervals if persistent_only else None)
 
 
-def quarantine_clip(ctx, event):
+def quarantine_clip(ctx, event, *, sources=None):
     # Sibling of the rolling files, on the same filesystem. Links survive pruning.
     folder = ctx.buffer_dir / "quarantine" / str(event_id(event))
     with quarantine_lock:
@@ -605,8 +610,11 @@ def quarantine_clip(ctx, event):
                 prior = json.loads(marker.read_bytes())
                 if (prior.get('episode_id'), prior.get('part')) != (event.episode_id, event.part):
                     raise OccupiedName("Different recording already in quarantine")
-            return folder
-        for _, path in event_segments(ctx, event, persistent_only=True):
+            if sources is None:
+                return folder
+        if sources is None:
+            sources = event_segments(ctx, event, persistent_only=True)
+        for _, path in sources:
             target = folder / path.name
             try:
                 os.link(path, target)
@@ -685,6 +693,10 @@ class SplitRecording(Exception):
 
 class OccupiedName(FileExistsError):
     """Ask the controller to journal a different filename before assembly."""
+
+
+class UnverifiedSegment(ValueError):
+    """A closed MP4 has no reliable video sample table."""
 
 
 _pending_names = weakref.WeakValueDictionary()
@@ -782,6 +794,12 @@ def _save_clip(ctx, event):
         skips = []
         profiles = []
         coverage = segment_coverage(timed, counts, skips=skips, profiles=profiles)
+        if target.suffix == '.mp4':
+            if any(profile is None for profile in profiles):
+                raise UnverifiedSegment("Cannot verify a closed MP4 segment")
+            if coverage is None or len(profiles) != len(paths):
+                raise ValueError("Cannot represent the MP4 source intervals")
+            expected = sum(profile.samples for profile in profiles)
         # FFmpeg concat maps streams from the first file. After a silent
         # reconnect it would silently discard AAC when the microphone returns.
         if target.suffix == '.mp4' and len(paths) > 1:
@@ -845,18 +863,26 @@ def _save_clip(ctx, event):
             if len(json.dumps(metadata, separators=(',', ':'))) > 65536:
                 metadata.pop('recording_mode')
         write_metadata(target, metadata)
-        if target.suffix == '.mov':
-            join(paths, target, ctx.drain, expected=expected)
-        elif ctx.drain:
-            join(paths, target, ctx.drain)
-        else:
-            join(paths, target)
+        join(paths, target, ctx.drain, expected=expected)
         if counts is not None:
             samples = sum(counts) if coverage and counts and None not in counts else None
             ctx.segment_spool.observe("assembly", target, samples)
 
     try:
         assemble(selected)
+    except UnverifiedSegment:
+        # Recheck the complete selection: coverage stops at the first failure.
+        # Keep even partially readable originals before omitting any input.
+        # The surviving files each retain their own wall-clock anchor.
+        good = [(at, path) for at, path in selected if segment_profile(path)]
+        if not good or len(good) == len(selected):
+            raise
+        quarantine_clip(ctx, event, sources=selected)
+        history.event('storage', 'Unverified MP4 sources preserved', ctx, level=logging.ERROR,
+                      clip=event_id(event), segments=len(selected) - len(good))
+        log.error("Unverified MP4 segment excluded. Original recording sources preserved in buffer/quarantine")
+        assemble(good)
+        parts = [path for _, path in good]
     except (subprocess.CalledProcessError, ValueError):
         if not event.interrupted or (ctx.drain and ctx.drain.cutoff is not None):
             raise

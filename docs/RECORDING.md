@@ -158,6 +158,16 @@ The event journal records motion and its time window. Completed pre-roll and eve
 
 ### Recovery after damage
 
+Before committing a new MP4, the recorder compares the video sample count
+in the output with the input sample tables. This check reads container
+headers and cannot detect every damaged frame. If a closed segment has no
+usable timing evidence, the recorder keeps hard links to the originals in
+`buffer/quarantine` before assembling the verified segments. Later video
+keeps its own time on the timeline and in exports. Check the storage log
+for **Unverified MP4 sources preserved** and review the retained files
+before any configured quarantine cleanup runs. A partially readable segment
+may contain additional frames that need manual recovery.
+
 A bad journal row no longer discards independent,
 qualified work. Conflicting file or episode identities, ambiguous qualification
 and unreadable JSON require manual inspection. The controller pins closed disk

@@ -42,7 +42,8 @@ EVENTS = {
     'ONVIF': {'Notification'},
     'recorder': {'Motion detected','Motion ended','Motion resumed','Motion expired',
                  'Recording started','Rotation','Episode ended','Episode discarded'},
-    'storage': {'Clip assembled','Clip saved','Clip uploaded','Publication failed','SMB operation failed'},
+    'storage': {'Clip assembled','Clip saved','Clip uploaded','Publication failed','SMB operation failed',
+                'Unverified MP4 sources preserved'},
 }
 PROPERTIES = {'ismotion':'IsMotion','motionalarm':'MotionAlarm','ispeople':'IsPeople'}
 DETAIL = re.compile(

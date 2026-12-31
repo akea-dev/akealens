@@ -922,9 +922,13 @@ class IntegrityTest(unittest.TestCase):
         for path, at in zip(samples, (first-2, first)):
             name = datetime.fromtimestamp(at, timezone.utc).strftime('%Y%m%d_%H%M%SZ.mp4')
             shutil.copyfile(path, ctx.buffer_dir / name)
-        # Match historical sidecars that had a validated clip but no timing evidence.
-        with patch('akealens_motion.segment_coverage', return_value=None):
-            self.assertTrue(save_clip(ctx, Event(first, first+3)))
+        # Recreate a historical sidecar independently of current assembly checks.
+        event = Event(first, first+3)
+        self.assertTrue(save_clip(ctx, event))
+        pending = motion.clip_target(ctx, event)
+        legacy = read_metadata(pending)
+        legacy.pop('segments')
+        motion.write_metadata(pending, legacy)
         self.assertTrue(save_pending(ctx))
         clip = next(ctx.storage.root.glob('*/*.mp4'))
         self.assertNotIn('segments', read_metadata(clip))

@@ -125,6 +125,15 @@ def video_clock(reader, movie, fragmented):
             for table in tables.values():
                 if struct.unpack_from('>I', reader.fields(table, 12), 8)[0]:
                     raise ValueError('hybrid video timing is unsupported')
+        else:
+            # Legacy non-fragmented segments have a sample count in stsz
+            # or stz2 instead of the fragment runs.
+            table = reader.children(media[b'minf'], b'stbl')[b'stbl']
+            sizes, = reader.children(table, b'stsz', b'stz2').values()
+            count, = struct.unpack_from('>I', reader.fields(sizes, 12), 8)
+            if not 0 < count <= reader.samples_left:
+                raise ValueError('invalid video sample count')
+            reader.samples_left -= count
         found = ident, scale, duration
     if found is None:
         raise ValueError('missing video track')
@@ -375,7 +384,7 @@ def _profile(path, expected, details=None):
     if merged[-1][1] - origin > MAX_SEGMENT_SECONDS * scale:
         return None
     intervals = tuple(((start-origin)/scale, (end-start)/scale) for start,end in merged)
-    return Profile(intervals, MAX_SAMPLES - reader.samples_left if fragments else None,
+    return Profile(intervals, MAX_SAMPLES - reader.samples_left,
                    reader.longest/scale, (merged[-1][1]-origin)/scale,
                    None if reader.reordered or not reader.first_sample else reader.first_sample/scale,
                    None if reader.reordered or not reader.last_sample else reader.last_sample/scale,
