@@ -1,10 +1,10 @@
-# Akealens guides · 1.1.0 development
+# Akealens guides · 1.1.0 RC1
 
 <a name="akealens-documentation"></a>
 
 [Project overview](../README.md) · [Screen tour](TOUR.md) · [Version differences](CHOOSING.md#which-version-am-i-using) · [Security reports](../SECURITY.md)
 
-**Building from `develop`?** [Try 1.1.0 in isolation](INSTALLATION.md#try-110-in-isolation). The release templates and [quick start](QUICKSTART.md) install **1.0.0 Stable**. Keep the Git commit for source builds because the footer can still show 1.0.0. [Published documentation](https://github.com/akea-dev/akealens/tree/v1.0.0/docs).
+[Install 1.1.0 RC1](https://github.com/akea-dev/akealens/blob/v1.1.0-rc.1/docs/QUICKSTART.md) on an isolated host or [rehearse an upgrade](../UPDATE.md#independent-restore-check). The templates in this tag use `v1.1.0-rc.1`. For Stable, use the [1.0.0 installation guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md).
 
 ## Start here
 

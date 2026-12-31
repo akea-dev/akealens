@@ -2,9 +2,9 @@
 
 [All guides](README.md) · [First recording](QUICKSTART.md) · [Check your camera](../COMPATIBILITY.md)
 
-For [Akealens 1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0), the templates below use the public Docker image `ghcr.io/akea-dev/akealens:v1.0.0` by default. Docker Compose selects the image for your Linux host (AMD64 or ARM64). No registry login or local build is required.
+For [Akealens 1.1.0 RC1](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1), the templates below use the public Docker image `ghcr.io/akea-dev/akealens:v1.1.0-rc.1` by default. Docker Compose selects the image for your Linux host (AMD64 or ARM64). No registry login or local build is required.
 
-**Looking for 1.1.0?** These templates install Stable. To evaluate development features, [build from source on a separate host](INSTALLATION.md#try-110-in-isolation).
+For **[1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md)** follow the [tagged Compose guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/IMAGES.md). Keep the RC on a [separate host](INSTALLATION.md#try-110-in-isolation).
 
 - [Direct LAN access](#single-file-lan-setup) with one Compose file.
 - [HTTPS through an existing Traefik network](TRAEFIK.md) with the file-provider route.
@@ -48,7 +48,7 @@ On a 64-bit Linux Docker host with Compose v2, Python 3, curl and an HTTPS rever
 ```sh
 umask 077
 mkdir akealens && cd akealens &&
-release=v1.0.0 &&
+release=v1.1.0-rc.1 &&
 base="https://raw.githubusercontent.com/akea-dev/akealens/$release" &&
 curl -fsSL "$base/compose.ghcr.yaml" -o compose.yaml &&
 curl -fsSL "$base/akealens.env.example" -o akealens.env &&
@@ -61,7 +61,7 @@ Keep the two generated keys private. Stop if either download or key generation f
 
 | File | Set before starting |
 | --- | --- |
-| `.env` | Keep `AKEALENS_TAG=v1.0.0`. Add `AKEALENS_BIND_IP` with the Docker host's private IPv4 address for camera notifications and WebRTC. |
+| `.env` | Keep `AKEALENS_TAG=v1.1.0-rc.1`. Add `AKEALENS_BIND_IP` with the Docker host's private IPv4 address for camera notifications and WebRTC. |
 | `akealens.env` | Paste the first key into `SECRET_KEY` and the second into `ENCRYPTION_KEY`. Set `PUBLIC_URL` and `TZ`. Uncomment `GO2RTC_LAN_IP` and set the host address reachable by browsers. For one proxy set `TRUSTED_PROXY_HOPS=1` and `TRUSTED_PROXY_IP` to its reserved address on the Docker network. |
 | `compose.yaml` | Check the data path and network. The defaults are `/srv/akealens` and the external network `proxy`. Keep TCP 8080 private. Preserve TCP 8081 and TCP/UDP 8555 on the LAN. |
 
@@ -84,8 +84,8 @@ Skip `create-admin` if a bootstrap account already exists. Sign in over HTTPS an
 
 Before every change, [back up the stopped installation](../UPDATE.md#updating-a-published-image), including the complete data directory, archives, keys, any `.env` and `akealens.env`, Compose files, overrides and prior image ID. Record the exact prior version and keep a usable copy. Confirm the previous snapshot is recoverable. Never run two instances against one data directory.
 
-For an existing local build, work in its deployment directory. Keep the Compose project, service and container names. Replace only the service image with `ghcr.io/akea-dev/akealens:${AKEALENS_TAG:-v1.0.0}`, remove the service's `build` block and `pull_policy: never`. Compare with [compose.ghcr.yaml](../compose.ghcr.yaml). Preserve any custom ports, environment, authentication, proxy networks, tmpfs, storage paths and TURN override. Keep the same `/data` bind mount for `tapo.db`, camera IDs, credentials and queued media. Do not regenerate keys or bootstrap users.
+For an existing local build, work in its deployment directory. Keep the Compose project, service and container names. Replace only the service image with `ghcr.io/akea-dev/akealens:${AKEALENS_TAG:-v1.1.0-rc.1}`, remove the service's `build` block and `pull_policy: never`. Compare with [compose.ghcr.yaml](../compose.ghcr.yaml). Preserve any custom ports, environment, authentication, proxy networks, tmpfs, storage paths and TURN override. Keep the same `/data` bind mount for `tapo.db`, camera IDs, credentials and queued media. Do not regenerate keys or bootstrap users.
 
-When you change an image, use the [published image procedure](../UPDATE.md#updating-a-published-image) for the placement of the version tag, start commands and verification. Pin a published version such as `v1.0.0` for controlled upgrades. The moving tags `rc` and `beta` follow their respective pre-release channels. The `latest` channel follows stable releases.
+When you change an image, use the [published image procedure](../UPDATE.md#updating-a-published-image) for the placement of the version tag, start commands and verification. Pin `v1.1.0-rc.1` for this trial or `v1.0.0` for Stable for controlled upgrades. The moving tags `rc` and `beta` follow their respective pre-release channels. The `latest` channel follows stable releases.
 
 For rollback, [restore the matching stopped snapshot and image together](../UPDATE.md#rollback). Never change the schema number by hand or delete volumes to force a downgrade.

@@ -2,7 +2,7 @@
 
 [All guides](README.md) · [First recording](QUICKSTART.md) · [Updates and rollback](../UPDATE.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
-The published release is **[1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0)**. The HTTPS source-build example pins that tag. Operator notes on this branch also cover **1.1.0 in development**, including the revised roles, camera editor and Managed Site controls. For the exact controls in the published image, see the [1.0.0 operator guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md).
+This guide and its Compose files use **[1.1.0 RC1](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1)**. For a stable installation use the [1.0.0 operator guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md) and [1.0.0 Compose files](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/IMAGES.md).
 
 ## Choose your installation
 
@@ -14,7 +14,7 @@ The published release is **[1.0.0 Stable](https://github.com/akea-dev/akealens/r
 | Existing Traefik network | [Traefik template and HTTPS route](TRAEFIK.md) |
 | Published image with HTTPS proxy | [Docker Compose without Git](IMAGES.md#new-installation-without-git) |
 | Existing installation | [Update and restore](../UPDATE.md) |
-| Build Stable from source with an HTTPS proxy | [Use the release tag](#new-lan-installation) |
+| Build RC1 from source with an HTTPS proxy | [Use the release tag](#new-lan-installation) |
 | Test the 1.1.0 interface | [Build on a separate machine](#try-110-in-isolation) |
 
 ## Test an upgrade in isolation
@@ -25,14 +25,14 @@ For an upgrade test, follow the [restore checklist](../UPDATE.md#independent-res
 
 ## Try 1.1.0 in isolation
 
-The published Compose templates install 1.0.0. To evaluate 1.1.0 on a trusted LAN, use a separate Linux machine or VM with Docker Engine, Compose v2 and Git. Give it an unused private address, its own storage and a test camera. The example uses unencrypted HTTP. Keep it on the private network. For talkback, use the HTTPS build below.
+For the published image follow the [RC quick start](https://github.com/akea-dev/akealens/blob/v1.1.0-rc.1/docs/QUICKSTART.md). To build the same tag yourself, use a separate Linux machine or VM with Docker Engine, Compose v2 and Git. Give it an unused private address, its own storage and a test camera. The example uses unencrypted HTTP. Keep it on the private network. For talkback use the HTTPS build below.
 
 1. Check that the test machine has no existing `akealens` project, `akealens:lab` image or `/srv/akealens` data. The supplied templates reuse the project name, ports and data path.
-2. Check out the code and record its exact commit alongside any test results. Different development builds can display the same version number.
+2. Check out the code and record its exact commit alongside any test results.
 
 ```sh
 umask 077
-git clone --branch develop https://github.com/akea-dev/akealens.git akealens-lab &&
+git clone --branch v1.1.0-rc.1 https://github.com/akea-dev/akealens.git akealens-lab &&
 cd akealens-lab &&
 git rev-parse HEAD
 ```
@@ -46,8 +46,8 @@ cp ../akealens-lab/compose.lan.yaml compose.yaml &&
 chmod 600 compose.yaml
 ```
 
-4. In the copy, replace the entire `image` value with `akealens:lab`. [Set the LAN IP and password](QUICKSTART.md#3-change-two-values) for the test machine. Check that `docker compose config --images` prints `akealens:lab`. The image can still display 1.0.0 in the footer. Use the recorded commit to identify the test build.
-5. [Start the service and remove the initial password](QUICKSTART.md#4-start-akealens-and-sign-in). Use `http://<test-host-ip>:8080` and follow the [camera activation steps](#activate-a-camera) for this branch. Test both live video and a new recording.
+4. In the copy, replace the entire `image` value with `akealens:lab`. [Set the LAN IP and password](QUICKSTART.md#3-change-two-values) for the test machine. Check that `docker compose config --images` prints `akealens:lab`. The footer should show `1.1.0` and `26Q4.2-rc.1`.
+5. [Start the service and remove the initial password](QUICKSTART.md#4-start-akealens-and-sign-in). Use `http://<test-host-ip>:8080` and follow the [camera activation steps](#activate-a-camera) for this version. Test both live video and a new recording.
 6. When finished, run `docker compose stop --timeout 60 akealens` from the lab deployment directory. Keep this data separate from Stable.
 
 To test an upgrade, follow the [isolated restore checklist](../UPDATE.md#testing-the-110-development-branch) with the matching keys and a copy of the original data.
@@ -62,13 +62,13 @@ For this source build you need Git, Python 3 for the key examples, Docker Engine
 
 **Upgrading?** Work from the active deployment directory. Keep the existing ENV, keys, Compose overrides, proxy aliases and persistent paths. Follow the [update and rollback guide](../UPDATE.md) before starting the new image.
 
-The HTTPS example builds **Stable** from source. To test 1.1.0 over HTTPS on an isolated host, use `--branch develop` in the clone step, review the checkout and record `git rev-parse HEAD` before building. Use fresh local storage, keys and a test camera.
+The HTTPS example builds **1.1.0 RC1** from source. Check `git rev-parse HEAD` against the [release](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1). Use fresh local storage, keys and a test camera.
 
 ### 1. Clone and configure secrets
 
 ```sh
 umask 077
-git clone --branch v1.0.0 https://github.com/akea-dev/akealens.git &&
+git clone --branch v1.1.0-rc.1 https://github.com/akea-dev/akealens.git &&
 cd akealens &&
 cp -n akealens.env.example akealens.env &&
 chmod 600 akealens.env
@@ -144,7 +144,7 @@ For unattended provisioning, the first startup can instead create an admin from 
 
 ### Activate a camera
 
-**Testing a 1.1.0 development build?** Aim a new PTZ camera at its intended Home before its first activation. The recording site can capture a verified fixed position when ONVIF absolute positioning is available. Check [Home and automatic return](PTZ.md#saved-positions-and-home) before allowing movement. Existing cameras retain their choices.
+**Before first activation**, aim a new PTZ camera at its intended Home. The recording site can capture a verified fixed position when ONVIF absolute positioning is available. Check [Home and automatic return](PTZ.md#saved-positions-and-home) before allowing movement. Existing cameras retain their choices.
 
 1. Sign in with the new Akealens administrator account. Choose **Cameras → Add camera**. On a controller, first check [which site owns the camera](FEDERATION.md). Enter a name, the camera's address and the local camera credentials created in the Tapo app. Pick the initial recording quality. Leave Tapo access and mounting options for later if you do not need them. Review any shared defaults shown before saving.
 2. Choose **Save camera** and review [camera permissions](#camera-permissions-and-default-credentials) before activation. On **Overview**, select **Test connection and enable recording**. The RTSP/ONVIF connection check in **Diagnostics** only updates the diagnostic results. The optional Tapo account password is separate from the local account.
@@ -168,7 +168,7 @@ Camera settings and talkback use separate local Tapo services. Availability depe
 
 ## Optional features after initial sign-in
 
-- Create or [restore a configuration backup](BACKUPS.md) as administrator. The published 1.0.0 release accepts backups from [schema 25 through 27](BACKUPS.md#compatible-configuration-backups). On a replacement host create a bootstrap administrator first and keep cameras isolated until review completes.
+- Create or [restore a configuration backup](BACKUPS.md) as administrator. Both 1.0.0 and 1.1.0 RC1 accept backups from [schema 25 through 27](BACKUPS.md#compatible-configuration-backups). On a replacement host create a bootstrap administrator first and keep cameras isolated until review completes.
 - [Pair a remote site](FEDERATION.md) with a private HTTPS route and an explicit sharing policy. The [editable network diagram](diagrams/federation.drawio) includes the two-site test layout.
 - [Install the Home Assistant component](HOME-ASSISTANT.md) on Home Assistant. Start with a single monitored camera. Test the browser route to Akealens before granting live video.
 - [Choose recording rules](RECORDING.md) and [check playback](ARCHIVE.md) on every enabled camera. Set [retention and free-space limits](SMB.md#retention) before relying on the archive.
@@ -219,7 +219,7 @@ Recording Integrity starts disabled and stores its setting in the database. Netw
 
 ## Camera permissions and default credentials
 
-The following matrix describes 1.1.0 development builds. In [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#camera-permissions-and-default-credentials), export and playback are separate grants, PTZ covers directional control and remote deletion is unavailable.
+The following matrix describes 1.1.0 RC1. In [1.0.0 Stable](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#camera-permissions-and-default-credentials), export and playback are separate grants, PTZ covers directional control and remote deletion is unavailable.
 
 Open **Security → Users** to create an account or change its role. Every account has one role. New accounts default to **User**. Assign a custom role before giving someone credentials if they should only see specific cameras.
 

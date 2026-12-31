@@ -11,7 +11,7 @@ Open **Live & Archive**, select a camera and start live video. Choose **HD** to 
 | Picture but no sound | The browser may have blocked automatic audio playback. | Use the sound control. Compare with a saved clip to check whether the camera sends audio. |
 | Video works but an event is missing | Live viewing and [event recording](RECORDING.md) have different requirements. | Check the recording policy and [camera notifications](INSTALLATION.md#camera-connectivity). |
 
-These instructions cover the 1.1.0 development player. See [1.0.0 live streaming](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/LIVE-STREAMING.md) for the published build. Learn how to [save a view and return Home](PTZ.md).
+These instructions cover the 1.1.0 RC1 player. See [1.0.0 live streaming](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/LIVE-STREAMING.md) for the published build. Learn how to [save a view and return Home](PTZ.md).
 
 ## Speak through the camera
 

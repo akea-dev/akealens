@@ -2,9 +2,9 @@
 
 [All guides](README.md) · [Check your camera](../COMPATIBILITY.md) · [Already installed?](../UPDATE.md)
 
-**This installs [1.0.0 Stable](https://github.com/akea-dev/akealens/releases/tag/v1.0.0).** Download one file, change two values and play back a short walk past your camera. You can watch from a phone or computer on the same network.
+**This installs [1.1.0 RC1](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1) on a separate test host.** Download one file, change two values and play back a short walk past your camera. You can watch from a phone or computer on the same network.
 
-Reading this on `develop`? The [1.1.0 tour](TOUR.md) shows a different interface. [Test that code separately](INSTALLATION.md#try-110-in-isolation) if you want to try the new controls.
+For Stable follow the [1.0.0 installation guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md). Keep each installation’s keys, cameras and storage separate. For an existing recorder, read the [update guide](../UPDATE.md) first.
 
 **Before you start**
 
@@ -32,7 +32,7 @@ Run these commands in the same terminal. If the folder already exists, stop and 
 ```sh
 umask 077
 mkdir akealens && cd akealens &&
-curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.0.0/compose.lan.yaml -o compose.yaml &&
+curl -fsSL https://raw.githubusercontent.com/akea-dev/akealens/v1.1.0-rc.1/compose.lan.yaml -o compose.yaml &&
 nano compose.yaml
 ```
 
@@ -72,13 +72,13 @@ After signing in successfully, open `nano compose.yaml` again. Delete the two li
 
 1. In the Tapo app, open the camera settings. Enable motion detection and set up a local [Camera Account](https://www.tp-link.com/en/support/faq/2790/) under **Advanced Settings** if you have not already done so. Menu names may vary by model.
 2. In Akealens, open **Cameras** and choose **Add camera**. Enter the camera’s name and address. Under **Local camera account (RTSP/ONVIF)**, enter the Camera Account you just prepared or select a saved profile. Only save it as a shared default if other cameras use the same login. Keep the Tapo cloud login and the Akealens admin login separate.
-3. Choose **Save camera**. The Administrator and User roles can see new cameras by default. [Review 1.0.0 permissions](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#camera-permissions-and-default-credentials) before activation. On the camera’s **Overview** tab, select **Test connection and enable recording**.
+3. Choose **Save camera**. Check [role permissions](INSTALLATION.md#camera-permissions-and-default-credentials) and aim a PTZ camera at its intended [Home](PTZ.md#saved-positions-and-home) before activation. On the camera’s **Overview** tab, select **Test connection and enable recording**.
 4. Give the recorder time to fill its buffer, then walk past the camera and leave the area quiet for about a minute.
 5. Open **Live & Archive**, select your camera and play the event. Look for the approach and the seconds after you left. By default the recorder aims to include 10 seconds before motion and 25 seconds after it stops.
 
 **After the first clip**
 
-- Check storage and retention. The initial 30-day limit can be cut short by low disk space. For round-the-clock recording, see [continuous recording in 1.0.0](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#continuous-recording).
+- Check storage and retention. The initial 30-day limit can be cut short by low disk space. For round-the-clock recording, see [continuous recording](RECORDING.md#continuous-recording).
 - [Back up the entire `/srv/akealens` folder](../UPDATE.md#updating-a-published-image) while the service is stopped, including `installation.key`. Keep the Compose file too. A configuration backup alone excludes video.
 
 ## If something goes wrong

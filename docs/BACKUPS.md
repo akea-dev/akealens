@@ -1,6 +1,6 @@
 # Backup and restore
 
-[1.1.0 development guides](README.md) · [Independent restore rehearsal](../UPDATE.md#independent-restore-check) · [Rollback after an upgrade](../UPDATE.md#rollback)
+[1.1.0 RC1 guides](README.md) · [Independent restore rehearsal](../UPDATE.md#independent-restore-check) · [Rollback after an upgrade](../UPDATE.md#rollback)
 
 **The backup you download contains configuration and credentials. It excludes video.** To recover a lost recorder, protect both the configuration and the media. A file saved only on the recorder can disappear with it.
 
@@ -23,7 +23,7 @@ Snapshots include role policies, encrypted credential profiles, their assignment
 
 ## Compatible configuration backups
 
-1.0.0 and the current 1.1.0 development tree accept configuration backups with database schemas **25 through 27**. Beta 15 (schema 25) is the earliest supported source. Matching schema numbers alone do not establish that a development backup can be used to downgrade. Keep the original 1.0.0 snapshot and use it for rollback. Verify the schema in the restore preview. A stopped copy of the data mount is a separate recovery method and cannot be uploaded as a configuration backup.
+1.0.0 and 1.1.0 RC1 accept configuration backups with database schemas **25 through 27**. Beta 15 (schema 25) is the earliest supported source. Matching schema numbers alone do not establish that a development backup can be used to downgrade. Keep the original 1.0.0 snapshot and use it for rollback. Verify the schema in the restore preview. A stopped copy of the data mount is a separate recovery method and cannot be uploaded as a configuration backup.
 
 For older backups, prefer a fresh 1.0.0 setup. Retain the original backup, keys, deployment files and independent media snapshots. If you need to recover older settings, try the [Beta 15 restore procedure](https://github.com/akea-dev/akealens/blob/v1.0.0-beta.15/docs/BACKUPS.md) on an isolated copy with no route to production cameras, sites or storage. Recovery of older versions is not guaranteed. Only proceed after verifying the accounts, camera assignments, access restrictions and credentials. Create a new configuration backup in Beta 15 and rehearse its restore into a separate 1.0.0 installation. Never edit the schema number or modify the original backup.
 

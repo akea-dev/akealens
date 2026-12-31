@@ -4,7 +4,7 @@ Use the [branch table](../CONTRIBUTING.md#prepare-a-change) before starting work
 
 ## Current plan
 
-[1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) is the published release. The [1.1.0 milestone](https://github.com/akea-dev/akealens/milestone/3) tracks development work on `develop`. Only an explicitly requested urgent hotfix starts on the stable line. Check the actual branch tips and milestone before assigning work.
+[1.0.0](https://github.com/akea-dev/akealens/releases/tag/v1.0.0) remains Stable. The [1.1.0 release candidate](https://github.com/akea-dev/akealens/releases/tag/v1.1.0-rc.1) uses the separate `rc` channel. The [1.1.0 milestone](https://github.com/akea-dev/akealens/milestone/3) tracks development work on `develop`. Only an explicitly requested urgent hotfix starts on the stable line. Check the actual branch tips and milestone before assigning work.
 
 ## Normal operation
 

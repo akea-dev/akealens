@@ -10,7 +10,7 @@ Open the [editable network diagram](diagrams/federation.drawio) in diagrams.net.
 
 ## Choose a pairing mode
 
-This guide covers **1.1.0 development builds**. For existing 1.0.0 installations, follow the [published pairing and permissions guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/FEDERATION.md). Older shares keep their individual limits. Updating the software never turns an existing share into a Managed Site.
+This guide covers **1.1.0 RC1**. For existing 1.0.0 installations, follow the [published pairing and permissions guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/FEDERATION.md). Older shares keep their individual limits. Updating the software never turns an existing share into a Managed Site.
 
 | Mode chosen on B | Access from A | What stays on B |
 | --- | --- | --- |

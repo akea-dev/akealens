@@ -1,8 +1,8 @@
 # Local storage and SMB
 
-[1.1.0 development guides](README.md) · [Recording estimates](RECORDING.md#continuous-recording) · [Archive access](ARCHIVE.md) · [Configuration backups](BACKUPS.md)
+[1.1.0 RC1 guides](README.md) · [Recording estimates](RECORDING.md#continuous-recording) · [Archive access](ARCHIVE.md) · [Configuration backups](BACKUPS.md)
 
-For 1.0.0 use the [tagged storage guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/SMB.md). This page describes the 1.1.0 development interface. On a [Managed Site](FEDERATION.md#retention-confirmation), check retention changes on the controller. The NAS, free-space reserve and quota remain local.
+For 1.0.0 use the [tagged storage guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/SMB.md). This page describes the 1.1.0 RC1 interface. On a [Managed Site](FEDERATION.md#retention-confirmation), check retention changes on the controller. The NAS, free-space reserve and quota remain local.
 
 ## Where should I keep the video?
 

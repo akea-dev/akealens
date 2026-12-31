@@ -1,6 +1,6 @@
 # Estimate camera capacity
 
-[1.1.0 development guides](README.md) · [Recording policies](RECORDING.md) · [Pi 4 benchmark procedure](PI4-CAPACITY.md) · [Validation](RECORDING-LABS.md#adaptive-camera-capacity)
+[1.1.0 RC1 guides](README.md) · [Recording policies](RECORDING.md) · [Pi 4 benchmark procedure](PI4-CAPACITY.md) · [Validation](RECORDING-LABS.md#adaptive-camera-capacity)
 
 The built-in benchmark simulates additional cameras while your existing cameras keep recording. It estimates headroom on **this machine**. Network quality, storage speed, scene complexity and concurrent viewing can change the result. No single camera count applies to every Pi 4.
 
@@ -35,7 +35,7 @@ Check **Diagnostics → System Health** before running the test. Compare the [re
 
 ## What the benchmark does
 
-The 1.1.0 development build uses the recorder’s automatic memory policy. There is no separate RAM sizing checkbox. A stage can pass after switching to temporary disk storage, so check the amount written and the archive delay. For the released workload use the [1.0.0 guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#diagnostics-and-system-capacity).
+1.1.0 RC1 uses the recorder’s automatic memory policy. There is no separate RAM sizing checkbox. A stage can pass after switching to temporary disk storage, so check the amount written and the archive delay. For the released workload use the [1.0.0 guide](https://github.com/akea-dev/akealens/blob/v1.0.0/docs/INSTALLATION.md#diagnostics-and-system-capacity).
 
 Choose 1080p or 1440p (2K) in **Diagnostics → Camera capacity**. **Quick Test** gives a preliminary estimate using fewer stages. **Full Benchmark** tests more stages, adds a brief burst of overlapping motion and live viewing, and can check skipped camera counts after a capacity limit if production and system load recover. Either test can be cancelled. Short recording windows usually allow the Quick Test to finish in a few minutes. Longer pre-roll, post-roll or segment settings extend the test, up to 15 minutes for Quick and 35 minutes for Full.
 
