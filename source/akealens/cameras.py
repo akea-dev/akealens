@@ -478,26 +478,26 @@ def register(app):
     @app.post("/cameras/<int:camera_id>/test")
     @app.admin_required
     def camera_test(camera_id):
-        with state['live_manager'].camera_lock(camera_id):
-            camera = owned(camera_id)
-            setup = request.form.get('setup') == '1'
-            reactivate = request.form.get('reactivate') == 'yes' and not setup
-            if db.camera_deletion(camera_id) or (camera['manually_disabled'] and not reactivate):
-                abort(409)
-            result, saved = credential_ui.check_connection(state, camera, activate=not setup, reactivate=reactivate)
-        if request.form.get('setup') == '1':
-            if not saved:
+        from . import camera_checks
+        setup = request.form.get('setup') == '1'
+        try:
+            check = camera_checks.test_connection(
+                state, camera_id, lambda: app.current_user(refresh=True),
+                setup=setup, reactivate=request.form.getlist('reactivate') == ['yes'])
+        except camera_actions.AccessDenied:
+            abort(403)
+        except camera_checks.CameraNotFound:
+            abort(404)
+        except camera_actions.StaleEdit:
+            abort(409)
+        if setup:
+            if not check:
                 flash('setup_changed', 'warning')
             return redirect(url_for('setup_checks', _anchor=f'camera-{camera_id}'), code=303)
-        current = owned(camera_id)
-        check = db.camera_checks(current, None).get('stream') if saved else None
-        if not check or check['ok'] != result.ok or (result.ok and not current['enabled']):
-            return render_template("camera_view.html", camera=current, result=None, error='setup_changed',
+        if not check:
+            return render_template("camera_view.html", camera=owned(camera_id), result=None, error='setup_changed',
                                    configured=bool(db.talk_secret(camera_id))), 409
-        if getattr(g, 'managed_check', None):
-            return dict(saved=True, probe_ok=result.ok)
-        return render_template("camera_view.html", camera=current, result=result,
-                               tested_at=check['at'] if check else None,
+        return render_template("camera_view.html", camera=check.camera, result=check.probe, tested_at=check.tested_at,
                                configured=bool(db.talk_secret(camera_id)))
 
     @app.post("/cameras/<int:camera_id>/delete")

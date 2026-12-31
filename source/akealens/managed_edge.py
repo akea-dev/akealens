@@ -17,7 +17,7 @@ from itsdangerous import BadSignature, TimestampSigner
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import HTTPException
 
-from . import camera_actions, camera_connection, camera_recording, camera_review
+from . import camera_actions, camera_checks, camera_connection, camera_recording, camera_review
 from .camera_recording import RECORDING_KEYS
 from .credential_ui import mode_for
 from .i18n import LANGUAGES
@@ -137,7 +137,7 @@ def register_edge(app, fed):
             abort(400)
         if op in ('create', 'connection'):
             permitted(values.get('host', '').strip())
-        elif op in ('test', 'device', 'check'):
+        elif op in ('device', 'check'):
             permitted(db.camera_by_id(cid)['host'])
         if op == 'delete':
             if payload.get('purge') is not True or values.get('confirm') != 'yes':
@@ -162,6 +162,20 @@ def register_edge(app, fed):
         def guard():
             if fed.managed(peer) and payload['until'] >= time.time():
                 return fed._owner(peer)
+
+        if op == 'test':
+            try:
+                check = camera_checks.test_connection(
+                    fed.state, cid, guard, reactivate=values.getlist('reactivate') == ['yes'], validate_host=permitted)
+            except camera_actions.AccessDenied:
+                abort(403)
+            except camera_checks.CameraNotFound:
+                abort(404)
+            except camera_actions.StaleEdit:
+                abort(409)
+            if not check:
+                abort(409)
+            return dict(http=200, saved=True, probe_ok=check.probe.ok)
 
         if op in ('create', 'connection', 'recording'):
             if not guard():

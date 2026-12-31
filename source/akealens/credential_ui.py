@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import re
 import sqlite3
 
-from flask import abort, flash, g, has_request_context, redirect, render_template, request, url_for
+from flask import abort, flash, g, redirect, render_template, request, url_for
 
 from .credential_profiles import KINDS, same_secret
 from .crypto import VaultError
@@ -103,12 +103,6 @@ def check_connection(state, camera, *, activate=True, reactivate=False, before_s
     from .cameras import ProbeResult, safe_context
     from .security import UnsafeHost
 
-    def require_access():
-        if before_save:
-            before_save()
-        elif has_request_context() and getattr(g, 'managed_check', None) and not g.managed_check():
-            abort(403)
-
     db, supervisor = state['db'], state.get('supervisor')
     try:
         ctx = safe_context(camera, state['vault'], state['settings'], resolver=state['resolver'])
@@ -126,12 +120,14 @@ def check_connection(state, camera, *, activate=True, reactivate=False, before_s
         from .ptz_position import setup_home
         # The preceding probe may have outlived the grant. Discovery is
         # another camera request, and must also run outside shared locks.
-        require_access()
+        if before_save:
+            before_save()
         ptz_setup = setup_home(ctx, result.ptz_services)
     # Grant changes use the same lock. Keep the final check and activation
     # together, after all camera I/O has finished.
     with db._lock:
-        require_access()
+        if before_save:
+            before_save()
         saved = db.save_camera_check(camera, None, 'stream', result.ok,
                                      {'rtsp': result.rtsp, 'onvif': result.onvif, 'tcp': result.tcp,
                                       'rtsp_diagnostic': result.rtsp_diagnostic, 'video': getattr(result, 'video', '')},
