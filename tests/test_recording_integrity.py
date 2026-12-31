@@ -54,6 +54,9 @@ def notification(name, state, stamp=None, operation='Changed'):
 
 def run_controller(ctx, events, current, report, *, archive=None):
     stop = threading.Event()
+    # Receipt.now() always supplies both clocks, even for wall-only input events.
+    if current.monotonic is None:
+        current = Receipt(current.wall, 0)
 
     def read_event(timeout):
         try:
@@ -1089,6 +1092,8 @@ class IntegrityTest(unittest.TestCase):
                 raise queue.Empty
         self_test = self
         with patch('akealens_motion.time.time', lambda: self.now), patch(
+            'akealens_motion.Receipt.now', lambda: Receipt(self.now, self.now - initial)
+        ), patch(
             'akealens_motion.save_clip', side_effect=[False, True]
         ) as save:
             controller(ctx, Events(), stop)
