@@ -20,6 +20,7 @@ from datetime import datetime
 
 from akealens_storage.base import ARCHIVE_NAME_SLOTS, PENDING_NAME, StorageError, VIDEO_SUFFIXES
 from recorder import finalization
+from recorder.assembly import concat_entry, run_assembly
 from recorder.journal import Event, event_id, read_journal, restore, saved_id, snapshot
 from recorder.handoff import isolate, same_content
 from recorder.notifications import notification_items
@@ -543,15 +544,15 @@ def join(parts, out, drain=None, *, expected=None):
     timing = metadata.get('segments', ())
     manifest = []
     for number, path in enumerate(parts):
-        manifest.append(f"file '{path.resolve().as_posix()}'\n")
+        manifest.append(concat_entry(path))
         if len(timing) == len(parts):
             manifest.append(f"duration {timing[number][1]:.9f}\n")
         elif native or metadata.get('skips'):
             profile = segment_profile(path)
             if profile:
                 manifest.append(f"duration {profile.duration:.9f}\n")
-    list_file.write_text(''.join(manifest))
     try:
+        list_file.write_text(''.join(manifest), encoding='utf-8')
         # MOV already carries the H.264 decoder configuration. Inserting
         # Annex B headers at every file would change the stored packets.
         command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
@@ -559,21 +560,7 @@ def join(parts, out, drain=None, *, expected=None):
                    *(["-map", "0:v:0", "-map", "0:a:0?"] if native else []), "-c", "copy",
                    "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
                    "-f", "mov" if native else "mp4", str(part)]
-        if drain is None:
-            subprocess.run(command, stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=600)
-        else:
-            with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
-                drain.assembly = proc
-                try:
-                    try:
-                        code = proc.wait(timeout=600)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        raise
-                    if code:
-                        raise subprocess.CalledProcessError(code, command)
-                finally:
-                    drain.assembly = None
+        run_assembly(command, drain)
         if native and layout(part)[1:] != expected:
             raise ValueError("native assembly differs from the input frame or media byte count")
         validate_and_publish(part, out, publish)

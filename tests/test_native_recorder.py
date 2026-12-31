@@ -260,7 +260,7 @@ class NativeMedia(unittest.TestCase):
         with self.assertRaises(FormatBoundary):
             join([self.mov[0], self.mp4[1]], self.root/'mixed.mov')
         expected = expected_content(self.mov[:2])
-        with patch('akealens_motion.subprocess.run', side_effect=lambda cmd, **kw:
+        with patch('akealens_motion.run_assembly', side_effect=lambda cmd, drain:
                    shutil.copyfile(self.mov[0], cmd[-1])):
             with self.assertRaisesRegex(ValueError, 'frame or media byte'):
                 join(self.mov[:2], self.root/'short.mov', expected=expected)
