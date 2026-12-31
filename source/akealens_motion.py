@@ -587,13 +587,19 @@ def join(parts, out, drain=None, *, expected=None):
         part.unlink(missing_ok=True)
 
 
-def event_segments(ctx, event, *, available=None, persistent_only=False):
+def event_segments(ctx, event, *, available=None, persistent_only=False, remember=None):
+    def receive(pair):
+        observations = []
+        measured = measured_segments(getattr(ctx, 'segment_spool', None), pair, event.end, observations)
+        if measured and measured[1] == 'receive':
+            return observations[0]
+
     if available is None:
         available = segments(ctx)
     if persistent_only and ctx.segment_spool:
         available = [(start, ctx.buffer_dir / path.name) for start, path in available
                      if path.name in ctx.segment_spool.durable]
-    return select_segments(available, event, pre=ctx.pre, segment=ctx.segment,
+    return select_segments(available, event, pre=ctx.pre, segment=ctx.segment, receive=receive, remember=remember,
                            intervals=segment_intervals if persistent_only else None)
 
 
@@ -1011,14 +1017,26 @@ def controller(ctx, events, stop, report=_ignore):
                 else:
                     activity.acknowledge(id_, target, time.time())
 
+    def remember_predecessor(clip, head):
+        nonlocal dirty
+        if clip.predecessor != head:
+            clip.predecessor = head
+            dirty = True
+
     def protect(available=None):
+        nonlocal dirty
         clips = work.protected() + staged + ([event] if event else [])
         if spool and clips:
             if available is None:
                 available = segments(ctx)
             candidates = {path.name: path for clip in clips
-                          for stamp, path in event_segments(ctx, clip, available=available)
+                          for stamp, path in event_segments(ctx, clip, available=available,
+                                                            remember=remember_predecessor)
                           if clip.qualified or stamp >= stage_floor}
+            # Commit newly discovered ownership before moving the RAM copy.
+            if dirty:
+                persist()
+                dirty = False
             spool.persist(candidates.values())
             # Use the same snapshot we persisted. A concurrent upload may be
             # visible to segments() before its predecessors are durable.
@@ -1416,6 +1434,7 @@ def controller(ctx, events, stop, report=_ignore):
                 dirty = True
             if dirty or transitions.changed:
                 persist()
+                dirty = False
             if spool:
                 protect()
                 prune(time.time())

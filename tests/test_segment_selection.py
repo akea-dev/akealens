@@ -3,15 +3,72 @@ from itertools import product
 import math
 from pathlib import Path
 import sys
+from threading import Lock
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'source'))
 from akealens_motion import Event, event_segments
+from recorder.journal import restore, snapshot
 
 
 class Selection(unittest.TestCase):
+    def test_unreadable_received_predecessor_reaches_assembly_before_and_after_restart(self):
+        files = [(96, Path('19700101_000136Z.mp4')), (102, Path('19700101_000142Z.mp4'))]
+        clocks = {path.name: (at + .830725, at + 6.830725, 'receive', 'a'*16, i)
+                  for i, (at, path) in enumerate(files)}
+        spool = SimpleNamespace(lock=Lock(), clocks=clocks, durable=set(clocks))
+        ctx = SimpleNamespace(pre=10, segment=6, segment_spool=spool, buffer_dir=Path('.'))
+        clip = Event(112.336274, 137.336274, episode_id='a'*32, episode_start=112.336274,
+                     pre=10, nominal=6, recording_mode='motion')
+
+        def remember(event, head):
+            event.predecessor = head
+
+        self.assertEqual(event_segments(ctx, clip, available=files, remember=remember), files)
+        saved = snapshot(None, [clip], [], {})
+        clip.predecessor = None  # Only live measurements are available for the first pass.
+        for restart in (False, True):
+            if restart:
+                clocks.clear()
+                (clip,), _ = restore(saved, 150)
+            for intervals, expected in ((None, files), ([(0, 5)], files[1:])):
+                with self.subTest(restart=restart, intervals=intervals), \
+                        patch('akealens_motion.segment_intervals', return_value=intervals):
+                    self.assertEqual(event_segments(ctx, clip, available=files, persistent_only=True), expected)
+        # An unrelated or absent journal hint cannot pull an unverified file into a clip.
+        clip.predecessor = ('19700101_000135Z.mp4', 95.9)
+        with patch('akealens_motion.segment_intervals', return_value=None):
+            self.assertEqual(event_segments(ctx, clip, available=files, persistent_only=True), files[1:])
+
+    def test_received_pre_roll_is_shared_between_episodes_but_never_rotations(self):
+        files = [(at, Path(f'{at}.mov')) for at in range(96, 145, 6)]
+        clocks = {path.name: (at + .830725, at + 6.830725, 'receive', 'a'*16, i)
+                  for i, (at, path) in enumerate(files)}
+        spool = SimpleNamespace(lock=Lock(), clocks=clocks, durable=set(clocks))
+        ctx = SimpleNamespace(pre=10, segment=6, segment_spool=spool, buffer_dir=Path('.'))
+
+        def first(event, expected):
+            for durable in (False, True):
+                with self.subTest(event=event, durable=durable), \
+                        patch('akealens_motion.segment_intervals', return_value=[(0, 6)]) as probe:
+                    rows = event_segments(ctx, event, available=files, persistent_only=durable)
+                    self.assertEqual(rows[0][0], expected)
+                    self.assertLessEqual(probe.call_count, int(durable))
+
+        for offset, expected in [(-.1, 96), (0, 96), (.336274, 96), (.830725, 102), (.9, 102)]:
+            clip = Event(112 + offset, 137 + offset, episode_id='a'*32)
+            first(clip, expected)
+        shared = Event(112.336274, 137.336274, episode_id='b'*32)
+        first(shared, 96)
+        first(Event(102, 137, episode_id='a'*32, continuation=True, pre=0), 102)
+        # A real gap, an estimated clock and contradictory observations
+        # must not turn the earlier GOP into measured pre-roll.
+        for clock in [(96, 102, 'receive'), (96.8, 102.8, 'rtp'), (103, 109, 'receive'), None]:
+            clocks['96.mov'] = clock
+            first(shared, 102)
+
     def test_window_matches_linear_ownership_at_boundaries(self):
         ctx = SimpleNamespace(pre=3, segment=2)
         base = 1_700_000_000
