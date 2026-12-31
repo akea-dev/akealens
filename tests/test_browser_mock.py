@@ -132,6 +132,42 @@ window.fetch=async(url,opts={})=>{
  return new Response('',{status:404});
 };
 '''
+def check_short_recording_hits(page, mobile):
+ previews=[]
+ def preview_image(route):
+  previews.append(urlsplit(route.request.url).path)
+  route.fulfill(content_type='image/svg+xml',body='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="54"/>')
+ page.route('**/media/*.jpg',preview_image)
+ # On a 300px day track the first minute-long clip starts at x=20.5 and ends before x=21.
+ canvas=page.locator('#nvr-canvas')
+ canvas.evaluate("c=>c.style.width='316px'")
+ page.locator('.nvr-zoom[data-hours="24"]').evaluate('e=>e.click()')
+ activate=canvas.tap if mobile else canvas.click
+ point={'x':22,'y':45}
+ preview=page.locator('#nvr-preview')
+ if not mobile:
+  canvas.hover(position=point)
+  assert page.locator('#nvr-hover-note').evaluate("e=>e.textContent.startsWith(akealensT('Nächste Aufnahme: '))")
+  assert preview.is_hidden() and not preview.get_attribute('src')
+ activate(position=point)
+ assert page.locator('#nvr-video').get_attribute('src')=='/media/test-b.mp4'
+ assert page.locator('#nvr-seek').input_value()=='7200'
+
+ # The same point is inside the wider event bar. Move one pixel vertically to renew hover.
+ page.evaluate('window.testContinuous=false;testTimelinePoll()')
+ page.wait_for_function("document.querySelector('#nvr-detections').hidden")
+ if not mobile:
+  canvas.hover(position={'x':22,'y':44})
+  preview.wait_for(state='visible',timeout=3000)
+  assert preview.get_attribute('src')=='/media/test-a.jpg'
+ activate(position=point)
+ assert page.locator('#nvr-video').get_attribute('src')=='/media/test-a.mp4'
+ assert page.locator('#nvr-seek').input_value()=='3600'
+ canvas.evaluate("c=>c.style.removeProperty('width')")
+ page.unroute('**/media/*.jpg',preview_image)
+ assert previews==([] if mobile else ['/media/test-a.jpg']),previews
+ assert page.evaluate('recordingRequests.length')==0
+
 def check_export_selection(page):
  # Hold status responses independently of the server's one-running-job limit.
  page.evaluate("""()=>{
@@ -725,8 +761,8 @@ with sync_playwright() as p:
  assert page.locator('#nvr-events button:is(.motion,.person)').count()==1
  page.locator('#nvr-events .person').click()
  assert page.locator('#nvr-time').text_content()==page.locator('#nvr-events .person strong').text_content()
- page.evaluate('window.testContinuous=false;testTimelinePoll()')
- page.wait_for_function("document.querySelector('#nvr-detections').hidden")
+ assert page.locator('#nvr-download').get_attribute('href')=='/media/test-a.mp4?download=1'
+ check_short_recording_hits(page,mobile)
  # Choose a gap between the two test recordings and ensure the next clip is selected.
  page.wait_for_function("document.querySelector('#nvr-download').getAttribute('href')==='/media/test-a.mp4?download=1'")
  # The real range control must expose the same local time as the playhead.

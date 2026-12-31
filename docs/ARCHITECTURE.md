@@ -54,6 +54,9 @@ and viewport to [timeline-paint.js](../source/akealens/static/timeline-paint.js)
 It draws the canvas and converts pointer positions to times, including the hit area for
 short recordings. The drawing buffer uses the integer layout width and pixel density.
 Pointer coordinates retain fractional CSS pixels and the same eight-pixel margins.
+Drawing and hit testing share the two-pixel minimum for event recordings.
+Continuous recordings use their actual intervals. PTZ labels change alignment
+at the edges while keeping the timestamp as the anchor.
 The [Chromium tests](../tests/test_timeline_paint.py) load this script directly.
 
 ### Archive time and visible detections

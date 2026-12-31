@@ -285,6 +285,58 @@ class TimelinePaint(unittest.TestCase):
             self.assertGreater(samples[edge][0], 0)
         self.assertEqual(samples['marks'], [True,True,False,False])
 
+    def test_ptz_labels_at_viewport_edges(self):
+        for page, scale in self.canvas_pages():
+            for width in (112, 316, 616):
+                with self.subTest(density=scale, width=width):
+                    labels = page.evaluate("""width => {
+                      const c = document.querySelector('canvas'), ctx = c.getContext('2d');
+                      c.style.width = width + 'px';
+                      const labels = [], paint = ctx.fillText.bind(ctx);
+                      ctx.fillText = (text, x, y) => {
+                        if (text === 'PTZ') {
+                          const bounds = ctx.measureText(text);
+                          labels.push([x, x - bounds.actualBoundingBoxLeft, x + bounds.actualBoundingBoxRight]);
+                        }
+                        paint(text, x, y);
+                      };
+                      timelinePaint.draw(c, {start:100, seconds:60, now:160, events:[], time:String,
+                                             ptzMarks:[99, 100, 101, 130, 131, 160, 161]});
+                      ctx.fillText = paint;
+                      return labels;
+                    }""", width)
+                    self.assertEqual(len(labels), 3, labels)
+                    previous = 0
+                    for (anchor, left, right), target in zip(labels, (8, width / 2, width - 8), strict=True):
+                        self.assertGreaterEqual(left, previous, labels)
+                        self.assertLessEqual(right, width, labels)
+                        self.assertEqual(anchor, target)
+                        previous = right
+
+    def test_short_recording_hits_match_painted_width(self):
+        for page, scale in self.canvas_pages():
+            for seconds, target, edge in ((86400, 360, 576), (60, 0.25, 0.4)):
+                with self.subTest(density=scale, seconds=seconds):
+                    result = page.evaluate("""seconds => {
+                      const c = document.querySelector('canvas'), ctx = c.getContext('2d');
+                      c.style.width = '316px';
+                      const x = 8 + 1.25, d = devicePixelRatio;
+                      const {draw, timeAt, snapTime} = timelinePaint;
+                      const {left} = c.getBoundingClientRect();
+                      const t = timeAt(c, left + x, 0, seconds), edge = timeAt(c, left + 10, 0, seconds);
+                      function probe(continuous) {
+                        const events = [{start:0, end:0.01, continuous}];
+                        draw(c, {start:0, seconds, now:seconds, events, time:String});
+                        const pixel = ctx.getImageData(Math.floor(x*d), 45*d, 1, 1).data;
+                        const hits = [0.005, 0.01, t, edge, 2*t].map(at => snapTime(c, at, seconds, events));
+                        return [Array.from(pixel).slice(0, 3), hits];
+                      }
+                      return {t, continuous:probe(true), event:probe(false)};
+                    }""", seconds)
+                    self.assertEqual(result['t'], target)
+                    self.assertEqual(result['continuous'], [[0, 0, 0], [0.005, 0.01, target, edge, 2*target]])
+                    self.assertEqual(result['event'], [[255, 0, 0], [0.005, 0, 0, 0, 2*target]])
+
     def test_geometry(self):
         for page, scale in self.canvas_pages():
             with self.subTest(density=scale):
