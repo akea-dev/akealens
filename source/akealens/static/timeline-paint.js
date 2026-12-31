@@ -150,14 +150,20 @@ window.timelinePaint = (() => {
       ctx.lineTo(px, 79);
       ctx.fill();
     }
-    let lastMark = -30;
-    for (const at of ptzMarks) {
-      if (at < start || at > end) continue;
-      const mark = Math.max(0, Math.min(width - 25, x(at)));
-      if (mark - lastMark < 28) continue;
+    if (ptzMarks.length) {
       ctx.fillStyle = '#168593';
-      ctx.fillText('PTZ', mark, 89);
-      lastMark = mark;
+      const half = Math.ceil(ctx.measureText('PTZ').width / 2) + 1;
+      let lastCenter = -Infinity;
+      for (const at of ptzMarks) {
+        if (at < start || at > end) continue;
+        // Keep the time anchor exact. Group labels by where the text fits.
+        const px = x(at), left = px < half, right = px > width - half;
+        const center = left ? px + half : right ? px - half : px;
+        if (center - lastCenter < Math.max(28, 2 * half)) continue;
+        ctx.textAlign = left ? 'left' : right ? 'right' : 'center';
+        ctx.fillText('PTZ', px, 89);
+        lastCenter = center;
+      }
     }
     if (today && now >= start && now <= end) {
       ctx.fillStyle = '#20a878';
