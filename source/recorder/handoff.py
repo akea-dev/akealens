@@ -5,7 +5,7 @@ import tempfile
 
 from akealens.quarantine import LOCK, preserve_recovery
 from durable_files import sync_dir
-from mp4_coverage import segment_profile
+from mp4_coverage import assembled_samples, segment_profile
 from recorder.native import layout
 from recording_validation import validated_media, verification_key
 from timeline_metadata import metadata_path, read_metadata
@@ -41,10 +41,10 @@ def same_content(parts, target, metadata):
         # Concat can skip the same input on both attempts, even with -xerror.
         # A matching hash of two prefixes is not proof of complete recovery.
         profiles = [segment_profile(path) for path in parts]
-        if not metadata.get('segments') or not all(profiles):
+        if not all(profiles) or len(metadata.get('segments', ())) != sum(len(p.intervals) for p in profiles):
             return False
         try:
-            if layout(target, native=False).frames != sum(p.samples for p in profiles):
+            if assembled_samples(target) != sum(p.samples for p in profiles):
                 return False
         except ValueError:
             return False

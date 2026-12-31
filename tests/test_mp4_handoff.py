@@ -53,7 +53,7 @@ class MP4Handoff(unittest.TestCase):
             _, parts = recording_segments(root / str(audio), duration=6, rate=12, audio=audio)
             cls.fixtures[audio] = parts, [frames(p) for p in parts]
 
-    def prepare(self, audio=True, receive=False):
+    def prepare(self, audio=True, receive=False, offset=0):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         settings = SimpleNamespace(local_root=root/'archive', data_dir=root/'data', ram_buffer_enabled=False)
         db = Database(root/'test.db')
@@ -71,7 +71,7 @@ class MP4Handoff(unittest.TestCase):
             self.addCleanup(spool.close)
             ctx = replace(ctx, segment_spool=spool)
             clock = SegmentClock(spool, BASE, native=False)
-            clock.header(f'Duration: N/A, start: {BASE}.000000, bitrate: N/A')
+            clock.header(f'Duration: N/A, start: {BASE+offset:.6f}, bitrate: N/A')
         parts, self.reference = self.fixtures[audio]
         self.assertEqual([len(group) for group in self.reference], [24]*3)
         self.assertEqual(len(set(sum(self.reference, []))), 72)
@@ -137,16 +137,20 @@ class MP4Handoff(unittest.TestCase):
     def test_live_selection_with_receive_clock_and_without_audio(self):
         for audio in (False, True):
             with self.subTest(audio=audio):
-                ctx, paths = self.prepare(audio, receive=True)
+                ctx, paths = self.prepare(audio, receive=True, offset=.830725)
                 paths[1].write_bytes(paths[1].read_bytes()[:240])
                 with self.assertLogs('akealens', level='ERROR') as logs:
                     self.assertTrue(motion.save_clip(ctx, self.event))
                 self.assertIn('quarantine', str(logs.output))
                 target = motion.clip_target(ctx, self.event)
-                self.assertEqual(read_metadata(target)['clock'], 'receive')
+                before = read_metadata(target)
+                self.assertEqual(before['clock'], 'receive')
+                self.assertAlmostEqual(before['segments'][-1][0], BASE + 4.830725, places=5)
                 # Crash between the atomic rename and the controller checkpoint.
                 self.replay(replace(ctx, segment_spool=None))
                 self.verify(ctx, False)
+                clip, = ctx.storage.root.rglob('*.mp4')
+                self.assertEqual(read_metadata(clip), before)
 
     def test_silent_success_with_only_a_prefix_cannot_acknowledge(self):
         ctx, paths = self.prepare()
@@ -174,6 +178,29 @@ class MP4Handoff(unittest.TestCase):
         self.replay(ctx)
         self.verify(ctx, False)
 
+    def test_complete_fragment_headers_without_final_payload_cannot_acknowledge(self):
+        for audio in (False, True):
+            with self.subTest(audio=audio):
+                ctx, paths = self.prepare(audio)
+                valid = ctx.data_dir/'complete.mp4'
+                motion.join(paths, valid)
+                with valid.open('rb') as stream:
+                    boxes = Reader(stream).boxes(0, valid.stat().st_size)
+                    last = [b for b in boxes if b.tag == b'mdat'][-1]
+                damaged = ctx.data_dir/'truncated.mp4'
+                damaged.write_bytes(valid.read_bytes()[:last.start])
+                executable = ctx.data_dir/'ffmpeg'
+                executable.write_text('#!/bin/sh\nfor out do :; done\ncp "$TRUNCATED" "$out"\n')
+                executable.chmod(0o700)
+                with patch.dict(os.environ, PATH=str(ctx.data_dir)+os.pathsep+os.environ['PATH'],
+                                TRUNCATED=str(damaged)):
+                    with self.assertRaisesRegex(ValueError, 'outside complete media data'):
+                        motion.save_clip(ctx, self.event)
+                self.assertFalse(motion.clip_target(ctx, self.event).exists())
+                self.assertTrue(all(p.exists() for p in paths))
+                self.replay(ctx)
+                self.verify(ctx, True)
+
     def test_unreadable_event_does_not_hold_a_later_episode(self):
         ctx, paths = self.prepare()
         paths[0].write_bytes(b'')
@@ -187,3 +214,19 @@ class MP4Handoff(unittest.TestCase):
         self.assertTrue(paths[0].exists())
         self.assertEqual([e['episode_id'] for e in json.loads(self.journal.read_bytes())['pending']],
                          [broken.episode_id])
+
+    def test_final_quarantine_adds_late_tail_after_failed_salvage(self):
+        ctx, paths = self.prepare()
+        paths[1].write_bytes(b'')
+        tail = paths[2].read_bytes()
+        paths[2].unlink()
+        with patch.object(motion, 'join', side_effect=OSError('unavailable')), self.assertRaises(OSError):
+            motion.save_clip(ctx, self.event)
+        paths[2].write_bytes(tail)
+        retries = {motion.event_id(self.event): (3, BASE)}
+        write_json(self.journal, snapshot(None, [self.event], [], retries))
+        self.replay(ctx)
+        self.assertEqual(json.loads(self.journal.read_bytes())['pending'], [])
+        motion.prune_buffer(ctx, None, BASE+400)
+        retained, = (ctx.buffer_dir/'quarantine').rglob(paths[2].name)
+        self.assertEqual(retained.read_bytes(), tail)

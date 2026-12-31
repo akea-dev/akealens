@@ -39,7 +39,7 @@ from recorder.transitions import RecordingTransitions, detection_slice
 from recorder.pending import PendingClips, QUARANTINE_AFTER
 from coverage_map import tolerance
 from join_evidence import annotate, correct_tails, JoinEvidence, partition
-from mp4_coverage import (GAP_TOLERANCE, MAX_COVERAGE_RANGES, audio_boundary,
+from mp4_coverage import (GAP_TOLERANCE, MAX_COVERAGE_RANGES, assembled_samples, audio_boundary,
                           segment_coverage, segment_intervals, segment_profile)
 from recording_activity import recording_id
 from recording_validation import (media_identity, peek_validation, plausible_duration, take_validation,
@@ -579,7 +579,7 @@ def join(parts, out, drain=None, *, expected=None):
                     drain.assembly = None
         if native and layout(part)[1:] != expected:
             raise ValueError("native assembly differs from the input frame or media byte count")
-        if not native and expected is not None and layout(part, native=False).frames != expected:
+        if not native and expected is not None and assembled_samples(part) != expected:
             raise ValueError("MP4 assembly differs from the input video sample count")
         validate_and_publish(part, out, publish)
     finally:
@@ -610,8 +610,8 @@ def quarantine_clip(ctx, event, *, sources=None):
                 prior = json.loads(marker.read_bytes())
                 if (prior.get('episode_id'), prior.get('part')) != (event.episode_id, event.part):
                     raise OccupiedName("Different recording already in quarantine")
-            if sources is None:
-                return folder
+        # Another closed segment may have arrived after a failed salvage.
+        # Reconcile the current selection even if the earlier marker exists.
         if sources is None:
             sources = event_segments(ctx, event, persistent_only=True)
         for _, path in sources:
@@ -744,7 +744,15 @@ def _save_clip(ctx, event):
             raise FileExistsError("Pending recording belongs to a different episode")
         # A crash after rename can leave a playable prefix, even with the
         # complete sidecar. Only this replay path reads and compares payloads.
-        if prior and (not event.episode_id or prior.get('episode_id')) and same_content(parts, target, prior):
+        retained = parts
+        if target.suffix == '.mp4' and prior.get('segments') and all(p.suffix == '.mp4' for p in parts):
+            # A verified salvage can be awaiting its checkpoint. Match its
+            # complete retained subset before discarding a measured time map
+            # that the restarted worker can no longer reconstruct.
+            retained = [p for p in parts if segment_profile(p)]
+            if retained and len(retained) != len(parts):
+                quarantine_clip(ctx, event, sources=selected)
+        if prior and (not event.episode_id or prior.get('episode_id')) and same_content(retained, target, prior):
             sync_file(target)
             sync_dir(target.parent)
             return True

@@ -3,7 +3,7 @@ import os
 import struct
 from typing import NamedTuple
 
-from mp4_coverage import Reader, clock_fields, identity, video_clock
+from mp4_coverage import Reader, clock_fields, identity
 
 
 class FormatBoundary(Exception):
@@ -43,7 +43,7 @@ def _description(reader, movie):
     return tuple(tracks.items())
 
 
-def layout(path, *, native=True):
+def layout(path):
     """Read box headers, never sample data. A readable duration can be a prefix.
 
     Validate the entire box list, count video samples and measure the combined
@@ -63,17 +63,10 @@ def layout(path, *, native=True):
                 if box.tag == b'moov':
                     if description is not None:
                         raise ValueError('duplicate movie header')
-                    if native:
-                        description = _description(reader, box)
-                        video_id = description[0][0]
-                    else:
-                        # MP4 concat may insert parameter sets. Count video
-                        # samples without imposing the native MOV codec list.
-                        video_id = video_clock(reader, box, True)[0]
-                        description = ()
+                    description = _description(reader, box)
                 elif box.tag == b'mdat':
                     payload += box.end - box.payload
-                elif box.tag == b'moof' and description is not None:
+                elif box.tag == b'moof' and description:
                     for track in reader.boxes(box.payload, box.end):
                         if track.tag != b'traf':
                             continue
@@ -82,13 +75,13 @@ def layout(path, *, native=True):
                         if header.tag != b'tfhd':
                             raise ValueError('missing fragment header')
                         ident, = struct.unpack_from('>I', reader.fields(header, 8), 4)
-                        if ident == video_id:
+                        if ident == description[0][0]:
                             for run in boxes:
                                 if run.tag == b'trun':
                                     frames += struct.unpack_from('>I', reader.fields(run, 8), 4)[0]
         except (KeyError, StopIteration, struct.error) as error:
             raise ValueError('invalid native recording') from error
-        if (not frames or not payload or description is None
+        if (not frames or not payload or not description
                 or identity(info) != identity(os.fstat(stream.fileno()))
                 or identity(info) != identity(path.lstat())):
             raise ValueError('incomplete or changed native recording')
