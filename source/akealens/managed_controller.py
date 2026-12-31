@@ -141,8 +141,9 @@ def register(app, fed):
     def test_receipt(result, cid):
         """Accept only final evidence for this administrator's manual test."""
         if (not isinstance(result, dict) or result.get('operation') != 'test'
-                or result.get('site') != fed.config['site'] or result.get('actor') != app.current_user()['id']
-                or result.get('camera') != cid or type(result.get('http')) is not int):
+                or result.get('site') != fed.config['site'] or type(result.get('http')) is not int
+                or type(result.get('actor')) is not int or result['actor'] != app.current_user()['id']
+                or type(result.get('camera')) is not int or result['camera'] != cid):
             return {}
         if result.get('state') == 'rejected' and result['http'] in (400, 403, 404, 409):
             return dict(operation='test', state='rejected', http=result['http'])
@@ -230,6 +231,10 @@ def register(app, fed):
                 return jsonify(send(peer, camera_id, 'status', ticket=ticket))
             result = send(peer, camera_id, operation, ticket=ticket, review=review,
                           values=values, validate=validate)
+            if operation == 'test' and (not isinstance(result, dict) or type(result.get('http')) is not int
+                    or (result['http'] < 400 and (result['http'] != 200 or type(result.get('probe_ok')) is not bool))):
+                # An incomplete reply does not establish whether the test succeeded.
+                raise FederationError()
         except FederationError as error:
             if error.status < 500:
                 abort(error.status)

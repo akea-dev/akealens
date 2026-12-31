@@ -21,7 +21,7 @@ class TestReceipt(unittest.TestCase):
         self.probe = fx.b.state['probe']
         self.receipt_url = fx.fx.prefix + '/manage/receipt'
 
-    def submit(self, *, lose=True, status=None):
+    def submit(self, *, lose=True, status=None, direct=None):
         fx = self.fx
         url = fx.button(fx.page(), 'test')
         send, calls = fx.a.post, []
@@ -31,8 +31,11 @@ class TestReceipt(unittest.TestCase):
             answer = send(peer, cid, action, body, **kw)
             if action == 'manage':
                 calls.append(body['op'])
-                if body['op'] == 'test' and lose:
-                    raise FederationError()
+                if body['op'] == 'test':
+                    if direct:
+                        return direct(answer).copy()
+                    if lose:
+                        raise FederationError()
                 if body['op'] == 'status' and status:
                     return status(answer)
             return answer
@@ -94,13 +97,24 @@ class TestReceipt(unittest.TestCase):
 
     def test_incomplete_or_unrelated_receipt_stays_pending(self):
         for changes in ({'operation': 'connection'}, {'state': 'uncertain'}, {'camera': 2},
-                        {'actor': -1}, {'site': 'not-the-controller'}, {'probe_ok': None},
+                        {'actor': -1}, {'actor': True}, {'camera': True}, {'site': 'not-the-controller'},
+                        {'probe_ok': None}, {'probe_ok': 1},
                         {'probe_skipped': True}, {'state': 'rejected', 'http': 502}):
             with self.subTest(changes=changes):
                 response = self.submit(status=lambda result: dict(result, **changes))
                 self.assertEqual(response.location, '/cameras')
                 self.pending(True)
                 self.fx.post(self.receipt_url, dismiss='yes')
+
+    def test_missing_outcome_uses_one_status_read(self):
+        for result in (dict(http=200, saved=True), dict(http=200, saved=True, probe_ok='false')):
+            with self.subTest(reply=result):
+                response = self.submit(direct=lambda _: result)
+                self.assertEqual(response.location, self.fx.root + '1#overview')
+                self.pending(False)
+        response = self.submit(direct=lambda _: dict(http=200), status=lambda _: {})
+        self.assertEqual(response.location, '/cameras')
+        self.pending(True)
 
     def test_confirmed_check_reports_the_actual_result(self):
         for ok, label in ((True, 'Connection OK. Recording is enabled.'), (False, 'The connection test failed.')):
